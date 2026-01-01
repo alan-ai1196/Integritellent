@@ -13,44 +13,54 @@
 #include "spdlog/spdlog.h"
 #include "util/fs.h"
 
-namespace {
+namespace
+{
 
-std::filesystem::path ResolveRepoRootFromArg(const CefRefPtr<CefCommandLine>& cmd) {
-  const auto root = cmd->GetSwitchValue("root");
-  if (!root.empty()) {
-    return aw::util::Utf8ToPath(root.ToString());
+  std::filesystem::path ResolveRepoRootFromArg(const CefRefPtr<CefCommandLine> &cmd)
+  {
+    const auto root = cmd->GetSwitchValue("root");
+    if (!root.empty())
+    {
+      return aw::util::Utf8ToPath(root.ToString());
+    }
+    return std::filesystem::current_path();
   }
-  return std::filesystem::current_path();
-}
 
-std::string ResolveInitialUrlFromArg(const CefRefPtr<CefCommandLine>& cmd) {
-  const auto url = cmd->GetSwitchValue("url");
-  if (!url.empty()) {
-    return url.ToString();
+  std::string ResolveInitialUrlFromArg(const CefRefPtr<CefCommandLine> &cmd)
+  {
+    const auto url = cmd->GetSwitchValue("url");
+    if (!url.empty())
+    {
+      return url.ToString();
+    }
+    return "http://localhost:5174/?v=v1";
   }
-  return "http://localhost:5174/?v=v1";
-}
 
-void InitLogging() {
-  std::vector<spdlog::sink_ptr> sinks;
-  sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
+  void InitLogging()
+  {
+    std::vector<spdlog::sink_ptr> sinks;
+    sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
 
-  const auto log_dir = aw::util::GetAppDataDir() / "logs";
-  aw::util::EnsureDir(log_dir);
-  const auto log_path = log_dir / "Integritellent.log";
-  sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(
-      log_path.string(), /*truncate=*/false));
+    const auto log_dir = aw::util::GetAppDataDir() / "logs";
+    aw::util::EnsureDir(log_dir);
+    const auto log_path = log_dir / "Integritellent.log";
+    sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(
+        log_path.string(), /*truncate=*/false));
 
-  auto logger = std::make_shared<spdlog::logger>("aw", sinks.begin(), sinks.end());
-  spdlog::set_default_logger(std::move(logger));
-  spdlog::set_level(spdlog::level::info);
-  spdlog::flush_on(spdlog::level::info);
-}
+    auto logger = std::make_shared<spdlog::logger>("aw", sinks.begin(), sinks.end());
+    spdlog::set_default_logger(std::move(logger));
+    spdlog::set_level(spdlog::level::info);
+    spdlog::flush_on(spdlog::level::info);
+  }
 
-}  // namespace
+} // namespace
 
-int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
-  CefEnableHighDPISupport();
+int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
+{
+  // Note: CefEnableHighDPISupport() was removed in newer CEF versions.
+  // High DPI is now handled automatically by CEF/Chromium.
+  // For explicit control, set the DPI awareness in the app manifest or use SetProcessDpiAwarenessContext.
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 
   InitLogging();
 
@@ -58,7 +68,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
   CefRefPtr<aw::ClientApp> app(new aw::ClientApp());
 
   const int exit_code = CefExecuteProcess(main_args, app, nullptr);
-  if (exit_code >= 0) {
+  if (exit_code >= 0)
+  {
     return exit_code;
   }
 
@@ -78,7 +89,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
   aw::util::EnsureDir(cache_dir);
   CefString(&settings.cache_path) = cache_dir.wstring();
 
-  if (!CefInitialize(main_args, settings, app, nullptr)) {
+  if (!CefInitialize(main_args, settings, app, nullptr))
+  {
     spdlog::error("CefInitialize failed");
     return 1;
   }
@@ -93,7 +105,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
   spdlog::info("Web URL:   {}", initial_url);
 
   aw::MainWindow main_window(cfg);
-  if (!main_window.CreateAndShow()) {
+  if (!main_window.CreateAndShow())
+  {
     spdlog::error("MainWindow::CreateAndShow failed");
     CefShutdown();
     return 1;

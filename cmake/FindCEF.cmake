@@ -22,6 +22,8 @@ endif()
 set(CEF_FOUND TRUE)
 set(_CEF_ROOT_EXPLICIT 1)
 
+# cef_variables.cmake uses _CEF_ROOT internally
+set(_CEF_ROOT "${CEF_ROOT}")
 
 include("${CEF_ROOT}/cmake/cef_variables.cmake")
 include("${CEF_ROOT}/cmake/cef_macros.cmake")

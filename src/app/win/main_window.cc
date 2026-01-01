@@ -4,212 +4,259 @@
 
 #include "app/cef/ipc_router.h"
 #include "app/cef/scheme_handler.h"
+#include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "spdlog/spdlog.h"
 
-namespace aw {
-namespace {
+namespace aw
+{
+  namespace
+  {
 
-const wchar_t kWindowClassName[] = L"AgenticWorkspaceMainWindow";
+    const wchar_t kWindowClassName[] = L"AgenticWorkspaceMainWindow";
 
-}  // namespace
+  } // namespace
 
-MainWindow::MainWindow(AppStartupConfig config) : config_(std::move(config)) {
-  // MVP defaults: allow automation on local demo-site only.
-  risk_policy_.origin_allowlist = {"http://localhost:5174", "http://127.0.0.1:5174"};
-  risk_policy_.origin_denylist = {
-      "https://pay.google.com",
-      "https://www.paypal.com",
-      "https://checkout.stripe.com",
-  };
-}
-
-MainWindow::~MainWindow() = default;
-
-bool MainWindow::CreateAndShow() {
-  WNDCLASSEXW wc = {};
-  wc.cbSize = sizeof(WNDCLASSEXW);
-  wc.style = CS_HREDRAW | CS_VREDRAW;
-  wc.lpfnWndProc = &MainWindow::WndProc;
-  wc.hInstance = GetModuleHandleW(nullptr);
-  wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-  wc.lpszClassName = kWindowClassName;
-
-  RegisterClassExW(&wc);
-
-  hwnd_ = CreateWindowExW(0, kWindowClassName, L"Agentic Workspace (MVP)",
-                          WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1400,
-                          900, nullptr, nullptr, wc.hInstance, this);
-  if (!hwnd_) {
-    return false;
+  MainWindow::MainWindow(AppStartupConfig config) : config_(std::move(config))
+  {
+    // MVP defaults: allow automation on local demo-site only.
+    risk_policy_.origin_allowlist = {"http://localhost:5174", "http://127.0.0.1:5174"};
+    risk_policy_.origin_denylist = {
+        "https://pay.google.com",
+        "https://www.paypal.com",
+        "https://checkout.stripe.com",
+    };
   }
 
-  ShowWindow(hwnd_, SW_SHOW);
-  UpdateWindow(hwnd_);
-  return true;
-}
+  MainWindow::~MainWindow() = default;
 
-void MainWindow::LoadUrlInWebPanel(const std::string& url) {
-  spdlog::info("openUrl -> {}", url);
-  if (web_browser_) {
-    web_browser_->GetMainFrame()->LoadURL(url);
-    return;
+  bool MainWindow::CreateAndShow()
+  {
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(WNDCLASSEXW);
+    wc.style = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc = &MainWindow::WndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.lpszClassName = kWindowClassName;
+
+    RegisterClassExW(&wc);
+
+    hwnd_ = CreateWindowExW(0, kWindowClassName, L"Agentic Workspace (MVP)",
+                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1400,
+                            900, nullptr, nullptr, wc.hInstance, this);
+    if (!hwnd_)
+    {
+      return false;
+    }
+
+    ShowWindow(hwnd_, SW_SHOW);
+    UpdateWindow(hwnd_);
+    return true;
   }
-  pending_web_url_ = url;
-}
 
-void MainWindow::OnBrowserCreated(BrowserRole role, CefRefPtr<CefBrowser> browser) {
-  browser_count_++;
-  if (role == BrowserRole::kUi) {
-    ui_browser_ = browser;
-  } else {
-    web_browser_ = browser;
-    web_devtools_ = new bridge::DevToolsClient(web_browser_);
-    if (pending_web_url_) {
-      web_browser_->GetMainFrame()->LoadURL(*pending_web_url_);
-      pending_web_url_.reset();
+  void MainWindow::LoadUrlInWebPanel(const std::string &url)
+  {
+    spdlog::info("openUrl -> {}", url);
+    if (web_browser_)
+    {
+      web_browser_->GetMainFrame()->LoadURL(url);
+      return;
+    }
+    pending_web_url_ = url;
+  }
+
+  void MainWindow::OnBrowserCreated(BrowserRole role, CefRefPtr<CefBrowser> browser)
+  {
+    browser_count_++;
+    if (role == BrowserRole::kUi)
+    {
+      ui_browser_ = browser;
+    }
+    else
+    {
+      web_browser_ = browser;
+      web_devtools_ = new bridge::DevToolsClient(web_browser_);
+      if (pending_web_url_)
+      {
+        web_browser_->GetMainFrame()->LoadURL(*pending_web_url_);
+        pending_web_url_.reset();
+      }
+    }
+    ResizeBrowsers();
+  }
+
+  void MainWindow::OnBrowserBeforeClose(BrowserRole role, CefRefPtr<CefBrowser> /*browser*/)
+  {
+    if (role == BrowserRole::kUi)
+    {
+      ui_browser_ = nullptr;
+      ui_title_.clear();
+    }
+    else
+    {
+      web_browser_ = nullptr;
+      web_devtools_ = nullptr;
+      web_title_.clear();
+    }
+
+    browser_count_--;
+    if (browser_count_ <= 0)
+    {
+      hwnd_ = nullptr;
+      CefQuitMessageLoop();
     }
   }
-  ResizeBrowsers();
-}
 
-void MainWindow::OnBrowserBeforeClose(BrowserRole role, CefRefPtr<CefBrowser> /*browser*/) {
-  if (role == BrowserRole::kUi) {
-    ui_browser_ = nullptr;
-    ui_title_.clear();
-  } else {
-    web_browser_ = nullptr;
-    web_devtools_ = nullptr;
-    web_title_.clear();
+  void MainWindow::OnBrowserTitleChange(BrowserRole role, const std::string &title)
+  {
+    if (role == BrowserRole::kUi)
+    {
+      ui_title_ = title;
+    }
+    else
+    {
+      web_title_ = title;
+    }
   }
 
-  browser_count_--;
-  if (browser_count_ <= 0) {
-    hwnd_ = nullptr;
-    CefQuitMessageLoop();
-  }
-}
+  LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+  {
+    if (msg == WM_NCCREATE)
+    {
+      auto *cs = reinterpret_cast<CREATESTRUCTW *>(lparam);
+      auto *self = reinterpret_cast<MainWindow *>(cs->lpCreateParams);
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
+      self->hwnd_ = hwnd;
+    }
 
-void MainWindow::OnBrowserTitleChange(BrowserRole role, const std::string& title) {
-  if (role == BrowserRole::kUi) {
-    ui_title_ = title;
-  } else {
-    web_title_ = title;
-  }
-}
-
-LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-  if (msg == WM_NCCREATE) {
-    auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
-    auto* self = reinterpret_cast<MainWindow*>(cs->lpCreateParams);
-    SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
-    self->hwnd_ = hwnd;
+    auto *self = reinterpret_cast<MainWindow *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (self)
+    {
+      return self->HandleMessage(msg, wparam, lparam);
+    }
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
   }
 
-  auto* self = reinterpret_cast<MainWindow*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
-  if (self) {
-    return self->HandleMessage(msg, wparam, lparam);
-  }
-  return DefWindowProcW(hwnd, msg, wparam, lparam);
-}
-
-LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wparam, LPARAM lparam) {
-  switch (msg) {
-    case WM_CREATE: {
+  LRESULT MainWindow::HandleMessage(UINT msg, WPARAM wparam, LPARAM lparam)
+  {
+    switch (msg)
+    {
+    case WM_CREATE:
+    {
       CreateBrowsers();
       return 0;
     }
-    case WM_SIZE: {
+    case WM_SIZE:
+    {
       ResizeBrowsers();
       return 0;
     }
-    case WM_SETFOCUS: {
-      if (web_browser_) {
+    case WM_SETFOCUS:
+    {
+      if (web_browser_)
+      {
         ::SetFocus(web_browser_->GetHost()->GetWindowHandle());
       }
       return 0;
     }
-    case WM_CLOSE: {
+    case WM_CLOSE:
+    {
       CloseBrowsers();
       return 0;
     }
-    case WM_DESTROY: {
+    case WM_DESTROY:
+    {
       PostQuitMessage(0);
       return 0;
     }
     default:
       return DefWindowProcW(hwnd_, msg, wparam, lparam);
-  }
-}
-
-void MainWindow::CreateBrowsers() {
-  CefRegisterSchemeHandlerFactory("app", "ui",
-                                  new UiSchemeHandlerFactory(config_.ui_dist_dir));
-
-  RECT client;
-  GetClientRect(hwnd_, &client);
-  const auto layout = ComputeSplitLayout(client, config_.ui_ratio);
-
-  // UI browser (left).
-  CefWindowInfo ui_info;
-  ui_info.SetAsChild(hwnd_, layout.ui);
-
-  CefBrowserSettings ui_settings;
-  auto ipc_router = new IpcRouter(this);
-  ui_handler_ = new ClientHandler(BrowserRole::kUi, this, ipc_router);
-  CefBrowserHost::CreateBrowser(ui_info, ui_handler_, "app://ui/index.html",
-                                ui_settings, nullptr, nullptr);
-
-  // Web browser (right).
-  CefWindowInfo web_info;
-  web_info.SetAsChild(hwnd_, layout.web);
-
-  CefBrowserSettings web_settings;
-  web_handler_ = new ClientHandler(BrowserRole::kWeb, this, nullptr);
-  CefBrowserHost::CreateBrowser(web_info, web_handler_, config_.initial_url,
-                                web_settings, nullptr, nullptr);
-}
-
-void MainWindow::ResizeBrowsers() {
-  if (!hwnd_) {
-    return;
-  }
-  RECT client;
-  GetClientRect(hwnd_, &client);
-  const auto layout = ComputeSplitLayout(client, config_.ui_ratio);
-
-  if (ui_browser_) {
-    const auto hwnd = ui_browser_->GetHost()->GetWindowHandle();
-    ::SetWindowPos(hwnd, nullptr, layout.ui.left, layout.ui.top,
-                   layout.ui.right - layout.ui.left,
-                   layout.ui.bottom - layout.ui.top,
-                   SWP_NOZORDER | SWP_NOACTIVATE);
-  }
-  if (web_browser_) {
-    const auto hwnd = web_browser_->GetHost()->GetWindowHandle();
-    ::SetWindowPos(hwnd, nullptr, layout.web.left, layout.web.top,
-                   layout.web.right - layout.web.left,
-                   layout.web.bottom - layout.web.top,
-                   SWP_NOZORDER | SWP_NOACTIVATE);
-  }
-}
-
-void MainWindow::CloseBrowsers() {
-  if (closing_) {
-    return;
-  }
-  closing_ = true;
-
-  if (ui_browser_) {
-    ui_browser_->GetHost()->CloseBrowser(false);
-  }
-  if (web_browser_) {
-    web_browser_->GetHost()->CloseBrowser(false);
+    }
   }
 
-  if (!ui_browser_ && !web_browser_) {
-    DestroyWindow(hwnd_);
-  }
-}
+  void MainWindow::CreateBrowsers()
+  {
+    CefRegisterSchemeHandlerFactory("app", "ui",
+                                    new UiSchemeHandlerFactory(config_.ui_dist_dir));
 
-}  // namespace aw
+    RECT client;
+    GetClientRect(hwnd_, &client);
+    const auto layout = ComputeSplitLayout(client, config_.ui_ratio);
+
+    // UI browser (left).
+    CefWindowInfo ui_info;
+    ui_info.SetAsChild(hwnd_, CefRect(layout.ui.left, layout.ui.top,
+                                      layout.ui.right - layout.ui.left,
+                                      layout.ui.bottom - layout.ui.top));
+
+    CefBrowserSettings ui_settings;
+    auto ipc_router = new IpcRouter(this);
+    ui_handler_ = new ClientHandler(BrowserRole::kUi, this, ipc_router);
+    CefBrowserHost::CreateBrowser(ui_info, ui_handler_, "app://ui/index.html",
+                                  ui_settings, nullptr, nullptr);
+
+    // Web browser (right).
+    CefWindowInfo web_info;
+    web_info.SetAsChild(hwnd_, CefRect(layout.web.left, layout.web.top,
+                                       layout.web.right - layout.web.left,
+                                       layout.web.bottom - layout.web.top));
+
+    CefBrowserSettings web_settings;
+    web_handler_ = new ClientHandler(BrowserRole::kWeb, this, nullptr);
+    CefBrowserHost::CreateBrowser(web_info, web_handler_, config_.initial_url,
+                                  web_settings, nullptr, nullptr);
+  }
+
+  void MainWindow::ResizeBrowsers()
+  {
+    if (!hwnd_)
+    {
+      return;
+    }
+    RECT client;
+    GetClientRect(hwnd_, &client);
+    const auto layout = ComputeSplitLayout(client, config_.ui_ratio);
+
+    if (ui_browser_)
+    {
+      const auto hwnd = ui_browser_->GetHost()->GetWindowHandle();
+      ::SetWindowPos(hwnd, nullptr, layout.ui.left, layout.ui.top,
+                     layout.ui.right - layout.ui.left,
+                     layout.ui.bottom - layout.ui.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (web_browser_)
+    {
+      const auto hwnd = web_browser_->GetHost()->GetWindowHandle();
+      ::SetWindowPos(hwnd, nullptr, layout.web.left, layout.web.top,
+                     layout.web.right - layout.web.left,
+                     layout.web.bottom - layout.web.top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+  }
+
+  void MainWindow::CloseBrowsers()
+  {
+    if (closing_)
+    {
+      return;
+    }
+    closing_ = true;
+
+    if (ui_browser_)
+    {
+      ui_browser_->GetHost()->CloseBrowser(false);
+    }
+    if (web_browser_)
+    {
+      web_browser_->GetHost()->CloseBrowser(false);
+    }
+
+    if (!ui_browser_ && !web_browser_)
+    {
+      DestroyWindow(hwnd_);
+    }
+  }
+
+} // namespace aw

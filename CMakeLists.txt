@@ -35,6 +35,9 @@ find_package(nlohmann_json CONFIG REQUIRED)
 # Make our FindCEF.cmake discoverable
 list(PREPEND CMAKE_MODULE_PATH "${AW_ROOT_DIR}/cmake")
 
+# Configure CEF to use DLL runtime library (to match our project setting)
+set(CEF_RUNTIME_LIBRARY_FLAG "/MD" CACHE STRING "Use DLL runtime library" FORCE)
+
 # Let FindCEF.cmake pick up AW_CEF_ROOT
 find_package(CEF REQUIRED)
 
@@ -120,14 +123,14 @@ set_target_properties(AgenticWorkspace PROPERTIES
 )
 
 # Copy CEF runtime files next to the executable.
-set(CEF_BINARY_DIR "${CEF_ROOT}")
+# CEF_BINARY_DIR is already set by cef_variables.cmake with config-specific path
 COPY_FILES(AgenticWorkspace "${CEF_BINARY_DIR}" "${CEF_BINARY_FILES}" "${AW_OUTPUT_DIR}/$<CONFIG>")
-COPY_FILES(AgenticWorkspace "${CEF_BINARY_DIR}" "${CEF_RESOURCE_FILES}" "${AW_OUTPUT_DIR}/$<CONFIG>")
+COPY_FILES(AgenticWorkspace "${CEF_RESOURCE_DIR}" "${CEF_RESOURCE_FILES}" "${AW_OUTPUT_DIR}/$<CONFIG>")
 
-if (EXISTS "${CEF_BINARY_DIR}/Resources")
+if (EXISTS "${CEF_RESOURCE_DIR}")
   add_custom_command(TARGET AgenticWorkspace POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-      "${CEF_BINARY_DIR}/Resources"
+      "${CEF_RESOURCE_DIR}"
       "${AW_OUTPUT_DIR}/$<CONFIG>/Resources"
     VERBATIM
   )

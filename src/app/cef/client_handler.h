@@ -1,11 +1,11 @@
 #pragma once
 
 #include "include/cef_client.h"
+#include "app/cef/ipc_router.h"
 
 namespace aw
 {
 
-  class IpcRouter;
   class MainWindow;
 
   enum class BrowserRole
