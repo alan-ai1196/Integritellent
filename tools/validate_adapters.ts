@@ -13,9 +13,18 @@ function getArg(name: string): string | undefined {
 function resolveDefaultAdaptersDir(): string {
   const appData = process.env.APPDATA;
   if (!appData) {
-    return path.resolve(process.cwd(), "..", "..", "appdata", "AgenticWorkspace", "adapters");
+    const base = path.resolve(process.cwd(), "..", "..", "appdata");
+    const next = path.join(base, "Integritellent", "adapters");
+    const legacy = path.join(base, "AgenticWorkspace", "adapters");
+    if (fs.existsSync(next)) return next;
+    if (fs.existsSync(legacy)) return legacy;
+    return next;
   }
-  return path.join(appData, "AgenticWorkspace", "adapters");
+  const next = path.join(appData, "Integritellent", "adapters");
+  const legacy = path.join(appData, "AgenticWorkspace", "adapters");
+  if (fs.existsSync(next)) return next;
+  if (fs.existsSync(legacy)) return legacy;
+  return next;
 }
 
 const dir = path.resolve(getArg("--dir") ?? resolveDefaultAdaptersDir());
@@ -66,4 +75,3 @@ if (!ok) {
 }
 
 console.log(`OK: ${files.length} adapter(s) validated in ${dir}`);
-

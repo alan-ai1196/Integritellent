@@ -29,6 +29,7 @@ namespace aw::bridge
     // - ok=true  -> payload is the result object
     // - ok=false -> error is filled, payload may be empty
     void Execute(const std::string &method, const nlohmann::json &params, ResultCallback cb);
+    void Detach();
 
     // CefDevToolsMessageObserver
     void OnDevToolsMethodResult(CefRefPtr<CefBrowser> browser,

@@ -123,7 +123,7 @@ namespace aw
 <html>
   <head>
     <meta charset="utf-8" />
-    <title>Agentic Workspace UI</title>
+    <title>Integritellent UI</title>
     <style>
       body { font-family: Segoe UI, sans-serif; padding: 24px; }
       code { background: #f2f2f2; padding: 2px 6px; border-radius: 4px; }

@@ -37,7 +37,17 @@ std::filesystem::path GetAppDataDir() {
   if (!appdata || wcslen(appdata) == 0) {
     return GetExeDir() / "appdata";
   }
-  return std::filesystem::path(appdata) / "AgenticWorkspace";
+  const auto base = std::filesystem::path(appdata);
+  const auto new_path = base / "Integritellent";
+  const auto legacy_path = base / "AgenticWorkspace";
+  std::error_code ec;
+  if (std::filesystem::exists(new_path, ec) && !ec) {
+    return new_path;
+  }
+  if (std::filesystem::exists(legacy_path, ec) && !ec) {
+    return legacy_path;
+  }
+  return new_path;
 }
 
 void EnsureDir(const std::filesystem::path& dir) {
@@ -104,4 +114,3 @@ bool IsPathWithinRoot(const std::filesystem::path& path,
 }
 
 }  // namespace aw::util
-

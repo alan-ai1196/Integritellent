@@ -8,7 +8,7 @@
 namespace aw::audit {
 
 // Append-only JSONL action/audit log.
-// File location (default): %APPDATA%/AgenticWorkspace/logs/actions.jsonl
+// File location (default): %APPDATA%/Integritellent/logs/actions.jsonl
 class ActionLog {
  public:
   explicit ActionLog(std::filesystem::path path);

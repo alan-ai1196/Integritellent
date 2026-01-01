@@ -93,7 +93,7 @@ add_executable(AgenticWorkspace WIN32
   src/util/hash.h
 )
 
-add_executable(AgenticWorkspaceRunner
+add_executable(IntegritellentRunner
   src/runner/main.cc
   src/bridge/devtools_client.cc
   src/bridge/devtools_client.h
@@ -126,7 +126,7 @@ target_include_directories(AgenticWorkspace PRIVATE
   "${AW_CEF_ROOT}"
 )
 
-target_include_directories(AgenticWorkspaceRunner PRIVATE
+target_include_directories(IntegritellentRunner PRIVATE
   "${AW_ROOT_DIR}/src"
   "${AW_CEF_ROOT}"
 )
@@ -138,7 +138,7 @@ target_compile_definitions(AgenticWorkspace PRIVATE
   WIN32_LEAN_AND_MEAN
 )
 
-target_compile_definitions(AgenticWorkspaceRunner PRIVATE
+target_compile_definitions(IntegritellentRunner PRIVATE
   UNICODE
   _UNICODE
   NOMINMAX
@@ -154,10 +154,12 @@ target_link_libraries(AgenticWorkspace PRIVATE
   nlohmann_json::nlohmann_json
 )
 
-target_link_libraries(AgenticWorkspaceRunner PRIVATE
+target_link_libraries(IntegritellentRunner PRIVATE
   libcef_dll_wrapper
   libcef_lib
   ${CEF_STANDARD_LIBS}
+  ws2_32
+  Version
   spdlog::spdlog
   fmt::fmt
   nlohmann_json::nlohmann_json
@@ -167,7 +169,7 @@ target_compile_options(AgenticWorkspace PRIVATE
   $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
 )
 
-target_compile_options(AgenticWorkspaceRunner PRIVATE
+target_compile_options(IntegritellentRunner PRIVATE
   $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
 )
 
@@ -188,7 +190,7 @@ add_custom_command(TARGET AgenticWorkspace POST_BUILD
 )
 
 # Keep the runner executable self-contained, too.
-add_custom_command(TARGET AgenticWorkspaceRunner POST_BUILD
+add_custom_command(TARGET IntegritellentRunner POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF binaries from: ${CEF_BINARY_DIR}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory
           "${CEF_BINARY_DIR}"
@@ -206,11 +208,19 @@ if (EXISTS "${CEF_RESOURCE_DIR}")
     VERBATIM
   )
 
-  add_custom_command(TARGET AgenticWorkspaceRunner POST_BUILD
+  add_custom_command(TARGET IntegritellentRunner POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF resources from: ${CEF_RESOURCE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CEF_RESOURCE_DIR}"
-            "${AW_OUT_CFG_DIR}"
+    "${AW_OUT_CFG_DIR}"
     VERBATIM
   )
 endif()
+
+# Backward compatibility: keep old runner name for one release cycle.
+add_custom_command(TARGET IntegritellentRunner POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "$<TARGET_FILE:IntegritellentRunner>"
+          "$<TARGET_FILE_DIR:IntegritellentRunner>/AgenticWorkspaceRunner.exe"
+  VERBATIM
+)

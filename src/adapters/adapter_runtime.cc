@@ -1,5 +1,6 @@
 #include "adapters/adapter_runtime.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -8,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "adapters/rebuild_wizard.h"
@@ -57,6 +59,17 @@ std::string NewRunId() {
   return "run_" + std::to_string(v);
 }
 
+std::string ExtractOriginFromUrl(const std::string& url) {
+  const auto scheme_pos = url.find("://");
+  if (scheme_pos == std::string::npos) {
+    return "";
+  }
+  const auto rest = url.substr(scheme_pos + 3);
+  const auto slash_pos = rest.find('/');
+  const auto hostport = (slash_pos == std::string::npos) ? rest : rest.substr(0, slash_pos);
+  return url.substr(0, scheme_pos + 3) + hostport;
+}
+
 const StateSpec* FindState(const AdapterSpec& spec, const std::string& id) {
   for (const auto& s : spec.states) {
     if (s.id == id) return &s;
@@ -71,9 +84,171 @@ const ElementSpec* FindElement(const StateSpec& state, const std::string& name) 
   return nullptr;
 }
 
+const ElementSpec* FindElementInSpec(const AdapterSpec& spec, const std::string& name) {
+  for (const auto& st : spec.states) {
+    if (const auto* el = FindElement(st, name)) {
+      return el;
+    }
+  }
+  return nullptr;
+}
+
 bool UrlContains(const std::string& url, const std::string& needle) {
   return !needle.empty() && url.find(needle) != std::string::npos;
 }
+
+std::string NormalizeName(std::string s) {
+  std::string out;
+  out.reserve(s.size());
+  bool last_space = false;
+  for (unsigned char c : s) {
+    if (c == '\r' || c == '\n' || c == '\t') {
+      c = ' ';
+    }
+    if (c == ' ') {
+      if (last_space) {
+        continue;
+      }
+      last_space = true;
+      out.push_back(' ');
+      continue;
+    }
+    last_space = false;
+    if (c >= 'A' && c <= 'Z') {
+      c = static_cast<unsigned char>(c - 'A' + 'a');
+    }
+    out.push_back(static_cast<char>(c));
+  }
+  if (!out.empty() && out.back() == ' ') {
+    out.pop_back();
+  }
+  return out;
+}
+
+bool UrlMatchesPrefix(const std::string& url,
+                      const std::string& origin,
+                      const std::string& prefix) {
+  if (prefix.empty()) {
+    return true;
+  }
+  if (prefix.find("://") != std::string::npos) {
+    return url.rfind(prefix, 0) == 0;
+  }
+  if (origin.empty()) {
+    return false;
+  }
+  if (prefix.front() == '/') {
+    return url.rfind(origin + prefix, 0) == 0;
+  }
+  return url.rfind(origin + "/" + prefix, 0) == 0;
+}
+
+bool UrlMatchesAnyPrefix(const std::string& url, const Match& match) {
+  if (match.url_prefixes.empty()) {
+    return true;
+  }
+  for (const auto& prefix : match.url_prefixes) {
+    if (UrlMatchesPrefix(url, match.origin, prefix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+struct ExpectedDescriptor {
+  std::string role;
+  std::string name;
+};
+
+ExpectedDescriptor ExtractExpectedDescriptor(const ElementSpec& element) {
+  ExpectedDescriptor out;
+  for (const auto& loc : element.locators) {
+    if (loc.type == "ax" && loc.ax) {
+      out.role = loc.ax->role;
+      out.name = loc.ax->name;
+      return out;
+    }
+  }
+  for (const auto& loc : element.locators) {
+    if (loc.type == "text" && loc.text) {
+      out.name = loc.text->contains;
+      return out;
+    }
+  }
+  return out;
+}
+
+double ScoreRoleMatch(const std::string& expected_role, const std::string& candidate_role) {
+  if (expected_role.empty()) {
+    return 0.0;
+  }
+  return NormalizeName(expected_role) == NormalizeName(candidate_role) ? 1.0 : 0.0;
+}
+
+double ScoreNameMatch(const std::string& expected_name, const std::string& candidate_name) {
+  const auto expected = NormalizeName(expected_name);
+  const auto candidate = NormalizeName(candidate_name);
+  if (expected.empty() || candidate.empty()) {
+    return 0.0;
+  }
+  if (expected == candidate) {
+    return 1.0;
+  }
+  if (candidate.find(expected) != std::string::npos ||
+      expected.find(candidate) != std::string::npos) {
+    return 0.6;
+  }
+  return 0.0;
+}
+
+struct RankedCandidate {
+  bridge::Interactable candidate;
+  double score_total = 0.0;
+  double score_role = 0.0;
+  double score_name = 0.0;
+};
+
+std::vector<RankedCandidate> RankCandidates(const ElementSpec& element,
+                                            const std::vector<bridge::Interactable>& candidates) {
+  std::vector<RankedCandidate> out;
+  out.reserve(candidates.size());
+  const auto expected = ExtractExpectedDescriptor(element);
+  for (const auto& c : candidates) {
+    RankedCandidate r;
+    r.candidate = c;
+    r.score_role = ScoreRoleMatch(expected.role, c.role);
+    r.score_name = ScoreNameMatch(expected.name, c.name);
+    if (expected.role.empty()) {
+      r.score_total = r.score_name;
+    } else {
+      r.score_total = r.score_role * 0.6 + r.score_name * 0.4;
+    }
+    out.push_back(std::move(r));
+  }
+  std::stable_sort(out.begin(), out.end(),
+                   [](const RankedCandidate& a, const RankedCandidate& b) {
+                     if (a.score_total != b.score_total) {
+                       return a.score_total > b.score_total;
+                     }
+                     if (a.score_role != b.score_role) {
+                       return a.score_role > b.score_role;
+                     }
+                     if (a.score_name != b.score_name) {
+                       return a.score_name > b.score_name;
+                     }
+                     if (a.candidate.role != b.candidate.role) {
+                       return a.candidate.role < b.candidate.role;
+                     }
+                     if (a.candidate.name != b.candidate.name) {
+                       return a.candidate.name < b.candidate.name;
+                     }
+                     return a.candidate.element_id < b.candidate.element_id;
+                   });
+  return out;
+}
+
+constexpr size_t kMaxRebuildCandidatesLogged = 200;
+constexpr size_t kMaxRebuildRecommendations = 10;
 
 nlohmann::json MakeLogEntry(std::string level,
                             std::string kind,
@@ -103,10 +278,12 @@ nlohmann::json MakeLogEntry(std::string level,
 AdapterSpec CreateDemoAdapter(const std::string& adapter_id, const bridge::Snapshot& snapshot) {
   AdapterSpec spec;
   spec.adapter_id = adapter_id;
+  spec.spec_version = "0.1";
   spec.version = 0;
   spec.match.origin = snapshot.origin;
   spec.fingerprint.method = "ax_tree_hash";
   spec.fingerprint.hash = snapshot.ax_tree_hash;
+  spec.fingerprint.parts = ComputeFingerprintParts(snapshot);
   spec.entry_state = "start";
 
   std::string primary_button_name;
@@ -212,6 +389,7 @@ std::string BuildFindRectExpression(const Locator& locator) {
 }
 
 struct RunContext : public std::enable_shared_from_this<RunContext> {
+  ~RunContext() { spdlog::debug("RunContext destroyed"); }
   std::shared_ptr<AdapterStore> store;
   CefRefPtr<CefBrowser> browser;
   CefRefPtr<bridge::DevToolsClient> devtools;
@@ -220,18 +398,181 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
   std::string adapter_id;
   std::string start_url;
   AdapterRuntime::Callback final_cb;
+  RunOptions options;
 
   std::string run_id = NewRunId();
   std::string origin;
   std::string url;
   std::string state_id;
   int step = 0;
+  std::chrono::steady_clock::time_point overall_deadline;
+  std::chrono::steady_clock::time_point step_deadline;
 
   bool cache_hit = false;
   AdapterSpec spec;
   bridge::Snapshot snapshot;
+  FingerprintParts snapshot_parts;
 
   bool finished = false;
+
+  void InitDeadlines() {
+    const auto now = std::chrono::steady_clock::now();
+    overall_deadline = now + std::chrono::milliseconds(options.overall_timeout_ms);
+    step_deadline = now + std::chrono::milliseconds(options.step_timeout_ms);
+  }
+
+  int StateTimeoutMs() const {
+    if (spec.timeouts && spec.timeouts->state_ms) {
+      return *spec.timeouts->state_ms;
+    }
+    return options.step_timeout_ms;
+  }
+
+  int TransitionTimeoutMs() const {
+    if (spec.timeouts && spec.timeouts->transition_ms) {
+      return *spec.timeouts->transition_ms;
+    }
+    return options.step_timeout_ms;
+  }
+
+  void ResetStepDeadline(int timeout_ms) {
+    step_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+  }
+
+  void ResetStepDeadline() { ResetStepDeadline(options.step_timeout_ms); }
+
+  bool IsTimedOut() const {
+    const auto now = std::chrono::steady_clock::now();
+    return now >= overall_deadline || now >= step_deadline;
+  }
+
+  int ElapsedMs(std::chrono::steady_clock::time_point start) const {
+    return static_cast<int>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - start)
+            .count());
+  }
+
+  nlohmann::json MakeTimeoutDetails(const std::string& predicate,
+                                    std::chrono::steady_clock::time_point start) const {
+    return nlohmann::json{
+        {"step", step},
+        {"predicate", predicate},
+        {"elapsed_ms", ElapsedMs(start)},
+        {"url", url},
+        {"origin", origin},
+    };
+  }
+
+  nlohmann::json MakeMissingElementDetail(const std::string& element_name) const {
+    return nlohmann::json{{"missing_elements", nlohmann::json::array({element_name})}};
+  }
+
+  nlohmann::json MakeAssertionFailureDetail(const std::string& assertion) const {
+    return nlohmann::json{{"assertions_failed", nlohmann::json::array({assertion})}};
+  }
+
+  nlohmann::json MakeFingerprintMismatchDetail() const {
+    nlohmann::json detail;
+    nlohmann::json expected = nlohmann::json::object();
+    nlohmann::json actual = nlohmann::json::object();
+    std::vector<std::string> mismatched;
+
+    if (spec.fingerprint.parts) {
+      const auto& parts = *spec.fingerprint.parts;
+      expected["ax_struct_hash"] = parts.ax_struct_hash;
+      expected["title_hash"] = parts.title_hash;
+      expected["roles_hist_hash"] = parts.roles_hist_hash;
+      expected["anchors_hash"] = parts.anchors_hash;
+
+      actual["ax_struct_hash"] = snapshot_parts.ax_struct_hash;
+      actual["title_hash"] = snapshot_parts.title_hash;
+      actual["roles_hist_hash"] = snapshot_parts.roles_hist_hash;
+      actual["anchors_hash"] = snapshot_parts.anchors_hash;
+
+      if (parts.ax_struct_hash != snapshot_parts.ax_struct_hash) {
+        mismatched.push_back("ax_struct_hash");
+      }
+      if (parts.title_hash != snapshot_parts.title_hash) {
+        mismatched.push_back("title_hash");
+      }
+      if (parts.roles_hist_hash != snapshot_parts.roles_hist_hash) {
+        mismatched.push_back("roles_hist_hash");
+      }
+      if (parts.anchors_hash != snapshot_parts.anchors_hash) {
+        mismatched.push_back("anchors_hash");
+      }
+    } else {
+      expected["ax_struct_hash"] = spec.fingerprint.hash;
+      actual["ax_struct_hash"] = snapshot_parts.ax_struct_hash;
+      if (spec.fingerprint.hash != snapshot_parts.ax_struct_hash) {
+        mismatched.push_back("ax_struct_hash");
+      }
+      detail["parts_missing"] =
+          nlohmann::json::array({"title_hash", "roles_hist_hash", "anchors_hash"});
+    }
+
+    detail["parts_expected"] = expected;
+    detail["parts_actual"] = actual;
+    detail["parts_mismatched"] = mismatched;
+    return detail;
+  }
+
+  bool FingerprintMismatch(nlohmann::json* detail) const {
+    if (spec.fingerprint.method != "ax_tree_hash") {
+      return false;
+    }
+    if (spec.spec_version == "0.1" && spec.fingerprint.parts) {
+      const auto& parts = *spec.fingerprint.parts;
+      const bool mismatch = parts.ax_struct_hash != snapshot_parts.ax_struct_hash ||
+                            parts.title_hash != snapshot_parts.title_hash ||
+                            parts.roles_hist_hash != snapshot_parts.roles_hist_hash ||
+                            parts.anchors_hash != snapshot_parts.anchors_hash;
+      if (mismatch && detail) {
+        *detail = MakeFingerprintMismatchDetail();
+      }
+      return mismatch;
+    }
+    if (spec.fingerprint.hash != snapshot_parts.ax_struct_hash) {
+      if (detail) {
+        *detail = MakeFingerprintMismatchDetail();
+      }
+      return true;
+    }
+    return false;
+  }
+
+  std::chrono::steady_clock::time_point BeginWait(const std::string& predicate,
+                                                  nlohmann::json extra = nlohmann::json()) {
+    nlohmann::json payload;
+    payload["predicate"] = predicate;
+    if (extra.is_object()) {
+      for (auto it = extra.begin(); it != extra.end(); ++it) {
+        payload[it.key()] = it.value();
+      }
+    }
+    Log("info", "wait_start", std::move(payload));
+    return std::chrono::steady_clock::now();
+  }
+
+  void LogWaitOk(const std::string& predicate,
+                 std::chrono::steady_clock::time_point start,
+                 nlohmann::json extra = nlohmann::json()) {
+    nlohmann::json payload;
+    payload["predicate"] = predicate;
+    payload["elapsed_ms"] = ElapsedMs(start);
+    if (extra.is_object()) {
+      for (auto it = extra.begin(); it != extra.end(); ++it) {
+        payload[it.key()] = it.value();
+      }
+    }
+    Log("info", "wait_ok", std::move(payload));
+  }
+
+  void LogWaitTimeout(const std::string& predicate,
+                      std::chrono::steady_clock::time_point start) {
+    Log("error", "wait_timeout", MakeTimeoutDetails(predicate, start));
+  }
 
   void Log(const std::string& level, const std::string& kind, nlohmann::json payload) {
     audit::GlobalActionLog().Append(MakeLogEntry(level, kind, run_id, origin, url, adapter_id,
@@ -244,22 +585,85 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
     final_cb(r);
   }
 
-  void Fail(const std::string& error) {
+  void FailWithDetails(const std::string& error, const nlohmann::json& details) {
     spdlog::warn("Adapter run failed: {}", error);
-    Log("error", "adapter_run_failed", {{"error", error}});
+    nlohmann::json payload{{"error", error}};
+    if (details.is_object() && !details.empty()) {
+      payload["timeout"] = details;
+    }
+    Log("error", "adapter_run_failed", std::move(payload));
     RunResult r;
     r.ok = false;
     r.error = error;
+    if (details.is_object() && !details.empty()) {
+      r.payload = nlohmann::json{{"timeout", details}};
+    }
     Finish(r);
   }
 
-  void RequireRebuild(const std::string& element_name, const std::string& reason) {
-    Log("warn", "rebuild_enter", {{"element_name", element_name}, {"reason", reason}});
+  void Fail(const std::string& error) { FailWithDetails(error, nlohmann::json()); }
+
+  void RequireRebuild(const std::string& element_name,
+                      const std::string& reason,
+                      const nlohmann::json& reason_detail,
+                      const nlohmann::json& extras = nlohmann::json()) {
+    auto ranked = std::vector<RankedCandidate>();
+    if (const auto* el = FindElementInSpec(spec, element_name)) {
+      ranked = RankCandidates(*el, snapshot.interactables);
+      nlohmann::json ranked_log = nlohmann::json::array();
+      const size_t log_count =
+          std::min(ranked.size(), static_cast<size_t>(kMaxRebuildCandidatesLogged));
+      for (size_t i = 0; i < log_count; i++) {
+        const auto& rc = ranked[i];
+        ranked_log.push_back({
+            {"element_id", rc.candidate.element_id},
+            {"role", rc.candidate.role},
+            {"name", rc.candidate.name},
+            {"kind", rc.candidate.kind},
+            {"risk_tags", rc.candidate.risk_tags},
+            {"score_total", rc.score_total},
+            {"score_role", rc.score_role},
+            {"score_name", rc.score_name},
+        });
+      }
+      Log("info", "rebuild_candidates_ranked",
+          {{"element_name", element_name},
+           {"candidate_count", snapshot.interactables.size()},
+           {"ranked_count", ranked.size()},
+           {"ranked", ranked_log}});
+    }
+
+    nlohmann::json log_payload{{"element_name", element_name}, {"reason", reason}};
+    if (reason_detail.is_object() && !reason_detail.empty()) {
+      log_payload["reason_detail"] = reason_detail;
+    }
+    if (extras.is_object()) {
+      for (auto it = extras.begin(); it != extras.end(); ++it) {
+        log_payload[it.key()] = it.value();
+      }
+    }
+    Log("warn", "rebuild_enter", std::move(log_payload));
+
     RebuildRequest rr;
     rr.adapter_id = adapter_id;
     rr.element_name = element_name;
     rr.reason = reason;
+    rr.reason_detail = reason_detail;
     rr.candidates = snapshot.interactables;
+    if (!ranked.empty()) {
+      const size_t rec_count =
+          std::min(ranked.size(), static_cast<size_t>(kMaxRebuildRecommendations));
+      rr.recommendations.reserve(rec_count);
+      for (size_t i = 0; i < rec_count; i++) {
+        const auto& rc = ranked[i];
+        rr.recommendations.push_back(RebuildRecommendation{
+            .candidate = rc.candidate,
+            .score_total = rc.score_total,
+            .score_role = rc.score_role,
+            .score_name = rc.score_name,
+        });
+      }
+    }
 
     RunResult r;
     r.ok = false;
@@ -269,23 +673,48 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
         {"rebuild", RebuildWizard{}.ToJson(rr)},
         {"snapshot", snapshot},
     };
+    if (extras.is_object()) {
+      for (auto it = extras.begin(); it != extras.end(); ++it) {
+        r.payload[it.key()] = it.value();
+      }
+    }
     Finish(r);
+  }
+
+  bool IsOriginAllowlisted(const std::string& origin_value) const {
+    if (!risk_policy) return false;
+    for (const auto& allowed : risk_policy->origin_allowlist) {
+      if (allowed == origin_value) return true;
+    }
+    return false;
   }
 
   void Start() {
     url = start_url;
-    Log("info", "adapter_run_start", {{"start_url", start_url}});
+    origin = ExtractOriginFromUrl(start_url);
+    InitDeadlines();
+    Log("info", "adapter_run_start",
+        {{"start_url", start_url},
+         {"overall_timeout_ms", options.overall_timeout_ms},
+         {"step_timeout_ms", options.step_timeout_ms}});
     browser->GetMainFrame()->LoadURL(start_url);
-    WaitReadyState(/*attempt=*/0);
+    if (IsOriginAllowlisted(origin)) {
+      const auto wait_start = BeginWait("document_ready", {{"url", start_url}});
+      WaitReadyState(wait_start);
+    } else {
+      TakeSnapshot();
+    }
   }
 
-  void WaitReadyState(int attempt) {
-    if (attempt > 50) {
-      Fail("timeout waiting for document.readyState");
+  void WaitReadyState(std::chrono::steady_clock::time_point wait_start) {
+    const std::string predicate = "document_ready";
+    if (IsTimedOut()) {
+      LogWaitTimeout(predicate, wait_start);
+      FailWithDetails("WAIT_TIMEOUT", MakeTimeoutDetails(predicate, wait_start));
       return;
     }
     if (!devtools) {
-      Fail("devtools unavailable");
+      FailWithDetails("devtools unavailable", nlohmann::json());
       return;
     }
 
@@ -293,37 +722,76 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
     p["expression"] = "document.readyState";
     p["returnByValue"] = true;
     p["awaitPromise"] = true;
-    devtools->Execute("Runtime.evaluate", p,
-                      [self = shared_from_this(), attempt](bool ok,
-                                                           const nlohmann::json& payload,
-                                                           const std::string& error) {
-                        if (!ok) {
-                          self->Fail(error);
-                          return;
-                        }
-                        const auto value =
-                            payload.value("result", nlohmann::json::object()).value("value", "");
-                        if (value == "interactive" || value == "complete") {
-                          self->TakeSnapshot();
-                          return;
-                        }
-                        PostDelayed(100, [self, attempt] { self->WaitReadyState(attempt + 1); });
-                      });
+    auto weak = weak_from_this();
+    devtools->Execute(
+        "Runtime.evaluate", p,
+        [weak, wait_start, predicate](bool ok, const nlohmann::json& payload,
+                                      const std::string& error) {
+          auto self = weak.lock();
+          if (!self) {
+            return;
+          }
+          if (!ok) {
+            self->FailWithDetails(error, nlohmann::json());
+            return;
+          }
+          const auto value =
+              payload.value("result", nlohmann::json::object()).value("value", "");
+          if (value == "interactive" || value == "complete") {
+            self->LogWaitOk(predicate, wait_start, {{"state", value}});
+            self->TakeSnapshot();
+            return;
+          }
+          PostDelayed(100, [weak, wait_start] {
+            if (auto self2 = weak.lock()) {
+              self2->WaitReadyState(wait_start);
+            }
+          });
+        });
   }
 
   void TakeSnapshot() {
     url = browser->GetMainFrame()->GetURL().ToString();
     Log("info", "snapshot_request", {});
+    nlohmann::json p;
+    p["expression"] = "document.title";
+    p["returnByValue"] = true;
+    p["awaitPromise"] = true;
+    auto weak = weak_from_this();
+    devtools->Execute("Runtime.evaluate", p,
+                      [weak](bool ok, const nlohmann::json& payload,
+                             const std::string& error) {
+                        auto self = weak.lock();
+                        if (!self) {
+                          return;
+                        }
+                        std::string title;
+                        if (ok) {
+                          title =
+                              payload.value("result", nlohmann::json::object()).value("value", "");
+                        } else {
+                          self->Log("warn", "snapshot_title_failed", {{"error", error}});
+                        }
+                        self->TakeSnapshotWithTitle(title);
+                      });
+  }
+
+  void TakeSnapshotWithTitle(const std::string& title) {
+    auto weak = weak_from_this();
     devtools->Execute(
         "Accessibility.getFullAXTree", nlohmann::json::object(),
-        [self = shared_from_this()](bool ok, const nlohmann::json& payload,
-                                    const std::string& error) {
+        [weak, title](bool ok, const nlohmann::json& payload, const std::string& error) {
+          auto self = weak.lock();
+          if (!self) {
+            return;
+          }
           if (!ok) {
             self->Fail(error);
             return;
           }
           self->snapshot = bridge::BuildSnapshotFromAxTree(
-              self->browser->GetMainFrame()->GetURL().ToString(), /*title=*/"", payload);
+              self->browser->GetMainFrame()->GetURL().ToString(), title, payload);
+          self->snapshot_parts = ComputeFingerprintParts(self->snapshot);
           self->origin = self->snapshot.origin;
           self->url = self->snapshot.url;
           self->Log("info", "snapshot", {{"ax_tree_hash", self->snapshot.ax_tree_hash}});
@@ -354,13 +822,20 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
     }
 
     if (spec.match.origin != snapshot.origin) {
-      RequireRebuild("primary_action", "origin mismatch");
+      RequireRebuild("primary_action", "origin mismatch",
+                     {{"expected_origin", spec.match.origin}, {"actual_origin", snapshot.origin}});
       return;
     }
 
-    if (spec.fingerprint.method == "ax_tree_hash" &&
-        spec.fingerprint.hash != snapshot.ax_tree_hash) {
-      RequireRebuild("primary_action", "fingerprint mismatch");
+    if (!UrlMatchesAnyPrefix(snapshot.url, spec.match)) {
+      RequireRebuild("primary_action", "url_prefix mismatch",
+                     {{"url", snapshot.url}, {"url_prefixes", spec.match.url_prefixes}});
+      return;
+    }
+
+    nlohmann::json fingerprint_detail;
+    if (FingerprintMismatch(&fingerprint_detail)) {
+      RequireRebuild("primary_action", "fingerprint mismatch", fingerprint_detail);
       return;
     }
 
@@ -374,6 +849,8 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
       Fail("state not found: " + next_state);
       return;
     }
+
+    ResetStepDeadline(StateTimeoutMs());
 
     if (state->transitions.empty()) {
       Log("info", "adapter_run_success", {{"cache_hit", cache_hit}});
@@ -406,52 +883,138 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
       }
     }
 
-    if (tr.on == "click") {
-      TryLocateAndClick(*element, /*locator_index=*/0,
-                        [self = shared_from_this(), tr](bool ok, const std::string& reason) {
-                          if (!ok) {
-                            self->RequireRebuild(tr.element, reason);
-                            return;
-                          }
-                          self->CheckPostAsserts(tr);
-                        });
+    int max_attempts = 1;
+    int backoff_ms = 0;
+    if (tr.retry) {
+      max_attempts = std::max(1, tr.retry->max_attempts);
+      backoff_ms = std::max(0, tr.retry->backoff_ms);
+    }
+
+    ExecuteTransitionAttempt(&tr, element, /*attempt=*/1, max_attempts, backoff_ms);
+  }
+
+  void ExecuteTransitionAttempt(const TransitionSpec* tr,
+                                const ElementSpec* element,
+                                int attempt,
+                                int max_attempts,
+                                int backoff_ms) {
+    if (!tr || !element) {
+      Fail("transition/element not available");
       return;
     }
 
-    if (tr.on == "type") {
-      const auto text = tr.params.value("text", "");
+    ResetStepDeadline(TransitionTimeoutMs());
+    auto weak = weak_from_this();
+
+    if (tr->on == "click") {
+      WaitForElementAndClick(
+          *element, [weak, tr, element, attempt, max_attempts, backoff_ms](
+                        bool ok, const std::string& reason, const nlohmann::json& timeout) {
+            auto self = weak.lock();
+            if (!self) {
+              return;
+            }
+            if (!ok) {
+              nlohmann::json detail;
+              if (reason == "WAIT_TIMEOUT" || reason == "not_found") {
+                detail = self->MakeMissingElementDetail(tr->element);
+              }
+              self->HandleTransitionFailure(tr, element, attempt, max_attempts, backoff_ms, reason,
+                                            timeout, detail);
+              return;
+            }
+            self->CheckPostAsserts(tr, element, attempt, max_attempts, backoff_ms);
+          });
+      return;
+    }
+
+    if (tr->on == "type") {
+      const auto text = tr->params.value("text", "");
       if (text.empty()) {
         Fail("type transition missing params.text");
         return;
       }
       // Focus first (click), then dispatch key events.
-      TryLocateAndClick(
-          *element, /*locator_index=*/0,
-          [self = shared_from_this(), tr, text](bool ok, const std::string& reason) {
+      WaitForElementAndClick(
+          *element, [weak, tr, element, attempt, max_attempts, backoff_ms, text](
+                        bool ok, const std::string& reason, const nlohmann::json& timeout) {
+            auto self = weak.lock();
+            if (!self) {
+              return;
+            }
             if (!ok) {
-              self->RequireRebuild(tr.element, reason);
+              nlohmann::json detail;
+              if (reason == "WAIT_TIMEOUT" || reason == "not_found") {
+                detail = self->MakeMissingElementDetail(tr->element);
+              }
+              self->HandleTransitionFailure(tr, element, attempt, max_attempts, backoff_ms, reason,
+                                            timeout, detail);
               return;
             }
             self->DispatchTypeText(text, /*index=*/0,
-                                   [self, tr](bool ok2, const std::string& reason2) {
-                                     if (!ok2) {
-                                       self->RequireRebuild(tr.element, reason2);
+                                   [weak, tr, element, attempt, max_attempts, backoff_ms](
+                                       bool ok2, const std::string& reason2) {
+                                     auto self2 = weak.lock();
+                                     if (!self2) {
                                        return;
                                      }
-                                     self->CheckPostAsserts(tr);
+                                     if (!ok2) {
+                                       self2->HandleTransitionFailure(tr, element, attempt,
+                                                                      max_attempts, backoff_ms,
+                                                                      reason2, nlohmann::json(),
+                                                                      nlohmann::json());
+                                       return;
+                                     }
+                                     self2->CheckPostAsserts(tr, element, attempt, max_attempts,
+                                                             backoff_ms);
                                    });
           });
       return;
     }
 
-    Fail("unsupported transition.on: " + tr.on);
+    Fail("unsupported transition.on: " + tr->on);
   }
 
-  void TryLocateAndClick(const ElementSpec& element,
-                         size_t locator_index,
-                         std::function<void(bool ok, const std::string& reason)> cb) {
+  void HandleTransitionFailure(const TransitionSpec* tr,
+                               const ElementSpec* element,
+                               int attempt,
+                               int max_attempts,
+                               int backoff_ms,
+                               const std::string& reason,
+                               const nlohmann::json& timeout,
+                               const nlohmann::json& reason_detail) {
+    if (attempt < max_attempts) {
+      Log("warn", "transition_retry",
+          {{"element", tr ? tr->element : ""},
+           {"attempt", attempt},
+           {"max_attempts", max_attempts},
+           {"backoff_ms", backoff_ms},
+           {"reason", reason}});
+      auto weak = weak_from_this();
+      PostDelayed(backoff_ms, [weak, tr, element, attempt, max_attempts, backoff_ms] {
+        if (auto self = weak.lock()) {
+          self->ExecuteTransitionAttempt(tr, element, attempt + 1, max_attempts, backoff_ms);
+        }
+      });
+      return;
+    }
+
+    nlohmann::json extras;
+    if (timeout.is_object() && !timeout.empty()) {
+      extras["timeout"] = timeout;
+    }
+    if (tr) {
+      RequireRebuild(tr->element, reason, reason_detail, extras);
+    } else {
+      FailWithDetails(reason, timeout);
+    }
+  }
+
+  void TryLocateOnce(const ElementSpec& element,
+                     size_t locator_index,
+                     std::function<void(bool found, const Rect&, const std::string& reason)> cb) {
     if (locator_index >= element.locators.size()) {
-      cb(false, "locator not found");
+      cb(false, Rect{}, "not_found");
       return;
     }
 
@@ -465,29 +1028,81 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
 
     Log("info", "locate_attempt", {{"element", element.name}, {"locator_type", locator.type}});
 
-    devtools->Execute("Runtime.evaluate", p,
-                      [self = shared_from_this(), &element, locator_index, cb](
-                          bool ok, const nlohmann::json& payload, const std::string& error) {
-                        if (!ok) {
-                          cb(false, error);
-                          return;
-                        }
-                        const auto value =
-                            payload.value("result", nlohmann::json::object()).value("value",
-                                                                                    nlohmann::json());
-                        const bool found = value.value("ok", false);
-                        if (!found) {
-                          self->TryLocateAndClick(element, locator_index + 1, cb);
-                          return;
-                        }
-                        const auto rect_j = value.value("rect", nlohmann::json::object());
-                        const auto rect = ParseRect(rect_j);
-                        if (!rect) {
-                          self->TryLocateAndClick(element, locator_index + 1, cb);
-                          return;
-                        }
-                        self->DispatchClick(*rect, cb);
-                      });
+    auto weak = weak_from_this();
+    devtools->Execute(
+        "Runtime.evaluate", p,
+        [weak, &element, locator_index, cb](bool ok, const nlohmann::json& payload,
+                                            const std::string& error) {
+          auto self = weak.lock();
+          if (!self) {
+            return;
+          }
+          if (!ok) {
+            cb(false, Rect{}, error);
+            return;
+          }
+          const auto value =
+              payload.value("result", nlohmann::json::object()).value("value", nlohmann::json());
+          const bool found = value.value("ok", false);
+          if (!found) {
+            self->TryLocateOnce(element, locator_index + 1, cb);
+            return;
+          }
+          const auto rect_j = value.value("rect", nlohmann::json::object());
+          const auto rect = ParseRect(rect_j);
+          if (!rect) {
+            self->TryLocateOnce(element, locator_index + 1, cb);
+            return;
+          }
+          cb(true, *rect, "");
+        });
+  }
+
+  void PollLocateAndClick(
+      const ElementSpec& element,
+      const std::string& predicate,
+      std::chrono::steady_clock::time_point wait_start,
+      std::function<void(bool ok, const std::string& reason, const nlohmann::json& timeout)> cb) {
+    url = browser->GetMainFrame()->GetURL().ToString();
+    if (IsTimedOut()) {
+      LogWaitTimeout(predicate, wait_start);
+      cb(false, "WAIT_TIMEOUT", MakeTimeoutDetails(predicate, wait_start));
+      return;
+    }
+
+    TryLocateOnce(
+        element, /*locator_index=*/0,
+        [weak = weak_from_this(), &element, predicate, wait_start, cb](
+            bool found, const Rect& rect, const std::string& reason) {
+          auto self = weak.lock();
+          if (!self) {
+            return;
+          }
+          if (found) {
+            self->LogWaitOk(predicate, wait_start, {{"element", element.name}});
+            self->DispatchClick(rect, [cb](bool ok, const std::string& reason2) {
+              cb(ok, reason2, nlohmann::json());
+            });
+            return;
+          }
+          if (reason == "not_found") {
+            PostDelayed(100, [weak, &element, predicate, wait_start, cb] {
+              if (auto self2 = weak.lock()) {
+                self2->PollLocateAndClick(element, predicate, wait_start, cb);
+              }
+            });
+            return;
+          }
+          cb(false, reason, nlohmann::json());
+        });
+  }
+
+  void WaitForElementAndClick(
+      const ElementSpec& element,
+      std::function<void(bool ok, const std::string& reason, const nlohmann::json& timeout)> cb) {
+    const std::string predicate = "element_exists:" + element.name;
+    const auto wait_start = BeginWait(predicate, {{"element", element.name}});
+    PollLocateAndClick(element, predicate, wait_start, std::move(cb));
   }
 
   void DispatchClick(const Rect& r,
@@ -508,37 +1123,48 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
       return p;
     };
 
-    devtools->Execute("Input.dispatchMouseEvent", event_params("mouseMoved"),
-                      [self = shared_from_this(), event_params, cb](bool ok,
-                                                                    const nlohmann::json&,
-                                                                    const std::string& error) {
-                        if (!ok) {
-                          cb(false, error);
-                          return;
-                        }
-                        self->devtools->Execute(
-                            "Input.dispatchMouseEvent", event_params("mousePressed"),
-                            [self, event_params, cb](bool ok2, const nlohmann::json&,
-                                                     const std::string& error2) {
-                              if (!ok2) {
-                                cb(false, error2);
-                                return;
-                              }
-                              self->devtools->Execute(
-                                  "Input.dispatchMouseEvent",
-                                  event_params("mouseReleased"),
-                                  [self, cb](bool ok3, const nlohmann::json&,
-                                             const std::string& error3) {
-                                    if (!ok3) {
-                                      cb(false, error3);
-                                      return;
-                                    }
-                                    self->Log("info", "action_success",
-                                              {{"action", "click"}});
-                                    cb(true, "");
-                                  });
-                            });
-                      });
+    auto weak = weak_from_this();
+    devtools->Execute(
+        "Input.dispatchMouseEvent", event_params("mouseMoved"),
+        [weak, event_params, cb](bool ok, const nlohmann::json&,
+                                 const std::string& error) {
+          auto self = weak.lock();
+          if (!self) {
+            return;
+          }
+          if (!ok) {
+            cb(false, error);
+            return;
+          }
+          self->devtools->Execute(
+              "Input.dispatchMouseEvent", event_params("mousePressed"),
+              [weak, event_params, cb](bool ok2, const nlohmann::json&,
+                                       const std::string& error2) {
+                auto self2 = weak.lock();
+                if (!self2) {
+                  return;
+                }
+                if (!ok2) {
+                  cb(false, error2);
+                  return;
+                }
+                self2->devtools->Execute(
+                    "Input.dispatchMouseEvent", event_params("mouseReleased"),
+                    [weak, cb](bool ok3, const nlohmann::json&,
+                               const std::string& error3) {
+                      auto self3 = weak.lock();
+                      if (!self3) {
+                        return;
+                      }
+                      if (!ok3) {
+                        cb(false, error3);
+                        return;
+                      }
+                      self3->Log("info", "action_success", {{"action", "click"}});
+                      cb(true, "");
+                    });
+              });
+        });
   }
 
   void DispatchTypeText(const std::string& text,
@@ -559,10 +1185,14 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
     p["text"] = ch;
     p["unmodifiedText"] = ch;
 
+    auto weak = weak_from_this();
     devtools->Execute(
         "Input.dispatchKeyEvent", p,
-        [self = shared_from_this(), text, index, cb](bool ok, const nlohmann::json&,
-                                                     const std::string& error) {
+        [weak, text, index, cb](bool ok, const nlohmann::json&, const std::string& error) {
+          auto self = weak.lock();
+          if (!self) {
+            return;
+          }
           if (!ok) {
             cb(false, error);
             return;
@@ -571,44 +1201,70 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
         });
   }
 
-  void CheckPostAsserts(const TransitionSpec& tr) {
-    if (tr.post_assert.empty()) {
-      RunState(tr.then_goto);
+  void CheckPostAsserts(const TransitionSpec* tr,
+                        const ElementSpec* element,
+                        int attempt,
+                        int max_attempts,
+                        int backoff_ms) {
+    if (!tr) {
+      Fail("missing transition for post_assert");
+      return;
+    }
+    if (tr->post_assert.empty()) {
+      RunState(tr->then_goto);
       return;
     }
 
     // MVP: support url_contains only.
-    for (const auto& a : tr.post_assert) {
+    for (const auto& a : tr->post_assert) {
       if (a.kind != "url_contains") {
         continue;
       }
-      WaitForUrlContains(a.value, /*attempt=*/0,
-                         [self = shared_from_this(), tr](bool ok) {
-                           if (!ok) {
-                             self->RequireRebuild(tr.element, "post_assert url_contains failed");
-                             return;
-                           }
-                           self->RunState(tr.then_goto);
-                         });
+      const std::string predicate = "url_contains:" + a.value;
+      const auto wait_start = BeginWait(predicate, {{"value", a.value}});
+      WaitForUrlContains(
+          a.value, wait_start,
+          [weak = weak_from_this(), tr, element, attempt, max_attempts, backoff_ms, a](
+              bool ok, const nlohmann::json& timeout) {
+            auto self = weak.lock();
+            if (!self) {
+              return;
+            }
+            if (!ok) {
+              const std::string assertion = a.kind + ":" + a.value;
+              const auto detail = self->MakeAssertionFailureDetail(assertion);
+              self->HandleTransitionFailure(tr, element, attempt, max_attempts, backoff_ms,
+                                            "post_assert url_contains timeout", timeout, detail);
+              return;
+            }
+            self->RunState(tr->then_goto);
+          });
       return;
     }
 
-    RunState(tr.then_goto);
+    RunState(tr->then_goto);
   }
 
-  void WaitForUrlContains(const std::string& needle, int attempt, std::function<void(bool)> done) {
-    if (attempt > 50) {
-      done(false);
+  void WaitForUrlContains(const std::string& needle,
+                          std::chrono::steady_clock::time_point wait_start,
+                          std::function<void(bool, const nlohmann::json&)> done) {
+    const std::string predicate = "url_contains:" + needle;
+    if (IsTimedOut()) {
+      LogWaitTimeout(predicate, wait_start);
+      done(false, MakeTimeoutDetails(predicate, wait_start));
       return;
     }
     const auto cur = browser->GetMainFrame()->GetURL().ToString();
     url = cur;
     if (UrlContains(cur, needle)) {
-      done(true);
+      LogWaitOk(predicate, wait_start, {{"value", needle}});
+      done(true, nlohmann::json());
       return;
     }
-    PostDelayed(100, [self = shared_from_this(), needle, attempt, done] {
-      self->WaitForUrlContains(needle, attempt + 1, done);
+    PostDelayed(100, [weak = weak_from_this(), needle, wait_start, done] {
+      if (auto self = weak.lock()) {
+        self->WaitForUrlContains(needle, wait_start, done);
+      }
     });
   }
 };
@@ -626,7 +1282,8 @@ AdapterRuntime::AdapterRuntime(std::shared_ptr<AdapterStore> store,
 
 void AdapterRuntime::Run(const std::string& adapter_id,
                          const std::string& start_url,
-                         Callback cb) {
+                         Callback cb,
+                         RunOptions options) {
   if (!store_) {
     RunResult r;
     r.ok = false;
@@ -643,13 +1300,24 @@ void AdapterRuntime::Run(const std::string& adapter_id,
   }
 
   auto ctx = std::make_shared<RunContext>();
+  if (options.overall_timeout_ms <= 0) {
+    options.overall_timeout_ms = 120000;
+  }
+  if (options.step_timeout_ms <= 0) {
+    options.step_timeout_ms = 15000;
+  }
   ctx->store = store_;
   ctx->browser = web_browser_;
   ctx->devtools = devtools_;
   ctx->risk_policy = risk_policy_;
   ctx->adapter_id = adapter_id;
   ctx->start_url = start_url;
-  ctx->final_cb = std::move(cb);
+  active_ctx_ = ctx;
+  ctx->final_cb = [this, cb = std::move(cb)](const RunResult& r) {
+    active_ctx_.reset();
+    cb(r);
+  };
+  ctx->options = options;
   ctx->state_id = "";
   ctx->Start();
 }

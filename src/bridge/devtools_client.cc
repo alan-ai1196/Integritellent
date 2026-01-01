@@ -17,8 +17,8 @@ namespace aw::bridge
 
   DevToolsClient::~DevToolsClient()
   {
-    // Registration automatically unregisters when destroyed
-    registration_ = nullptr;
+    spdlog::debug("DevToolsClient destroyed");
+    Detach();
   }
 
   void DevToolsClient::Execute(const std::string &method,
@@ -46,6 +46,14 @@ namespace aw::bridge
         cb2(false, {}, "ExecuteDevToolsMethod failed to send");
       }
     }
+  }
+
+  void DevToolsClient::Detach()
+  {
+    pending_.clear();
+    // Registration automatically unregisters when destroyed.
+    registration_ = nullptr;
+    browser_ = nullptr;
   }
 
   void DevToolsClient::OnDevToolsMethodResult(CefRefPtr<CefBrowser> /*browser*/,

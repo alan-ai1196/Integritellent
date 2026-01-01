@@ -86,6 +86,9 @@ app.get("/", (req, res) => {
   const version = req.query.v === "v2" ? "v2" : req.query.v === "v1" ? "v1" : defaultVersion;
   res.type("html").send(renderIndex(version));
 });
+app.get("/health", (_req, res) => {
+  res.json({ ok: true, default: defaultVersion });
+});
 app.get("/step2", (req, res) => {
   const version = req.query.v === "v2" ? "v2" : req.query.v === "v1" ? "v1" : defaultVersion;
   res.type("html").send(renderStep2(version));

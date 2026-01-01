@@ -1,6 +1,6 @@
-# Agentic Workspace (Windows) — MVP v0
+# Integritellent (Windows) — MVP v0
 
-一个单窗口的 Windows 桌面端 Workspace：左侧 React UI，右侧 CEF WebPanel。通过 CEF DevTools/CDP Bridge 获取结构化快照、识别可交互元素，并用“站点适配器（Adapter）+ 半自动 REBUILD”实现改版自愈演示。
+Integritellent 是一个单窗口的 Windows 桌面端 Workspace：左侧 React UI，右侧 CEF WebPanel。通过 CEF DevTools/CDP Bridge 获取结构化快照、识别可交互元素，并用“站点适配器（Adapter）+ 半自动 REBUILD”实现改版自愈演示。
 
 ## 目录结构
 
@@ -71,33 +71,33 @@ demo-site 支持同源切换（推荐）：`http://localhost:5174/?v=v1` / `http
 
 Runner 会在隐藏的 CEF WebPanel 里执行 demo-site v1/v2 流程，并验证 `actions.jsonl` 关键事件顺序。
 
-> 说明：在 Debug 配置下使用 CEF Debug 版可能会触发 CEF 的 shutdown DCHECK；建议用 Release 运行 Runner。
+> 说明：Runner 在 Debug/Release 下均可运行，CI 仍以 Release 为准。
 
-### 1) 启动 demo-site（必须）
+首次运行前请安装 demo-site 依赖：
 
 ```powershell
-pnpm -C apps/demo-site dev:v1
+pnpm -C apps/demo-site install
 ```
 
-### 2) 构建 Runner（Release）
+### 1) 构建 Runner（Release）
 
 ```powershell
 .\scripts\build.ps1 -Config Release
 ```
 
-### 3) 运行 E2E
+### 2) 运行 E2E（自动启动 demo-site）
 
 ```powershell
-.\out\build\bin\Release\AgenticWorkspaceRunner.exe --run-e2e=demo --out-dir=.\out\e2e_runs
+.\out\build\bin\Release\IntegritellentRunner.exe --run-e2e=demo --start-demo-site --verify-actions --out-dir=.\out\e2e_runs
 ```
 
 - 成功：退出码 `0`，并打印 `E2E OK: <run_root>`
-- 失败：退出码非 0，自动生成 `diagnostics/`（包含 actions tail、runner log、adapter 等）
+- 失败：退出码非 0，自动生成 `diagnostics/`（包含 actions tail、runner log、adapter 等）并打包 `diagnostics.zip`
 
-### 4) 仅验证日志（可选）
+### 3) 仅验证日志（可选）
 
 ```powershell
-.\out\build\bin\Release\AgenticWorkspaceRunner.exe --verify-actions=".\out\e2e_runs\\<run_root>\\AgenticWorkspace\\logs\\actions.jsonl"
+.\out\build\bin\Release\IntegritellentRunner.exe --verify-actions=".\out\e2e_runs\\<run_root>\\Integritellent\\logs\\actions.jsonl"
 ```
 
 ## Demo（改版自愈）

@@ -33,4 +33,4 @@ $absBuild = Join-Path $root $BuildDir
 if (-not (Test-Path $absBuild)) { throw "Build dir not found: $absBuild (run configure.ps1 first)" }
 
 & $cmake --build $absBuild --config $Config --target AgenticWorkspace
-& $cmake --build $absBuild --config $Config --target AgenticWorkspaceRunner
+& $cmake --build $absBuild --config $Config --target IntegritellentRunner

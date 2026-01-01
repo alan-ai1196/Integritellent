@@ -1,6 +1,10 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
+#include <winver.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -10,11 +14,13 @@
 #include <filesystem>
 #include <functional>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -22,10 +28,12 @@
 #include "adapters/adapter_store.h"
 #include "audit/action_log.h"
 #include "bridge/devtools_client.h"
+#include "bridge/snapshot.h"
 #include "bridge/risk_policy.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "include/cef_command_line.h"
+#include "include/cef_file_util.h"
 #include "include/cef_frame.h"
 #include "include/cef_task.h"
 #include "include/cef_version.h"
@@ -94,11 +102,61 @@ std::optional<std::wstring> GetArgValue(std::wstring_view arg, std::wstring_view
   return std::nullopt;
 }
 
+std::optional<uint16_t> ParsePort(std::wstring_view value) {
+  try {
+    if (value.empty()) return std::nullopt;
+    const unsigned long v = std::stoul(std::wstring(value));
+    if (v == 0 || v > 65535) return std::nullopt;
+    return static_cast<uint16_t>(v);
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+std::optional<int> ParsePositiveInt(std::wstring_view value) {
+  try {
+    if (value.empty()) return std::nullopt;
+    const long long v = std::stoll(std::wstring(value));
+    if (v <= 0 || v > std::numeric_limits<int>::max()) return std::nullopt;
+    return static_cast<int>(v);
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+std::string NarrowAscii(std::wstring_view value) {
+  std::string out;
+  out.reserve(value.size());
+  for (wchar_t c : value) {
+    out.push_back((c <= 0x7f) ? static_cast<char>(c) : '?');
+  }
+  return out;
+}
+
+std::optional<bool> ParseBool(std::wstring_view value) {
+  if (value.empty()) return std::nullopt;
+  const auto lower = aw::util::ToLowerAscii(NarrowAscii(value));
+  if (lower == "1" || lower == "true" || lower == "yes") return true;
+  if (lower == "0" || lower == "false" || lower == "no") return false;
+  return std::nullopt;
+}
+
 struct Args {
   std::optional<std::wstring> run_e2e;
   std::optional<std::wstring> verify_actions;
   std::optional<std::filesystem::path> root;
   std::optional<std::filesystem::path> out_dir;
+  std::optional<std::wstring> start_demo_site;
+  std::optional<uint16_t> demo_port;
+  std::optional<int> timeout_ms;
+  std::optional<int> step_timeout_ms;
+  std::optional<bool> diagnostics_zip;
+  std::optional<int> diagnostics_lines;
+  std::optional<std::filesystem::path> demo_root;
+  std::optional<std::filesystem::path> node_exe;
+  std::optional<std::filesystem::path> pnpm_exe;
+  bool ok = true;
+  std::string error;
 };
 
 Args ParseArgs(int argc, wchar_t* argv[]) {
@@ -119,12 +177,18 @@ Args ParseArgs(int argc, wchar_t* argv[]) {
       continue;
     }
 
-    if ((a == L"--verify-actions" || a == L"--verify-actions=") && i + 1 < argc) {
-      out.verify_actions = argv[++i];
-      continue;
-    }
     if (a == L"--verify-actions") {
-      out.verify_actions = L"";
+      if (i + 1 < argc) {
+        const std::wstring next = argv[i + 1] ? argv[i + 1] : L"";
+        if (!next.empty() && next[0] != L'-') {
+          out.verify_actions = next;
+          i++;
+        } else {
+          out.verify_actions = L"";
+        }
+      } else {
+        out.verify_actions = L"";
+      }
       continue;
     }
     if (auto v = GetArgValue(a, L"--verify-actions")) {
@@ -149,14 +213,179 @@ Args ParseArgs(int argc, wchar_t* argv[]) {
       out.out_dir = std::filesystem::path(*v);
       continue;
     }
+
+    if (a == L"--start-demo-site") {
+      if (i + 1 < argc) {
+        const std::wstring next = argv[i + 1] ? argv[i + 1] : L"";
+        if (!next.empty() && next[0] != L'-') {
+          out.start_demo_site = next;
+          i++;
+        } else {
+          out.start_demo_site = L"both";
+        }
+      } else {
+        out.start_demo_site = L"both";
+      }
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--start-demo-site")) {
+      out.start_demo_site = v->empty() ? L"both" : *v;
+      continue;
+    }
+
+    if (a == L"--demo-port" && i + 1 < argc) {
+      const auto port = ParsePort(argv[++i]);
+      if (!port) {
+        out.ok = false;
+        out.error = "invalid --demo-port";
+        return out;
+      }
+      out.demo_port = *port;
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--demo-port")) {
+      const auto port = ParsePort(*v);
+      if (!port) {
+        out.ok = false;
+        out.error = "invalid --demo-port";
+        return out;
+      }
+      out.demo_port = *port;
+      continue;
+    }
+
+    if (a == L"--timeout-ms" && i + 1 < argc) {
+      const auto value = ParsePositiveInt(argv[++i]);
+      if (!value) {
+        out.ok = false;
+        out.error = "invalid --timeout-ms";
+        return out;
+      }
+      out.timeout_ms = *value;
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--timeout-ms")) {
+      const auto value = ParsePositiveInt(*v);
+      if (!value) {
+        out.ok = false;
+        out.error = "invalid --timeout-ms";
+        return out;
+      }
+      out.timeout_ms = *value;
+      continue;
+    }
+
+    if (a == L"--step-timeout-ms" && i + 1 < argc) {
+      const auto value = ParsePositiveInt(argv[++i]);
+      if (!value) {
+        out.ok = false;
+        out.error = "invalid --step-timeout-ms";
+        return out;
+      }
+      out.step_timeout_ms = *value;
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--step-timeout-ms")) {
+      const auto value = ParsePositiveInt(*v);
+      if (!value) {
+        out.ok = false;
+        out.error = "invalid --step-timeout-ms";
+        return out;
+      }
+      out.step_timeout_ms = *value;
+      continue;
+    }
+
+    if (a == L"--diagnostics-zip") {
+      if (i + 1 < argc) {
+        const std::wstring next = argv[i + 1] ? argv[i + 1] : L"";
+        if (!next.empty() && next[0] != L'-') {
+          const auto parsed = ParseBool(next);
+          if (!parsed) {
+            out.ok = false;
+            out.error = "invalid --diagnostics-zip";
+            return out;
+          }
+          out.diagnostics_zip = *parsed;
+          i++;
+        } else {
+          out.diagnostics_zip = true;
+        }
+      } else {
+        out.diagnostics_zip = true;
+      }
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--diagnostics-zip")) {
+      const auto parsed = ParseBool(*v);
+      if (!parsed) {
+        out.ok = false;
+        out.error = "invalid --diagnostics-zip";
+        return out;
+      }
+      out.diagnostics_zip = *parsed;
+      continue;
+    }
+
+    if (a == L"--diagnostics-lines" && i + 1 < argc) {
+      const auto value = ParsePositiveInt(argv[++i]);
+      if (!value) {
+        out.ok = false;
+        out.error = "invalid --diagnostics-lines";
+        return out;
+      }
+      out.diagnostics_lines = *value;
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--diagnostics-lines")) {
+      const auto value = ParsePositiveInt(*v);
+      if (!value) {
+        out.ok = false;
+        out.error = "invalid --diagnostics-lines";
+        return out;
+      }
+      out.diagnostics_lines = *value;
+      continue;
+    }
+
+    if (a == L"--demo-root" && i + 1 < argc) {
+      out.demo_root = std::filesystem::path(argv[++i]);
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--demo-root")) {
+      out.demo_root = std::filesystem::path(*v);
+      continue;
+    }
+
+    if (a == L"--node-exe" && i + 1 < argc) {
+      out.node_exe = std::filesystem::path(argv[++i]);
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--node-exe")) {
+      out.node_exe = std::filesystem::path(*v);
+      continue;
+    }
+
+    if (a == L"--pnpm-exe" && i + 1 < argc) {
+      out.pnpm_exe = std::filesystem::path(argv[++i]);
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--pnpm-exe")) {
+      out.pnpm_exe = std::filesystem::path(*v);
+      continue;
+    }
   }
   return out;
 }
 
 void PrintUsage() {
   printf("Usage:\n");
-  printf("  AgenticWorkspaceRunner.exe --run-e2e=demo [--root=PATH] [--out-dir=PATH]\n");
-  printf("  AgenticWorkspaceRunner.exe --verify-actions[=PATH]\n");
+  printf("  IntegritellentRunner.exe --run-e2e=demo [--root=PATH] [--out-dir=PATH]\n");
+  printf("                         [--start-demo-site[=v1|v2|both]] [--demo-port=PORT]\n");
+  printf("                         [--demo-root=PATH] [--node-exe=PATH] [--pnpm-exe=PATH]\n");
+  printf("                         [--timeout-ms=N] [--step-timeout-ms=N]\n");
+  printf("                         [--diagnostics-zip[=true|false]] [--diagnostics-lines=N]\n");
+  printf("  IntegritellentRunner.exe --verify-actions[=PATH]\n");
 }
 
 struct VerifyResult {
@@ -236,6 +465,519 @@ void InitLogging(const std::filesystem::path& log_path) {
   spdlog::flush_on(spdlog::level::info);
 }
 
+std::wstring QuoteArg(const std::wstring& arg) {
+  if (arg.find_first_of(L" \t\"") == std::wstring::npos) {
+    return arg;
+  }
+  std::wstring out;
+  out.push_back(L'"');
+  int backslashes = 0;
+  for (wchar_t c : arg) {
+    if (c == L'\\') {
+      backslashes++;
+      continue;
+    }
+    if (c == L'"') {
+      out.append(backslashes * 2 + 1, L'\\');
+      out.push_back(L'"');
+      backslashes = 0;
+      continue;
+    }
+    if (backslashes > 0) {
+      out.append(backslashes, L'\\');
+      backslashes = 0;
+    }
+    out.push_back(c);
+  }
+  if (backslashes > 0) {
+    out.append(backslashes * 2, L'\\');
+  }
+  out.push_back(L'"');
+  return out;
+}
+
+std::wstring JoinCommandLine(const std::vector<std::wstring>& args) {
+  std::wstring out;
+  bool first = true;
+  for (const auto& arg : args) {
+    if (!first) {
+      out.push_back(L' ');
+    }
+    first = false;
+    out.append(QuoteArg(arg));
+  }
+  return out;
+}
+
+std::optional<std::filesystem::path> ResolveExecutablePath(
+    const std::filesystem::path& exe) {
+  if (exe.empty()) {
+    return std::nullopt;
+  }
+  std::error_code ec;
+  if (exe.has_parent_path() || exe.has_extension()) {
+    if (std::filesystem::exists(exe, ec)) {
+      return exe;
+    }
+  }
+  auto TrySearch = [&](const wchar_t* ext) -> std::optional<std::filesystem::path> {
+    wchar_t buffer[MAX_PATH] = {};
+    const std::wstring exe_name = exe.wstring();
+    const DWORD len = SearchPathW(nullptr, exe_name.c_str(), ext, MAX_PATH, buffer, nullptr);
+    if (len > 0 && len < MAX_PATH) {
+      return std::filesystem::path(buffer);
+    }
+    return std::nullopt;
+  };
+
+  if (!exe.has_extension()) {
+    const wchar_t* exts[] = {L".exe", L".cmd", L".bat"};
+    for (const auto* ext : exts) {
+      if (auto found = TrySearch(ext)) {
+        return found;
+      }
+    }
+  }
+  if (auto found = TrySearch(nullptr)) {
+    return found;
+  }
+  return std::nullopt;
+}
+
+class WsaSession {
+ public:
+  WsaSession() {
+    ok_ = (WSAStartup(MAKEWORD(2, 2), &data_) == 0);
+  }
+  ~WsaSession() {
+    if (ok_) {
+      WSACleanup();
+    }
+  }
+  bool ok() const { return ok_; }
+
+ private:
+  WSADATA data_{};
+  bool ok_ = false;
+};
+
+std::optional<uint16_t> PickFreePort(std::string* error) {
+  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) {
+    if (error) *error = "socket() failed";
+    return std::nullopt;
+  }
+
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+  if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+    if (error) *error = "bind() failed";
+    closesocket(s);
+    return std::nullopt;
+  }
+
+  int len = sizeof(addr);
+  if (getsockname(s, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+    if (error) *error = "getsockname() failed";
+    closesocket(s);
+    return std::nullopt;
+  }
+
+  const uint16_t port = ntohs(addr.sin_port);
+  closesocket(s);
+  return port;
+}
+
+bool HttpGetOk(const std::string& host,
+               uint16_t port,
+               const std::string& path,
+               int timeout_ms) {
+  SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (s == INVALID_SOCKET) {
+    return false;
+  }
+
+  int timeout = timeout_ms;
+  setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout),
+             sizeof(timeout));
+  setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout),
+             sizeof(timeout));
+
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(port);
+  if (inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) {
+    closesocket(s);
+    return false;
+  }
+  if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+    closesocket(s);
+    return false;
+  }
+
+  std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + host +
+                        "\r\nConnection: close\r\n\r\n";
+  const int sent = send(s, request.data(), static_cast<int>(request.size()), 0);
+  if (sent <= 0) {
+    closesocket(s);
+    return false;
+  }
+
+  char buf[256];
+  const int received = recv(s, buf, sizeof(buf) - 1, 0);
+  closesocket(s);
+  if (received <= 0) {
+    return false;
+  }
+  buf[received] = '\0';
+  const std::string resp(buf);
+  const auto pos = resp.find(' ');
+  if (pos == std::string::npos) {
+    return false;
+  }
+  const int code = std::atoi(resp.c_str() + pos + 1);
+  return code == 200;
+}
+
+bool WaitForHttpReady(const std::string& host,
+                      uint16_t port,
+                      std::chrono::milliseconds timeout) {
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
+  while (std::chrono::steady_clock::now() < deadline) {
+    if (HttpGetOk(host, port, "/health", 1000) || HttpGetOk(host, port, "/", 1000)) {
+      return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
+  return false;
+}
+
+std::optional<std::string> GetEnvAscii(const wchar_t* name) {
+  wchar_t* value = nullptr;
+  size_t len = 0;
+  if (_wdupenv_s(&value, &len, name) != 0 || !value) {
+    return std::nullopt;
+  }
+  std::string out = NarrowAscii(value);
+  free(value);
+  if (out.empty()) {
+    return std::nullopt;
+  }
+  return out;
+}
+
+std::string GetBuildConfigString() {
+#if defined(_DEBUG)
+  return "Debug";
+#else
+  return "Release";
+#endif
+}
+
+std::string GetExeVersionString() {
+  wchar_t path[MAX_PATH] = {};
+  const DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
+  if (len == 0 || len >= MAX_PATH) {
+    return "unknown";
+  }
+
+  DWORD handle = 0;
+  const DWORD size = GetFileVersionInfoSizeW(path, &handle);
+  if (size == 0) {
+    return "unknown";
+  }
+
+  std::vector<uint8_t> data(size);
+  if (!GetFileVersionInfoW(path, handle, size, data.data())) {
+    return "unknown";
+  }
+
+  VS_FIXEDFILEINFO* info = nullptr;
+  UINT info_len = 0;
+  if (!VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&info), &info_len) ||
+      info_len == 0) {
+    return "unknown";
+  }
+
+  const int major = HIWORD(info->dwFileVersionMS);
+  const int minor = LOWORD(info->dwFileVersionMS);
+  const int build = HIWORD(info->dwFileVersionLS);
+  const int revision = LOWORD(info->dwFileVersionLS);
+
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%d.%d.%d.%d", major, minor, build, revision);
+  return buf;
+}
+
+std::string ReadGitCommit(const std::filesystem::path& repo_root) {
+  if (auto env = GetEnvAscii(L"GITHUB_SHA")) {
+    return *env;
+  }
+  if (auto env = GetEnvAscii(L"GIT_COMMIT")) {
+    return *env;
+  }
+
+  const auto head_path = repo_root / ".git" / "HEAD";
+  std::ifstream head(head_path, std::ios::in | std::ios::binary);
+  if (!head.is_open()) {
+    return "";
+  }
+  std::string line;
+  std::getline(head, line);
+  if (!line.empty() && line.back() == '\r') {
+    line.pop_back();
+  }
+  if (line.rfind("ref:", 0) == 0) {
+    const auto ref = line.substr(5);
+    const auto ref_path = repo_root / ".git" / std::filesystem::path(ref);
+    std::ifstream ref_in(ref_path, std::ios::in | std::ios::binary);
+    if (!ref_in.is_open()) {
+      return "";
+    }
+    std::string hash;
+    std::getline(ref_in, hash);
+    if (!hash.empty() && hash.back() == '\r') {
+      hash.pop_back();
+    }
+    return hash;
+  }
+  return line;
+}
+
+bool IsCiMode() {
+  auto env = GetEnvAscii(L"CI");
+  if (!env) return false;
+  const auto v = aw::util::ToLowerAscii(*env);
+  return v == "1" || v == "true" || v == "yes";
+}
+
+struct DemoSiteLaunchOptions {
+  std::filesystem::path demo_root;
+  std::filesystem::path node_exe;
+  std::filesystem::path pnpm_exe;
+  bool use_pnpm = true;
+  std::string default_version = "v1";
+  uint16_t port = 0;
+};
+
+class DemoSiteProcess {
+ public:
+  ~DemoSiteProcess() { Stop(); }
+
+  bool Start(const DemoSiteLaunchOptions& opts,
+             const std::filesystem::path& log_dir,
+             std::string* error) {
+    if (started_) {
+      return true;
+    }
+
+    port_ = opts.port;
+    const auto server_path = opts.demo_root / "src" / "server.mjs";
+    std::error_code ec;
+    if (!std::filesystem::exists(server_path, ec)) {
+      if (error) *error = "demo-site server not found: " + server_path.string();
+      return false;
+    }
+
+    stdout_path_ = log_dir / "demo_stdout.log";
+    stderr_path_ = log_dir / "demo_stderr.log";
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    stdout_handle_ = CreateFileW(stdout_path_.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+                                 &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (!stdout_handle_ || stdout_handle_ == INVALID_HANDLE_VALUE) {
+      if (error) *error = "failed to open demo_stdout.log";
+      stdout_handle_ = nullptr;
+      return false;
+    }
+    stderr_handle_ = CreateFileW(stderr_path_.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+                                 &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (!stderr_handle_ || stderr_handle_ == INVALID_HANDLE_VALUE) {
+      if (error) *error = "failed to open demo_stderr.log";
+      CloseHandle(stdout_handle_);
+      stdout_handle_ = nullptr;
+      stderr_handle_ = nullptr;
+      return false;
+    }
+
+    auto node_exe = ResolveExecutablePath(opts.node_exe);
+    if (!node_exe) {
+      if (error) *error = "node executable not found: " + opts.node_exe.string();
+      CloseHandles();
+      return false;
+    }
+
+    std::optional<std::filesystem::path> pnpm_exe;
+    if (opts.use_pnpm) {
+      pnpm_exe = ResolveExecutablePath(opts.pnpm_exe);
+      if (!pnpm_exe) {
+        if (error) *error = "pnpm executable not found: " + opts.pnpm_exe.string();
+        CloseHandles();
+        return false;
+      }
+    }
+
+    std::vector<std::wstring> argv;
+    if (opts.use_pnpm) {
+      argv.push_back(pnpm_exe->wstring());
+      argv.push_back(L"exec");
+      argv.push_back(L"--");
+      argv.push_back(node_exe->wstring());
+    } else {
+      argv.push_back(node_exe->wstring());
+    }
+    argv.push_back(server_path.wstring());
+    argv.push_back(L"--default");
+    argv.push_back(std::wstring(opts.default_version.begin(), opts.default_version.end()));
+    argv.push_back(L"--port");
+    argv.push_back(std::to_wstring(opts.port));
+
+    command_line_ = JoinCommandLine(argv);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = stdout_handle_;
+    si.hStdError = stderr_handle_;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+
+    PROCESS_INFORMATION pi{};
+    const DWORD flags = CREATE_NEW_PROCESS_GROUP;
+    const BOOL ok =
+        CreateProcessW(nullptr, command_line_.data(), nullptr, nullptr, TRUE, flags, nullptr,
+                       opts.demo_root.wstring().c_str(), &si, &pi);
+    if (!ok) {
+      const DWORD err = GetLastError();
+      if (error) *error = "CreateProcess failed (" + std::to_string(err) + ")";
+      CloseHandles();
+      return false;
+    }
+
+    process_handle_ = pi.hProcess;
+    process_id_ = pi.dwProcessId;
+    CloseHandle(pi.hThread);
+
+    job_handle_ = CreateJobObjectW(nullptr, nullptr);
+    if (job_handle_) {
+      JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+      info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+      SetInformationJobObject(job_handle_, JobObjectExtendedLimitInformation, &info,
+                              sizeof(info));
+      AssignProcessToJobObject(job_handle_, process_handle_);
+    }
+
+    started_ = true;
+    return true;
+  }
+
+  void RequestStop() {
+    if (!process_handle_) return;
+    GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process_id_);
+  }
+
+  void Stop() {
+    if (!started_) return;
+
+    if (process_handle_) {
+      RequestStop();
+      const DWORD wait = WaitForSingleObject(process_handle_, 5000);
+      if (wait == WAIT_TIMEOUT) {
+        TerminateProcess(process_handle_, 1);
+        WaitForSingleObject(process_handle_, 2000);
+      }
+    }
+
+    started_ = false;
+    CloseHandles();
+  }
+
+  uint16_t port() const { return port_; }
+  const std::filesystem::path& stdout_path() const { return stdout_path_; }
+  const std::filesystem::path& stderr_path() const { return stderr_path_; }
+
+  void set_port(uint16_t port) { port_ = port; }
+
+ private:
+  void CloseHandles() {
+    if (process_handle_) {
+      CloseHandle(process_handle_);
+      process_handle_ = nullptr;
+    }
+    if (stdout_handle_) {
+      CloseHandle(stdout_handle_);
+      stdout_handle_ = nullptr;
+    }
+    if (stderr_handle_) {
+      CloseHandle(stderr_handle_);
+      stderr_handle_ = nullptr;
+    }
+    if (job_handle_) {
+      CloseHandle(job_handle_);
+      job_handle_ = nullptr;
+    }
+  }
+
+  std::wstring command_line_;
+  HANDLE process_handle_ = nullptr;
+  DWORD process_id_ = 0;
+  HANDLE stdout_handle_ = nullptr;
+  HANDLE stderr_handle_ = nullptr;
+  HANDLE job_handle_ = nullptr;
+  std::filesystem::path stdout_path_;
+  std::filesystem::path stderr_path_;
+  uint16_t port_ = 0;
+  bool started_ = false;
+};
+
+class ShutdownCoordinator {
+ public:
+  void AddRef(const char* tag) {
+    std::lock_guard<std::mutex> lock(mu_);
+    count_++;
+    spdlog::info("shutdown_ref++ {} => {}", tag ? tag : "unknown", count_);
+  }
+
+  void Release(const char* tag) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (count_ > 0) {
+      count_--;
+    }
+    spdlog::info("shutdown_ref-- {} => {}", tag ? tag : "unknown", count_);
+    if (count_ == 0) {
+      cv_.notify_all();
+    }
+  }
+
+  bool WaitForZero(std::chrono::milliseconds timeout) {
+    std::unique_lock<std::mutex> lock(mu_);
+    return cv_.wait_for(lock, timeout, [&] { return count_ == 0; });
+  }
+
+ private:
+  std::mutex mu_;
+  std::condition_variable cv_;
+  int count_ = 0;
+};
+
+std::atomic<DemoSiteProcess*> g_demo_site{nullptr};
+std::atomic<bool> g_abort_requested{false};
+
+BOOL WINAPI ConsoleCtrlHandler(DWORD type) {
+  if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT || type == CTRL_CLOSE_EVENT) {
+    g_abort_requested.store(true);
+    if (auto* demo_site = g_demo_site.load()) {
+      demo_site->RequestStop();
+    }
+    return TRUE;
+  }
+  return FALSE;
+}
+
 class RunnerCefApp final : public CefApp {
  public:
   void OnBeforeCommandLineProcessing(const CefString& process_type,
@@ -251,7 +993,7 @@ class RunnerCefApp final : public CefApp {
 };
 
 HWND CreateHiddenWindow(int width, int height) {
-  static const wchar_t kClassName[] = L"AgenticWorkspaceRunnerWindow";
+  static const wchar_t kClassName[] = L"IntegritellentRunnerWindow";
 
   WNDCLASSEXW wc = {};
   wc.cbSize = sizeof(WNDCLASSEXW);
@@ -260,7 +1002,7 @@ HWND CreateHiddenWindow(int width, int height) {
   wc.lpszClassName = kClassName;
   RegisterClassExW(&wc);
 
-  HWND hwnd = CreateWindowExW(0, kClassName, L"AgenticWorkspace Runner",
+  HWND hwnd = CreateWindowExW(0, kClassName, L"Integritellent Runner",
                               WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
                               width, height, nullptr, nullptr, wc.hInstance, nullptr);
   return hwnd;
@@ -309,16 +1051,36 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
 
   E2EDemo(std::filesystem::path run_root,
           std::filesystem::path repo_root,
+          uint16_t demo_port,
+          int overall_timeout_ms,
+          int step_timeout_ms,
+          bool diagnostics_zip,
+          int diagnostics_lines,
           ShutdownReadyFn on_shutdown_ready)
       : run_root_(std::move(run_root)),
         repo_root_(std::move(repo_root)),
-        on_shutdown_ready_(std::move(on_shutdown_ready)) {}
+        demo_port_(demo_port),
+        diagnostics_zip_(diagnostics_zip),
+        diagnostics_lines_(diagnostics_lines),
+        on_shutdown_ready_(std::move(on_shutdown_ready)) {
+    demo_origin_ = "http://localhost:" + std::to_string(demo_port_);
+    demo_origin_loopback_ = "http://127.0.0.1:" + std::to_string(demo_port_);
+    url_v1_ = demo_origin_ + "/?v=v1";
+    url_v2_ = demo_origin_ + "/?v=v2";
+    run_options_.overall_timeout_ms = overall_timeout_ms;
+    run_options_.step_timeout_ms = step_timeout_ms;
+  }
 
   int exit_code() const { return exit_code_; }
 
   void Abort(const std::string& reason) { Finish(false, reason); }
 
+  bool WaitForShutdownBarrier(std::chrono::milliseconds timeout) {
+    return shutdown_.WaitForZero(timeout);
+  }
+
   void Start() {
+    run_started_ts_ = NowIsoUtcForLog();
     const int width = 1200;
     const int height = 800;
     hwnd_ = CreateHiddenWindow(width, height);
@@ -330,7 +1092,7 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
     const auto appdata = aw::util::GetAppDataDir();
     store_ = std::make_shared<adapters::AdapterStore>(appdata / "adapters");
 
-    risk_policy_.origin_allowlist = {"http://localhost:5174", "http://127.0.0.1:5174"};
+    risk_policy_.origin_allowlist = {demo_origin_, demo_origin_loopback_};
     risk_policy_.origin_denylist = {
         "https://pay.google.com",
         "https://www.paypal.com",
@@ -342,6 +1104,7 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
           self->OnBrowserCreated(std::move(browser));
         },
         [self = shared_from_this()]() { self->OnBrowserBeforeClose(); });
+    shutdown_.AddRef("client");
 
     CefWindowInfo win_info;
     win_info.SetAsChild(hwnd_, CefRect(0, 0, width, height));
@@ -354,8 +1117,31 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
  private:
   void NotifyShutdownReady() {
     if (shutdown_notified_) return;
+    if (!shutdown_.WaitForZero(std::chrono::milliseconds(0))) {
+      PostDelayed(50, [self = shared_from_this()]() { self->NotifyShutdownReady(); });
+      return;
+    }
     shutdown_notified_ = true;
     if (on_shutdown_ready_) on_shutdown_ready_(exit_code_);
+  }
+
+  void BeginShutdown() {
+    if (shutdown_started_) return;
+    shutdown_started_ = true;
+    constexpr int kUiDrainMs = 1000;
+    shutdown_.AddRef("ui_drain");
+    spdlog::info("Shutdown UI drain scheduled ({}ms)", kUiDrainMs);
+    PostDelayed(kUiDrainMs,
+                [self = shared_from_this()]() { self->shutdown_.Release("ui_drain"); });
+    if (devtools_) {
+      devtools_->Detach();
+      devtools_ = nullptr;
+      shutdown_.Release("devtools");
+    }
+    if (runtime_) {
+      runtime_.reset();
+      shutdown_.Release("runtime");
+    }
   }
 
   void Finish(bool ok, const std::string& error) {
@@ -364,27 +1150,29 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
 
     if (!ok) {
       spdlog::error("E2E demo failed: {}", error);
-      WriteDiagnostics(error);
       exit_code_ = 1;
+      WriteDiagnostics(error);
     } else {
       spdlog::info("E2E demo success");
       exit_code_ = 0;
     }
 
+    BeginShutdown();
     if (browser_) {
-      browser_->GetHost()->CloseBrowser(false);
+      browser_->GetHost()->CloseBrowser(true);
     } else {
       NotifyShutdownReady();
     }
   }
 
   void OnBrowserBeforeClose() {
-    devtools_ = nullptr;
-    runtime_.reset();
+    BeginShutdown();
     store_.reset();
     browser_ = nullptr;
+    shutdown_.Release("browser");
     PostDelayed(0, [self = shared_from_this()]() {
       self->client_ = nullptr;
+      self->shutdown_.Release("client");
       if (self->hwnd_ && IsWindow(self->hwnd_)) {
         DestroyWindow(self->hwnd_);
       }
@@ -395,51 +1183,106 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
 
   void WriteDiagnostics(const std::string& error) {
     try {
-      const auto diag = run_root_ / "diagnostics";
-      aw::util::EnsureDir(diag);
+      const auto diag_root = run_root_ / "diagnostics" / NowIsoUtc();
+      aw::util::EnsureDir(diag_root);
 
       const auto appdata = aw::util::GetAppDataDir();
       const auto actions_path = appdata / "logs" / "actions.jsonl";
-      const auto app_log_path = appdata / "logs" / "AgenticWorkspaceRunner.log";
+      const auto app_log_path = appdata / "logs" / "IntegritellentRunner.log";
       const auto adapter_path = appdata / "adapters" / (adapter_id_ + ".json");
+      const auto demo_stdout = run_root_ / "demo_stdout.log";
+      const auto demo_stderr = run_root_ / "demo_stderr.log";
+      const auto end_ts = NowIsoUtcForLog();
 
-      {
-        std::ofstream out(diag / "summary.txt", std::ios::out | std::ios::binary);
-        out << "error: " << error << "\n";
-        out << "cef_version: " << CEF_VERSION << "\n";
-        out << "run_root: " << run_root_.string() << "\n";
-        out << "adapter_id: " << adapter_id_ << "\n";
-        out << "url_v1: " << url_v1_ << "\n";
-          out << "url_v2: " << url_v2_ << "\n";
+      const uintmax_t kActionsFullMaxBytes = 10 * 1024 * 1024;
+      bool actions_full_included = false;
+      uintmax_t actions_size = 0;
+
+      std::error_code ec;
+      if (std::filesystem::exists(actions_path, ec)) {
+        actions_size = std::filesystem::file_size(actions_path, ec);
+        if (!ec && actions_size <= kActionsFullMaxBytes) {
+          std::filesystem::copy_file(actions_path, diag_root / "actions_full.jsonl",
+                                     std::filesystem::copy_options::overwrite_existing, ec);
+          actions_full_included = true;
+        }
       }
 
-      {
+      if (std::filesystem::exists(actions_path, ec)) {
         std::ifstream in(actions_path, std::ios::in | std::ios::binary);
         std::vector<std::string> lines;
         std::string line;
         while (in.is_open() && std::getline(in, line)) {
           lines.push_back(line);
         }
-        const int max_lines = 200;
+        const int max_lines = std::max(1, diagnostics_lines_);
         const int start = std::max(0, static_cast<int>(lines.size()) - max_lines);
-        std::ofstream out(diag / "actions_tail.jsonl", std::ios::out | std::ios::binary);
+        std::ofstream out(diag_root / "actions_tail.jsonl", std::ios::out | std::ios::binary);
         for (int i = start; i < static_cast<int>(lines.size()); i++) {
           out << lines[static_cast<size_t>(i)] << "\n";
         }
       }
 
-      std::error_code ec;
-      if (std::filesystem::exists(actions_path, ec)) {
-        std::filesystem::copy_file(actions_path, diag / "actions.jsonl",
-                                   std::filesystem::copy_options::overwrite_existing, ec);
+      auto copy_if_exists = [&](const std::filesystem::path& src,
+                                const std::filesystem::path& dst) {
+        std::error_code copy_ec;
+        if (std::filesystem::exists(src, copy_ec)) {
+          std::filesystem::copy_file(src, dst,
+                                     std::filesystem::copy_options::overwrite_existing, copy_ec);
+        }
+      };
+
+      copy_if_exists(app_log_path, diag_root / app_log_path.filename());
+      copy_if_exists(demo_stdout, diag_root / demo_stdout.filename());
+      copy_if_exists(demo_stderr, diag_root / demo_stderr.filename());
+      copy_if_exists(adapter_path, diag_root / (adapter_id_ + ".json"));
+
+      const auto git_commit = ReadGitCommit(repo_root_);
+      const auto exe_version = GetExeVersionString();
+      {
+        std::ofstream out(diag_root / "summary.txt", std::ios::out | std::ios::binary);
+        out << "error: " << error << "\n";
+        out << "exit_code: " << exit_code_ << "\n";
+        out << "start_ts: " << run_started_ts_ << "\n";
+        out << "end_ts: " << end_ts << "\n";
+        out << "run_root: " << run_root_.string() << "\n";
+        out << "adapter_id: " << adapter_id_ << "\n";
+        out << "demo_port: " << demo_port_ << "\n";
+        out << "demo_origin: " << demo_origin_ << "\n";
+        out << "url_v1: " << url_v1_ << "\n";
+        out << "url_v2: " << url_v2_ << "\n";
+        out << "build_config: " << GetBuildConfigString() << "\n";
+        out << "cef_version: " << CEF_VERSION << "\n";
+        out << "exe_version: " << exe_version << "\n";
+        out << "git_commit: " << (git_commit.empty() ? "unknown" : git_commit) << "\n";
+        out << "diagnostics_zip: " << (diagnostics_zip_ ? "true" : "false") << "\n";
+        out << "actions_tail_lines: " << diagnostics_lines_ << "\n";
+        out << "actions_full_included: " << (actions_full_included ? "true" : "false")
+            << "\n";
+        if (!actions_full_included) {
+          out << "actions_full_note: omitted (size>10MB or missing)\n";
+        } else {
+          out << "actions_full_bytes: " << actions_size << "\n";
+        }
       }
-      if (std::filesystem::exists(app_log_path, ec)) {
-        std::filesystem::copy_file(app_log_path, diag / "AgenticWorkspaceRunner.log",
-                                   std::filesystem::copy_options::overwrite_existing, ec);
-      }
-      if (std::filesystem::exists(adapter_path, ec)) {
-        std::filesystem::copy_file(adapter_path, diag / (adapter_id_ + ".json"),
-                                   std::filesystem::copy_options::overwrite_existing, ec);
+
+      if (diagnostics_zip_) {
+        const auto zip_temp =
+            diag_root.parent_path() / (diag_root.filename().string() + "_diagnostics.zip");
+        const auto zip_path = diag_root / "diagnostics.zip";
+        std::error_code rm_ec;
+        std::filesystem::remove(zip_temp, rm_ec);
+
+        if (CefZipDirectory(diag_root.wstring(), zip_temp.wstring(), false)) {
+          std::error_code mv_ec;
+          std::filesystem::rename(zip_temp, zip_path, mv_ec);
+          if (mv_ec) {
+            std::filesystem::copy_file(zip_temp, zip_path,
+                                       std::filesystem::copy_options::overwrite_existing, mv_ec);
+          }
+        } else {
+          spdlog::warn("diagnostics zip failed");
+        }
       }
     } catch (...) {
     }
@@ -447,14 +1290,23 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
 
   void OnBrowserCreated(CefRefPtr<CefBrowser> browser) {
     browser_ = std::move(browser);
+    shutdown_.AddRef("browser");
     devtools_ = new bridge::DevToolsClient(browser_);
+    shutdown_.AddRef("devtools");
     runtime_ = std::make_shared<adapters::AdapterRuntime>(store_, browser_, devtools_,
                                                           &risk_policy_);
-    WaitDevToolsReady(/*attempt=*/0);
+    shutdown_.AddRef("runtime");
+    WaitDevToolsReady(std::chrono::steady_clock::now());
   }
 
-  void WaitDevToolsReady(int attempt) {
-    if (attempt > 200) {
+  void WaitDevToolsReady(std::chrono::steady_clock::time_point wait_start) {
+    if (shutdown_started_) {
+      return;
+    }
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - wait_start)
+                                .count();
+    if (elapsed_ms > run_options_.step_timeout_ms) {
       Finish(false, "timeout waiting for DevTools");
       return;
     }
@@ -465,12 +1317,12 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
     p["awaitPromise"] = true;
 
     devtools_->Execute("Runtime.evaluate", p,
-                       [self = shared_from_this(), attempt](bool ok,
-                                                            const nlohmann::json&,
-                                                            const std::string& error) {
+                       [self = shared_from_this(), wait_start](bool ok,
+                                                               const nlohmann::json&,
+                                                               const std::string& error) {
                          if (!ok) {
-                           PostDelayed(50, [self, attempt] {
-                             self->WaitDevToolsReady(attempt + 1);
+                           PostDelayed(50, [self, wait_start] {
+                             self->WaitDevToolsReady(wait_start);
                            });
                            return;
                          }
@@ -480,27 +1332,71 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
 
   void RunV1() {
     spdlog::info("Run adapter v1...");
-    runtime_->Run(adapter_id_, url_v1_, [self = shared_from_this()](const adapters::RunResult& r) {
-      if (!r.ok || r.payload.value("status", "") != "SUCCESS") {
-        self->Finish(false, "v1 expected SUCCESS: " + r.error);
-        return;
-      }
-      self->RunV2();
-    });
+    runtime_->Run(adapter_id_, url_v1_,
+                  [self = shared_from_this()](const adapters::RunResult& r) {
+                    if (!r.ok || r.payload.value("status", "") != "SUCCESS") {
+                      self->Finish(false, "v1 expected SUCCESS: " + r.error);
+                      return;
+                    }
+                    self->RunV2();
+                  },
+                  run_options_);
   }
 
   void RunV2() {
     spdlog::info("Run adapter v2 (expect REBUILD_REQUIRED)...");
-    runtime_->Run(adapter_id_, url_v2_, [self = shared_from_this()](const adapters::RunResult& r) {
-      if (r.ok || r.error != "REBUILD_REQUIRED") {
-        self->Finish(false, "v2 expected REBUILD_REQUIRED, got: " + r.error);
-        return;
-      }
-      self->ApplyRebuild(r.payload);
-    });
+    runtime_->Run(
+        adapter_id_, url_v2_,
+        [self = shared_from_this()](const adapters::RunResult& r) {
+          if (r.ok || r.error != "REBUILD_REQUIRED") {
+            self->Finish(false, "v2 expected REBUILD_REQUIRED, got: " + r.error);
+            return;
+          }
+          self->ApplyRebuild(r.payload);
+        },
+        run_options_);
   }
 
-  static std::optional<nlohmann::json> FindBestCandidate(const nlohmann::json& candidates) {
+  static std::optional<adapters::FingerprintParts> ComputeFingerprintPartsFromSnapshotJson(
+      const nlohmann::json& snapshot) {
+    if (!snapshot.is_object()) {
+      return std::nullopt;
+    }
+    bridge::Snapshot snap;
+    snap.url = snapshot.value("url", "");
+    snap.origin = snapshot.value("origin", "");
+    snap.title = snapshot.value("title", "");
+    snap.ax_tree_hash = snapshot.value("ax_tree_hash", "");
+    if (snapshot.contains("interactables") && snapshot.at("interactables").is_array()) {
+      for (const auto& item : snapshot.at("interactables")) {
+        if (!item.is_object()) {
+          continue;
+        }
+        bridge::Interactable it;
+        it.element_id = item.value("element_id", "");
+        it.role = item.value("role", "");
+        it.name = item.value("name", "");
+        it.kind = item.value("kind", "");
+        if (item.contains("risk_tags") && item.at("risk_tags").is_array()) {
+          for (const auto& tag : item.at("risk_tags")) {
+            if (tag.is_string()) {
+              it.risk_tags.push_back(tag.get<std::string>());
+            }
+          }
+        }
+        snap.interactables.push_back(std::move(it));
+      }
+    }
+    return adapters::ComputeFingerprintParts(snap);
+  }
+
+  static std::optional<nlohmann::json> FindBestCandidate(const nlohmann::json& rebuild) {
+    const auto recs = rebuild.value("recommendations", nlohmann::json::array());
+    if (recs.is_array() && !recs.empty()) {
+      return std::optional<nlohmann::json>(recs.at(0));
+    }
+
+    const auto candidates = rebuild.value("candidates", nlohmann::json::array());
     if (!candidates.is_array()) {
       return std::nullopt;
     }
@@ -530,7 +1426,6 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
   void ApplyRebuild(const nlohmann::json& payload) {
     const auto rebuild = payload.value("rebuild", nlohmann::json::object());
     const auto snapshot = payload.value("snapshot", nlohmann::json::object());
-    const auto candidates = rebuild.value("candidates", nlohmann::json::array());
 
     const auto element_name = rebuild.value("element_name", "");
     const auto origin = snapshot.value("origin", "");
@@ -542,7 +1437,7 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
       return;
     }
 
-    const auto chosen = FindBestCandidate(candidates);
+    const auto chosen = FindBestCandidate(rebuild);
     if (!chosen) {
       Finish(false, "no rebuild candidates");
       return;
@@ -565,6 +1460,9 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
     spec.match.origin = origin;
     spec.fingerprint.method = "ax_tree_hash";
     spec.fingerprint.hash = ax_tree_hash;
+    if (auto parts = ComputeFingerprintPartsFromSnapshotJson(snapshot)) {
+      spec.fingerprint.parts = *parts;
+    }
 
     bool updated = false;
     for (auto& st : spec.states) {
@@ -610,22 +1508,25 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
 
     spdlog::info("Applied rebuild: {} -> {} / {}", element_name, chosen_role, chosen_name);
 
-    runtime_->Run(adapter_id_, url_v2_, [self = shared_from_this()](const adapters::RunResult& r) {
-      if (!r.ok || r.payload.value("status", "") != "SUCCESS") {
-        self->Finish(false, "v2 expected SUCCESS after rebuild: " + r.error);
-        return;
-      }
+    runtime_->Run(
+        adapter_id_, url_v2_,
+        [self = shared_from_this()](const adapters::RunResult& r) {
+          if (!r.ok || r.payload.value("status", "") != "SUCCESS") {
+            self->Finish(false, "v2 expected SUCCESS after rebuild: " + r.error);
+            return;
+          }
 
-      const auto actions_path = aw::util::GetAppDataDir() / "logs" / "actions.jsonl";
-      const auto vr = VerifyActionsFile(actions_path);
-      if (!vr.ok) {
-        self->Finish(false, "log verify failed: " + vr.error);
-        return;
-      }
+          const auto actions_path = aw::util::GetAppDataDir() / "logs" / "actions.jsonl";
+          const auto vr = VerifyActionsFile(actions_path);
+          if (!vr.ok) {
+            self->Finish(false, "log verify failed: " + vr.error);
+            return;
+          }
 
-      spdlog::info("E2E demo OK (actions={})", actions_path.string());
-      self->Finish(true, "");
-    });
+          spdlog::info("E2E demo OK (actions={})", actions_path.string());
+          self->Finish(true, "");
+        },
+        run_options_);
   }
 
   std::filesystem::path run_root_;
@@ -635,10 +1536,19 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
   int exit_code_ = 1;
   bool finished_ = false;
   bool shutdown_notified_ = false;
+  bool shutdown_started_ = false;
+  ShutdownCoordinator shutdown_;
+  bool diagnostics_zip_ = false;
+  int diagnostics_lines_ = 2000;
+  std::string run_started_ts_;
 
   const std::string adapter_id_ = "demo-site";
-  const std::string url_v1_ = "http://localhost:5174/?v=v1";
-  const std::string url_v2_ = "http://localhost:5174/?v=v2";
+  uint16_t demo_port_ = 5174;
+  std::string demo_origin_;
+  std::string demo_origin_loopback_;
+  std::string url_v1_;
+  std::string url_v2_;
+  adapters::RunOptions run_options_;
 
   CefRefPtr<RunnerClient> client_;
   CefRefPtr<CefBrowser> browser_;
@@ -660,12 +1570,17 @@ int wmain(int argc, wchar_t* argv[]) {
   }
 
   const auto args = aw::runner::ParseArgs(argc, argv);
+  if (!args.ok) {
+    printf("Error: %s\n", args.error.c_str());
+    aw::runner::PrintUsage();
+    return 2;
+  }
   if (!args.run_e2e && !args.verify_actions) {
     aw::runner::PrintUsage();
     return 2;
   }
 
-  if (args.verify_actions) {
+  if (!args.run_e2e && args.verify_actions) {
     std::filesystem::path path;
     if (!args.verify_actions->empty()) {
       path = std::filesystem::path(*args.verify_actions);
@@ -704,19 +1619,103 @@ int wmain(int argc, wchar_t* argv[]) {
 
   const auto log_dir = aw::util::GetAppDataDir() / "logs";
   aw::util::EnsureDir(log_dir);
-  const auto log_path = log_dir / "AgenticWorkspaceRunner.log";
+  const auto log_path = log_dir / "IntegritellentRunner.log";
   aw::runner::InitLogging(log_path);
 
   spdlog::info("E2E demo start");
   spdlog::info("Repo root: {}", repo_root.string());
   spdlog::info("Run dir:   {}", run_root.string());
   spdlog::info("CEF:       {}", CEF_VERSION);
+  const int overall_timeout_ms = args.timeout_ms.value_or(120000);
+  const int step_timeout_ms = args.step_timeout_ms.value_or(15000);
+  spdlog::info("Timeouts:  overall={}ms step={}ms", overall_timeout_ms, step_timeout_ms);
+  const bool diagnostics_zip = args.diagnostics_zip.value_or(aw::runner::IsCiMode());
+  const int diagnostics_lines = args.diagnostics_lines.value_or(2000);
+  spdlog::info("Diagnostics: zip={} lines={}", diagnostics_zip ? "true" : "false",
+               diagnostics_lines);
+
+  std::string start_mode = "none";
+  if (args.start_demo_site) {
+    start_mode = aw::util::ToLowerAscii(aw::runner::NarrowAscii(*args.start_demo_site));
+    if (start_mode.empty()) {
+      start_mode = "both";
+    }
+    if (start_mode != "v1" && start_mode != "v2" && start_mode != "both") {
+      spdlog::error("invalid --start-demo-site value: {}", start_mode);
+      aw::runner::PrintUsage();
+      return 2;
+    }
+  }
+
+  const bool start_demo_site = args.start_demo_site.has_value();
+  uint16_t demo_port = 5174;
+  if (start_demo_site) {
+    if (args.demo_port) {
+      demo_port = *args.demo_port;
+    } else {
+      aw::runner::WsaSession wsa;
+      if (!wsa.ok()) {
+        spdlog::error("WSAStartup failed");
+        return 1;
+      }
+      std::string port_err;
+      const auto port = aw::runner::PickFreePort(&port_err);
+      if (!port) {
+        spdlog::error("failed to pick demo port: {}", port_err);
+        return 1;
+      }
+      demo_port = *port;
+    }
+  } else if (args.demo_port) {
+    demo_port = *args.demo_port;
+  }
+
+  const auto demo_root = args.demo_root.value_or(repo_root / "apps" / "demo-site");
+  const auto node_exe = args.node_exe.value_or(std::filesystem::path(L"node"));
+  const auto pnpm_exe = args.pnpm_exe.value_or(std::filesystem::path(L"pnpm"));
+  const std::string default_version = (start_mode == "v2") ? "v2" : "v1";
+
+  aw::runner::DemoSiteProcess demo_site;
+  aw::runner::g_demo_site.store(&demo_site);
+  SetConsoleCtrlHandler(aw::runner::ConsoleCtrlHandler, TRUE);
+
+  if (start_demo_site) {
+    aw::runner::DemoSiteLaunchOptions launch;
+    launch.demo_root = demo_root;
+    launch.node_exe = node_exe;
+    launch.pnpm_exe = pnpm_exe;
+    launch.use_pnpm = true;
+    launch.default_version = default_version;
+    launch.port = demo_port;
+
+    std::string start_err;
+    if (!demo_site.Start(launch, run_root, &start_err)) {
+      spdlog::error("failed to start demo-site: {}", start_err);
+      return 1;
+    }
+
+    spdlog::info("demo-site starting on port {}", demo_port);
+    aw::runner::WsaSession wsa;
+    if (!wsa.ok()) {
+      spdlog::error("WSAStartup failed");
+      demo_site.Stop();
+      return 1;
+    }
+    if (!aw::runner::WaitForHttpReady("127.0.0.1", demo_port,
+                                      std::chrono::seconds(30))) {
+      spdlog::error("demo-site did not become ready within 30s");
+      demo_site.Stop();
+      return 1;
+    }
+    spdlog::info("demo-site ready (stdout={}, stderr={})", demo_site.stdout_path().string(),
+                 demo_site.stderr_path().string());
+  }
 
   CefSettings settings;
   settings.no_sandbox = 1;
   settings.windowless_rendering_enabled = 0;
   settings.command_line_args_disabled = 0;
-  settings.multi_threaded_message_loop = 1;
+  settings.multi_threaded_message_loop = 0;
 
   try {
     const auto exe_dir = aw::util::GetExeDir();
@@ -737,38 +1736,81 @@ int wmain(int argc, wchar_t* argv[]) {
     return 1;
   }
 
-  std::mutex done_mutex;
-  std::condition_variable done_cv;
-  bool done = false;
+  std::atomic<bool> done{false};
+  std::atomic<bool> abort_guard{false};
   int exit_code = 1;
 
   auto demo = std::make_shared<aw::runner::E2EDemo>(
-      run_root, repo_root, [&](int code) {
-        std::lock_guard<std::mutex> lock(done_mutex);
+      run_root, repo_root, demo_port, overall_timeout_ms, step_timeout_ms, diagnostics_zip,
+      diagnostics_lines, [&](int code) {
         exit_code = code;
-        done = true;
-        done_cv.notify_one();
+        done.store(true);
+        CefQuitMessageLoop();
       });
 
-  CefPostTask(TID_UI, new aw::runner::LambdaTask([demo]() { demo->Start(); }));
+  const auto timeout = std::chrono::milliseconds(overall_timeout_ms);
+  const auto deadline = std::chrono::steady_clock::now() + timeout;
 
-  {
-    std::unique_lock<std::mutex> lock(done_mutex);
-    const auto timeout = std::chrono::seconds(60);
-    if (!done_cv.wait_for(lock, timeout, [&]() { return done; })) {
-      lock.unlock();
-      spdlog::error("E2E demo timed out after {}s", timeout.count());
-      CefPostTask(TID_UI, new aw::runner::LambdaTask([demo]() { demo->Abort("timeout"); }));
-      lock.lock();
-      done_cv.wait_for(lock, std::chrono::seconds(30), [&]() { return done; });
-      if (!done) {
-        spdlog::error("E2E demo abort did not complete");
-        exit_code = 1;
+  auto schedule_abort_guard = [&]() {
+    if (abort_guard.exchange(true)) {
+      return;
+    }
+    aw::runner::PostDelayed(30000, [&]() {
+      if (done.load()) {
+        return;
       }
+      spdlog::error("E2E demo abort did not complete");
+      CefQuitMessageLoop();
+    });
+  };
+
+  auto poll = std::make_shared<std::function<void()>>();
+  std::weak_ptr<std::function<void()>> poll_weak = poll;
+  *poll = [demo, deadline, timeout, &done, &schedule_abort_guard, poll_weak]() {
+    if (done.load()) {
+      return;
+    }
+    if (aw::runner::g_abort_requested.exchange(false)) {
+      spdlog::warn("Ctrl+C received, aborting run");
+      demo->Abort("ctrl+c");
+      schedule_abort_guard();
+      return;
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      spdlog::error("E2E demo timed out after {}ms", timeout.count());
+      demo->Abort("timeout");
+      schedule_abort_guard();
+      return;
+    }
+    if (auto self = poll_weak.lock()) {
+      CefPostDelayedTask(TID_UI, new aw::runner::LambdaTask(*self), 200);
+    }
+  };
+
+  CefPostTask(TID_UI, new aw::runner::LambdaTask([demo]() { demo->Start(); }));
+  CefPostTask(TID_UI, new aw::runner::LambdaTask([poll]() { (*poll)(); }));
+  CefRunMessageLoop();
+
+  demo_site.Stop();
+  aw::runner::g_demo_site.store(nullptr);
+  if (!demo->WaitForShutdownBarrier(std::chrono::seconds(5))) {
+    spdlog::warn("Shutdown barrier timed out before CefShutdown");
+  }
+  CefShutdown();
+
+  if (exit_code == 0 && args.verify_actions) {
+    std::filesystem::path verify_path;
+    if (!args.verify_actions->empty()) {
+      verify_path = std::filesystem::path(*args.verify_actions);
+    } else {
+      verify_path = aw::util::GetAppDataDir() / "logs" / "actions.jsonl";
+    }
+    const auto vr = aw::runner::VerifyActionsFile(verify_path);
+    if (!vr.ok) {
+      printf("FAIL: %s\n", vr.error.c_str());
+      exit_code = 1;
     }
   }
-
-  CefShutdown();
 
   if (exit_code == 0) {
     printf("E2E OK: %s\n", run_root.string().c_str());

@@ -1,12 +1,12 @@
 # ActionLog JSONL 格式（MVP v0）
 
-日志文件：`%APPDATA%/AgenticWorkspace/logs/actions.jsonl`（UTF-8，JSON Lines，每行一个 JSON 对象）。
+日志文件：`%APPDATA%/Integritellent/logs/actions.jsonl`（UTF-8，JSON Lines，每行一个 JSON 对象，兼容旧路径 `%APPDATA%/AgenticWorkspace/`）。
 
 ## 字段（固定）
 
 - `ts`：ISO-8601 时间戳（UTC）
 - `level`：`info|warn|error|audit`
-- `kind`：事件类型（例如：`adapter_run_start`、`snapshot`、`action_attempt`、`action_denied`、`action_success`、`rebuild_enter`、`rebuild_apply`）
+- `kind`：事件类型（例如：`adapter_run_start`、`snapshot`、`wait_start`、`wait_ok`、`wait_timeout`、`action_attempt`、`action_denied`、`action_success`、`rebuild_candidates_ranked`、`rebuild_enter`、`rebuild_apply`、`transition_retry`）
 - `run_id`：一次运行的唯一 ID（string）
 - `origin`：当前页面 origin（可为空）
 - `url`：当前页面 URL（可为空）

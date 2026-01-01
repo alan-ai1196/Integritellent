@@ -18,6 +18,11 @@ struct RunResult {
   nlohmann::json payload;
 };
 
+struct RunOptions {
+  int overall_timeout_ms = 120000;
+  int step_timeout_ms = 15000;
+};
+
 // Executes an adapter state machine against a CEF browser.
 // MVP: implementation lands in later steps.
 class AdapterRuntime {
@@ -29,9 +34,14 @@ class AdapterRuntime {
                  CefRefPtr<bridge::DevToolsClient> devtools,
                  bridge::RiskPolicy* risk_policy);
 
-  void Run(const std::string& adapter_id, const std::string& start_url, Callback cb);
+ void Run(const std::string& adapter_id,
+          const std::string& start_url,
+          Callback cb,
+          RunOptions options = {});
 
  private:
+  // Keeps the active run context alive for async callbacks.
+  std::shared_ptr<void> active_ctx_;
   std::shared_ptr<AdapterStore> store_;
   CefRefPtr<CefBrowser> web_browser_;
   CefRefPtr<bridge::DevToolsClient> devtools_;

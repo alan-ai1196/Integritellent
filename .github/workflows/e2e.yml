@@ -72,43 +72,32 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path out | Out-Null
+          & out/build/bin/Release/IntegritellentRunner.exe --run-e2e=demo --start-demo-site --out-dir="$PWD/out/e2e_runs"
 
-          $server = Start-Process `
-            -FilePath node `
-            -WorkingDirectory apps/demo-site `
-            -ArgumentList @("src/server.mjs","--default","v1","--port","5174") `
-            -PassThru `
-            -RedirectStandardOutput out/demo-site.stdout.log `
-            -RedirectStandardError out/demo-site.stderr.log
-
-          try {
-            $deadline = (Get-Date).AddSeconds(30)
-            while ((Get-Date) -lt $deadline) {
-              try {
-                Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:5174/?v=v1" | Out-Null
-                break
-              } catch {
-                Start-Sleep -Milliseconds 250
-              }
-            }
-            if ((Get-Date) -ge $deadline) {
-              throw "demo-site did not start within 30s"
-            }
-
-            & out/build/bin/Release/AgenticWorkspaceRunner.exe --run-e2e=demo --out-dir="$PWD/out/e2e_runs"
-          }
-          finally {
-            if ($server -and -not $server.HasExited) {
-              Stop-Process -Id $server.Id -Force
-            }
+      - name: Check diagnostics zip (on failure)
+        if: failure()
+        id: diag_zip_check
+        shell: pwsh
+        run: |
+          $zips = Get-ChildItem -Path out/e2e_runs -Recurse -Filter diagnostics.zip -ErrorAction SilentlyContinue
+          if ($zips) {
+            "has_zip=true" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          } else {
+            "has_zip=false" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           }
 
-      - name: Upload diagnostics (on failure)
+      - name: Upload diagnostics zip (on failure)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-diagnostics
+          name: integritellent-e2e-diagnostics
+          path: |
+            out/e2e_runs/**/diagnostics/**/diagnostics.zip
+
+      - name: Upload diagnostics raw (fallback)
+        if: failure() && steps.diag_zip_check.outputs.has_zip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-e2e-diagnostics-raw
           path: |
             out/e2e_runs
-            out/demo-site.stdout.log
-            out/demo-site.stderr.log

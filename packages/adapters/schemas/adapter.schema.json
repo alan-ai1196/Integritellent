@@ -1,19 +1,24 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://Integritellent.local/schemas/adapter.schema.json",
-  "title": "Agentic Workspace Adapter Spec v0",
+  "title": "Integritellent Adapter Spec v0.1",
   "type": "object",
   "additionalProperties": false,
   "required": ["adapter_id", "version", "match", "fingerprint", "entry_state", "states"],
   "properties": {
     "adapter_id": { "type": "string", "minLength": 1 },
+    "spec_version": { "type": "string", "enum": ["0.0", "0.1"] },
     "version": { "type": "integer", "minimum": 0 },
     "match": {
       "type": "object",
       "additionalProperties": false,
       "required": ["origin"],
       "properties": {
-        "origin": { "type": "string", "minLength": 1 }
+        "origin": { "type": "string", "minLength": 1 },
+        "url_prefixes": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
       }
     },
     "fingerprint": {
@@ -22,7 +27,26 @@
       "required": ["method", "hash"],
       "properties": {
         "method": { "type": "string", "enum": ["ax_tree_hash"] },
-        "hash": { "type": "string", "minLength": 1 }
+        "hash": { "type": "string", "minLength": 1 },
+        "parts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ax_struct_hash": { "type": "string", "minLength": 1 },
+            "title_hash": { "type": "string", "minLength": 1 },
+            "roles_hist_hash": { "type": "string", "minLength": 1 },
+            "anchors_hash": { "type": "string", "minLength": 1 }
+          }
+        },
+        "compat": { "type": "object" }
+      }
+    },
+    "timeouts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state_ms": { "type": "integer", "minimum": 1 },
+        "transition_ms": { "type": "integer", "minimum": 1 }
       }
     },
     "entry_state": { "type": "string", "minLength": 1 },
@@ -124,6 +148,14 @@
         "post_assert": {
           "type": "array",
           "items": { "$ref": "#/definitions/assert" }
+        },
+        "retry": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_attempts": { "type": "integer", "minimum": 1 },
+            "backoff_ms": { "type": "integer", "minimum": 0 }
+          }
         }
       }
     },
@@ -149,4 +181,3 @@
     }
   }
 }
-

@@ -232,6 +232,7 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
             spec.match.origin = snapshot.origin;
             spec.fingerprint.method = "ax_tree_hash";
             spec.fingerprint.hash = snapshot.ax_tree_hash;
+            spec.fingerprint.parts = adapters::ComputeFingerprintParts(snapshot);
 
             bool updated = false;
             for (auto& st : spec.states) {

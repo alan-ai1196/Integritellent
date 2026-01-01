@@ -13,7 +13,7 @@ namespace aw
   namespace
   {
 
-    const wchar_t kWindowClassName[] = L"AgenticWorkspaceMainWindow";
+    const wchar_t kWindowClassName[] = L"IntegritellentMainWindow";
 
   } // namespace
 
@@ -42,7 +42,7 @@ namespace aw
 
     RegisterClassExW(&wc);
 
-    hwnd_ = CreateWindowExW(0, kWindowClassName, L"Agentic Workspace (MVP)",
+    hwnd_ = CreateWindowExW(0, kWindowClassName, L"Integritellent (MVP)",
                             WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1400,
                             900, nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_)
@@ -243,6 +243,12 @@ namespace aw
       return;
     }
     closing_ = true;
+
+    if (web_devtools_)
+    {
+      web_devtools_->Detach();
+      web_devtools_ = nullptr;
+    }
 
     if (ui_browser_)
     {
