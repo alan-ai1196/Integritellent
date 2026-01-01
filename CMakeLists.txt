@@ -32,9 +32,14 @@ find_package(fmt CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 
+# Make our FindCEF.cmake discoverable
+list(PREPEND CMAKE_MODULE_PATH "${AW_ROOT_DIR}/cmake")
+
+# Let FindCEF.cmake pick up AW_CEF_ROOT
+find_package(CEF REQUIRED)
+
+# Keep a consistent name used below
 set(CEF_ROOT "${AW_CEF_ROOT}")
-include("${CEF_ROOT}/cmake/cef_variables.cmake")
-include("${CEF_ROOT}/cmake/cef_macros.cmake")
 
 ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
 

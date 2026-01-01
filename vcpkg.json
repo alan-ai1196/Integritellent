@@ -1,6 +1,7 @@
 {
-  "name": "Integritellent",
+  "name": "integritellent",
   "version-string": "0.0.0",
+  "builtin-baseline": "14bb451131ccf6be50a63a8d9dfe7980e46b5958",
   "dependencies": [
     "fmt",
     "spdlog",
