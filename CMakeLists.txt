@@ -44,6 +44,14 @@ set(CEF_ROOT "${AW_CEF_ROOT}")
 ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
 
 add_subdirectory("${CEF_ROOT}/libcef_dll" "${CMAKE_BINARY_DIR}/cef_wrapper")
+# Ensure the CEF root is on the include path for the wrapper.
+# Wrapper sources include headers as "include/..." and "libcef_dll/...".
+if (TARGET libcef_dll_wrapper)
+  target_include_directories(libcef_dll_wrapper PRIVATE
+    "${CEF_ROOT}"
+  )
+endif()
+
 
 add_executable(AgenticWorkspace WIN32
   src/app/main.cc

@@ -1,77 +1,106 @@
 #include "bridge/devtools_client.h"
 
+#include "include/cef_parser.h"
 #include "spdlog/spdlog.h"
 #include "util/json.h"
 
-namespace aw::bridge {
+namespace aw::bridge
+{
 
-DevToolsClient::DevToolsClient(CefRefPtr<CefBrowser> browser) : browser_(std::move(browser)) {
-  if (browser_ && browser_->GetHost()) {
-    browser_->GetHost()->AddDevToolsMessageObserver(this);
-  }
-}
-
-DevToolsClient::~DevToolsClient() {
-  if (browser_ && browser_->GetHost()) {
-    browser_->GetHost()->RemoveDevToolsMessageObserver(this);
-  }
-}
-
-void DevToolsClient::Execute(const std::string& method,
-                             const nlohmann::json& params,
-                             ResultCallback cb) {
-  if (!browser_ || !browser_->GetHost()) {
-    cb(false, {}, "no browser host");
-    return;
-  }
-
-  const int message_id = next_message_id_++;
-  pending_.emplace(message_id, std::move(cb));
-
-  auto dict = util::JsonToCefValue(params)->GetDictionary();
-  const bool sent = browser_->GetHost()->ExecuteDevToolsMethod(message_id, method, dict);
-  if (!sent) {
-    auto it = pending_.find(message_id);
-    if (it != pending_.end()) {
-      auto cb2 = std::move(it->second);
-      pending_.erase(it);
-      cb2(false, {}, "ExecuteDevToolsMethod failed to send");
+  DevToolsClient::DevToolsClient(CefRefPtr<CefBrowser> browser) : browser_(std::move(browser))
+  {
+    if (browser_ && browser_->GetHost())
+    {
+      registration_ = browser_->GetHost()->AddDevToolsMessageObserver(this);
     }
   }
-}
 
-void DevToolsClient::OnDevToolsMethodResult(CefRefPtr<CefBrowser> /*browser*/,
-                                            int message_id,
-                                            bool success,
-                                            CefRefPtr<CefDictionaryValue> result) {
-  auto it = pending_.find(message_id);
-  if (it == pending_.end()) {
-    return;
-  }
-  auto cb = std::move(it->second);
-  pending_.erase(it);
-
-  if (!success) {
-    cb(false, {}, "DevTools method failed");
-    return;
+  DevToolsClient::~DevToolsClient()
+  {
+    // Registration automatically unregisters when destroyed
+    registration_ = nullptr;
   }
 
-  auto v = CefValue::Create();
-  v->SetDictionary(result);
-  cb(true, util::CefValueToJson(v), "");
-}
+  void DevToolsClient::Execute(const std::string &method,
+                               const nlohmann::json &params,
+                               ResultCallback cb)
+  {
+    if (!browser_ || !browser_->GetHost())
+    {
+      cb(false, {}, "no browser host");
+      return;
+    }
 
-void DevToolsClient::OnDevToolsEvent(CefRefPtr<CefBrowser> /*browser*/,
-                                     const CefString& /*method*/,
-                                     CefRefPtr<CefDictionaryValue> /*params*/) {}
+    const int message_id = next_message_id_++;
+    pending_.emplace(message_id, std::move(cb));
 
-void DevToolsClient::OnDevToolsAgentAttached(CefRefPtr<CefBrowser> /*browser*/) {
-  spdlog::info("DevTools agent attached");
-}
+    auto dict = util::JsonToCefValue(params)->GetDictionary();
+    const bool sent = browser_->GetHost()->ExecuteDevToolsMethod(message_id, method, dict);
+    if (!sent)
+    {
+      auto it = pending_.find(message_id);
+      if (it != pending_.end())
+      {
+        auto cb2 = std::move(it->second);
+        pending_.erase(it);
+        cb2(false, {}, "ExecuteDevToolsMethod failed to send");
+      }
+    }
+  }
 
-void DevToolsClient::OnDevToolsAgentDetached(CefRefPtr<CefBrowser> /*browser*/) {
-  spdlog::info("DevTools agent detached");
-}
+  void DevToolsClient::OnDevToolsMethodResult(CefRefPtr<CefBrowser> /*browser*/,
+                                              int message_id,
+                                              bool success,
+                                              const void *result,
+                                              size_t result_size)
+  {
+    auto it = pending_.find(message_id);
+    if (it == pending_.end())
+    {
+      return;
+    }
+    auto cb = std::move(it->second);
+    pending_.erase(it);
 
-}  // namespace aw::bridge
+    if (!success)
+    {
+      cb(false, {}, "DevTools method failed");
+      return;
+    }
 
+    // Parse the result from raw JSON bytes
+    if (result && result_size > 0)
+    {
+      std::string json_str(static_cast<const char *>(result), result_size);
+      try
+      {
+        auto json_result = nlohmann::json::parse(json_str);
+        cb(true, json_result, "");
+      }
+      catch (const std::exception &e)
+      {
+        cb(false, {}, std::string("Failed to parse result: ") + e.what());
+      }
+    }
+    else
+    {
+      cb(true, nlohmann::json::object(), "");
+    }
+  }
+
+  void DevToolsClient::OnDevToolsEvent(CefRefPtr<CefBrowser> /*browser*/,
+                                       const CefString & /*method*/,
+                                       const void * /*params*/,
+                                       size_t /*params_size*/) {}
+
+  void DevToolsClient::OnDevToolsAgentAttached(CefRefPtr<CefBrowser> /*browser*/)
+  {
+    spdlog::info("DevTools agent attached");
+  }
+
+  void DevToolsClient::OnDevToolsAgentDetached(CefRefPtr<CefBrowser> /*browser*/)
+  {
+    spdlog::info("DevTools agent detached");
+  }
+
+} // namespace aw::bridge
