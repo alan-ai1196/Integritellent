@@ -1,0 +1,18 @@
+{
+  "name": "@agentic-workspace/tools",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "validate:adapters": "tsx validate_adapters.ts"
+  },
+  "dependencies": {
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.17.12",
+    "tsx": "^4.20.0",
+    "typescript": "^5.7.3"
+  }
+}

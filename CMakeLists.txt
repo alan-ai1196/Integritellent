@@ -1,0 +1,121 @@
+cmake_minimum_required(VERSION 3.26)
+
+project(AgenticWorkspace LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(AW_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
+option(AW_ENABLE_SANITIZERS "Enable sanitizers (clang only)" OFF)
+
+set(AW_CEF_ROOT "" CACHE PATH "Path to extracted CEF binary distribution root (third_party/cef)")
+if (AW_CEF_ROOT STREQUAL "")
+  message(STATUS "AW_CEF_ROOT not set; defaulting to third_party/cef")
+  set(AW_CEF_ROOT "${AW_ROOT_DIR}/third_party/cef")
+endif()
+
+if (NOT EXISTS "${AW_CEF_ROOT}/include/cef_version.h")
+  message(FATAL_ERROR "CEF not found at '${AW_CEF_ROOT}'. Run scripts/fetch_cef.ps1 first or set -DAW_CEF_ROOT=...")
+endif()
+
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+
+set(AW_OUTPUT_DIR "${CMAKE_BINARY_DIR}/bin")
+foreach(cfg Debug Release RelWithDebInfo MinSizeRel)
+  string(TOUPPER "${cfg}" cfg_u)
+  set("CMAKE_RUNTIME_OUTPUT_DIRECTORY_${cfg_u}" "${AW_OUTPUT_DIR}/${cfg}")
+endforeach()
+
+find_package(fmt CONFIG REQUIRED)
+find_package(spdlog CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
+
+set(CEF_ROOT "${AW_CEF_ROOT}")
+include("${CEF_ROOT}/cmake/cef_variables.cmake")
+include("${CEF_ROOT}/cmake/cef_macros.cmake")
+
+ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
+
+add_subdirectory("${CEF_ROOT}/libcef_dll" "${CMAKE_BINARY_DIR}/cef_wrapper")
+
+add_executable(AgenticWorkspace WIN32
+  src/app/main.cc
+  src/app/win/main_window.cc
+  src/app/win/main_window.h
+  src/app/win/layout.cc
+  src/app/cef/client_app.cc
+  src/app/cef/client_handler.cc
+  src/app/cef/scheme_handler.cc
+  src/app/cef/ipc_router.cc
+  src/bridge/devtools_client.cc
+  src/bridge/devtools_client.h
+  src/bridge/snapshot.cc
+  src/bridge/snapshot.h
+  src/bridge/interactables.cc
+  src/bridge/interactables.h
+  src/bridge/actions.cc
+  src/bridge/actions.h
+  src/bridge/risk_policy.cc
+  src/bridge/risk_policy.h
+  src/adapters/adapter_spec.cc
+  src/adapters/adapter_spec.h
+  src/adapters/adapter_store.cc
+  src/adapters/adapter_store.h
+  src/adapters/adapter_runtime.cc
+  src/adapters/adapter_runtime.h
+  src/adapters/rebuild_wizard.cc
+  src/adapters/rebuild_wizard.h
+  src/audit/action_log.cc
+  src/audit/action_log.h
+  src/util/fs.cc
+  src/util/fs.h
+  src/util/json.cc
+  src/util/json.h
+  src/util/hash.cc
+  src/util/hash.h
+)
+
+target_include_directories(AgenticWorkspace PRIVATE
+  "${AW_ROOT_DIR}/src"
+  "${AW_CEF_ROOT}"
+)
+
+target_compile_definitions(AgenticWorkspace PRIVATE
+  UNICODE
+  _UNICODE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+)
+
+target_link_libraries(AgenticWorkspace PRIVATE
+  libcef_dll_wrapper
+  libcef_lib
+  ${CEF_STANDARD_LIBS}
+  spdlog::spdlog
+  fmt::fmt
+  nlohmann_json::nlohmann_json
+)
+
+target_compile_options(AgenticWorkspace PRIVATE
+  $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
+)
+
+set_target_properties(AgenticWorkspace PROPERTIES
+  VS_DEBUGGER_WORKING_DIRECTORY "${AW_ROOT_DIR}"
+)
+
+# Copy CEF runtime files next to the executable.
+set(CEF_BINARY_DIR "${CEF_ROOT}")
+COPY_FILES(AgenticWorkspace "${CEF_BINARY_DIR}" "${CEF_BINARY_FILES}" "${AW_OUTPUT_DIR}/$<CONFIG>")
+COPY_FILES(AgenticWorkspace "${CEF_BINARY_DIR}" "${CEF_RESOURCE_FILES}" "${AW_OUTPUT_DIR}/$<CONFIG>")
+
+if (EXISTS "${CEF_BINARY_DIR}/Resources")
+  add_custom_command(TARGET AgenticWorkspace POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      "${CEF_BINARY_DIR}/Resources"
+      "${AW_OUTPUT_DIR}/$<CONFIG>/Resources"
+    VERBATIM
+  )
+endif()

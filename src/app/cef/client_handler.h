@@ -1,0 +1,70 @@
+#pragma once
+
+#include "include/cef_client.h"
+
+namespace aw {
+
+class IpcRouter;
+class MainWindow;
+
+enum class BrowserRole {
+  kUi,
+  kWeb,
+};
+
+// Shared CefClient implementation for one browser instance.
+class ClientHandler final : public CefClient,
+                            public CefLifeSpanHandler,
+                            public CefDisplayHandler,
+                            public CefLoadHandler,
+                            public CefRequestHandler {
+ public:
+  ClientHandler(BrowserRole role, MainWindow* main_window, CefRefPtr<IpcRouter> ipc_router);
+
+  ClientHandler(const ClientHandler&) = delete;
+  ClientHandler& operator=(const ClientHandler&) = delete;
+
+  BrowserRole role() const { return role_; }
+
+  // CefClient
+  CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+  CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+  CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+  CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+  bool OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
+                                CefRefPtr<CefFrame> frame,
+                                CefProcessId source_process,
+                                CefRefPtr<CefProcessMessage> message) override;
+
+  // CefLifeSpanHandler
+  void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
+  void OnBeforeClose(CefRefPtr<CefBrowser> browser) override;
+  void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
+                                 TerminationStatus status) override;
+
+  // CefDisplayHandler
+  void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString& title) override;
+
+  // CefRequestHandler
+  bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
+                      CefRefPtr<CefFrame> frame,
+                      CefRefPtr<CefRequest> request,
+                      bool user_gesture,
+                      bool is_redirect) override;
+
+  // CefLoadHandler
+  void OnLoadError(CefRefPtr<CefBrowser> browser,
+                   CefRefPtr<CefFrame> frame,
+                   ErrorCode errorCode,
+                   const CefString& errorText,
+                   const CefString& failedUrl) override;
+
+ private:
+  BrowserRole role_;
+  MainWindow* main_window_ = nullptr;
+  CefRefPtr<IpcRouter> ipc_router_;
+
+  IMPLEMENT_REFCOUNTING(ClientHandler);
+};
+
+}  // namespace aw

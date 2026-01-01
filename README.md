@@ -1,0 +1,99 @@
+# Agentic Workspace (Windows) — MVP v0
+
+一个单窗口的 Windows 桌面端 Workspace：左侧 React UI，右侧 CEF WebPanel。通过 CEF DevTools/CDP Bridge 获取结构化快照、识别可交互元素，并用“站点适配器（Adapter）+ 半自动 REBUILD”实现改版自愈演示。
+
+## 目录结构
+
+本仓库严格按需求创建：
+
+```
+agentic-workspace/
+  scripts/                # 一键脚本
+  third_party/cef/         # CEF 预编译二进制（脚本下载）
+  apps/ui/                 # React + TS + Vite（Workspace UI）
+  apps/demo-site/          # demo-site v1/v2（改版自愈演示）
+  src/                     # C++20 + CEF + Adapter Runtime
+  tools/                   # adapter 校验工具（ajv）
+  packages/adapters/       # JSON Schema
+  docs/                    # 规范/格式文档
+```
+
+## 先决条件
+
+- Windows 11
+- Visual Studio / MSVC（VS2026 或兼容版本），CMake ≥ 3.26
+- vcpkg（建议设置 `VCPKG_ROOT` 环境变量）
+- Node.js ≥ 18 + pnpm
+
+## 一键构建运行（推荐路径）
+
+### 1) 获取 CEF（二进制发行版）
+
+```powershell
+cd agentic-workspace
+.\scripts\fetch_cef.ps1
+```
+
+默认固定版本（可通过参数覆盖），并校验 SHA1（来自 CEF 官方构建索引）。
+
+### 2) 配置与构建（CMake + vcpkg）
+
+```powershell
+.\scripts\configure.ps1
+.\scripts\build.ps1 -Config Debug
+```
+
+### 3) 构建 UI（app://ui/）
+
+```powershell
+pnpm -C apps/ui install
+pnpm -C apps/ui build
+```
+
+### 4) 启动 demo-site（v1/v2）
+
+```powershell
+pnpm -C apps/demo-site install
+pnpm -C apps/demo-site dev:v1
+# 或
+pnpm -C apps/demo-site dev:v2
+```
+
+demo-site 支持同源切换（推荐）：`http://localhost:5174/?v=v1` / `http://localhost:5174/?v=v2`
+
+### 5) 运行主程序
+
+```powershell
+.\scripts\run.ps1 -Config Debug
+```
+
+## Demo（改版自愈）
+
+UI 中提供：
+- “打开 URL 到右侧 WebPanel”
+- “运行 Demo（v1/v2）”：一键 `runAdapter`（首次生成 / cache_hit / 触发 REBUILD）
+- Adapter 命中/失效/重建向导（REBUILD wizard）
+- ActionLog JSONL 实时 tail + filter
+
+## 安全基线（MVP）
+
+默认 SAFE MODE：
+- 高风险语义动作（支付/转账等）在 Bridge 层直接 `denied`。
+- 高风险域名 denylist 上禁止 `type/click`（可配置 allowlist/denylist）。
+- 所有拦截/解除限制写入审计日志（ActionLog 里也可追踪）。
+
+## 文档
+
+- ActionLog JSONL：`docs/LOG_FORMAT.md`
+- Adapter JSON Schema：`packages/adapters/schemas/adapter.schema.json`
+- 校验工具：`tools/validate_adapters.ts`
+
+## Roadmap（按任务拆分）
+
+- [x] Step1：初始化结构与脚本
+- [x] Step2：CEF Shell（双 Browser + app://ui + IPC）
+- [x] Step3：React UI（openUrl + 状态/日志）
+- [x] Step4：DevTools/CDP Bridge（AXTree + interactables）
+- [x] Step5：Adapter Spec/Runtime + ActionLog
+- [x] Step6：demo-site v1/v2
+- [x] Step7：REBUILD wizard + 端到端演示

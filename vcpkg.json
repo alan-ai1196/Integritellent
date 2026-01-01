@@ -1,0 +1,9 @@
+{
+  "name": "agentic-workspace",
+  "version-string": "0.0.0",
+  "dependencies": [
+    "fmt",
+    "spdlog",
+    "nlohmann-json"
+  ]
+}

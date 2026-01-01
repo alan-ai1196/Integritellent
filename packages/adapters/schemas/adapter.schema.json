@@ -1,0 +1,152 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://agentic-workspace.local/schemas/adapter.schema.json",
+  "title": "Agentic Workspace Adapter Spec v0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["adapter_id", "version", "match", "fingerprint", "entry_state", "states"],
+  "properties": {
+    "adapter_id": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 0 },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin"],
+      "properties": {
+        "origin": { "type": "string", "minLength": 1 }
+      }
+    },
+    "fingerprint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "hash"],
+      "properties": {
+        "method": { "type": "string", "enum": ["ax_tree_hash"] },
+        "hash": { "type": "string", "minLength": 1 }
+      }
+    },
+    "entry_state": { "type": "string", "minLength": 1 },
+    "states": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/state" }
+    }
+  },
+  "definitions": {
+    "assert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": ["url_contains", "title_contains", "element_exists"]
+        },
+        "value": { "type": "string" }
+      }
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "type": "string", "enum": ["ax", "text", "css"] },
+        "ax": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["role", "name"],
+          "properties": {
+            "role": { "type": "string", "minLength": 1 },
+            "name": { "type": "string", "minLength": 1 }
+          }
+        },
+        "text": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["contains"],
+          "properties": {
+            "contains": { "type": "string", "minLength": 1 }
+          }
+        },
+        "css": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["selector"],
+          "properties": {
+            "selector": { "type": "string", "minLength": 1 }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "ax" } } },
+          "then": { "required": ["ax"] }
+        },
+        {
+          "if": { "properties": { "type": { "const": "text" } } },
+          "then": { "required": ["text"] }
+        },
+        {
+          "if": { "properties": { "type": { "const": "css" } } },
+          "then": { "required": ["css"] }
+        }
+      ]
+    },
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "locators"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "locators": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/locator" }
+        }
+      }
+    },
+    "transition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "element", "then"],
+      "properties": {
+        "on": { "type": "string", "enum": ["click", "type"] },
+        "element": { "type": "string", "minLength": 1 },
+        "params": { "type": "object" },
+        "then": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["goto"],
+          "properties": {
+            "goto": { "type": "string", "minLength": 1 }
+          }
+        },
+        "post_assert": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/assert" }
+        }
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "assert", "elements", "transitions"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "assert": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/assert" }
+        },
+        "elements": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/element" }
+        },
+        "transitions": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/transition" }
+        }
+      }
+    }
+  }
+}
+

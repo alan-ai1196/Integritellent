@@ -1,0 +1,26 @@
+# build outputs
+out/
+build/
+.cache/
+
+# CEF binary distribution (downloaded)
+third_party/cef/
+third_party/_cef_extract/
+third_party/_downloads/
+
+# node
+**/node_modules/
+apps/ui/dist/
+apps/demo-site/dist/
+
+# logs/runtime data
+*.log
+*.ilk
+*.pdb
+*.opendb
+*.VC.db
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
