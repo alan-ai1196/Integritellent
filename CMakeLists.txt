@@ -122,16 +122,29 @@ set_target_properties(AgenticWorkspace PROPERTIES
   VS_DEBUGGER_WORKING_DIRECTORY "${AW_ROOT_DIR}"
 )
 
-# Copy CEF runtime files next to the executable.
-# CEF_BINARY_DIR is already set by cef_variables.cmake with config-specific path
-COPY_FILES(AgenticWorkspace "${CEF_BINARY_DIR}" "${CEF_BINARY_FILES}" "${AW_OUTPUT_DIR}/$<CONFIG>")
-COPY_FILES(AgenticWorkspace "${CEF_RESOURCE_DIR}" "${CEF_RESOURCE_FILES}" "${AW_OUTPUT_DIR}/$<CONFIG>")
+# ---- Robust CEF runtime sync (handles directories + icudtl placement) ----
+set(AW_OUT_CFG_DIR "${AW_OUTPUT_DIR}/$<CONFIG>")
 
+# Copy the entire config-specific binary directory (includes subdirs like swiftshader/).
+add_custom_command(TARGET AgenticWorkspace POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF binaries from: ${CEF_BINARY_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+          "${CEF_BINARY_DIR}"
+          "${AW_OUT_CFG_DIR}"
+  VERBATIM
+)
+
+# Copy resources to bin/<Config>/Resources
 if (EXISTS "${CEF_RESOURCE_DIR}")
   add_custom_command(TARGET AgenticWorkspace POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF resources from: ${CEF_RESOURCE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-      "${CEF_RESOURCE_DIR}"
-      "${AW_OUTPUT_DIR}/$<CONFIG>/Resources"
+            "${CEF_RESOURCE_DIR}"
+            "${AW_OUT_CFG_DIR}/Resources"
+    # Ensure icudtl.dat is also next to the exe (common CEF expectation on Windows)
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CEF_RESOURCE_DIR}/icudtl.dat"
+            "${AW_OUT_CFG_DIR}/icudtl.dat"
     VERBATIM
   )
 endif()
