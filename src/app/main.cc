@@ -37,7 +37,7 @@ void InitLogging() {
 
   const auto log_dir = aw::util::GetAppDataDir() / "logs";
   aw::util::EnsureDir(log_dir);
-  const auto log_path = log_dir / "agentic-workspace.log";
+  const auto log_path = log_dir / "Integritellent.log";
   sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(
       log_path.string(), /*truncate=*/false));
 

@@ -7,7 +7,7 @@
 本仓库严格按需求创建：
 
 ```
-agentic-workspace/
+Integritellent/
   scripts/                # 一键脚本
   third_party/cef/         # CEF 预编译二进制（脚本下载）
   apps/ui/                 # React + TS + Vite（Workspace UI）
@@ -30,7 +30,7 @@ agentic-workspace/
 ### 1) 获取 CEF（二进制发行版）
 
 ```powershell
-cd agentic-workspace
+cd Integritellent
 .\scripts\fetch_cef.ps1
 ```
 
