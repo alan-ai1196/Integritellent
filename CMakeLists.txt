@@ -93,12 +93,52 @@ add_executable(AgenticWorkspace WIN32
   src/util/hash.h
 )
 
+add_executable(AgenticWorkspaceRunner
+  src/runner/main.cc
+  src/bridge/devtools_client.cc
+  src/bridge/devtools_client.h
+  src/bridge/snapshot.cc
+  src/bridge/snapshot.h
+  src/bridge/interactables.cc
+  src/bridge/interactables.h
+  src/bridge/risk_policy.cc
+  src/bridge/risk_policy.h
+  src/adapters/adapter_spec.cc
+  src/adapters/adapter_spec.h
+  src/adapters/adapter_store.cc
+  src/adapters/adapter_store.h
+  src/adapters/adapter_runtime.cc
+  src/adapters/adapter_runtime.h
+  src/adapters/rebuild_wizard.cc
+  src/adapters/rebuild_wizard.h
+  src/audit/action_log.cc
+  src/audit/action_log.h
+  src/util/fs.cc
+  src/util/fs.h
+  src/util/json.cc
+  src/util/json.h
+  src/util/hash.cc
+  src/util/hash.h
+)
+
 target_include_directories(AgenticWorkspace PRIVATE
   "${AW_ROOT_DIR}/src"
   "${AW_CEF_ROOT}"
 )
 
+target_include_directories(AgenticWorkspaceRunner PRIVATE
+  "${AW_ROOT_DIR}/src"
+  "${AW_CEF_ROOT}"
+)
+
 target_compile_definitions(AgenticWorkspace PRIVATE
+  UNICODE
+  _UNICODE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+)
+
+target_compile_definitions(AgenticWorkspaceRunner PRIVATE
   UNICODE
   _UNICODE
   NOMINMAX
@@ -114,7 +154,20 @@ target_link_libraries(AgenticWorkspace PRIVATE
   nlohmann_json::nlohmann_json
 )
 
+target_link_libraries(AgenticWorkspaceRunner PRIVATE
+  libcef_dll_wrapper
+  libcef_lib
+  ${CEF_STANDARD_LIBS}
+  spdlog::spdlog
+  fmt::fmt
+  nlohmann_json::nlohmann_json
+)
+
 target_compile_options(AgenticWorkspace PRIVATE
+  $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
+)
+
+target_compile_options(AgenticWorkspaceRunner PRIVATE
   $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
 )
 
@@ -134,17 +187,30 @@ add_custom_command(TARGET AgenticWorkspace POST_BUILD
   VERBATIM
 )
 
-# Copy resources to bin/<Config>/Resources
+# Keep the runner executable self-contained, too.
+add_custom_command(TARGET AgenticWorkspaceRunner POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF binaries from: ${CEF_BINARY_DIR}"
+  COMMAND ${CMAKE_COMMAND} -E copy_directory
+          "${CEF_BINARY_DIR}"
+          "${AW_OUT_CFG_DIR}"
+  VERBATIM
+)
+
+# Copy resources to bin/<Config> (pak files + locales).
 if (EXISTS "${CEF_RESOURCE_DIR}")
   add_custom_command(TARGET AgenticWorkspace POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF resources from: ${CEF_RESOURCE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CEF_RESOURCE_DIR}"
-            "${AW_OUT_CFG_DIR}/Resources"
-    # Ensure icudtl.dat is also next to the exe (common CEF expectation on Windows)
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CEF_RESOURCE_DIR}/icudtl.dat"
-            "${AW_OUT_CFG_DIR}/icudtl.dat"
+            "${AW_OUT_CFG_DIR}"
+    VERBATIM
+  )
+
+  add_custom_command(TARGET AgenticWorkspaceRunner POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF resources from: ${CEF_RESOURCE_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CEF_RESOURCE_DIR}"
+            "${AW_OUT_CFG_DIR}"
     VERBATIM
   )
 endif()

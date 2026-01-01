@@ -1,0 +1,114 @@
+name: e2e
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows-e2e:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "pnpm"
+          cache-dependency-path: |
+            apps/ui/pnpm-lock.yaml
+            apps/demo-site/pnpm-lock.yaml
+
+      - name: Enable pnpm (corepack)
+        shell: pwsh
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.12.0 --activate
+
+      - name: Build UI
+        shell: pwsh
+        run: |
+          pnpm -C apps/ui install --frozen-lockfile
+          pnpm -C apps/ui build
+
+      - name: Install demo-site
+        shell: pwsh
+        run: |
+          pnpm -C apps/demo-site install --frozen-lockfile
+
+      - name: Cache CEF
+        uses: actions/cache@v4
+        with:
+          path: third_party/cef
+          key: cef-${{ runner.os }}-${{ hashFiles('scripts/fetch_cef.ps1') }}
+
+      - name: Fetch CEF
+        shell: pwsh
+        run: |
+          ./scripts/fetch_cef.ps1
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJsonGlob: "vcpkg.json"
+          runVcpkgInstall: true
+          vcpkgDirectory: "${{ github.workspace }}\\vcpkg"
+
+      - name: Configure (CMake + vcpkg)
+        shell: pwsh
+        run: |
+          ./scripts/configure.ps1 -BuildDir out/build
+
+      - name: Build (Release)
+        shell: pwsh
+        run: |
+          ./scripts/build.ps1 -BuildDir out/build -Config Release
+
+      - name: Run E2E runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+
+          $server = Start-Process `
+            -FilePath node `
+            -WorkingDirectory apps/demo-site `
+            -ArgumentList @("src/server.mjs","--default","v1","--port","5174") `
+            -PassThru `
+            -RedirectStandardOutput out/demo-site.stdout.log `
+            -RedirectStandardError out/demo-site.stderr.log
+
+          try {
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline) {
+              try {
+                Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:5174/?v=v1" | Out-Null
+                break
+              } catch {
+                Start-Sleep -Milliseconds 250
+              }
+            }
+            if ((Get-Date) -ge $deadline) {
+              throw "demo-site did not start within 30s"
+            }
+
+            & out/build/bin/Release/AgenticWorkspaceRunner.exe --run-e2e=demo --out-dir="$PWD/out/e2e_runs"
+          }
+          finally {
+            if ($server -and -not $server.HasExited) {
+              Stop-Process -Id $server.Id -Force
+            }
+          }
+
+      - name: Upload diagnostics (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-diagnostics
+          path: |
+            out/e2e_runs
+            out/demo-site.stdout.log
+            out/demo-site.stderr.log

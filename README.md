@@ -67,6 +67,39 @@ demo-site 支持同源切换（推荐）：`http://localhost:5174/?v=v1` / `http
 .\scripts\run.ps1 -Config Debug
 ```
 
+## 自动化 E2E Runner（非交互）
+
+Runner 会在隐藏的 CEF WebPanel 里执行 demo-site v1/v2 流程，并验证 `actions.jsonl` 关键事件顺序。
+
+> 说明：在 Debug 配置下使用 CEF Debug 版可能会触发 CEF 的 shutdown DCHECK；建议用 Release 运行 Runner。
+
+### 1) 启动 demo-site（必须）
+
+```powershell
+pnpm -C apps/demo-site dev:v1
+```
+
+### 2) 构建 Runner（Release）
+
+```powershell
+.\scripts\build.ps1 -Config Release
+```
+
+### 3) 运行 E2E
+
+```powershell
+.\out\build\bin\Release\AgenticWorkspaceRunner.exe --run-e2e=demo --out-dir=.\out\e2e_runs
+```
+
+- 成功：退出码 `0`，并打印 `E2E OK: <run_root>`
+- 失败：退出码非 0，自动生成 `diagnostics/`（包含 actions tail、runner log、adapter 等）
+
+### 4) 仅验证日志（可选）
+
+```powershell
+.\out\build\bin\Release\AgenticWorkspaceRunner.exe --verify-actions=".\out\e2e_runs\\<run_root>\\AgenticWorkspace\\logs\\actions.jsonl"
+```
+
 ## Demo（改版自愈）
 
 UI 中提供：
@@ -85,6 +118,7 @@ UI 中提供：
 ## 文档
 
 - ActionLog JSONL：`docs/LOG_FORMAT.md`
+- CI / E2E：`docs/CI.md`
 - Adapter JSON Schema：`packages/adapters/schemas/adapter.schema.json`
 - 校验工具：`tools/validate_adapters.ts`
 

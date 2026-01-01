@@ -85,6 +85,16 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   settings.windowless_rendering_enabled = 0;
   settings.command_line_args_disabled = 0;
 
+  try {
+    const auto exe_dir = aw::util::GetExeDir();
+    CefString(&settings.resources_dir_path) = exe_dir.wstring();
+    const auto locales_dir = exe_dir / "locales";
+    if (std::filesystem::exists(locales_dir)) {
+      CefString(&settings.locales_dir_path) = locales_dir.wstring();
+    }
+  } catch (...) {
+  }
+
   const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
   aw::util::EnsureDir(cache_dir);
   CefString(&settings.cache_path) = cache_dir.wstring();

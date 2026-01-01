@@ -1,5 +1,8 @@
 #include "bridge/snapshot.h"
 
+#include <algorithm>
+#include <vector>
+
 #include "util/hash.h"
 
 namespace aw::bridge {
@@ -20,15 +23,19 @@ std::string ComputeAxTreeHash(const nlohmann::json& nodes) {
   if (!nodes.is_array()) {
     return util::StableHashHex("invalid");
   }
-  std::string buf;
-  buf.reserve(nodes.size() * 16);
+  std::vector<std::string> tokens;
+  tokens.reserve(nodes.size());
   for (const auto& node : nodes) {
     if (!node.is_object()) continue;
     const auto role = node.value("role", nlohmann::json::object()).value("value", "");
     const auto name = node.value("name", nlohmann::json::object()).value("value", "");
-    buf.append(role);
-    buf.push_back(':');
-    buf.append(name);
+    tokens.push_back(role + ":" + name);
+  }
+  std::sort(tokens.begin(), tokens.end());
+  std::string buf;
+  buf.reserve(tokens.size() * 16);
+  for (const auto& t : tokens) {
+    buf.append(t);
     buf.push_back(';');
   }
   return util::StableHashHex(buf);

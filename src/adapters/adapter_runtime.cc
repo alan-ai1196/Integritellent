@@ -503,6 +503,7 @@ struct RunContext : public std::enable_shared_from_this<RunContext> {
       p["x"] = x;
       p["y"] = y;
       p["button"] = "left";
+      p["buttons"] = (std::string(type) == "mousePressed") ? 1 : 0;
       p["clickCount"] = 1;
       return p;
     };
