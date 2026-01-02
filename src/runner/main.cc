@@ -31,6 +31,7 @@
 #include "bridge/devtools_client.h"
 #include "bridge/snapshot.h"
 #include "bridge/risk_policy.h"
+#include "integrations/log_indexer.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "include/cef_command_line.h"
@@ -155,6 +156,9 @@ struct Args {
   std::optional<std::wstring> run_e2e;
   std::optional<std::wstring> verify_actions;
   bool workspace_selfcheck = false;
+  bool index_actions = false;
+  std::optional<std::filesystem::path> actions_path;
+  std::optional<std::wstring> source;
   std::optional<std::filesystem::path> root;
   std::optional<std::filesystem::path> out_dir;
   std::optional<std::wstring> start_demo_site;
@@ -209,6 +213,29 @@ Args ParseArgs(int argc, wchar_t* argv[]) {
 
     if (a == L"--workspace-selfcheck") {
       out.workspace_selfcheck = true;
+      continue;
+    }
+
+    if (a == L"--index-actions") {
+      out.index_actions = true;
+      continue;
+    }
+
+    if (a == L"--actions-path" && i + 1 < argc) {
+      out.actions_path = std::filesystem::path(argv[++i]);
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--actions-path")) {
+      out.actions_path = std::filesystem::path(*v);
+      continue;
+    }
+
+    if (a == L"--source" && i + 1 < argc) {
+      out.source = argv[++i];
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--source")) {
+      out.source = *v;
       continue;
     }
 
@@ -403,6 +430,7 @@ void PrintUsage() {
   printf("                         [--diagnostics-zip[=true|false]] [--diagnostics-lines=N]\n");
   printf("  IntegritellentRunner.exe --verify-actions[=PATH]\n");
   printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
+  printf("  IntegritellentRunner.exe --index-actions --actions-path=PATH --source=ID\n");
 }
 
 struct VerifyResult {
@@ -628,6 +656,31 @@ bool RunWorkspaceSelfcheck(std::string* error) {
   }
   worker.StopAndJoin();
   return true;
+}
+
+bool RunIndexActions(const std::filesystem::path& actions_path, const std::string& source,
+                     std::string* error) {
+  if (source.empty()) {
+    if (error) *error = "source is required";
+    return false;
+  }
+  aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+  auto future = worker.Post([&](aw::store::StoreApi& api) {
+    return aw::integrations::IndexActionsLog(api, actions_path, source);
+  });
+  try {
+    const auto result = future.get();
+    worker.StopAndJoin();
+    if (!result.ok) {
+      if (error) *error = result.error;
+      return false;
+    }
+    return true;
+  } catch (const std::exception& e) {
+    worker.StopAndJoin();
+    if (error) *error = e.what();
+    return false;
+  }
 }
 
 bool SetAppDataForRun(const std::filesystem::path& run_root) {
@@ -1779,6 +1832,24 @@ int wmain(int argc, wchar_t* argv[]) {
     printf("SELFCHECK OK\n");
     return 0;
   }
+  if (args.index_actions) {
+    if (args.run_e2e || args.verify_actions || args.workspace_selfcheck) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    if (!args.actions_path || !args.source) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string err;
+    const std::string source = aw::runner::NarrowAscii(*args.source);
+    if (!aw::runner::RunIndexActions(*args.actions_path, source, &err)) {
+      printf("INDEX FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("INDEX OK: %s\n", args.actions_path->string().c_str());
+    return 0;
+  }
   if (!args.run_e2e && !args.verify_actions) {
     aw::runner::PrintUsage();
     return 2;
@@ -2000,6 +2071,20 @@ int wmain(int argc, wchar_t* argv[]) {
   aw::runner::g_demo_site.store(nullptr);
   if (!demo->WaitForShutdownBarrier(std::chrono::seconds(5))) {
     spdlog::warn("Shutdown barrier timed out before CefShutdown");
+  }
+  if (exit_code == 0) {
+    const auto actions_path = aw::util::GetAppDataDir() / "logs" / "actions.jsonl";
+    try {
+      auto future = store_worker.Post([&](aw::store::StoreApi& api) {
+        return aw::integrations::IndexActionsLog(api, actions_path, "runner");
+      });
+      const auto idx = future.get();
+      if (!idx.ok) {
+        spdlog::warn("index-actions failed: {}", idx.error);
+      }
+    } catch (const std::exception& e) {
+      spdlog::warn("index-actions failed: {}", e.what());
+    }
   }
   store_worker.StopAndJoin();
   CefShutdown();

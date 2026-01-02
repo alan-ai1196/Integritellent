@@ -18,6 +18,7 @@ class StoreApi {
   bool CreateBlock(const std::string& type, const std::optional<std::string>& parent_id,
                    const PropertyMap& props, std::string* out_block_id,
                    std::string* error);
+  bool UpsertBlockRow(const BlockRow& block, std::string* error);
   std::optional<BlockWithProperties> GetBlock(const std::string& block_id,
                                               std::string* error) const;
   bool UpdateBlock(const std::string& block_id, const PropertyMap& patch_props,
@@ -58,6 +59,13 @@ class StoreApi {
 
   bool QueryRuns(const RunQueryParams& params, RunQueryResult* out,
                  std::string* error) const;
+
+  std::optional<LogIndexStateRow> GetLogIndexState(const std::string& source,
+                                                   std::string* error) const;
+  bool UpsertLogIndexState(const LogIndexStateRow& state, std::string* error);
+  bool InsertLogEventIndex(const LogEventIndexRow& row, std::string* error);
+  std::optional<LogEventIndexRow> GetLogEventIndex(const std::string& event_id,
+                                                   std::string* error) const;
 
  private:
   StoreDb* db_ = nullptr;

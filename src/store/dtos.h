@@ -72,4 +72,25 @@ struct RunQueryResult {
   std::optional<QueryCursor> next_cursor;
 };
 
+struct LogIndexStateRow {
+  std::string source;
+  std::string file_path;
+  int64_t last_offset = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct LogEventIndexRow {
+  std::string event_id;
+  std::string source;
+  std::string file_path;
+  int64_t file_offset = 0;
+  int64_t byte_len = 0;
+  std::string payload_hash;
+  int64_t ts_ms = 0;
+  std::string event_type;
+  std::optional<std::string> run_id;
+  std::optional<int64_t> event_seq;
+  std::optional<std::string> summary;
+};
+
 }  // namespace aw::store

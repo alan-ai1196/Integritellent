@@ -110,6 +110,13 @@ std::optional<std::string> ColumnTextOptional(sqlite3_stmt* stmt, int col) {
   return std::string(reinterpret_cast<const char*>(text));
 }
 
+std::optional<int64_t> ColumnInt64Optional(sqlite3_stmt* stmt, int col) {
+  if (sqlite3_column_type(stmt, col) == SQLITE_NULL) {
+    return std::nullopt;
+  }
+  return static_cast<int64_t>(sqlite3_column_int64(stmt, col));
+}
+
 std::string ColumnText(sqlite3_stmt* stmt, int col) {
   const unsigned char* text = sqlite3_column_text(stmt, col);
   if (!text) {
@@ -189,6 +196,15 @@ bool BindOptionalText(sqlite3_stmt* stmt, int index,
   return sqlite3_bind_text(stmt, index, value->c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK;
 }
 
+bool BindOptionalInt64(sqlite3_stmt* stmt, int index,
+                       const std::optional<int64_t>& value) {
+  if (!value) {
+    return sqlite3_bind_null(stmt, index) == SQLITE_OK;
+  }
+  return sqlite3_bind_int64(stmt, index,
+                            static_cast<sqlite3_int64>(*value)) == SQLITE_OK;
+}
+
 }  // namespace
 
 StoreApi::StoreApi(StoreDb* db) : db_(db) {}
@@ -265,6 +281,32 @@ bool StoreApi::CreateBlock(const std::string& type, const std::optional<std::str
   }
   *out_block_id = block_id;
   return true;
+}
+
+bool StoreApi::UpsertBlockRow(const BlockRow& block, std::string* error) {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  const auto created_at = block.created_at_ms > 0 ? block.created_at_ms : NowUnixMs();
+  const auto updated_at = block.updated_at_ms > 0 ? block.updated_at_ms : NowUnixMs();
+
+  const char* sql =
+      "INSERT INTO blocks (id, type, parent_id, created_at, updated_at) "
+      "VALUES (?, ?, ?, ?, ?) "
+      "ON CONFLICT(id) DO UPDATE SET "
+      "type=excluded.type, parent_id=excluded.parent_id, updated_at=excluded.updated_at";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, block.id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt.stmt, 2, block.type.c_str(), -1, SQLITE_TRANSIENT);
+  if (!BindOptionalText(stmt.stmt, 3, block.parent_id)) {
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(created_at));
+  sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(updated_at));
+  return StepDone(db, stmt.stmt, error);
 }
 
 std::optional<BlockWithProperties> StoreApi::GetBlock(const std::string& block_id,
@@ -1027,6 +1069,125 @@ bool StoreApi::QueryRuns(const RunQueryParams& params, RunQueryResult* out,
   }
 
   return true;
+}
+
+std::optional<LogIndexStateRow> StoreApi::GetLogIndexState(const std::string& source,
+                                                           std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return std::nullopt;
+
+  const char* sql =
+      "SELECT source, file_path, last_offset, updated_at "
+      "FROM log_index_state WHERE source=?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return std::nullopt;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, source.c_str(), -1, SQLITE_TRANSIENT);
+  const int rc = sqlite3_step(stmt.stmt);
+  if (rc == SQLITE_DONE) return std::nullopt;
+  if (rc != SQLITE_ROW) {
+    if (error) *error = sqlite3_errmsg(db);
+    return std::nullopt;
+  }
+  LogIndexStateRow row;
+  row.source = ColumnText(stmt.stmt, 0);
+  row.file_path = ColumnText(stmt.stmt, 1);
+  row.last_offset = ColumnInt64(stmt.stmt, 2);
+  row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
+  return row;
+}
+
+bool StoreApi::UpsertLogIndexState(const LogIndexStateRow& state, std::string* error) {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+
+  const char* sql =
+      "INSERT INTO log_index_state (source, file_path, last_offset, updated_at) "
+      "VALUES (?, ?, ?, ?) "
+      "ON CONFLICT(source) DO UPDATE SET "
+      "file_path=excluded.file_path, last_offset=excluded.last_offset, "
+      "updated_at=excluded.updated_at";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, state.source.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt.stmt, 2, state.file_path.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(state.last_offset));
+  sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(state.updated_at_ms));
+  return StepDone(db, stmt.stmt, error);
+}
+
+bool StoreApi::InsertLogEventIndex(const LogEventIndexRow& row, std::string* error) {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+
+  const char* sql =
+      "INSERT OR IGNORE INTO log_event_index "
+      "(event_id, source, file_path, file_offset, byte_len, payload_hash, "
+      "ts_ms, event_type, run_id, event_seq, summary) "
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, row.event_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt.stmt, 2, row.source.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt.stmt, 3, row.file_path.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(row.file_offset));
+  sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(row.byte_len));
+  sqlite3_bind_text(stmt.stmt, 6, row.payload_hash.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int64(stmt.stmt, 7, static_cast<sqlite3_int64>(row.ts_ms));
+  sqlite3_bind_text(stmt.stmt, 8, row.event_type.c_str(), -1, SQLITE_TRANSIENT);
+  if (!BindOptionalText(stmt.stmt, 9, row.run_id)) {
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  if (!BindOptionalInt64(stmt.stmt, 10, row.event_seq)) {
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  if (!BindOptionalText(stmt.stmt, 11, row.summary)) {
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return StepDone(db, stmt.stmt, error);
+}
+
+std::optional<LogEventIndexRow> StoreApi::GetLogEventIndex(const std::string& event_id,
+                                                           std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return std::nullopt;
+
+  const char* sql =
+      "SELECT event_id, source, file_path, file_offset, byte_len, payload_hash, "
+      "ts_ms, event_type, run_id, event_seq, summary "
+      "FROM log_event_index WHERE event_id=?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return std::nullopt;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, event_id.c_str(), -1, SQLITE_TRANSIENT);
+  const int rc = sqlite3_step(stmt.stmt);
+  if (rc == SQLITE_DONE) return std::nullopt;
+  if (rc != SQLITE_ROW) {
+    if (error) *error = sqlite3_errmsg(db);
+    return std::nullopt;
+  }
+  LogEventIndexRow row;
+  row.event_id = ColumnText(stmt.stmt, 0);
+  row.source = ColumnText(stmt.stmt, 1);
+  row.file_path = ColumnText(stmt.stmt, 2);
+  row.file_offset = ColumnInt64(stmt.stmt, 3);
+  row.byte_len = ColumnInt64(stmt.stmt, 4);
+  row.payload_hash = ColumnText(stmt.stmt, 5);
+  row.ts_ms = ColumnInt64(stmt.stmt, 6);
+  row.event_type = ColumnText(stmt.stmt, 7);
+  row.run_id = ColumnTextOptional(stmt.stmt, 8);
+  row.event_seq = ColumnInt64Optional(stmt.stmt, 9);
+  row.summary = ColumnTextOptional(stmt.stmt, 10);
+  return row;
 }
 
 }  // namespace aw::store

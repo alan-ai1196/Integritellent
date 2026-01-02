@@ -76,6 +76,8 @@ add_executable(AgenticWorkspace WIN32
   src/bridge/actions.h
   src/bridge/risk_policy.cc
   src/bridge/risk_policy.h
+  src/integrations/log_indexer.cc
+  src/integrations/log_indexer.h
   src/adapters/adapter_spec.cc
   src/adapters/adapter_spec.h
   src/adapters/adapter_store.cc
@@ -113,6 +115,8 @@ add_executable(IntegritellentRunner
   src/bridge/interactables.h
   src/bridge/risk_policy.cc
   src/bridge/risk_policy.h
+  src/integrations/log_indexer.cc
+  src/integrations/log_indexer.h
   src/adapters/adapter_spec.cc
   src/adapters/adapter_spec.h
   src/adapters/adapter_store.cc
@@ -172,6 +176,7 @@ target_link_libraries(AgenticWorkspace PRIVATE
   fmt::fmt
   nlohmann_json::nlohmann_json
   unofficial::sqlite3::sqlite3
+  bcrypt
 )
 
 target_link_libraries(IntegritellentRunner PRIVATE
@@ -184,6 +189,7 @@ target_link_libraries(IntegritellentRunner PRIVATE
   fmt::fmt
   nlohmann_json::nlohmann_json
   unofficial::sqlite3::sqlite3
+  bcrypt
 )
 
 target_compile_options(AgenticWorkspace PRIVATE
