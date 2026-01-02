@@ -703,6 +703,38 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
       return true;
     }
 
+    if (method == "workspace.getBlock") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto block_id = params.value("block_id", "");
+      if (block_id.empty()) {
+        callback->Failure(400, "workspace.getBlock: missing block_id");
+        return true;
+      }
+      auto future = worker->Post([block_id](aw::store::StoreApi& api) {
+        std::string err;
+        const auto row = api.GetBlock(block_id, &err);
+        if (!row) {
+          if (err.empty()) {
+            return ErrorResponse(404, "block not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        const auto row_json = BlockWithPropertiesToJson(*row);
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["block"] = row_json["block"];
+        resp["properties"] = row_json["properties"];
+        resp["updated_at"] = row->block.updated_at_ms;
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
     if (method == "workspace.createChildBlock") {
       auto worker = main_window_->store_worker();
       if (!worker) {

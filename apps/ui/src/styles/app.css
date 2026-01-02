@@ -261,6 +261,59 @@ body {
   background: rgba(255, 255, 255, 0.03);
 }
 
+.page-block.system-block {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.system-block-title {
+  font-weight: 600;
+}
+
+.system-block-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.system-block-id {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.system-block-copy {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  cursor: pointer;
+}
+
+.system-block-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.system-block-kv {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 4px 8px;
+}
+
+.system-block-json {
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(0, 0, 0, 0.2);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+}
+
 .block-header {
   display: flex;
   align-items: center;

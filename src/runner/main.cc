@@ -481,7 +481,8 @@ void PrintUsage() {
   printf("  IntegritellentRunner.exe --verify-pages\n");
   printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
   printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
-  printf("  IntegritellentRunner.exe --workspace-repair [--mode=attach-orphans|delete-orphans]\n");
+  printf("  IntegritellentRunner.exe --workspace-repair "
+         "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
   printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
   printf("  IntegritellentRunner.exe --import-workspace=DIR\n");
   printf("  IntegritellentRunner.exe --index-actions --actions-path=PATH --source=ID\n");
@@ -496,6 +497,7 @@ enum class RepairMode {
   kReportOnly,
   kAttachOrphans,
   kDeleteOrphans,
+  kDetachDanglingRelations,
 };
 
 VerifyResult VerifyActionsFile(const std::filesystem::path& path) {
@@ -563,6 +565,9 @@ std::optional<RepairMode> ParseRepairModeArg(const std::optional<std::wstring>& 
   if (mode == "delete-orphans" || mode == "delete") {
     return RepairMode::kDeleteOrphans;
   }
+  if (mode == "detach-dangling-relations" || mode == "detach-dangling") {
+    return RepairMode::kDetachDanglingRelations;
+  }
   if (error) {
     *error = "invalid --mode value: " + mode;
   }
@@ -624,6 +629,10 @@ std::string OrphanActionCategory(int64_t child_count, int64_t rel_from, int64_t 
     return "REPORT_ONLY";
   }
   return "SAFE_ATTACH";
+}
+
+bool IsEditorChildBlockType(const std::string& type) {
+  return type == "paragraph" || type == "code";
 }
 
 std::string FormatOrphanDetail(const aw::store::BlockRow& row, int64_t child_count,
@@ -704,28 +713,20 @@ bool RepairWorkspace(aw::store::StoreApi& api, RepairMode mode,
     }
   }
 
-  std::vector<aw::store::RelationIntegrityRow> dangling;
-  if (!api.ListDanglingRelations(100, &dangling, error)) {
+  int64_t dangling_count = 0;
+  if (!api.CountDanglingRelations(&dangling_count, error)) {
     return false;
   }
-  int removed = 0;
-  int unresolved = 0;
-  for (const auto& rel : dangling) {
-    if (rel.missing_from && rel.missing_to) {
-      if (!api.RemoveRelation(rel.relation.from_id, rel.relation.to_id,
-                              rel.relation.rel_type, error)) {
+  if (dangling_count > 0) {
+    if (mode == RepairMode::kDetachDanglingRelations) {
+      int64_t removed = 0;
+      if (!api.RemoveDanglingRelations(&removed, error)) {
         return false;
       }
-      removed++;
+      warn.push_back("removed dangling relations: " + std::to_string(removed));
     } else {
-      unresolved++;
+      warn.push_back("dangling relations detected: " + std::to_string(dangling_count));
     }
-  }
-  if (removed > 0) {
-    warn.push_back("removed dangling relations: " + std::to_string(removed));
-  }
-  if (unresolved > 0) {
-    warn.push_back("dangling relations remain: " + std::to_string(unresolved));
   }
 
   std::vector<aw::store::BlockRow> orphans;
@@ -737,6 +738,8 @@ bool RepairWorkspace(aw::store::StoreApi& api, RepairMode mode,
     int deleted = 0;
     int skipped = 0;
     std::string lost_found_id;
+    const bool repair_orphans =
+        (mode == RepairMode::kAttachOrphans || mode == RepairMode::kDeleteOrphans);
 
     for (const auto& orphan : orphans) {
       int64_t child_count = 0;
@@ -750,7 +753,7 @@ bool RepairWorkspace(aw::store::StoreApi& api, RepairMode mode,
       }
       const bool deletable = (child_count == 0 && rel_from == 0 && rel_to == 0);
 
-      if (mode == RepairMode::kDeleteOrphans && deletable) {
+      if (repair_orphans && mode == RepairMode::kDeleteOrphans && deletable) {
         if (!api.DeleteBlock(orphan.id, false, error)) {
           return false;
         }
@@ -758,8 +761,9 @@ bool RepairWorkspace(aw::store::StoreApi& api, RepairMode mode,
         continue;
       }
 
-      if (mode == RepairMode::kAttachOrphans ||
-          (mode == RepairMode::kDeleteOrphans && !deletable)) {
+      if (repair_orphans &&
+          (mode == RepairMode::kAttachOrphans ||
+           (mode == RepairMode::kDeleteOrphans && !deletable))) {
         if (lost_found_id.empty()) {
           if (!EnsureLostFoundPage(api, &lost_found_id, error)) {
             return false;
@@ -776,7 +780,7 @@ bool RepairWorkspace(aw::store::StoreApi& api, RepairMode mode,
       skipped++;
     }
 
-    if (mode == RepairMode::kReportOnly) {
+    if (!repair_orphans) {
       warn.push_back("orphan blocks detected: " + std::to_string(orphans.size()));
     } else {
       if (deleted > 0) {
@@ -1335,8 +1339,9 @@ bool VerifyOrphanRepairScenario(std::string* error) {
   return true;
 }
 
-bool RunWorkspaceSelfcheck(std::string* error) {
+bool RunWorkspaceSelfcheck(std::string* warning, std::string* error) {
   aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+  std::vector<std::string> warnings;
   auto future = worker.Post([&](aw::store::StoreApi& api) {
     const std::string origin_tag =
         "selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" + std::to_string(NowUnixMs());
@@ -1362,35 +1367,69 @@ bool RunWorkspaceSelfcheck(std::string* error) {
       fail("workspace schema_version is behind latest migration");
     }
 
+    const std::string attach_orphans_cmd =
+        "IntegritellentRunner.exe --workspace-repair --mode=attach-orphans";
+    const std::string detach_relations_cmd =
+        "IntegritellentRunner.exe --workspace-repair --mode=detach-dangling-relations";
+
     std::vector<aw::store::BlockRow> orphans;
     if (!api.ListOrphanBlocks(20, &orphans, &err)) {
       fail(err.empty() ? "ListOrphanBlocks failed" : err);
     }
     if (!orphans.empty()) {
-      std::string details = "orphan blocks detected: " + std::to_string(orphans.size());
+      std::vector<aw::store::BlockRow> editor_orphans;
+      std::vector<aw::store::BlockRow> page_missing_parent;
+      std::vector<aw::store::BlockRow> system_missing_parent;
+      editor_orphans.reserve(orphans.size());
       for (const auto& orphan : orphans) {
-        int64_t child_count = 0;
-        int64_t rel_from = 0;
-        int64_t rel_to = 0;
-        if (!api.CountChildBlocks(orphan.id, &child_count, &err)) {
-          fail(err.empty() ? "CountChildBlocks failed" : err);
+        if (IsEditorChildBlockType(orphan.type)) {
+          editor_orphans.push_back(orphan);
+        } else if (orphan.type == "page") {
+          page_missing_parent.push_back(orphan);
+        } else {
+          system_missing_parent.push_back(orphan);
         }
-        if (!api.CountRelationsForBlock(orphan.id, &rel_from, &rel_to, &err)) {
-          fail(err.empty() ? "CountRelationsForBlock failed" : err);
-        }
-        details.append("\n  ");
-        details.append(FormatOrphanDetail(orphan, child_count, rel_from, rel_to));
       }
-      fail(details);
+
+      if (!editor_orphans.empty()) {
+        std::string details =
+            "orphan editor blocks detected: " + std::to_string(editor_orphans.size());
+        for (const auto& orphan : editor_orphans) {
+          int64_t child_count = 0;
+          int64_t rel_from = 0;
+          int64_t rel_to = 0;
+          if (!api.CountChildBlocks(orphan.id, &child_count, &err)) {
+            fail(err.empty() ? "CountChildBlocks failed" : err);
+          }
+          if (!api.CountRelationsForBlock(orphan.id, &rel_from, &rel_to, &err)) {
+            fail(err.empty() ? "CountRelationsForBlock failed" : err);
+          }
+          details.append("\n  ");
+          details.append(FormatOrphanDetail(orphan, child_count, rel_from, rel_to));
+        }
+        details.append("\n  repair: ").append(attach_orphans_cmd);
+        fail(details);
+      }
+
+      if (!page_missing_parent.empty()) {
+        warnings.push_back("page blocks with missing parent target: " +
+                           std::to_string(page_missing_parent.size()));
+        warnings.push_back("repair: " + attach_orphans_cmd);
+      }
+      if (!system_missing_parent.empty()) {
+        warnings.push_back("system blocks with missing parent target: " +
+                           std::to_string(system_missing_parent.size()));
+        warnings.push_back("repair: " + attach_orphans_cmd);
+      }
     }
 
-    std::vector<aw::store::RelationIntegrityRow> dangling;
-    if (!api.ListDanglingRelations(5, &dangling, &err)) {
-      fail(err.empty() ? "ListDanglingRelations failed" : err);
+    int64_t dangling_count = 0;
+    if (!api.CountDanglingRelations(&dangling_count, &err)) {
+      fail(err.empty() ? "CountDanglingRelations failed" : err);
     }
-    if (!dangling.empty()) {
-      const auto& rel = dangling.front().relation;
-      fail("dangling relation found: " + rel.from_id + " -> " + rel.to_id);
+    if (dangling_count > 0) {
+      warnings.push_back("dangling relations detected: " + std::to_string(dangling_count));
+      warnings.push_back("repair: " + detach_relations_cmd);
     }
 
     std::vector<aw::store::LogIndexStateRow> states;
@@ -1624,6 +1663,16 @@ bool RunWorkspaceSelfcheck(std::string* error) {
   worker.StopAndJoin();
   if (!VerifyOrphanRepairScenario(error)) {
     return false;
+  }
+  if (warning && !warnings.empty()) {
+    std::string combined;
+    for (size_t i = 0; i < warnings.size(); ++i) {
+      if (i > 0) {
+        combined.append("\n");
+      }
+      combined.append(warnings[i]);
+    }
+    *warning = combined;
   }
   return true;
 }
@@ -3194,12 +3243,17 @@ int wmain(int argc, wchar_t* argv[]) {
       aw::runner::PrintUsage();
       return 2;
     }
+    std::string warn;
     std::string err;
-    if (!aw::runner::RunWorkspaceSelfcheck(&err)) {
+    if (!aw::runner::RunWorkspaceSelfcheck(&warn, &err)) {
       printf("SELFCHECK FAIL: %s\n", err.c_str());
       return 1;
     }
-    printf("SELFCHECK OK\n");
+    if (!warn.empty()) {
+      printf("SELFCHECK WARN: %s\n", warn.c_str());
+    } else {
+      printf("SELFCHECK OK\n");
+    }
     return 0;
   }
   if (args.workspace_repair) {

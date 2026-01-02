@@ -32,6 +32,12 @@ type Block = {
   updated_at_ms: number;
 };
 type BlockWithProperties = { block: Block; properties: Record<string, PropertyValue> };
+type BlockDetailResponse = {
+  ok: boolean;
+  block: Block;
+  properties: Record<string, PropertyValue>;
+  updated_at: number;
+};
 
 type LogEventRow = {
   event_id: string;
@@ -160,6 +166,43 @@ function columnLabel(key: string) {
   }
 }
 
+const systemPreviewKeys = [
+  "_title",
+  "_status",
+  "_reason",
+  "_error",
+  "_origin",
+  "_url",
+  "_started_at",
+  "_ended_at"
+] as const;
+
+function formatPreviewValue(key: string, props: Record<string, PropertyValue>) {
+  const raw = props[key]?.value_json;
+  const parsed = parseValueJson(raw);
+  if (parsed === null || parsed === undefined) return null;
+  if ((key === "_started_at" || key === "_ended_at") && typeof parsed === "number") {
+    return formatTs(parsed);
+  }
+  if (typeof parsed === "string") {
+    return parsed.length ? shortText(parsed, 80) : "(empty)";
+  }
+  if (typeof parsed === "number" || typeof parsed === "boolean") {
+    return String(parsed);
+  }
+  return shortText(JSON.stringify(parsed), 80);
+}
+
+function buildPreviewEntries(props: Record<string, PropertyValue>) {
+  const entries: { key: string; label: string; value: string }[] = [];
+  for (const key of systemPreviewKeys) {
+    const value = formatPreviewValue(key, props);
+    if (value === null) continue;
+    entries.push({ key, label: columnLabel(key), value });
+  }
+  return entries;
+}
+
 function formatViewValue(value: any, valueType?: string) {
   if (value === null || value === undefined) return "-";
   if (valueType === "timestamp" && typeof value === "number") {
@@ -214,6 +257,10 @@ export function App() {
   const [pageChildren, setPageChildren] = useState<BlockWithProperties[]>([]);
   const [pageChildrenLoading, setPageChildrenLoading] = useState<boolean>(false);
   const [pageChildrenError, setPageChildrenError] = useState<string>("");
+  const [systemBlockExpanded, setSystemBlockExpanded] = useState<Record<string, boolean>>({});
+  const [systemBlockDetails, setSystemBlockDetails] = useState<
+    Record<string, { loading: boolean; error?: string; data?: BlockWithProperties }>
+  >({});
   const [selectedRunId, setSelectedRunId] = useState<string>("");
   const [runDetail, setRunDetail] = useState<RunDetailResponse | null>(null);
   const [runDetailLoading, setRunDetailLoading] = useState<boolean>(false);
@@ -402,6 +449,11 @@ export function App() {
       alive = false;
     };
   }, [activeTab, selectedPageId, pagesRows]);
+
+  useEffect(() => {
+    setSystemBlockExpanded({});
+    setSystemBlockDetails({});
+  }, [selectedPageId]);
 
   useEffect(() => {
     if (activeTab !== "Workspace") return;
@@ -662,75 +714,160 @@ export function App() {
                         const props = child.properties ?? {};
                         const isParagraph = child.block.type === "paragraph";
                         const isCode = child.block.type === "code";
+                        const isSystem = !isParagraph && !isCode;
                         const textValue = propString(props, "text");
                         const codeValue = propString(props, "code");
                         const langValue = propString(props, "language");
+                        const systemDetail = systemBlockDetails[child.block.id];
+                        const previewProps = systemDetail?.data?.properties ?? props;
+                        const previewEntries = isSystem ? buildPreviewEntries(previewProps) : [];
+                        const isExpanded = systemBlockExpanded[child.block.id] ?? false;
                         return (
-                          <div key={child.block.id} className="page-block">
-                            <div className="block-header">
-                              <span className="muted">{child.block.type}</span>
-                              <div className="spacer" />
-                              <button
-                                onClick={() => void moveChildBlock(child.block.id, index - 1)}
-                                disabled={index === 0 || pageChildrenLoading}
-                              >
-                                Up
-                              </button>
-                              <button
-                                onClick={() => void moveChildBlock(child.block.id, index + 1)}
-                                disabled={index >= pageChildren.length - 1 || pageChildrenLoading}
-                              >
-                                Down
-                              </button>
-                              <button
-                                onClick={() => void deleteChildBlock(child.block.id)}
-                                disabled={pageChildrenLoading}
-                              >
-                                Delete
-                              </button>
-                            </div>
-                            {isParagraph ? (
-                              <textarea
-                                className="page-textarea"
-                                value={textValue}
-                                onChange={(e) =>
-                                  updateChildLocal(child.block.id, "text", e.target.value)
-                                }
-                                onBlur={(e) =>
-                                  void saveChildProp(child.block.id, "text", e.target.value)
-                                }
-                                placeholder="Write a paragraph..."
-                              />
-                            ) : null}
-                            {isCode ? (
+                          <div
+                            key={child.block.id}
+                            className={`page-block ${isSystem ? "system-block" : ""}`}
+                          >
+                            {isSystem ? (
                               <>
-                                <input
-                                  className="page-code-lang"
-                                  value={langValue}
-                                  onChange={(e) =>
-                                    updateChildLocal(child.block.id, "language", e.target.value)
-                                  }
-                                  onBlur={(e) =>
-                                    void saveChildProp(child.block.id, "language", e.target.value)
-                                  }
-                                  placeholder="language"
-                                />
-                                <textarea
-                                  className="page-code"
-                                  value={codeValue}
-                                  onChange={(e) =>
-                                    updateChildLocal(child.block.id, "code", e.target.value)
-                                  }
-                                  onBlur={(e) =>
-                                    void saveChildProp(child.block.id, "code", e.target.value)
-                                  }
-                                  placeholder="Code..."
-                                />
+                                <div className="block-header">
+                                  <span className="system-block-title">
+                                    System block: {child.block.type}
+                                  </span>
+                                  <div className="spacer" />
+                                  <button
+                                    onClick={() => {
+                                      const nextExpanded = !isExpanded;
+                                      setSystemBlockExpanded((prev) => ({
+                                        ...prev,
+                                        [child.block.id]: nextExpanded
+                                      }));
+                                      if (nextExpanded) {
+                                        void loadSystemBlock(child.block.id);
+                                      }
+                                    }}
+                                  >
+                                    {isExpanded ? "Hide JSON" : "View JSON"}
+                                  </button>
+                                </div>
+                                <div className="system-block-body">
+                                  <div className="system-block-id">
+                                    <span className="muted">block_id</span>
+                                    <span className="mono">{child.block.id}</span>
+                                    <button
+                                      className="system-block-copy"
+                                      onClick={() => void copyBlockId(child.block.id)}
+                                    >
+                                      Copy
+                                    </button>
+                                  </div>
+                                  <div className="system-block-preview">
+                                    <div className="muted">Preview</div>
+                                    {previewEntries.length ? (
+                                      previewEntries.map((entry) => (
+                                        <div
+                                          key={`${child.block.id}_${entry.key}`}
+                                          className="system-block-kv"
+                                        >
+                                          <span className="muted">{entry.label}</span>
+                                          <span>{entry.value}</span>
+                                        </div>
+                                      ))
+                                    ) : (
+                                      <div className="muted">(no preview properties)</div>
+                                    )}
+                                  </div>
+                                  {isExpanded ? (
+                                    <div className="system-block-json">
+                                      {systemDetail?.loading
+                                        ? "loading..."
+                                        : systemDetail?.error
+                                          ? systemDetail.error
+                                          : systemDetail?.data
+                                            ? JSON.stringify(
+                                                systemDetail.data.properties ?? {},
+                                                null,
+                                                2
+                                              )
+                                            : "(no data)"}
+                                    </div>
+                                  ) : null}
+                                </div>
                               </>
-                            ) : null}
-                            {!isParagraph && !isCode ? (
-                              <div className="muted">Unsupported block type.</div>
-                            ) : null}
+                            ) : (
+                              <>
+                                <div className="block-header">
+                                  <span className="muted">{child.block.type}</span>
+                                  <div className="spacer" />
+                                  <button
+                                    onClick={() => void moveChildBlock(child.block.id, index - 1)}
+                                    disabled={index === 0 || pageChildrenLoading}
+                                  >
+                                    Up
+                                  </button>
+                                  <button
+                                    onClick={() => void moveChildBlock(child.block.id, index + 1)}
+                                    disabled={
+                                      index >= pageChildren.length - 1 || pageChildrenLoading
+                                    }
+                                  >
+                                    Down
+                                  </button>
+                                  <button
+                                    onClick={() => void deleteChildBlock(child.block.id)}
+                                    disabled={pageChildrenLoading}
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                                {isParagraph ? (
+                                  <textarea
+                                    className="page-textarea"
+                                    value={textValue}
+                                    onChange={(e) =>
+                                      updateChildLocal(child.block.id, "text", e.target.value)
+                                    }
+                                    onBlur={(e) =>
+                                      void saveChildProp(child.block.id, "text", e.target.value)
+                                    }
+                                    placeholder="Write a paragraph..."
+                                  />
+                                ) : null}
+                                {isCode ? (
+                                  <>
+                                    <input
+                                      className="page-code-lang"
+                                      value={langValue}
+                                      onChange={(e) =>
+                                        updateChildLocal(
+                                          child.block.id,
+                                          "language",
+                                          e.target.value
+                                        )
+                                      }
+                                      onBlur={(e) =>
+                                        void saveChildProp(
+                                          child.block.id,
+                                          "language",
+                                          e.target.value
+                                        )
+                                      }
+                                      placeholder="language"
+                                    />
+                                    <textarea
+                                      className="page-code"
+                                      value={codeValue}
+                                      onChange={(e) =>
+                                        updateChildLocal(child.block.id, "code", e.target.value)
+                                      }
+                                      onBlur={(e) =>
+                                        void saveChildProp(child.block.id, "code", e.target.value)
+                                      }
+                                      placeholder="Code..."
+                                    />
+                                  </>
+                                ) : null}
+                              </>
+                            )}
                           </div>
                         );
                       })}
@@ -1075,6 +1212,37 @@ export function App() {
       });
     } catch (e) {
       setPageChildrenError((e as Error).message);
+    }
+  }
+
+  async function copyBlockId(blockId: string) {
+    try {
+      await navigator.clipboard.writeText(blockId);
+    } catch {
+    }
+  }
+
+  async function loadSystemBlock(blockId: string) {
+    if (systemBlockDetails[blockId]?.loading || systemBlockDetails[blockId]?.data) {
+      return;
+    }
+    setSystemBlockDetails((prev) => ({
+      ...prev,
+      [blockId]: { loading: true }
+    }));
+    try {
+      const resp = await nativeCall<BlockDetailResponse>("workspace.getBlock", {
+        block_id: blockId
+      });
+      setSystemBlockDetails((prev) => ({
+        ...prev,
+        [blockId]: { loading: false, data: { block: resp.block, properties: resp.properties } }
+      }));
+    } catch (e) {
+      setSystemBlockDetails((prev) => ({
+        ...prev,
+        [blockId]: { loading: false, error: (e as Error).message }
+      }));
     }
   }
 

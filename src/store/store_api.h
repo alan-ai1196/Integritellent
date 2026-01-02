@@ -63,6 +63,8 @@ class StoreApi {
                               int64_t* out_to, std::string* error) const;
   bool ListDanglingRelations(int limit, std::vector<RelationIntegrityRow>* out,
                              std::string* error) const;
+  bool CountDanglingRelations(int64_t* out, std::string* error) const;
+  bool RemoveDanglingRelations(int64_t* out_removed, std::string* error);
 
   bool RunInTransaction(const std::function<bool(StoreApi&)>& fn, std::string* error);
 

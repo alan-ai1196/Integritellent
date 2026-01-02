@@ -23,18 +23,29 @@
 ## Selfcheck and repair
 - Selfcheck: `IntegritellentRunner.exe --workspace-selfcheck`
   - Verifies migrations, seeds required schemas/views if missing.
-  - Checks orphan blocks, dangling relations, log offsets, and view pagination.
+  - Orphan semantics by type:
+    - page: `parent_id` may be NULL (top-level page).
+    - paragraph/code: `parent_id` must reference an existing block.
+    - system blocks (run/rebuild/adapter/log_index/etc.): `parent_id` may be NULL; missing parent
+      targets emit WARN (not FAIL).
+  - WARNs for dangling relations and missing-parent system blocks, with recommended repair commands.
 - Repair (report-only): `IntegritellentRunner.exe --workspace-repair`
   - Re-seeds missing schemas/views (no overwrite).
   - Resets log offsets when files are truncated.
-  - Removes dangling relations only when both ends are missing.
-  - Reports remaining issues without deleting user blocks.
+  - Reports orphan blocks and dangling relations without deleting user blocks.
+- Repair detach-dangling-relations (safe): `IntegritellentRunner.exe --workspace-repair --mode=detach-dangling-relations`
+  - Deletes relations where `from_id` or `to_id` no longer exists (transactional).
+  - Does not delete or modify blocks.
 - Repair attach-orphans: `IntegritellentRunner.exe --workspace-repair --mode=attach-orphans`
   - Creates a `Lost+Found` page if needed.
-  - Re-parents orphan blocks under `Lost+Found` (no deletion).
+  - Re-parents missing-parent blocks under `Lost+Found` (no deletion).
 - Repair delete-orphans (explicit): `IntegritellentRunner.exe --workspace-repair --mode=delete-orphans`
   - Deletes only orphans with no children and no relations.
-  - All other orphans are attached to `Lost+Found`.
+  - All other orphans are attached to `Lost+Found` (dangerous; not recommended).
+
+## Lost+Found and system blocks
+- Missing-parent blocks are attached to `Lost+Found` by repair modes.
+- The Page editor renders non-paragraph/code blocks as read-only System block cards (with JSON view).
 
 ## Verification commands
 - Pages ordering: `IntegritellentRunner.exe --verify-pages`

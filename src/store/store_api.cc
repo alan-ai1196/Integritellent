@@ -1552,6 +1552,65 @@ bool StoreApi::ListDanglingRelations(int limit,
   return true;
 }
 
+bool StoreApi::CountDanglingRelations(int64_t* out, std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  *out = 0;
+
+  const char* sql =
+      "SELECT COUNT(*) "
+      "FROM relations r "
+      "LEFT JOIN blocks bfrom ON bfrom.id = r.from_block_id "
+      "LEFT JOIN blocks bto ON bto.id = r.to_block_id "
+      "WHERE bfrom.id IS NULL OR bto.id IS NULL";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  const int rc = sqlite3_step(stmt.stmt);
+  if (rc == SQLITE_ROW) {
+    *out = ColumnInt64(stmt.stmt, 0);
+    return true;
+  }
+  if (rc != SQLITE_DONE) {
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
+}
+
+bool StoreApi::RemoveDanglingRelations(int64_t* out_removed, std::string* error) {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out_removed) {
+    if (error) *error = "out_removed is null";
+    return false;
+  }
+  *out_removed = 0;
+
+  Transaction txn(db, error);
+  if (!txn.ok()) {
+    return false;
+  }
+  const char* sql =
+      "DELETE FROM relations "
+      "WHERE from_block_id NOT IN (SELECT id FROM blocks) "
+      "   OR to_block_id NOT IN (SELECT id FROM blocks)";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  if (!StepDone(db, stmt.stmt, error)) {
+    return false;
+  }
+  *out_removed = static_cast<int64_t>(sqlite3_changes(db));
+  return txn.Commit(error);
+}
+
 bool StoreApi::RunInTransaction(const std::function<bool(StoreApi&)>& fn,
                                 std::string* error) {
   sqlite3* db = DbOrError(db_, error);
