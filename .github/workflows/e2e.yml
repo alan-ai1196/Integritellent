@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         run: |
           corepack enable
-          corepack prepare pnpm@9.12.0 --activate
+          corepack prepare pnpm@10.27.0 --activate
 
       - name: Build UI
         shell: pwsh
