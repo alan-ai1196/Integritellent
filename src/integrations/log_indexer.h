@@ -9,6 +9,8 @@
 
 namespace aw::integrations {
 
+class Snapshotter;
+
 struct LogIndexStats {
   int64_t lines_read = 0;
   int64_t events_indexed = 0;
@@ -28,14 +30,16 @@ struct LogEventPayload {
 
 LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
                                const std::filesystem::path& actions_path,
-                               const std::string& source);
+                               const std::string& source,
+                               Snapshotter* snapshotter = nullptr);
 
 LogIndexResult IndexActionsLogIncremental(aw::store::StoreApi& api,
                                           const std::filesystem::path& actions_path,
                                           const std::string& source,
                                           int64_t max_lines,
                                           int64_t max_bytes,
-                                          bool from_beginning);
+                                          bool from_beginning,
+                                          Snapshotter* snapshotter = nullptr);
 
 std::optional<LogEventPayload> FetchLogEventPayload(aw::store::StoreApi& api,
                                                     const std::string& event_id,

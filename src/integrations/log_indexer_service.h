@@ -15,6 +15,8 @@ class StoreWorker;
 
 namespace integrations {
 
+class Snapshotter;
+
 struct LogIndexerStatus {
   std::string state = "idle";
   int64_t last_index_time_ms = 0;
@@ -26,7 +28,8 @@ class LogIndexerService {
  public:
   LogIndexerService(std::shared_ptr<store::StoreWorker> worker,
                     std::filesystem::path actions_path,
-                    std::string source);
+                    std::string source,
+                    Snapshotter* snapshotter = nullptr);
   ~LogIndexerService();
 
   LogIndexerService(const LogIndexerService&) = delete;
@@ -43,6 +46,7 @@ class LogIndexerService {
   std::shared_ptr<store::StoreWorker> worker_;
   std::filesystem::path actions_path_;
   std::string source_;
+  Snapshotter* snapshotter_ = nullptr;
   std::thread thread_;
   mutable std::mutex mu_;
   std::condition_variable cv_;

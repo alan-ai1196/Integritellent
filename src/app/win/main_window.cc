@@ -7,6 +7,8 @@
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/snapshotter.h"
+#include "integrations/workspace_snapshot.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
@@ -31,9 +33,26 @@ namespace aw
     };
     store_worker_ = std::make_shared<store::StoreWorker>(store::StoreDbConfig{});
     const auto log_path = util::GetAppDataDir() / "logs" / "actions.jsonl";
+    snapshotter_ = std::make_unique<integrations::Snapshotter>(store_worker_, this);
     log_indexer_ = std::make_unique<integrations::LogIndexerService>(
-        store_worker_, log_path, "ui");
+        store_worker_, log_path, "ui", snapshotter_.get());
     log_indexer_->Start();
+
+    store_worker_->Post([](store::StoreApi& api) {
+      int deleted = 0;
+      std::string err;
+      if (!integrations::EnforceAutoSnapshotRetention(
+              api, integrations::kWorkspaceRootBlockId,
+              integrations::kAutoSnapshotRetentionMax, &deleted, &err)) {
+        if (!err.empty()) {
+          spdlog::warn("Snapshot retention cleanup failed: {}", err);
+        }
+        return;
+      }
+      if (deleted > 0) {
+        spdlog::info("Snapshot retention cleanup deleted {} auto snapshots", deleted);
+      }
+    });
   }
 
   MainWindow::~MainWindow() { StopStoreWorker(); }

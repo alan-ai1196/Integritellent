@@ -19,6 +19,7 @@ class StoreWorker;
 namespace integrations {
 class LogIndexerService;
 struct LogIndexerStatus;
+class Snapshotter;
 }
 
 struct SplitLayout {
@@ -91,6 +92,7 @@ class MainWindow {
   std::optional<std::string> pending_web_url_;
   std::shared_ptr<store::StoreWorker> store_worker_;
   std::unique_ptr<integrations::LogIndexerService> log_indexer_;
+  std::unique_ptr<integrations::Snapshotter> snapshotter_;
 };
 
 }  // namespace aw

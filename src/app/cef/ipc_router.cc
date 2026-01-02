@@ -4,9 +4,11 @@
 #include <functional>
 #include <fstream>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
@@ -14,6 +16,7 @@
 #include <vector>
 
 #include "app/win/main_window.h"
+#include "app/workspace_layout.h"
 #include "adapters/adapter_runtime.h"
 #include "adapters/adapter_store.h"
 #include "audit/action_log.h"
@@ -21,9 +24,12 @@
 #include "include/cef_task.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/snapshot_payload.h"
+#include "integrations/workspace_snapshot.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
+#include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
 
@@ -47,6 +53,11 @@ std::string NowIsoUtc() {
   return out;
 }
 
+int64_t NowUnixMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
 class LambdaTask final : public CefTask {
  public:
   explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
@@ -59,6 +70,10 @@ class LambdaTask final : public CefTask {
 
 void PostToUi(std::function<void()> fn) {
   CefPostTask(TID_UI, new LambdaTask(std::move(fn)));
+}
+
+void PostDelayedToUi(int delay_ms, std::function<void()> fn) {
+  CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
 }
 
 void PostSuccess(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
@@ -82,6 +97,44 @@ struct IpcResponse {
   std::string payload;
   std::string error;
 };
+
+bool IsHttpUrl(const std::string& url) {
+  std::string lower = url;
+  for (auto& c : lower) {
+    if (c >= 'A' && c <= 'Z') {
+      c = static_cast<char>(c - 'A' + 'a');
+    }
+  }
+  return lower.rfind("http://", 0) == 0 || lower.rfind("https://", 0) == 0;
+}
+
+std::string ExtractOriginFromUrl(const std::string& url) {
+  const auto scheme_pos = url.find("://");
+  if (scheme_pos == std::string::npos) {
+    return "";
+  }
+  const auto rest = url.substr(scheme_pos + 3);
+  const auto slash_pos = rest.find('/');
+  const auto hostport = (slash_pos == std::string::npos) ? rest : rest.substr(0, slash_pos);
+  return url.substr(0, scheme_pos + 3) + hostport;
+}
+
+void LogSnapshotRestore(const std::string& level,
+                        const std::string& kind,
+                        const std::string& url,
+                        nlohmann::json payload) {
+  nlohmann::json entry;
+  entry["ts"] = NowIsoUtc();
+  entry["level"] = level;
+  entry["kind"] = kind;
+  entry["run_id"] = "snapshot_restore";
+  entry["origin"] = ExtractOriginFromUrl(url);
+  entry["url"] = url;
+  entry["adapter_id"] = "";
+  entry["state_id"] = "";
+  entry["payload"] = payload.is_null() ? nlohmann::json::object() : payload;
+  audit::GlobalActionLog().Append(entry);
+}
 
 IpcResponse OkResponse(const nlohmann::json& resp) {
   IpcResponse out;
@@ -121,6 +174,683 @@ void StartAsyncResponse(CefRefPtr<CefMessageRouterBrowserSide::Callback> callbac
     }
   }).detach();
 }
+
+struct SnapshotCaptureContext : public std::enable_shared_from_this<SnapshotCaptureContext> {
+  MainWindow* main_window = nullptr;
+  std::shared_ptr<store::StoreWorker> worker;
+  CefRefPtr<CefMessageRouterBrowserSide::Callback> callback;
+  std::string note;
+
+  int total_budget_ms = 1500;
+  int per_panel_budget_ms = 250;
+  bool finished = false;
+  bool panel_pending = false;
+
+  nlohmann::json payload = nlohmann::json::object();
+  nlohmann::json web_state = nlohmann::json::object();
+
+  void Start() {
+    if (!main_window) {
+      PostFailure(callback, 500, "snapshot: main_window missing");
+      return;
+    }
+    if (!worker) {
+      PostFailure(callback, 409, "snapshot: store worker unavailable");
+      return;
+    }
+
+    payload["snapshot_version"] = "0.1";
+    payload["created_at_ms"] = NowUnixMs();
+    payload["kind"] = "manual";
+    payload["reason"] = "manual_freeze";
+    payload["workspace_id"] = integrations::kWorkspaceRootBlockId;
+    payload["layout"] = BuildWorkspaceLayoutState(*main_window);
+
+    web_state["block_id"] = kWorkspaceWebPanelId;
+
+    const auto web = main_window->web_browser();
+    const auto devtools = main_window->web_devtools();
+    const std::string url =
+        web ? web->GetMainFrame()->GetURL().ToString() : std::string();
+    web_state["url"] = url;
+
+    PostDelayedToUi(total_budget_ms, [weak = weak_from_this()]() {
+      if (auto self = weak.lock()) {
+        self->OnTotalTimeout();
+      }
+    });
+
+    if (!web || !devtools) {
+      web_state["scroll_ratio"] = 0.0;
+      web_state["captured_at_ms"] = NowUnixMs();
+      web_state["errors"] = nlohmann::json::array({"web_panel_unavailable"});
+      Finish();
+      return;
+    }
+    if (!IsHttpUrl(url)) {
+      web_state["scroll_ratio"] = 0.0;
+      web_state["captured_at_ms"] = NowUnixMs();
+      web_state["errors"] = nlohmann::json::array({"scheme_disallowed"});
+      Finish();
+      return;
+    }
+
+    panel_pending = true;
+    PostDelayedToUi(per_panel_budget_ms, [weak = weak_from_this()]() {
+      if (auto self = weak.lock()) {
+        self->OnPanelTimeout();
+      }
+    });
+
+    nlohmann::json p;
+    p["expression"] =
+        "({y: window.scrollY, h: document.documentElement.scrollHeight, vh: window.innerHeight, t: document.title})";
+    p["returnByValue"] = true;
+    p["awaitPromise"] = true;
+
+    devtools->Execute(
+        "Runtime.evaluate", p,
+        [weak = weak_from_this()](bool ok, const nlohmann::json& eval_payload,
+                                  const std::string& error) {
+          if (auto self = weak.lock()) {
+            self->OnPanelResult(ok, eval_payload, error);
+          }
+        });
+  }
+
+  void OnTotalTimeout() {
+    if (finished || !panel_pending) {
+      return;
+    }
+    panel_pending = false;
+    web_state["scroll_ratio"] = 0.0;
+    web_state["captured_at_ms"] = NowUnixMs();
+    web_state["errors"] = nlohmann::json::array({"capture_timeout"});
+    Finish();
+  }
+
+  void OnPanelTimeout() {
+    if (finished || !panel_pending) {
+      return;
+    }
+    panel_pending = false;
+    web_state["scroll_ratio"] = 0.0;
+    web_state["captured_at_ms"] = NowUnixMs();
+    web_state["errors"] = nlohmann::json::array({"evaluate_timeout"});
+    Finish();
+  }
+
+  void OnPanelResult(bool ok, const nlohmann::json& eval_payload,
+                     const std::string& error) {
+    if (finished || !panel_pending) {
+      return;
+    }
+    panel_pending = false;
+    web_state["captured_at_ms"] = NowUnixMs();
+    if (!ok) {
+      web_state["scroll_ratio"] = 0.0;
+      web_state["errors"] = nlohmann::json::array({error});
+      Finish();
+      return;
+    }
+
+    const auto value =
+        eval_payload.value("result", nlohmann::json::object()).value("value",
+                                                                     nlohmann::json());
+    if (!value.is_object()) {
+      web_state["scroll_ratio"] = 0.0;
+      web_state["errors"] = nlohmann::json::array({"invalid_eval_result"});
+      Finish();
+      return;
+    }
+
+    const double y = value.value("y", 0.0);
+    const double h = value.value("h", 0.0);
+    const double vh = value.value("vh", 0.0);
+    const std::string title = value.value("t", "");
+    if (!title.empty()) {
+      web_state["title"] = title;
+    }
+    if (vh > 0.0) {
+      web_state["viewport_h"] = vh;
+    }
+    if (h > 0.0) {
+      web_state["content_h"] = h;
+    }
+
+    const double denom = std::max(1.0, h - vh);
+    const double ratio = std::clamp(y / denom, 0.0, 1.0);
+    web_state["scroll_ratio"] = ratio;
+    web_state["scroll_y"] = y;
+    Finish();
+  }
+
+  void Finish() {
+    if (finished) {
+      return;
+    }
+    finished = true;
+
+    payload["web_states"] = nlohmann::json::array({web_state});
+
+    integrations::SnapshotCreateParams params;
+    params.title = "Manual Snapshot";
+    params.kind = "manual";
+    params.reason = "manual_freeze";
+    if (!note.empty()) {
+      params.note = note;
+    }
+    params.pinned = false;
+    params.payload = payload;
+
+    auto future = worker->Post([params](store::StoreApi& api) {
+      integrations::SnapshotRecord record;
+      std::string err;
+      if (!integrations::CreateSnapshotBlock(api, params, &record, &err)) {
+        return ErrorResponse(500, err.empty() ? "CreateSnapshotBlock failed" : err);
+      }
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["snapshot_id"] = record.snapshot_id;
+      return OkResponse(resp);
+    });
+    StartAsyncResponse(callback, std::move(future));
+  }
+};
+
+struct SnapshotLoadResult {
+  bool ok = false;
+  std::string error;
+  std::string snapshot_id;
+  nlohmann::json payload;
+  bool digest_mismatch = false;
+};
+
+std::optional<std::string> ReadPropText(const store::PropertyMap& props,
+                                        const std::string& key) {
+  const auto it = props.find(key);
+  if (it == props.end()) {
+    return std::nullopt;
+  }
+  try {
+    const auto parsed = util::ParseJsonStrict(it->second.value_json);
+    if (parsed.is_string()) {
+      return parsed.get<std::string>();
+    }
+  } catch (...) {
+  }
+  return std::nullopt;
+}
+
+SnapshotLoadResult LoadSnapshotPayload(store::StoreApi& api,
+                                       const std::string& snapshot_id) {
+  SnapshotLoadResult out;
+  out.snapshot_id = snapshot_id;
+  std::string err;
+  const auto block = api.GetBlock(snapshot_id, &err);
+  if (!block) {
+    out.error = err.empty() ? "snapshot not found" : err;
+    return out;
+  }
+  const auto payload_ref = ReadPropText(block->properties, "_payload_ref");
+  if (!payload_ref || payload_ref->empty()) {
+    out.error = "snapshot missing _payload_ref";
+    return out;
+  }
+  const auto payload_digest = ReadPropText(block->properties, "_payload_digest");
+
+  std::string payload_raw;
+  if (!integrations::ReadSnapshotPayloadFile(*payload_ref, &payload_raw, &err)) {
+    out.error = err.empty() ? "failed to read snapshot payload" : err;
+    return out;
+  }
+
+  try {
+    out.payload = util::ParseJsonStrict(payload_raw);
+  } catch (const std::exception& e) {
+    out.error = e.what();
+    return out;
+  }
+
+  if (payload_digest && !payload_digest->empty()) {
+    const auto actual = util::Sha256Hex(payload_raw);
+    if (!actual.empty() && actual != *payload_digest) {
+      out.digest_mismatch = true;
+    }
+  }
+
+  out.ok = true;
+  return out;
+}
+
+struct RestoreWebState {
+  std::string block_id;
+  std::string url;
+  std::optional<double> scroll_ratio;
+  std::optional<double> scroll_y;
+};
+
+struct RestoreWebResult {
+  std::string block_id;
+  std::string url;
+  bool navigated_ok = false;
+  bool wait_ok = false;
+  bool scrolled_ok = false;
+  std::vector<std::string> errors;
+};
+
+struct SnapshotRestoreContext : public std::enable_shared_from_this<SnapshotRestoreContext> {
+  MainWindow* main_window = nullptr;
+  CefRefPtr<CefMessageRouterBrowserSide::Callback> callback;
+  std::string snapshot_id;
+  nlohmann::json payload;
+  bool digest_mismatch = false;
+
+  RestoreWebState target;
+  RestoreWebResult result;
+  bool layout_ok = true;
+  std::vector<std::string> layout_errors;
+
+  bool finished = false;
+  int64_t restore_started_at_ms = 0;
+  bool ready_ok = false;
+  bool stable_ok = false;
+  int stable_count = 0;
+  double last_scroll_height = -1.0;
+  std::chrono::steady_clock::time_point deadline;
+  std::chrono::steady_clock::time_point ready_deadline;
+  std::chrono::steady_clock::time_point stable_deadline;
+  std::chrono::steady_clock::time_point web_start;
+
+  void Start() {
+    if (!main_window) {
+      PostFailure(callback, 500, "restore: main_window missing");
+      return;
+    }
+
+    restore_started_at_ms = NowUnixMs();
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    LogSnapshotRestore("info", "snapshot_restore_start", "",
+                       {{"snapshot_id", snapshot_id},
+                        {"digest_mismatch", digest_mismatch}});
+
+    ApplyLayout();
+    if (!SelectWebTarget()) {
+      Finish();
+      return;
+    }
+    StartWebRestore();
+  }
+
+  void ApplyLayout() {
+    const auto layout = payload.value("layout", nlohmann::json());
+    if (!layout.is_object()) {
+      layout_ok = false;
+      layout_errors.push_back("layout_missing");
+    }
+    if (digest_mismatch) {
+      layout_errors.push_back("payload_digest_mismatch");
+    }
+  }
+
+  bool SelectWebTarget() {
+    const auto states = payload.value("web_states", nlohmann::json::array());
+    if (!states.is_array() || states.empty()) {
+      layout_errors.push_back("web_states_missing");
+      return false;
+    }
+    std::optional<nlohmann::json> chosen;
+    for (const auto& item : states) {
+      if (!item.is_object()) continue;
+      const std::string block_id = item.value("block_id", "");
+      if (block_id == kWorkspaceWebPanelId) {
+        chosen = item;
+        break;
+      }
+      if (!chosen) {
+        chosen = item;
+      }
+    }
+    if (!chosen || !chosen->is_object()) {
+      layout_errors.push_back("web_states_invalid");
+      return false;
+    }
+    target.block_id = chosen->value("block_id", kWorkspaceWebPanelId);
+    target.url = chosen->value("url", "");
+    if (chosen->contains("scroll_ratio") && (*chosen)["scroll_ratio"].is_number()) {
+      target.scroll_ratio = (*chosen)["scroll_ratio"].get<double>();
+    }
+    if (chosen->contains("scroll_y") && (*chosen)["scroll_y"].is_number()) {
+      target.scroll_y = (*chosen)["scroll_y"].get<double>();
+    }
+    return true;
+  }
+
+  void StartWebRestore() {
+    result.block_id = target.block_id;
+    result.url = target.url;
+    web_start = std::chrono::steady_clock::now();
+
+    LogSnapshotRestore("info", "snapshot_restore_web_start", target.url,
+                       {{"snapshot_id", snapshot_id},
+                        {"block_id", target.block_id},
+                        {"url", target.url}});
+
+    if (target.url.empty()) {
+      result.errors.push_back("missing_url");
+      FinishWeb();
+      return;
+    }
+
+    main_window->LoadUrlInWebPanel(target.url);
+    result.navigated_ok = true;
+
+    if (!IsHttpUrl(target.url)) {
+      ready_ok = true;
+      stable_ok = true;
+      result.scrolled_ok = false;
+      result.errors.push_back("scheme_disallowed");
+      FinishWeb();
+      return;
+    }
+
+    ready_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    stable_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    WaitForReadyState();
+  }
+
+  bool CheckGlobalTimeout(const char* reason) {
+    if (finished) {
+      return true;
+    }
+    if (std::chrono::steady_clock::now() <= deadline) {
+      return false;
+    }
+    result.errors.push_back(reason);
+    FinishWeb();
+    return true;
+  }
+
+  void EvalWithTimeout(const nlohmann::json& params,
+                       int timeout_ms,
+                       std::function<void(bool ok, const nlohmann::json& payload,
+                                          const std::string& error)> cb) {
+    const auto devtools = main_window->web_devtools();
+    if (!devtools) {
+      cb(false, nlohmann::json::object(), "devtools_unavailable");
+      return;
+    }
+    auto done = std::make_shared<bool>(false);
+    PostDelayedToUi(timeout_ms, [weak = weak_from_this(), done, cb]() {
+      if (!weak.lock() || *done) {
+        return;
+      }
+      *done = true;
+      cb(false, nlohmann::json::object(), "eval_timeout");
+    });
+    devtools->Execute(
+        "Runtime.evaluate", params,
+        [weak = weak_from_this(), done, cb](bool ok, const nlohmann::json& eval_payload,
+                                            const std::string& error) {
+          if (!weak.lock() || *done) {
+            return;
+          }
+          *done = true;
+          cb(ok, eval_payload, error);
+        });
+  }
+
+  void WaitForReadyState() {
+    if (CheckGlobalTimeout("restore_timeout")) {
+      return;
+    }
+    if (std::chrono::steady_clock::now() > ready_deadline) {
+      ready_ok = false;
+      result.errors.push_back("ready_timeout");
+      WaitForScrollStable();
+      return;
+    }
+
+    nlohmann::json p;
+    p["expression"] = "document.readyState";
+    p["returnByValue"] = true;
+    p["awaitPromise"] = true;
+
+    EvalWithTimeout(
+        p, 500,
+        [weak = weak_from_this()](bool ok, const nlohmann::json& eval_payload,
+                                  const std::string&) {
+          auto self = weak.lock();
+          if (!self || self->finished) {
+            return;
+          }
+          if (!ok) {
+            PostDelayedToUi(200, [weak]() {
+              if (auto self2 = weak.lock()) {
+                self2->WaitForReadyState();
+              }
+            });
+            return;
+          }
+          const auto value =
+              eval_payload.value("result", nlohmann::json::object()).value("value",
+                                                                          nlohmann::json());
+          if (value.is_string() && value.get<std::string>() == "complete") {
+            self->ready_ok = true;
+            self->WaitForScrollStable();
+            return;
+          }
+          PostDelayedToUi(200, [weak]() {
+            if (auto self2 = weak.lock()) {
+              self2->WaitForReadyState();
+            }
+          });
+        });
+  }
+
+  void WaitForScrollStable() {
+    if (CheckGlobalTimeout("restore_timeout")) {
+      return;
+    }
+    if (std::chrono::steady_clock::now() > stable_deadline) {
+      stable_ok = false;
+      result.errors.push_back("scroll_height_timeout");
+      ApplyScroll();
+      return;
+    }
+
+    nlohmann::json p;
+    p["expression"] = "document.documentElement.scrollHeight";
+    p["returnByValue"] = true;
+    p["awaitPromise"] = true;
+
+    EvalWithTimeout(
+        p, 500,
+        [weak = weak_from_this()](bool ok, const nlohmann::json& eval_payload,
+                                  const std::string&) {
+          auto self = weak.lock();
+          if (!self || self->finished) {
+            return;
+          }
+          if (!ok) {
+            PostDelayedToUi(200, [weak]() {
+              if (auto self2 = weak.lock()) {
+                self2->WaitForScrollStable();
+              }
+            });
+            return;
+          }
+          const auto value =
+              eval_payload.value("result", nlohmann::json::object()).value("value",
+                                                                          nlohmann::json());
+          const double height = value.is_number() ? value.get<double>() : -1.0;
+          if (height > 0.0 && height == self->last_scroll_height) {
+            self->stable_count++;
+          } else {
+            self->stable_count = 1;
+            self->last_scroll_height = height;
+          }
+          if (self->stable_count >= 3) {
+            self->stable_ok = true;
+            self->ApplyScroll();
+            return;
+          }
+          PostDelayedToUi(200, [weak]() {
+            if (auto self2 = weak.lock()) {
+              self2->WaitForScrollStable();
+            }
+          });
+        });
+  }
+
+  void ApplyScroll() {
+    if (CheckGlobalTimeout("restore_timeout")) {
+      return;
+    }
+    const bool has_scroll_y = target.scroll_y && *target.scroll_y >= 0.0;
+    const double ratio = target.scroll_ratio.value_or(0.0);
+
+    nlohmann::json p;
+    if (has_scroll_y) {
+      p["expression"] =
+          "(() => { const y=" + std::to_string(*target.scroll_y) +
+          "; window.scrollTo(0, y); return {y: window.scrollY, h: document.documentElement.scrollHeight, vh: window.innerHeight}; })()";
+    } else {
+      p["expression"] =
+          "(() => { const ratio=" + std::to_string(ratio) +
+          "; const h=document.documentElement.scrollHeight; const vh=window.innerHeight; const y=Math.max(0, (h - vh) * ratio); window.scrollTo(0, y); return {y, h, vh}; })()";
+    }
+    p["returnByValue"] = true;
+    p["awaitPromise"] = true;
+
+    EvalWithTimeout(
+        p, 1000,
+        [weak = weak_from_this(), ratio, has_scroll_y](bool ok,
+                                                      const nlohmann::json& eval_payload,
+                                                      const std::string& error) {
+          auto self = weak.lock();
+          if (!self || self->finished) {
+            return;
+          }
+          if (!ok) {
+            self->result.scrolled_ok = false;
+            self->result.errors.push_back(error.empty() ? "scroll_failed" : error);
+            self->FinishWeb();
+            return;
+          }
+          const auto value =
+              eval_payload.value("result", nlohmann::json::object()).value("value",
+                                                                          nlohmann::json());
+          double target_y = 0.0;
+          if (value.is_object()) {
+            target_y = value.value("y", 0.0);
+          }
+          self->VerifyScroll(target_y, ratio, has_scroll_y);
+        });
+  }
+
+  void VerifyScroll(double target_y, double target_ratio, bool has_scroll_y) {
+    nlohmann::json p;
+    p["expression"] =
+        "({y: window.scrollY, h: document.documentElement.scrollHeight, vh: window.innerHeight})";
+    p["returnByValue"] = true;
+    p["awaitPromise"] = true;
+
+    EvalWithTimeout(
+        p, 1000,
+        [weak = weak_from_this(), target_y, target_ratio, has_scroll_y](
+            bool ok, const nlohmann::json& eval_payload, const std::string& error) {
+          auto self = weak.lock();
+          if (!self || self->finished) {
+            return;
+          }
+          if (!ok) {
+            self->result.scrolled_ok = false;
+            self->result.errors.push_back(error.empty() ? "scroll_verify_failed" : error);
+            self->FinishWeb();
+            return;
+          }
+          const auto value =
+              eval_payload.value("result", nlohmann::json::object()).value("value",
+                                                                          nlohmann::json());
+          const double y = value.value("y", 0.0);
+          const double h = value.value("h", 0.0);
+          const double vh = value.value("vh", 0.0);
+          const double denom = std::max(1.0, h - vh);
+          const double actual_ratio = std::clamp(y / denom, 0.0, 1.0);
+          double expected_ratio = target_ratio;
+          if (has_scroll_y && h > 0.0 && vh > 0.0) {
+            expected_ratio = std::clamp(target_y / denom, 0.0, 1.0);
+          }
+          const bool ok_y = std::abs(y - target_y) <= 50.0;
+          const bool ok_ratio = std::abs(actual_ratio - expected_ratio) <= 0.02;
+          self->result.scrolled_ok = ok_y || ok_ratio;
+          if (!self->result.scrolled_ok) {
+            self->result.errors.push_back("scroll_verify_failed");
+          }
+          self->FinishWeb();
+        });
+  }
+
+  void FinishWeb() {
+    if (finished) {
+      return;
+    }
+    result.wait_ok = ready_ok && stable_ok;
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - web_start)
+                                .count();
+    LogSnapshotRestore(
+        "info", "snapshot_restore_web_done", result.url,
+        {{"snapshot_id", snapshot_id},
+         {"block_id", result.block_id},
+         {"url", result.url},
+         {"navigated_ok", result.navigated_ok},
+         {"wait_ok", result.wait_ok},
+         {"scrolled_ok", result.scrolled_ok},
+         {"elapsed_ms", elapsed_ms},
+         {"errors", result.errors}});
+    Finish();
+  }
+
+  void Finish() {
+    if (finished) {
+      return;
+    }
+    finished = true;
+    const int64_t ended_at_ms = NowUnixMs();
+    const bool overall_ok =
+        layout_ok && result.navigated_ok && result.wait_ok && result.scrolled_ok;
+
+    LogSnapshotRestore(
+        "info", "snapshot_restore_done", result.url,
+        {{"snapshot_id", snapshot_id},
+         {"layout_ok", layout_ok},
+         {"overall_ok", overall_ok},
+         {"web_count", 1},
+         {"errors", layout_errors}});
+
+    nlohmann::json resp;
+    resp["ok"] = true;
+    resp["snapshot_id"] = snapshot_id;
+    resp["started_at_ms"] = restore_started_at_ms;
+    resp["ended_at_ms"] = ended_at_ms;
+    resp["layout_ok"] = layout_ok;
+    resp["layout_errors"] = layout_errors;
+    resp["overall_ok"] = overall_ok;
+    resp["results"] = nlohmann::json::array();
+    resp["results"].push_back(nlohmann::json{
+        {"block_id", result.block_id},
+        {"url", result.url},
+        {"navigated_ok", result.navigated_ok},
+        {"wait_ok", result.wait_ok},
+        {"scrolled_ok", result.scrolled_ok},
+        {"errors", result.errors},
+    });
+
+    PostSuccess(callback, util::DumpCanonical(resp));
+  }
+};
 
 std::optional<nlohmann::json> ParseValueJson(const aw::store::PropertyValue& value) {
   try {
@@ -495,6 +1225,116 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
       return true;
     }
 
+    if (method == "workspace.getLayoutState") {
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["layout"] = BuildWorkspaceLayoutState(*main_window_);
+      callback->Success(resp.dump());
+      return true;
+    }
+
+    if (method == "workspace.createSnapshot") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto note = params.value("note", "");
+      auto ctx = std::make_shared<SnapshotCaptureContext>();
+      ctx->main_window = main_window_;
+      ctx->worker = worker;
+      ctx->callback = callback;
+      ctx->note = note;
+      ctx->Start();
+      return true;
+    }
+
+    if (method == "workspace.restoreSnapshot") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto snapshot_id = params.value("snapshot_id", "");
+      if (snapshot_id.empty()) {
+        callback->Failure(400, "workspace.restoreSnapshot: missing snapshot_id");
+        return true;
+      }
+
+      auto future = worker->Post([snapshot_id](aw::store::StoreApi& api) {
+        return LoadSnapshotPayload(api, snapshot_id);
+      });
+      std::thread([callback, future = std::move(future), main_window = main_window_]() mutable {
+        SnapshotLoadResult load;
+        try {
+          load = future.get();
+        } catch (const std::exception& e) {
+          PostFailure(callback, 500, e.what());
+          return;
+        }
+        if (!load.ok) {
+          PostFailure(callback, 500,
+                      load.error.empty() ? "failed to load snapshot payload" : load.error);
+          return;
+        }
+        PostToUi([callback, main_window, load = std::move(load)]() mutable {
+          auto ctx = std::make_shared<SnapshotRestoreContext>();
+          ctx->main_window = main_window;
+          ctx->callback = callback;
+          ctx->snapshot_id = std::move(load.snapshot_id);
+          ctx->payload = std::move(load.payload);
+          ctx->digest_mismatch = load.digest_mismatch;
+          ctx->Start();
+        });
+      }).detach();
+      return true;
+    }
+
+    if (method == "workspace.pinSnapshot") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto snapshot_id = params.value("snapshot_id", "");
+      if (snapshot_id.empty()) {
+        callback->Failure(400, "workspace.pinSnapshot: missing snapshot_id");
+        return true;
+      }
+      const bool pinned = params.value("pinned", false);
+      auto future = worker->Post([snapshot_id, pinned](aw::store::StoreApi& api) {
+        std::string err;
+        if (!integrations::SetSnapshotPinned(api, snapshot_id, pinned, &err)) {
+          return ErrorResponse(500, err.empty() ? "SetSnapshotPinned failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}}));
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.deleteSnapshot") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto snapshot_id = params.value("snapshot_id", "");
+      if (snapshot_id.empty()) {
+        callback->Failure(400, "workspace.deleteSnapshot: missing snapshot_id");
+        return true;
+      }
+      auto future = worker->Post([snapshot_id](aw::store::StoreApi& api) {
+        std::string err;
+        if (!integrations::DeleteSnapshot(api, snapshot_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "DeleteSnapshot failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}}));
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
     if (method == "workspace.listSchemas") {
       auto worker = main_window_->store_worker();
       if (!worker) {
@@ -630,6 +1470,10 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
           return true;
         }
         query.cursor = *cursor;
+      }
+      const auto workspace_id = params.value("workspace_id", "");
+      if (!workspace_id.empty()) {
+        query.workspace_id = workspace_id;
       }
 
       auto future = worker->Post([view_id, query](aw::store::StoreApi& api) {

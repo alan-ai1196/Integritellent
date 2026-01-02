@@ -185,6 +185,22 @@ bool SeedWorkspace(StoreApi& api, std::string* error) {
   const nlohmann::json page_props = {
       {"_title", {{"type", "text"}}},
   };
+  const nlohmann::json snapshot_props = {
+      {"_title", {{"type", "text"}}},
+      {"_kind", {{"type", "select"}, {"options", {"manual", "auto"}}}},
+      {"_reason",
+       {{"type", "select"},
+        {"options",
+         {"manual_freeze", "run_start", "run_success", "run_fail", "rebuild_enter",
+          "rebuild_apply"}}}},
+      {"_created_at", {{"type", "timestamp"}}},
+      {"_pinned", {{"type", "bool"}}},
+      {"_note", {{"type", "text"}}},
+      {"_payload_ref", {{"type", "text"}}},
+      {"_payload_digest", {{"type", "text"}}},
+      {"_payload_size", {{"type", "number"}}},
+      {"_idem", {{"type", "text"}}},
+  };
 
   const std::vector<SchemaSeed> schema_seeds = {
       {"runs", "Runs",
@@ -194,6 +210,9 @@ bool SeedWorkspace(StoreApi& api, std::string* error) {
       {"adapters", "Adapters",
        BuildSchemaJson("adapters", "Adapters", "adapter", "_title", adapter_props)},
       {"pages", "Pages", BuildSchemaJson("pages", "Pages", "page", "_title", page_props)},
+      {"snapshots", "Snapshots",
+       BuildSchemaJson("snapshots", "Snapshots", "snapshot", "_title",
+                       snapshot_props)},
   };
 
   for (const auto& seed : schema_seeds) {
@@ -208,11 +227,17 @@ bool SeedWorkspace(StoreApi& api, std::string* error) {
       "_title", "_status", "_reason", "_patch_summary", "_started_at", "_ended_at"};
   const nlohmann::json adapter_columns = {"_title", "_status", "_origin"};
   const nlohmann::json page_columns = {"_title"};
+  const nlohmann::json snapshot_columns = {"_kind", "_reason", "_pinned", "_note"};
   const nlohmann::json empty_filters = nlohmann::json::array();
   const nlohmann::json failed_filters =
       nlohmann::json::array({{{"op", "eq"}, {"key", "_status"}, {"value", "FAILED"}}});
   const nlohmann::json sort_started_desc = {{"key", "_started_at"}, {"dir", "desc"}};
   const nlohmann::json sort_title_asc = {{"key", "_title"}, {"dir", "asc"}};
+  const nlohmann::json sort_created_desc = {{"key", "created_at"}, {"dir", "desc"}};
+  const nlohmann::json snapshot_auto_filters =
+      nlohmann::json::array({{{"op", "eq"}, {"key", "_kind"}, {"value", "auto"}}});
+  const nlohmann::json snapshot_manual_filters =
+      nlohmann::json::array({{{"op", "eq"}, {"key", "_kind"}, {"value", "manual"}}});
 
   const std::vector<ViewSeed> view_seeds = {
       {"runs_all",
@@ -245,6 +270,25 @@ bool SeedWorkspace(StoreApi& api, std::string* error) {
        "table",
        BuildViewJson("pages_all", "pages", "All Pages", "table", page_columns,
                      empty_filters, sort_title_asc, 50)},
+      {"snapshots_all",
+       "snapshots",
+       "All Snapshots",
+       "table",
+       BuildViewJson("snapshots_all", "snapshots", "All Snapshots", "table",
+                     snapshot_columns, empty_filters, sort_created_desc, 100)},
+      {"snapshots_auto",
+       "snapshots",
+       "Auto Snapshots",
+       "table",
+       BuildViewJson("snapshots_auto", "snapshots", "Auto Snapshots", "table",
+                     snapshot_columns, snapshot_auto_filters, sort_created_desc, 100)},
+      {"snapshots_manual",
+       "snapshots",
+       "Manual Snapshots",
+       "table",
+       BuildViewJson("snapshots_manual", "snapshots", "Manual Snapshots", "table",
+                     snapshot_columns, snapshot_manual_filters, sort_created_desc,
+                     100)},
   };
 
   for (const auto& seed : view_seeds) {

@@ -82,6 +82,7 @@ struct RunQueryResult {
 struct ViewQueryParams {
   int limit = 50;
   std::optional<QueryCursor> cursor;
+  std::optional<std::string> workspace_id;
 };
 
 struct ViewQueryRow {

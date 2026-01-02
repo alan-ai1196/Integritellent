@@ -128,6 +128,17 @@ export function App() {
     const [logFilter, setLogFilter] = useState("");
     const [rebuildFilter, setRebuildFilter] = useState("");
     const [safeOverride, setSafeOverride] = useState(false);
+    const [snapshotNote, setSnapshotNote] = useState("");
+    const [snapshotModalOpen, setSnapshotModalOpen] = useState(false);
+    const [snapshotBusy, setSnapshotBusy] = useState(false);
+    const [snapshotError, setSnapshotError] = useState("");
+    const [snapshotLastId, setSnapshotLastId] = useState("");
+    const [restoreBusy, setRestoreBusy] = useState(false);
+    const [restoreError, setRestoreError] = useState("");
+    const [restoreResult, setRestoreResult] = useState(null);
+    const [snapshotRows, setSnapshotRows] = useState([]);
+    const [snapshotLoading, setSnapshotLoading] = useState(false);
+    const [snapshotListError, setSnapshotListError] = useState("");
     const [workspaceSchemas, setWorkspaceSchemas] = useState([]);
     const [workspaceViews, setWorkspaceViews] = useState([]);
     const [workspaceViewId, setWorkspaceViewId] = useState("");
@@ -161,6 +172,7 @@ export function App() {
     const [eventPayload, setEventPayload] = useState(null);
     const [eventPayloadLoading, setEventPayloadLoading] = useState(false);
     const [eventPayloadError, setEventPayloadError] = useState("");
+    const workspaceRootId = "page_home";
     useEffect(() => {
         (async () => {
             try {
@@ -299,6 +311,11 @@ export function App() {
     useEffect(() => {
         if (activeTab !== "Workspace")
             return;
+        refreshSnapshots();
+    }, [activeTab]);
+    useEffect(() => {
+        if (activeTab !== "Workspace")
+            return;
         let alive = true;
         const tick = async () => {
             try {
@@ -424,7 +441,14 @@ export function App() {
                 const indexerLastIndex = indexerStatus?.last_index_time ?? 0;
                 const indexerOffset = indexerStatus?.last_offset ?? 0;
                 const indexerError = indexerStatusError || indexerStatus?.last_error || "";
-                return (_jsxs("div", { className: "workspace-grid", children: [_jsxs("div", { className: "workspace-column", children: [_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Pages" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void refreshPages(), disabled: pagesLoading, children: "Refresh" })] }), pagesError ? _jsx("div", { className: "muted", children: pagesError }) : null, pagesLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, _jsxs("div", { className: "pages-table", children: [_jsx("div", { className: "pages-row pages-header", style: pageGridStyle, children: pageColumns.map((column) => (_jsx("div", { className: "cell", children: columnLabel(column) }, column))) }), pagesRows.map((row) => (_jsx("div", { className: `pages-row ${selectedPageId === row.block_id ? "active" : ""}`, style: pageGridStyle, onClick: () => setSelectedPageId(row.block_id), children: pageColumns.map((column) => {
+                return (_jsxs("div", { className: "workspace-grid", children: [_jsxs("div", { className: "workspace-column", children: [_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Snapshots" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => {
+                                                    setSnapshotError("");
+                                                    setSnapshotModalOpen(true);
+                                                }, disabled: snapshotBusy, children: snapshotBusy ? "Freezing..." : "Freeze Snapshot" }), _jsx("button", { onClick: () => void restoreSnapshot(snapshotLastId), disabled: !snapshotLastId || restoreBusy, children: restoreBusy ? "Restoring..." : "Restore Last" }), _jsx("button", { onClick: () => void refreshSnapshots(), disabled: snapshotLoading, children: "Refresh" })] }), snapshotLastId ? (_jsxs("div", { className: "muted", children: ["Last snapshot: ", _jsx("span", { className: "mono", children: shortText(snapshotLastId, 18) })] })) : (_jsx("div", { className: "muted", children: "Capture layout + url + scroll for the WebPanel." })), snapshotError ? _jsx("div", { className: "muted", children: snapshotError }) : null, restoreError ? _jsx("div", { className: "muted", children: restoreError }) : null, restoreResult ? (_jsxs("div", { className: "muted", style: { marginTop: 6 }, children: [_jsxs("div", { children: ["Restore: ", restoreResult.overall_ok ? "ok" : "check failures"] }), restoreResult.results?.map((item) => (_jsxs("div", { children: [shortText(item.url || item.block_id, 48), " · nav ", item.navigated_ok ? "ok" : "fail", " · wait ", item.wait_ok ? "ok" : "fail", " · scroll ", item.scrolled_ok ? "ok" : "fail"] }, `${item.block_id}_${item.url}`)))] })) : null, snapshotLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, snapshotListError ? _jsx("div", { className: "muted", children: snapshotListError }) : null, _jsxs("div", { className: "snapshots-table", children: [_jsxs("div", { className: "snapshots-row snapshots-header", children: [_jsx("div", { className: "cell", children: "Created" }), _jsx("div", { className: "cell", children: "Kind" }), _jsx("div", { className: "cell", children: "Reason" }), _jsx("div", { className: "cell", children: "Note" }), _jsx("div", { className: "cell", children: "Pinned" }), _jsx("div", { className: "cell", children: "Actions" })] }), snapshotRows.map((row) => {
+                                            const values = row.values ?? {};
+                                            const pinned = Boolean(values._pinned);
+                                            return (_jsxs("div", { className: "snapshots-row", children: [_jsx("div", { className: "cell", children: formatTs(row.updated_at) || "-" }), _jsx("div", { className: "cell", children: values._kind ?? "-" }), _jsx("div", { className: "cell", children: values._reason ?? "-" }), _jsx("div", { className: "cell", children: values._note ? shortText(values._note, 40) : "-" }), _jsx("div", { className: "cell", children: pinned ? "yes" : "-" }), _jsxs("div", { className: "cell", children: [_jsx("button", { onClick: () => void restoreSnapshot(row.block_id), children: "Restore" }), _jsx("button", { onClick: () => void pinSnapshot(row.block_id, !pinned), children: pinned ? "Unpin" : "Pin" }), _jsx("button", { onClick: () => void deleteSnapshot(row.block_id, pinned), children: "Delete" })] })] }, row.block_id));
+                                        }), !snapshotRows.length && !snapshotLoading ? (_jsx("div", { className: "muted", style: { marginTop: 8 }, children: "No snapshots yet." })) : null] })] }), _jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Pages" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void refreshPages(), disabled: pagesLoading, children: "Refresh" })] }), pagesError ? _jsx("div", { className: "muted", children: pagesError }) : null, pagesLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, _jsxs("div", { className: "pages-table", children: [_jsx("div", { className: "pages-row pages-header", style: pageGridStyle, children: pageColumns.map((column) => (_jsx("div", { className: "cell", children: columnLabel(column) }, column))) }), pagesRows.map((row) => (_jsx("div", { className: `pages-row ${selectedPageId === row.block_id ? "active" : ""}`, style: pageGridStyle, onClick: () => setSelectedPageId(row.block_id), children: pageColumns.map((column) => {
                                                         const rawValue = row.values?.[column];
                                                         const value = column === "_title" && (rawValue === null || rawValue === undefined)
                                                             ? row.block_id
@@ -481,6 +505,91 @@ export function App() {
     })();
     async function openUrl(nextUrl) {
         await nativeCall("openUrl", { url: nextUrl });
+    }
+
+    async function createSnapshot() {
+        setSnapshotBusy(true);
+        setSnapshotError("");
+        try {
+            const resp = await nativeCall("workspace.createSnapshot", snapshotNote ? { note: snapshotNote } : {});
+            setSnapshotLastId(resp.snapshot_id ?? "");
+            await refreshSnapshots();
+            setSnapshotModalOpen(false);
+            setSnapshotNote("");
+        }
+        catch (e) {
+            setSnapshotError(e.message);
+        }
+        finally {
+            setSnapshotBusy(false);
+        }
+    }
+
+    async function restoreSnapshot(snapshotId) {
+        if (!snapshotId)
+            return;
+        setRestoreBusy(true);
+        setRestoreError("");
+        try {
+            const resp = await nativeCall("workspace.restoreSnapshot", {
+                snapshot_id: snapshotId
+            });
+            setRestoreResult(resp);
+        }
+        catch (e) {
+            setRestoreError(e.message);
+            setRestoreResult(null);
+        }
+        finally {
+            setRestoreBusy(false);
+        }
+    }
+
+    async function refreshSnapshots() {
+        setSnapshotLoading(true);
+        setSnapshotListError("");
+        try {
+            const resp = await nativeCall("workspace.queryView", {
+                view_id: "snapshots_all",
+                workspace_id: workspaceRootId
+            });
+            setSnapshotRows(resp.rows ?? []);
+        }
+        catch (e) {
+            setSnapshotListError(e.message);
+        }
+        finally {
+            setSnapshotLoading(false);
+        }
+    }
+
+    async function pinSnapshot(snapshotId, pinned) {
+        if (!snapshotId)
+            return;
+        setSnapshotListError("");
+        try {
+            await nativeCall("workspace.pinSnapshot", { snapshot_id: snapshotId, pinned });
+            await refreshSnapshots();
+        }
+        catch (e) {
+            setSnapshotListError(e.message);
+        }
+    }
+
+    async function deleteSnapshot(snapshotId, pinned) {
+        if (!snapshotId)
+            return;
+        if (pinned && !window.confirm("This snapshot is pinned. Delete anyway?")) {
+            return;
+        }
+        setSnapshotListError("");
+        try {
+            await nativeCall("workspace.deleteSnapshot", { snapshot_id: snapshotId });
+            await refreshSnapshots();
+        }
+        catch (e) {
+            setSnapshotListError(e.message);
+        }
     }
     async function runAdapter(startUrl) {
         const r = await nativeCall("runAdapter", { adapter_id: "demo-site", start_url: startUrl });
@@ -767,5 +876,8 @@ export function App() {
                                     return rebuildFilter ? text.includes(rebuildFilter.toLowerCase()) : true;
                                 })
                                     .slice(0, 50)
-                                    .map((c, idx) => (_jsxs("button", { onClick: () => applyRebuildChoice(c), children: [c.role, " \u2014 ", c.name] }, `${c.element_id ?? idx}`))) }), rebuildCandidates.length > 50 ? (_jsx("div", { className: "muted", style: { marginTop: 8 }, children: "showing first 50 candidates" })) : null] })) : null, tabContent] })] }));
+                                    .map((c, idx) => (_jsxs("button", { onClick: () => applyRebuildChoice(c), children: [c.role, " \u2014 ", c.name] }, `${c.element_id ?? idx}`))) }), rebuildCandidates.length > 50 ? (_jsx("div", { className: "muted", style: { marginTop: 8 }, children: "showing first 50 candidates" })) : null] })) : null, tabContent] }), snapshotModalOpen ? (_jsx("div", { className: "modal-backdrop", children: _jsxs("div", { className: "modal", children: [_jsx("div", { className: "modal-title", children: "Freeze Snapshot" }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Optional note to help identify this snapshot later." }), _jsx("textarea", { className: "modal-textarea", placeholder: "Note (optional)", value: snapshotNote, onChange: (e) => setSnapshotNote(e.target.value) }), _jsxs("div", { className: "modal-actions", children: [_jsx("button", { onClick: () => {
+                                                        setSnapshotModalOpen(false);
+                                                        setSnapshotNote("");
+                                                    }, disabled: snapshotBusy, children: "Cancel" }), _jsx("button", { onClick: () => void createSnapshot(), disabled: snapshotBusy, children: snapshotBusy ? "Saving..." : "Save Snapshot" })] })] }) })) : null] }));
 }

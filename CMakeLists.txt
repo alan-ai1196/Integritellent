@@ -62,6 +62,8 @@ add_executable(AgenticWorkspace WIN32
   src/app/win/main_window.cc
   src/app/win/main_window.h
   src/app/win/layout.cc
+  src/app/workspace_layout.cc
+  src/app/workspace_layout.h
   src/app/cef/client_app.cc
   src/app/cef/client_handler.cc
   src/app/cef/scheme_handler.cc
@@ -80,6 +82,12 @@ add_executable(AgenticWorkspace WIN32
   src/integrations/log_indexer.h
   src/integrations/log_indexer_service.cc
   src/integrations/log_indexer_service.h
+  src/integrations/snapshotter.cc
+  src/integrations/snapshotter.h
+  src/integrations/snapshot_payload.cc
+  src/integrations/snapshot_payload.h
+  src/integrations/workspace_snapshot.cc
+  src/integrations/workspace_snapshot.h
   src/adapters/adapter_spec.cc
   src/adapters/adapter_spec.h
   src/adapters/adapter_store.cc
@@ -123,6 +131,10 @@ add_executable(IntegritellentRunner
   src/integrations/log_indexer.h
   src/integrations/log_indexer_service.cc
   src/integrations/log_indexer_service.h
+  src/integrations/snapshot_payload.cc
+  src/integrations/snapshot_payload.h
+  src/integrations/workspace_snapshot.cc
+  src/integrations/workspace_snapshot.h
   src/adapters/adapter_spec.cc
   src/adapters/adapter_spec.h
   src/adapters/adapter_store.cc

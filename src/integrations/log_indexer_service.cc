@@ -25,10 +25,12 @@ int64_t NowUnixMs() {
 
 LogIndexerService::LogIndexerService(std::shared_ptr<store::StoreWorker> worker,
                                      std::filesystem::path actions_path,
-                                     std::string source)
+                                     std::string source,
+                                     Snapshotter* snapshotter)
     : worker_(std::move(worker)),
       actions_path_(std::move(actions_path)),
-      source_(std::move(source)) {}
+      source_(std::move(source)),
+      snapshotter_(snapshotter) {}
 
 LogIndexerService::~LogIndexerService() { Stop(); }
 
@@ -106,11 +108,12 @@ void LogIndexerService::ThreadMain() {
     }
 
     auto future = worker_->Post(
-        [path = actions_path_, source = source_, do_reindex, from_beginning](
-            aw::store::StoreApi& api) {
+        [path = actions_path_, source = source_, do_reindex, from_beginning,
+         snapshotter = snapshotter_](aw::store::StoreApi& api) {
           return IndexActionsLogIncremental(api, path, source, kMaxLinesPerTick,
                                             kMaxBytesPerTick,
-                                            do_reindex && from_beginning);
+                                            do_reindex && from_beginning,
+                                            snapshotter);
         });
 
     LogIndexResult result;

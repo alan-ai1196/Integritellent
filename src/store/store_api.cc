@@ -246,12 +246,18 @@ struct ViewFilterSpec {
   nlohmann::json value;
 };
 
+struct ViewSortSpec {
+  std::string key;
+  std::string dir;
+};
+
 struct ViewSpec {
   std::string view_id;
   std::string schema_id;
   std::string type;
   std::vector<std::string> columns;
   std::vector<ViewFilterSpec> filters;
+  std::optional<ViewSortSpec> sort;
   int page_size = 50;
 };
 
@@ -308,6 +314,7 @@ bool ParseViewSpec(const std::string& view_json, ViewSpec* out, std::string* err
   out->type.clear();
   out->columns.clear();
   out->filters.clear();
+  out->sort.reset();
   out->page_size = 50;
   nlohmann::json parsed;
   try {
@@ -372,6 +379,25 @@ bool ParseViewSpec(const std::string& view_json, ViewSpec* out, std::string* err
       }
       out->filters.push_back(std::move(spec));
     }
+  }
+  if (parsed.contains("sort") && !parsed.at("sort").is_null()) {
+    if (!parsed.at("sort").is_object()) {
+      if (error) *error = "view_json sort must be an object";
+      return false;
+    }
+    const auto& sort = parsed.at("sort");
+    if (!sort.contains("key") || !sort.at("key").is_string()) {
+      if (error) *error = "view_json sort missing key";
+      return false;
+    }
+    ViewSortSpec spec;
+    spec.key = sort.at("key").get<std::string>();
+    if (sort.contains("dir") && sort.at("dir").is_string()) {
+      spec.dir = sort.at("dir").get<std::string>();
+    } else {
+      spec.dir = "desc";
+    }
+    out->sort = std::move(spec);
   }
   if (parsed.contains("page_size")) {
     const auto& page_size = parsed.at("page_size");
@@ -1897,6 +1923,27 @@ bool StoreApi::QueryView(const std::string& view_id, const ViewQueryParams& para
   if (limit <= 0) limit = 50;
   if (limit > 200) limit = 200;
 
+  std::string sort_key = "b.updated_at";
+  bool sort_desc = true;
+  if (view_spec.sort) {
+    if (view_spec.sort->key == "created_at") {
+      sort_key = "b.created_at";
+    } else if (view_spec.sort->key == "updated_at") {
+      sort_key = "b.updated_at";
+    }
+    std::string dir = view_spec.sort->dir;
+    for (auto& c : dir) {
+      if (c >= 'A' && c <= 'Z') {
+        c = static_cast<char>(c - 'A' + 'a');
+      }
+    }
+    if (dir == "asc") {
+      sort_desc = false;
+    }
+  }
+  const std::string sort_dir = sort_desc ? "DESC" : "ASC";
+  const std::string cursor_op = sort_desc ? "<" : ">";
+
   enum class BindType { kText, kInt64, kNull };
   struct BindParam {
     BindType type = BindType::kNull;
@@ -1904,7 +1951,7 @@ bool StoreApi::QueryView(const std::string& view_id, const ViewQueryParams& para
     int64_t int64_value = 0;
   };
   std::vector<BindParam> binds;
-  std::string sql = "SELECT b.id, b.updated_at FROM blocks b WHERE b.type = ?";
+  std::string sql = "SELECT b.id, " + sort_key + " FROM blocks b WHERE b.type = ?";
   binds.push_back(BindParam{BindType::kText, schema_spec.block_type, 0});
 
   bool no_results = false;
@@ -1972,13 +2019,20 @@ bool StoreApi::QueryView(const std::string& view_id, const ViewQueryParams& para
   if (no_results) {
     return true;
   }
+  if (params.workspace_id && !params.workspace_id->empty()) {
+    sql +=
+        " AND EXISTS (SELECT 1 FROM relations r WHERE r.from_block_id = ? "
+        "AND r.to_block_id = b.id AND r.rel_type = 'workspace->snapshot')";
+    binds.push_back(BindParam{BindType::kText, *params.workspace_id, 0});
+  }
   if (params.cursor) {
-    sql += " AND (b.updated_at < ? OR (b.updated_at = ? AND b.id < ?))";
+    sql += " AND (" + sort_key + " " + cursor_op + " ? OR (" + sort_key + " = ? AND b.id " +
+           cursor_op + " ?))";
     binds.push_back(BindParam{BindType::kInt64, "", params.cursor->updated_at_ms});
     binds.push_back(BindParam{BindType::kInt64, "", params.cursor->updated_at_ms});
     binds.push_back(BindParam{BindType::kText, params.cursor->id, 0});
   }
-  sql += " ORDER BY b.updated_at DESC, b.id DESC LIMIT ?";
+  sql += " ORDER BY " + sort_key + " " + sort_dir + ", b.id " + sort_dir + " LIMIT ?";
   binds.push_back(BindParam{BindType::kInt64, "", limit});
 
   ScopedStmt stmt;

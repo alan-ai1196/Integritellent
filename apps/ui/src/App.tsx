@@ -234,6 +234,17 @@ export function App() {
   const [logFilter, setLogFilter] = useState<string>("");
   const [rebuildFilter, setRebuildFilter] = useState<string>("");
   const [safeOverride, setSafeOverride] = useState<boolean>(false);
+  const [snapshotNote, setSnapshotNote] = useState<string>("");
+  const [snapshotModalOpen, setSnapshotModalOpen] = useState<boolean>(false);
+  const [snapshotBusy, setSnapshotBusy] = useState<boolean>(false);
+  const [snapshotError, setSnapshotError] = useState<string>("");
+  const [snapshotLastId, setSnapshotLastId] = useState<string>("");
+  const [restoreBusy, setRestoreBusy] = useState<boolean>(false);
+  const [restoreError, setRestoreError] = useState<string>("");
+  const [restoreResult, setRestoreResult] = useState<any>(null);
+  const [snapshotRows, setSnapshotRows] = useState<QueryViewRow[]>([]);
+  const [snapshotLoading, setSnapshotLoading] = useState<boolean>(false);
+  const [snapshotListError, setSnapshotListError] = useState<string>("");
   const [workspaceSchemas, setWorkspaceSchemas] = useState<SchemaRow[]>([]);
   const [workspaceViews, setWorkspaceViews] = useState<ViewRow[]>([]);
   const [workspaceViewId, setWorkspaceViewId] = useState<string>("");
@@ -269,6 +280,7 @@ export function App() {
   const [eventPayload, setEventPayload] = useState<LogEventPayloadResponse | null>(null);
   const [eventPayloadLoading, setEventPayloadLoading] = useState<boolean>(false);
   const [eventPayloadError, setEventPayloadError] = useState<string>("");
+  const workspaceRootId = "page_home";
 
   useEffect(() => {
     (async () => {
@@ -392,6 +404,11 @@ export function App() {
     return () => {
       alive = false;
     };
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== "Workspace") return;
+    void refreshSnapshots();
   }, [activeTab]);
 
   useEffect(() => {
@@ -549,6 +566,98 @@ export function App() {
         return (
           <div className="workspace-grid">
             <div className="workspace-column">
+              <div className="card">
+                <div className="workspace-header">
+                  <div>Snapshots</div>
+                  <div className="spacer" />
+                  <button
+                    onClick={() => {
+                      setSnapshotError("");
+                      setSnapshotModalOpen(true);
+                    }}
+                    disabled={snapshotBusy}
+                  >
+                    {snapshotBusy ? "Freezing..." : "Freeze Snapshot"}
+                  </button>
+                  <button
+                    onClick={() => void restoreSnapshot(snapshotLastId)}
+                    disabled={!snapshotLastId || restoreBusy}
+                  >
+                    {restoreBusy ? "Restoring..." : "Restore Last"}
+                  </button>
+                  <button onClick={() => void refreshSnapshots()} disabled={snapshotLoading}>
+                    Refresh
+                  </button>
+                </div>
+                {snapshotLastId ? (
+                  <div className="muted">
+                    Last snapshot: <span className="mono">{shortText(snapshotLastId, 18)}</span>
+                  </div>
+                ) : (
+                  <div className="muted">Capture layout + url + scroll for the WebPanel.</div>
+                )}
+                {snapshotError ? <div className="muted">{snapshotError}</div> : null}
+                {restoreError ? <div className="muted">{restoreError}</div> : null}
+                {restoreResult ? (
+                  <div className="muted" style={{ marginTop: 6 }}>
+                    <div>
+                      Restore:{" "}
+                      {restoreResult.overall_ok ? "ok" : "check failures"}
+                    </div>
+                    {restoreResult.results?.map((item: any) => (
+                      <div key={`${item.block_id}_${item.url}`}>
+                        {shortText(item.url || item.block_id, 48)} · nav{" "}
+                        {item.navigated_ok ? "ok" : "fail"} · wait{" "}
+                        {item.wait_ok ? "ok" : "fail"} · scroll{" "}
+                        {item.scrolled_ok ? "ok" : "fail"}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {snapshotLoading ? <div className="muted">loading...</div> : null}
+                {snapshotListError ? <div className="muted">{snapshotListError}</div> : null}
+                <div className="snapshots-table">
+                  <div className="snapshots-row snapshots-header">
+                    <div className="cell">Created</div>
+                    <div className="cell">Kind</div>
+                    <div className="cell">Reason</div>
+                    <div className="cell">Note</div>
+                    <div className="cell">Pinned</div>
+                    <div className="cell">Actions</div>
+                  </div>
+                  {snapshotRows.map((row) => {
+                    const values = row.values ?? {};
+                    const pinned = Boolean(values._pinned);
+                    return (
+                      <div key={row.block_id} className="snapshots-row">
+                        <div className="cell">{formatTs(row.updated_at) || "-"}</div>
+                        <div className="cell">{values._kind ?? "-"}</div>
+                        <div className="cell">{values._reason ?? "-"}</div>
+                        <div className="cell">
+                          {values._note ? shortText(values._note, 40) : "-"}
+                        </div>
+                        <div className="cell">{pinned ? "yes" : "-"}</div>
+                        <div className="cell">
+                          <button onClick={() => void restoreSnapshot(row.block_id)}>
+                            Restore
+                          </button>
+                          <button onClick={() => void pinSnapshot(row.block_id, !pinned)}>
+                            {pinned ? "Unpin" : "Pin"}
+                          </button>
+                          <button onClick={() => void deleteSnapshot(row.block_id, pinned)}>
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {!snapshotRows.length && !snapshotLoading ? (
+                    <div className="muted" style={{ marginTop: 8 }}>
+                      No snapshots yet.
+                    </div>
+                  ) : null}
+                </div>
+              </div>
               <div className="card">
                 <div className="workspace-header">
                   <div>Pages</div>
@@ -1065,6 +1174,83 @@ export function App() {
     await nativeCall("openUrl", { url: nextUrl });
   }
 
+  async function createSnapshot() {
+    setSnapshotBusy(true);
+    setSnapshotError("");
+    try {
+      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>(
+        "workspace.createSnapshot",
+        snapshotNote ? { note: snapshotNote } : {}
+      );
+      setSnapshotLastId(resp.snapshot_id ?? "");
+      await refreshSnapshots();
+      setSnapshotModalOpen(false);
+      setSnapshotNote("");
+    } catch (e) {
+      setSnapshotError((e as Error).message);
+    } finally {
+      setSnapshotBusy(false);
+    }
+  }
+
+  async function restoreSnapshot(snapshotId: string) {
+    if (!snapshotId) return;
+    setRestoreBusy(true);
+    setRestoreError("");
+    try {
+      const resp = await nativeCall<any>("workspace.restoreSnapshot", {
+        snapshot_id: snapshotId
+      });
+      setRestoreResult(resp);
+    } catch (e) {
+      setRestoreError((e as Error).message);
+      setRestoreResult(null);
+    } finally {
+      setRestoreBusy(false);
+    }
+  }
+
+  async function refreshSnapshots() {
+    setSnapshotLoading(true);
+    setSnapshotListError("");
+    try {
+      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
+        view_id: "snapshots_all",
+        workspace_id: workspaceRootId
+      });
+      setSnapshotRows(resp.rows ?? []);
+    } catch (e) {
+      setSnapshotListError((e as Error).message);
+    } finally {
+      setSnapshotLoading(false);
+    }
+  }
+
+  async function pinSnapshot(snapshotId: string, pinned: boolean) {
+    if (!snapshotId) return;
+    setSnapshotListError("");
+    try {
+      await nativeCall("workspace.pinSnapshot", { snapshot_id: snapshotId, pinned });
+      await refreshSnapshots();
+    } catch (e) {
+      setSnapshotListError((e as Error).message);
+    }
+  }
+
+  async function deleteSnapshot(snapshotId: string, pinned: boolean) {
+    if (!snapshotId) return;
+    if (pinned && !window.confirm("This snapshot is pinned. Delete anyway?")) {
+      return;
+    }
+    setSnapshotListError("");
+    try {
+      await nativeCall("workspace.deleteSnapshot", { snapshot_id: snapshotId });
+      await refreshSnapshots();
+    } catch (e) {
+      setSnapshotListError((e as Error).message);
+    }
+  }
+
   async function runAdapter(startUrl: string) {
     const r = await nativeCall("runAdapter", { adapter_id: "demo-site", start_url: startUrl });
     setLastAdapterStartUrl(startUrl);
@@ -1465,6 +1651,36 @@ export function App() {
         ) : null}
         {tabContent}
       </div>
+      {snapshotModalOpen ? (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <div className="modal-title">Freeze Snapshot</div>
+            <div className="muted" style={{ marginTop: 6 }}>
+              Optional note to help identify this snapshot later.
+            </div>
+            <textarea
+              className="modal-textarea"
+              placeholder="Note (optional)"
+              value={snapshotNote}
+              onChange={(e) => setSnapshotNote(e.target.value)}
+            />
+            <div className="modal-actions">
+              <button
+                onClick={() => {
+                  setSnapshotModalOpen(false);
+                  setSnapshotNote("");
+                }}
+                disabled={snapshotBusy}
+              >
+                Cancel
+              </button>
+              <button onClick={() => void createSnapshot()} disabled={snapshotBusy}>
+                {snapshotBusy ? "Saving..." : "Save Snapshot"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

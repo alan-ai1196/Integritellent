@@ -12,6 +12,7 @@
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json_canon.h"
+#include "integrations/snapshotter.h"
 
 namespace aw::integrations {
 namespace {
@@ -144,7 +145,8 @@ LogIndexResult IndexActionsLogInternal(aw::store::StoreApi& api,
                                        const std::string& source,
                                        int64_t max_lines,
                                        int64_t max_bytes,
-                                       bool from_beginning) {
+                                       bool from_beginning,
+                                       Snapshotter* snapshotter) {
   LogIndexResult result;
   if (source.empty()) {
     result.error = "source is required";
@@ -280,6 +282,9 @@ LogIndexResult IndexActionsLogInternal(aw::store::StoreApi& api,
       return result;
     }
     result.stats.events_indexed++;
+    if (snapshotter) {
+      snapshotter->OnLogEvent(row);
+    }
 
     if (event_type == "adapter_run_start") {
       current_rebuild_id.clear();
@@ -460,8 +465,9 @@ LogIndexResult IndexActionsLogInternal(aw::store::StoreApi& api,
 
 LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
                                const std::filesystem::path& actions_path,
-                               const std::string& source) {
-  return IndexActionsLogInternal(api, actions_path, source, 0, 0, false);
+                               const std::string& source,
+                               Snapshotter* snapshotter) {
+  return IndexActionsLogInternal(api, actions_path, source, 0, 0, false, snapshotter);
 }
 
 LogIndexResult IndexActionsLogIncremental(aw::store::StoreApi& api,
@@ -469,14 +475,15 @@ LogIndexResult IndexActionsLogIncremental(aw::store::StoreApi& api,
                                           const std::string& source,
                                           int64_t max_lines,
                                           int64_t max_bytes,
-                                          bool from_beginning) {
+                                          bool from_beginning,
+                                          Snapshotter* snapshotter) {
   LogIndexResult result;
   std::string err;
   const bool ok = api.RunInTransaction(
       [&](aw::store::StoreApi& api_ref) {
         result =
             IndexActionsLogInternal(api_ref, actions_path, source, max_lines, max_bytes,
-                                    from_beginning);
+                                    from_beginning, snapshotter);
         return result.ok;
       },
       &err);
