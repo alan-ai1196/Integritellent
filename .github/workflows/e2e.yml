@@ -72,6 +72,65 @@ jobs:
           New-Item -ItemType Directory -Force -Path out | Out-Null
           & out/build/bin/Release/IntegritellentRunner.exe --run-e2e=demo --start-demo-site --out-dir="$PWD/out/e2e_runs"
 
+      - name: Resolve E2E run root
+        if: always()
+        shell: pwsh
+        run: |
+          $runRoot = Get-ChildItem -Path out/e2e_runs -Directory -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $runRoot) {
+            Write-Host "No E2E run root found."
+            "INTEGRITELLENT_RUN_ROOT=" | Out-File -FilePath $env:GITHUB_ENV -Append
+            exit 0
+          }
+          "INTEGRITELLENT_RUN_ROOT=$($runRoot.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Run snapshot selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $reportPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "snapshot_selfcheck.txt"
+          $stdoutPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "snapshot_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --snapshot-selfcheck --out-dir="$env:INTEGRITELLENT_RUN_ROOT" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          if (-not (Test-Path $reportPath)) {
+            Copy-Item -Force $stdoutPath $reportPath
+          }
+          if ($LASTEXITCODE -ne 0) {
+            throw "snapshot selfcheck failed"
+          }
+
+      - name: Collect snapshot selfcheck artifacts (on failure)
+        if: failure()
+        shell: pwsh
+        run: |
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            exit 0
+          }
+          $actionsPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "Integritellent\\logs\\actions.jsonl"
+          $tailPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "actions_tail.jsonl"
+          if (Test-Path $actionsPath) {
+            Get-Content -Path $actionsPath -Tail 2000 | Set-Content -Path $tailPath
+          }
+
+      - name: Upload snapshot selfcheck artifacts (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-snapshot-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_RUN_ROOT }}/snapshot_selfcheck.txt
+            ${{ env.INTEGRITELLENT_RUN_ROOT }}/Integritellent/workspace/integritellent.db
+            ${{ env.INTEGRITELLENT_RUN_ROOT }}/Integritellent/workspace/snapshots
+            ${{ env.INTEGRITELLENT_RUN_ROOT }}/actions_tail.jsonl
+
       - name: Check diagnostics zip (on failure)
         if: failure()
         id: diag_zip_check
