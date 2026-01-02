@@ -118,7 +118,8 @@ namespace aw
 
         if (!data_)
         {
-          static const char kFallbackHtml[] = R"HTML(
+          const std::string html =
+              std::string(R"HTML(
 <!doctype html>
 <html>
   <head>
@@ -131,15 +132,19 @@ namespace aw
   </head>
   <body>
     <h2>UI build not found</h2>
+    <p>Expected UI dist directory:</p>
+    <pre><code>)HTML") +
+              ui_dist_dir_.string() +
+              std::string(R"HTML(</code></pre>
     <p>Run:</p>
     <pre><code>pnpm -C apps/ui install
 pnpm -C apps/ui build</code></pre>
     <p>Then reload this window.</p>
+    <p style="opacity: 0.7">Tip: If you launched the exe directly from <code>out/build/bin</code>, use <code>scripts/run.ps1</code> or pass <code>--root=&lt;repo&gt;</code>.</p>
   </body>
 </html>
-)HTML";
-          const auto *begin = reinterpret_cast<const uint8_t *>(kFallbackHtml);
-          data_ = std::vector<uint8_t>(begin, begin + strlen(kFallbackHtml));
+)HTML");
+          data_ = std::vector<uint8_t>(html.begin(), html.end());
           mime_type_ = "text/html";
           status_ = 404;
         }

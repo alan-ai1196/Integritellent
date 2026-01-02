@@ -1,6 +1,7 @@
 #include <windows.h>
 
 #include <filesystem>
+#include <system_error>
 #include <string>
 
 #include "app/cef/client_app.h"
@@ -16,6 +17,47 @@
 namespace
 {
 
+  bool LooksLikeRepoRoot(const std::filesystem::path &candidate)
+  {
+    std::error_code ec;
+    if (!std::filesystem::exists(candidate / "CMakeLists.txt", ec) || ec)
+    {
+      return false;
+    }
+    if (!std::filesystem::exists(candidate / "apps" / "ui" / "package.json", ec) || ec)
+    {
+      return false;
+    }
+    return true;
+  }
+
+  std::optional<std::filesystem::path> TryFindRepoRootUpwards(std::filesystem::path start)
+  {
+    std::error_code ec;
+    start = std::filesystem::weakly_canonical(start, ec);
+    if (ec)
+    {
+      // Fall back to original if canonicalization fails.
+      ec.clear();
+    }
+
+    // Walk upwards until we hit filesystem root.
+    for (auto cur = start; !cur.empty();)
+    {
+      if (LooksLikeRepoRoot(cur))
+      {
+        return cur;
+      }
+      const auto parent = cur.parent_path();
+      if (parent == cur)
+      {
+        break;
+      }
+      cur = parent;
+    }
+    return std::nullopt;
+  }
+
   std::filesystem::path ResolveRepoRootFromArg(const CefRefPtr<CefCommandLine> &cmd)
   {
     const auto root = cmd->GetSwitchValue("root");
@@ -23,7 +65,29 @@ namespace
     {
       return aw::util::Utf8ToPath(root.ToString());
     }
-    return std::filesystem::current_path();
+
+    // Dev-friendly auto-detection:
+    // Users often launch the exe from out/build/bin/<Config>, which would otherwise
+    // make current_path() point inside the build tree and break apps/ui/dist lookup.
+    const auto cwd = std::filesystem::current_path();
+    if (auto found = TryFindRepoRootUpwards(cwd))
+    {
+      return *found;
+    }
+
+    try
+    {
+      const auto exe_dir = aw::util::GetExeDir();
+      if (auto found = TryFindRepoRootUpwards(exe_dir))
+      {
+        return *found;
+      }
+    }
+    catch (...)
+    {
+    }
+
+    return cwd;
   }
 
   std::string ResolveInitialUrlFromArg(const CefRefPtr<CefCommandLine> &cmd)
@@ -85,14 +149,18 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   settings.windowless_rendering_enabled = 0;
   settings.command_line_args_disabled = 0;
 
-  try {
+  try
+  {
     const auto exe_dir = aw::util::GetExeDir();
     CefString(&settings.resources_dir_path) = exe_dir.wstring();
     const auto locales_dir = exe_dir / "locales";
-    if (std::filesystem::exists(locales_dir)) {
+    if (std::filesystem::exists(locales_dir))
+    {
       CefString(&settings.locales_dir_path) = locales_dir.wstring();
     }
-  } catch (...) {
+  }
+  catch (...)
+  {
   }
 
   const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
