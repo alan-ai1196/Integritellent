@@ -18,6 +18,7 @@ namespace aw::store {
 namespace {
 
 constexpr size_t kMaxValueJsonBytes = 64 * 1024;
+std::atomic<uint64_t> g_savepoint_id{1};
 
 struct ScopedStmt {
   sqlite3_stmt* stmt = nullptr;
@@ -48,11 +49,29 @@ bool Exec(sqlite3* db, const char* sql, std::string* error) {
 class Transaction {
  public:
   Transaction(sqlite3* db, std::string* error) : db_(db) {
-    ok_ = Exec(db_, "BEGIN IMMEDIATE;", error);
+    if (!db_) {
+      if (error) *error = "db is null";
+      return;
+    }
+    if (sqlite3_get_autocommit(db_) == 0) {
+      nested_ = true;
+      savepoint_name_ = "sp_" + std::to_string(g_savepoint_id.fetch_add(1));
+      const std::string sql = "SAVEPOINT " + savepoint_name_;
+      ok_ = Exec(db_, sql.c_str(), error);
+    } else {
+      ok_ = Exec(db_, "BEGIN IMMEDIATE;", error);
+    }
   }
   ~Transaction() {
     if (ok_ && !committed_) {
-      Exec(db_, "ROLLBACK;", nullptr);
+      if (nested_) {
+        const std::string rollback_sql = "ROLLBACK TO " + savepoint_name_;
+        Exec(db_, rollback_sql.c_str(), nullptr);
+        const std::string release_sql = "RELEASE " + savepoint_name_;
+        Exec(db_, release_sql.c_str(), nullptr);
+      } else {
+        Exec(db_, "ROLLBACK;", nullptr);
+      }
     }
   }
   bool ok() const { return ok_; }
@@ -60,7 +79,12 @@ class Transaction {
     if (!ok_) {
       return false;
     }
-    committed_ = Exec(db_, "COMMIT;", error);
+    if (nested_) {
+      const std::string sql = "RELEASE " + savepoint_name_;
+      committed_ = Exec(db_, sql.c_str(), error);
+    } else {
+      committed_ = Exec(db_, "COMMIT;", error);
+    }
     return committed_;
   }
 
@@ -68,6 +92,8 @@ class Transaction {
   sqlite3* db_ = nullptr;
   bool ok_ = false;
   bool committed_ = false;
+  bool nested_ = false;
+  std::string savepoint_name_;
 };
 
 sqlite3* DbOrError(StoreDb* db, std::string* error) {
@@ -1292,6 +1318,27 @@ bool StoreApi::ListRelationsTo(const std::string& to_id, const std::string& rel_
     return false;
   }
   return true;
+}
+
+bool StoreApi::RunInTransaction(const std::function<bool(StoreApi&)>& fn,
+                                std::string* error) {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!fn) {
+    if (error) *error = "transaction callback is empty";
+    return false;
+  }
+  Transaction txn(db, error);
+  if (!txn.ok()) {
+    return false;
+  }
+  if (!fn(*this)) {
+    if (error && error->empty()) {
+      *error = "transaction callback failed";
+    }
+    return false;
+  }
+  return txn.Commit(error);
 }
 
 bool StoreApi::UpsertSchema(const std::string& schema_id,

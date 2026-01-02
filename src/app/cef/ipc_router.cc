@@ -823,6 +823,17 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
       return true;
     }
 
+    if (method == "workspace.reindex") {
+      const bool from_beginning = params.value("from_beginning", false);
+      main_window_->RequestLogReindex(from_beginning);
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["requested"] = true;
+      resp["from_beginning"] = from_beginning;
+      callback->Success(aw::util::DumpCanonical(resp));
+      return true;
+    }
+
     if (method == "workspace.queryRuns") {
       auto worker = main_window_->store_worker();
       if (!worker) {

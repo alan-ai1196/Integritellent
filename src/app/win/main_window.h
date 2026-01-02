@@ -16,6 +16,9 @@ namespace aw {
 namespace store {
 class StoreWorker;
 }
+namespace integrations {
+class LogIndexerService;
+}
 
 struct SplitLayout {
   RECT ui{};
@@ -60,6 +63,7 @@ class MainWindow {
 
   const AppStartupConfig& config() const { return config_; }
   void StopStoreWorker();
+  void RequestLogReindex(bool from_beginning);
 
  private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
@@ -84,6 +88,7 @@ class MainWindow {
   std::string web_title_;
   std::optional<std::string> pending_web_url_;
   std::shared_ptr<store::StoreWorker> store_worker_;
+  std::unique_ptr<integrations::LogIndexerService> log_indexer_;
 };
 
 }  // namespace aw

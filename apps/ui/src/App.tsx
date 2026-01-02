@@ -193,6 +193,7 @@ export function App() {
   const [workspacePropTypes, setWorkspacePropTypes] = useState<Record<string, string>>({});
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
   const [workspaceError, setWorkspaceError] = useState<string>("");
+  const [reindexFromBeginning, setReindexFromBeginning] = useState<boolean>(false);
   const [pagesViewId, setPagesViewId] = useState<string>("");
   const [pagesColumns, setPagesColumns] = useState<string[]>([]);
   const [pagesRows, setPagesRows] = useState<QueryViewRow[]>([]);
@@ -508,12 +509,23 @@ export function App() {
 
               <div className="card">
                 <div className="workspace-header">
-                  <div>Runs</div>
-                  <span className="muted">{workspaceViewName}</span>
-                  <div className="spacer" />
-                  <button onClick={() => void refreshRuns()} disabled={workspaceLoading}>
-                    Refresh
-                  </button>
+                <div>Runs</div>
+                <span className="muted">{workspaceViewName}</span>
+                <div className="spacer" />
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={reindexFromBeginning}
+                    onChange={(e) => setReindexFromBeginning(e.target.checked)}
+                  />
+                  <span>from beginning</span>
+                </label>
+                <button onClick={() => void requestReindex()} disabled={workspaceLoading}>
+                  Reindex logs
+                </button>
+                <button onClick={() => void refreshRuns()} disabled={workspaceLoading}>
+                  Refresh
+                </button>
                   {workspaceNextCursor ? (
                     <button onClick={() => void loadMoreRuns()} disabled={workspaceLoading}>
                       Load more
@@ -917,6 +929,15 @@ export function App() {
       setWorkspaceError((e as Error).message);
     } finally {
       setWorkspaceLoading(false);
+    }
+  }
+
+  async function requestReindex() {
+    setWorkspaceError("");
+    try {
+      await nativeCall("workspace.reindex", { from_beginning: reindexFromBeginning });
+    } catch (e) {
+      setWorkspaceError((e as Error).message);
     }
   }
 

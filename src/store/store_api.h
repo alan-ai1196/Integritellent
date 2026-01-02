@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -53,6 +54,8 @@ class StoreApi {
                          std::vector<RelationRow>* out, std::string* error) const;
   bool ListRelationsTo(const std::string& to_id, const std::string& rel_type,
                        std::vector<RelationRow>* out, std::string* error) const;
+
+  bool RunInTransaction(const std::function<bool(StoreApi&)>& fn, std::string* error);
 
   bool UpsertSchema(const std::string& schema_id, const std::optional<std::string>& name,
                     const std::string& schema_json, std::string* error);

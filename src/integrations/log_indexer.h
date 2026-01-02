@@ -30,6 +30,13 @@ LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
                                const std::filesystem::path& actions_path,
                                const std::string& source);
 
+LogIndexResult IndexActionsLogIncremental(aw::store::StoreApi& api,
+                                          const std::filesystem::path& actions_path,
+                                          const std::string& source,
+                                          int64_t max_lines,
+                                          int64_t max_bytes,
+                                          bool from_beginning);
+
 std::optional<LogEventPayload> FetchLogEventPayload(aw::store::StoreApi& api,
                                                     const std::string& event_id,
                                                     std::string* error);

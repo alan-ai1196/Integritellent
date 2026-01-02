@@ -139,9 +139,12 @@ bool UpsertBlockWithProps(aw::store::StoreApi& api, const aw::store::BlockRow& b
 
 }  // namespace
 
-LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
-                               const std::filesystem::path& actions_path,
-                               const std::string& source) {
+LogIndexResult IndexActionsLogInternal(aw::store::StoreApi& api,
+                                       const std::filesystem::path& actions_path,
+                                       const std::string& source,
+                                       int64_t max_lines,
+                                       int64_t max_bytes,
+                                       bool from_beginning) {
   LogIndexResult result;
   if (source.empty()) {
     result.error = "source is required";
@@ -154,15 +157,20 @@ LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
   const std::string path_utf8 = PathToUtf8(normalized);
 
   int64_t last_offset = 0;
-  if (auto state = api.GetLogIndexState(source, &result.error)) {
-    last_offset = state->last_offset;
-    if (state->file_path != path_utf8) {
-      spdlog::info("LogIndexer: file path changed for {} ({} -> {}), resetting offset",
-                   source, state->file_path, path_utf8);
-      last_offset = 0;
+  if (!from_beginning) {
+    if (auto state = api.GetLogIndexState(source, &result.error)) {
+      last_offset = state->last_offset;
+      if (state->file_path != path_utf8) {
+        spdlog::info("LogIndexer: file path changed for {} ({} -> {}), resetting offset",
+                     source, state->file_path, path_utf8);
+        last_offset = 0;
+      }
+    } else if (!result.error.empty()) {
+      return result;
     }
-  } else if (!result.error.empty()) {
-    return result;
+  } else {
+    spdlog::info("LogIndexer: reindex requested for {}, resetting offset to 0", source);
+    last_offset = 0;
   }
 
   const auto file_size = std::filesystem::file_size(normalized, ec);
@@ -200,6 +208,7 @@ LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
   int64_t current_offset = last_offset;
   int64_t last_complete_offset = last_offset;
   int batch_count = 0;
+  int64_t bytes_read = 0;
 
   std::string line;
   while (std::getline(in, line)) {
@@ -212,6 +221,7 @@ LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
     current_offset = line_offset + line_len + 1;
     last_complete_offset = current_offset;
     result.stats.lines_read++;
+    bytes_read += line_len + 1;
 
     nlohmann::json event;
     try {
@@ -426,6 +436,12 @@ LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
       }
       batch_count = 0;
     }
+
+    const bool hit_line_cap = (max_lines > 0 && result.stats.lines_read >= max_lines);
+    const bool hit_byte_cap = (max_bytes > 0 && bytes_read >= max_bytes);
+    if (hit_line_cap || hit_byte_cap) {
+      break;
+    }
   }
 
   aw::store::LogIndexStateRow state;
@@ -439,6 +455,41 @@ LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
 
   result.ok = true;
   result.stats.last_offset = last_complete_offset;
+  return result;
+}
+
+LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
+                               const std::filesystem::path& actions_path,
+                               const std::string& source) {
+  return IndexActionsLogInternal(api, actions_path, source, 0, 0, false);
+}
+
+LogIndexResult IndexActionsLogIncremental(aw::store::StoreApi& api,
+                                          const std::filesystem::path& actions_path,
+                                          const std::string& source,
+                                          int64_t max_lines,
+                                          int64_t max_bytes,
+                                          bool from_beginning) {
+  LogIndexResult result;
+  std::string err;
+  const bool ok = api.RunInTransaction(
+      [&](aw::store::StoreApi& api_ref) {
+        result =
+            IndexActionsLogInternal(api_ref, actions_path, source, max_lines, max_bytes,
+                                    from_beginning);
+        return result.ok;
+      },
+      &err);
+  if (!ok) {
+    if (!result.ok) {
+      if (result.error.empty()) {
+        result.error = err.empty() ? "indexer transaction failed" : err;
+      }
+      return result;
+    }
+    result.ok = false;
+    result.error = err.empty() ? "indexer transaction failed" : err;
+  }
   return result;
 }
 

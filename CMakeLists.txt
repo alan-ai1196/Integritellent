@@ -78,6 +78,8 @@ add_executable(AgenticWorkspace WIN32
   src/bridge/risk_policy.h
   src/integrations/log_indexer.cc
   src/integrations/log_indexer.h
+  src/integrations/log_indexer_service.cc
+  src/integrations/log_indexer_service.h
   src/adapters/adapter_spec.cc
   src/adapters/adapter_spec.h
   src/adapters/adapter_store.cc
@@ -119,6 +121,8 @@ add_executable(IntegritellentRunner
   src/bridge/risk_policy.h
   src/integrations/log_indexer.cc
   src/integrations/log_indexer.h
+  src/integrations/log_indexer_service.cc
+  src/integrations/log_indexer_service.h
   src/adapters/adapter_spec.cc
   src/adapters/adapter_spec.h
   src/adapters/adapter_store.cc

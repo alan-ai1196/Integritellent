@@ -6,8 +6,10 @@
 #include "app/cef/scheme_handler.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
+#include "integrations/log_indexer_service.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
+#include "util/fs.h"
 
 namespace aw
 {
@@ -28,18 +30,36 @@ namespace aw
         "https://checkout.stripe.com",
     };
     store_worker_ = std::make_shared<store::StoreWorker>(store::StoreDbConfig{});
+    const auto log_path = util::GetAppDataDir() / "logs" / "actions.jsonl";
+    log_indexer_ = std::make_unique<integrations::LogIndexerService>(
+        store_worker_, log_path, "ui");
+    log_indexer_->Start();
   }
 
   MainWindow::~MainWindow() { StopStoreWorker(); }
 
   void MainWindow::StopStoreWorker()
   {
+    if (log_indexer_)
+    {
+      log_indexer_->Stop();
+      log_indexer_.reset();
+    }
     if (!store_worker_)
     {
       return;
     }
     store_worker_->StopAndJoin();
     store_worker_.reset();
+  }
+
+  void MainWindow::RequestLogReindex(bool from_beginning)
+  {
+    if (!log_indexer_)
+    {
+      return;
+    }
+    log_indexer_->RequestReindex(from_beginning);
   }
 
   bool MainWindow::CreateAndShow()
