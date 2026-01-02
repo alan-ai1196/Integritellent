@@ -1071,6 +1071,81 @@ bool StoreApi::QueryRuns(const RunQueryParams& params, RunQueryResult* out,
   return true;
 }
 
+bool StoreApi::QueryLogEventsByRun(const LogEventQueryParams& params,
+                                   LogEventQueryResult* out,
+                                   std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  out->rows.clear();
+  out->next_cursor.reset();
+  if (params.run_id.empty()) {
+    if (error) *error = "run_id is required";
+    return false;
+  }
+
+  const int limit = params.limit > 0 ? params.limit : 100;
+
+  const char* sql =
+      "SELECT event_id, source, file_path, file_offset, byte_len, payload_hash, "
+      "ts_ms, event_type, run_id, event_seq, summary "
+      "FROM log_event_index "
+      "WHERE run_id = ?1 "
+      "AND (?2 IS NULL OR (ts_ms < ?2 OR (ts_ms = ?2 AND event_id < ?3))) "
+      "ORDER BY ts_ms DESC, event_id DESC "
+      "LIMIT ?4";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, params.run_id.c_str(), -1, SQLITE_TRANSIENT);
+  if (params.cursor) {
+    sqlite3_bind_int64(stmt.stmt, 2,
+                       static_cast<sqlite3_int64>(params.cursor->ts_ms));
+    sqlite3_bind_text(stmt.stmt, 3, params.cursor->event_id.c_str(), -1,
+                      SQLITE_TRANSIENT);
+  } else {
+    sqlite3_bind_null(stmt.stmt, 2);
+    sqlite3_bind_null(stmt.stmt, 3);
+  }
+  sqlite3_bind_int(stmt.stmt, 4, limit);
+
+  while (true) {
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      LogEventIndexRow row;
+      row.event_id = ColumnText(stmt.stmt, 0);
+      row.source = ColumnText(stmt.stmt, 1);
+      row.file_path = ColumnText(stmt.stmt, 2);
+      row.file_offset = ColumnInt64(stmt.stmt, 3);
+      row.byte_len = ColumnInt64(stmt.stmt, 4);
+      row.payload_hash = ColumnText(stmt.stmt, 5);
+      row.ts_ms = ColumnInt64(stmt.stmt, 6);
+      row.event_type = ColumnText(stmt.stmt, 7);
+      row.run_id = ColumnTextOptional(stmt.stmt, 8);
+      row.event_seq = ColumnInt64Optional(stmt.stmt, 9);
+      row.summary = ColumnTextOptional(stmt.stmt, 10);
+      out->rows.push_back(std::move(row));
+      continue;
+    }
+    if (rc == SQLITE_DONE) {
+      break;
+    }
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+
+  if (!out->rows.empty() && static_cast<int>(out->rows.size()) == limit) {
+    const auto& last = out->rows.back();
+    out->next_cursor = LogEventQueryCursor{last.ts_ms, last.event_id};
+  }
+
+  return true;
+}
+
 std::optional<LogIndexStateRow> StoreApi::GetLogIndexState(const std::string& source,
                                                            std::string* error) const {
   sqlite3* db = DbOrError(db_, error);

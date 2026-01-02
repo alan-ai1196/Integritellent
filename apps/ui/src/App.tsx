@@ -1,10 +1,100 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { nativeCall } from "./lib/nativeBridge";
 import "./styles/app.css";
 
-type TabKey = "Video" | "Doc" | "Web" | "Notes" | "Adapters" | "Logs";
+type TabKey = "Video" | "Doc" | "Web" | "Notes" | "Adapters" | "Workspace" | "Logs";
 
-const tabs: TabKey[] = ["Video", "Doc", "Web", "Notes", "Adapters", "Logs"];
+const tabs: TabKey[] = ["Video", "Doc", "Web", "Notes", "Adapters", "Workspace", "Logs"];
+
+type RunCursor = { updated_at_ms: number; id: string };
+type EventCursor = { ts_ms: number; event_id: string };
+
+type RunRow = {
+  run_id: string;
+  title: string;
+  status: string;
+  origin: string;
+  url: string;
+  started_at: number | null;
+  ended_at: number | null;
+  updated_at: number;
+};
+
+type PropertyValue = { value_type: string; value_json: string };
+type Block = {
+  id: string;
+  type: string;
+  parent_id: string | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+type BlockWithProperties = { block: Block; properties: Record<string, PropertyValue> };
+
+type LogEventRow = {
+  event_id: string;
+  source: string;
+  file_path: string;
+  file_offset: number;
+  byte_len: number;
+  payload_hash: string;
+  ts_ms: number;
+  event_type: string;
+  run_id: string | null;
+  event_seq: number | null;
+  summary: string | null;
+};
+
+type QueryRunsResponse = {
+  ok: boolean;
+  rows: RunRow[];
+  next_cursor?: RunCursor | null;
+};
+
+type RunDetailResponse = {
+  ok: boolean;
+  run: BlockWithProperties;
+  rebuilds: BlockWithProperties[];
+  events: LogEventRow[];
+  events_next_cursor?: EventCursor | null;
+};
+
+type LogEventPayloadResponse = {
+  ok: boolean;
+  meta: LogEventRow;
+  payload: any;
+};
+
+function parseValueJson(valueJson?: string) {
+  if (!valueJson) return null;
+  try {
+    return JSON.parse(valueJson);
+  } catch {
+    return null;
+  }
+}
+
+function propString(props: Record<string, PropertyValue>, key: string) {
+  const raw = props[key]?.value_json;
+  const parsed = parseValueJson(raw);
+  return typeof parsed === "string" ? parsed : "";
+}
+
+function propNumber(props: Record<string, PropertyValue>, key: string) {
+  const raw = props[key]?.value_json;
+  const parsed = parseValueJson(raw);
+  return typeof parsed === "number" ? parsed : null;
+}
+
+function formatTs(ms?: number | null) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return d.toLocaleString();
+}
+
+function shortText(value: string, max = 32) {
+  if (value.length <= max) return value;
+  return `${value.slice(0, max - 3)}...`;
+}
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("Web");
@@ -19,6 +109,18 @@ export function App() {
   const [logFilter, setLogFilter] = useState<string>("");
   const [rebuildFilter, setRebuildFilter] = useState<string>("");
   const [safeOverride, setSafeOverride] = useState<boolean>(false);
+  const [workspaceRuns, setWorkspaceRuns] = useState<RunRow[]>([]);
+  const [workspaceNextCursor, setWorkspaceNextCursor] = useState<RunCursor | null>(null);
+  const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
+  const [workspaceError, setWorkspaceError] = useState<string>("");
+  const [selectedRunId, setSelectedRunId] = useState<string>("");
+  const [runDetail, setRunDetail] = useState<RunDetailResponse | null>(null);
+  const [runDetailLoading, setRunDetailLoading] = useState<boolean>(false);
+  const [runDetailError, setRunDetailError] = useState<string>("");
+  const [selectedEventId, setSelectedEventId] = useState<string>("");
+  const [eventPayload, setEventPayload] = useState<LogEventPayloadResponse | null>(null);
+  const [eventPayloadLoading, setEventPayloadLoading] = useState<boolean>(false);
+  const [eventPayloadError, setEventPayloadError] = useState<string>("");
 
   useEffect(() => {
     (async () => {
@@ -50,7 +152,59 @@ export function App() {
     };
   }, [activeTab, logFilter]);
 
-  const tabContent = useMemo(() => {
+  useEffect(() => {
+    if (activeTab !== "Workspace") return;
+    let alive = true;
+    setWorkspaceLoading(true);
+    setWorkspaceError("");
+    nativeCall<QueryRunsResponse>("workspace.queryRuns", { limit: 50 })
+      .then((resp) => {
+        if (!alive) return;
+        setWorkspaceRuns(resp.rows ?? []);
+        setWorkspaceNextCursor(resp.next_cursor ?? null);
+      })
+      .catch((e) => {
+        if (alive) setWorkspaceError((e as Error).message);
+      })
+      .finally(() => {
+        if (alive) setWorkspaceLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== "Workspace") return;
+    if (!selectedRunId) return;
+    let alive = true;
+    setRunDetailLoading(true);
+    setRunDetailError("");
+    nativeCall<RunDetailResponse>("workspace.getRunDetail", {
+      run_id: selectedRunId,
+      events_limit: 100
+    })
+      .then((resp) => {
+        if (!alive) return;
+        setRunDetail(resp);
+        setSelectedEventId("");
+        setEventPayload(null);
+        setEventPayloadError("");
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setRunDetail(null);
+        setRunDetailError((e as Error).message);
+      })
+      .finally(() => {
+        if (alive) setRunDetailLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeTab, selectedRunId]);
+
+  const tabContent = (() => {
     switch (activeTab) {
       case "Web":
         return (
@@ -89,6 +243,190 @@ export function App() {
             ) : null}
           </div>
         );
+      case "Workspace": {
+        const runProps = runDetail?.run?.properties ?? {};
+        const runTitle = runDetail ? propString(runProps, "_title") || runDetail.run.block.id : "";
+        const runStatus = runDetail ? propString(runProps, "_status") : "";
+        const runOrigin = runDetail ? propString(runProps, "_origin") : "";
+        const runUrl = runDetail ? propString(runProps, "_url") : "";
+        const runStarted = runDetail ? propNumber(runProps, "_started_at") : null;
+        const runEnded = runDetail ? propNumber(runProps, "_ended_at") : null;
+
+        return (
+          <div className="workspace-grid">
+            <div className="card">
+              <div className="workspace-header">
+                <div>Runs</div>
+                <div className="spacer" />
+                <button onClick={() => void refreshRuns()} disabled={workspaceLoading}>
+                  Refresh
+                </button>
+                {workspaceNextCursor ? (
+                  <button onClick={() => void loadMoreRuns()} disabled={workspaceLoading}>
+                    Load more
+                  </button>
+                ) : null}
+              </div>
+              {workspaceError ? <div className="muted">{workspaceError}</div> : null}
+              {workspaceLoading ? <div className="muted">loading...</div> : null}
+              <div className="runs-table">
+                <div className="runs-row runs-header">
+                  <div className="cell">Title</div>
+                  <div className="cell">Status</div>
+                  <div className="cell">Origin</div>
+                  <div className="cell">URL</div>
+                  <div className="cell">Started</div>
+                  <div className="cell">Ended</div>
+                </div>
+                {workspaceRuns.map((run) => (
+                  <div
+                    key={run.run_id}
+                    className={`runs-row ${selectedRunId === run.run_id ? "active" : ""}`}
+                    onClick={() => setSelectedRunId(run.run_id)}
+                  >
+                    <div className="cell">{shortText(run.title || run.run_id, 36)}</div>
+                    <div className="cell">{run.status || "-"}</div>
+                    <div className="cell">{shortText(run.origin || "-", 28)}</div>
+                    <div className="cell">{shortText(run.url || "-", 28)}</div>
+                    <div className="cell">{formatTs(run.started_at)}</div>
+                    <div className="cell">{formatTs(run.ended_at)}</div>
+                  </div>
+                ))}
+              </div>
+              {!workspaceRuns.length && !workspaceLoading ? (
+                <div className="muted" style={{ marginTop: 8 }}>
+                  No runs indexed yet.
+                </div>
+              ) : null}
+            </div>
+
+            <div className="card">
+              <div className="workspace-header">
+                <div>Run detail</div>
+                <div className="spacer" />
+                {selectedRunId ? (
+                  <span className="mono">{shortText(selectedRunId, 18)}</span>
+                ) : null}
+              </div>
+              {!selectedRunId ? (
+                <div className="muted" style={{ marginTop: 6 }}>
+                  Select a run to view details.
+                </div>
+              ) : null}
+              {runDetailLoading ? <div className="muted">loading...</div> : null}
+              {runDetailError ? <div className="muted">{runDetailError}</div> : null}
+              {selectedRunId && runDetail ? (
+                <>
+                  <div className="detail-section">
+                    <div className="section-title">Run</div>
+                    <div className="kv-grid">
+                      <div className="kv">
+                        <span className="muted">Title</span>
+                        <span>{runTitle || "-"}</span>
+                      </div>
+                      <div className="kv">
+                        <span className="muted">Status</span>
+                        <span>{runStatus || "-"}</span>
+                      </div>
+                      <div className="kv">
+                        <span className="muted">Origin</span>
+                        <span>{runOrigin || "-"}</span>
+                      </div>
+                      <div className="kv">
+                        <span className="muted">URL</span>
+                        <span>{shortText(runUrl || "-", 40)}</span>
+                      </div>
+                      <div className="kv">
+                        <span className="muted">Started</span>
+                        <span>{formatTs(runStarted)}</span>
+                      </div>
+                      <div className="kv">
+                        <span className="muted">Ended</span>
+                        <span>{formatTs(runEnded)}</span>
+                      </div>
+                      <div className="kv">
+                        <span className="muted">Updated</span>
+                        <span>{formatTs(runDetail.run.block.updated_at_ms)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {runDetail.rebuilds.length ? (
+                    <div className="detail-section">
+                      <div className="section-title">Rebuilds</div>
+                      <div className="rebuild-list">
+                        {runDetail.rebuilds.map((rebuild) => {
+                          const props = rebuild.properties ?? {};
+                          const title = propString(props, "_title") || rebuild.block.id;
+                          const status = propString(props, "_status");
+                          const reason = propString(props, "_reason");
+                          const patch = propString(props, "_patch_summary");
+                          return (
+                            <div key={rebuild.block.id} className="rebuild-card">
+                              <div className="rebuild-title">{shortText(title, 48)}</div>
+                              <div className="muted">status: {status || "-"}</div>
+                              {reason ? <div className="muted">reason: {shortText(reason, 60)}</div> : null}
+                              {patch ? <div className="muted">patch: {shortText(patch, 60)}</div> : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="detail-section">
+                    <div className="section-title">Events</div>
+                    <div className="events-table">
+                      <div className="events-row events-header">
+                        <div className="cell">Time</div>
+                        <div className="cell">Type</div>
+                        <div className="cell">Summary</div>
+                      </div>
+                      {runDetail.events.map((event) => (
+                        <div
+                          key={event.event_id}
+                          className={`events-row ${
+                            selectedEventId === event.event_id ? "active" : ""
+                          }`}
+                          onClick={() => void loadEventPayload(event.event_id)}
+                        >
+                          <div className="cell">{formatTs(event.ts_ms)}</div>
+                          <div className="cell">{event.event_type}</div>
+                          <div className="cell">
+                            {shortText(event.summary || event.event_type, 64)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    {runDetail.events_next_cursor ? (
+                      <button
+                        style={{ marginTop: 8 }}
+                        onClick={() => void loadMoreEvents()}
+                        disabled={runDetailLoading}
+                      >
+                        Load more events
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <div className="detail-section">
+                    <div className="section-title">Payload</div>
+                    {eventPayloadLoading ? <div className="muted">loading...</div> : null}
+                    {eventPayloadError ? <div className="muted">{eventPayloadError}</div> : null}
+                    {eventPayload ? (
+                      <pre className="mono payload-box">
+                        {JSON.stringify(eventPayload.payload, null, 2)}
+                      </pre>
+                    ) : (
+                      <div className="muted">Select an event to load payload.</div>
+                    )}
+                  </div>
+                </>
+              ) : null}
+            </div>
+          </div>
+        );
+      }
       case "Logs":
         return (
           <div className="card">
@@ -122,7 +460,7 @@ export function App() {
           </div>
         );
     }
-  }, [activeTab]);
+  })();
 
   async function openUrl(nextUrl: string) {
     await nativeCall("openUrl", { url: nextUrl });
@@ -154,6 +492,83 @@ export function App() {
     });
     setAdapterRunObj(rr);
     setAdapterRunJson(JSON.stringify(rr, null, 2));
+  }
+
+  async function refreshRuns() {
+    setWorkspaceLoading(true);
+    setWorkspaceError("");
+    try {
+      const resp = await nativeCall<QueryRunsResponse>("workspace.queryRuns", { limit: 50 });
+      setWorkspaceRuns(resp.rows ?? []);
+      setWorkspaceNextCursor(resp.next_cursor ?? null);
+    } catch (e) {
+      setWorkspaceError((e as Error).message);
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }
+
+  async function loadMoreRuns() {
+    if (!workspaceNextCursor) return;
+    setWorkspaceLoading(true);
+    setWorkspaceError("");
+    try {
+      const resp = await nativeCall<QueryRunsResponse>("workspace.queryRuns", {
+        limit: 50,
+        cursor: workspaceNextCursor
+      });
+      setWorkspaceRuns((prev) => [...prev, ...(resp.rows ?? [])]);
+      setWorkspaceNextCursor(resp.next_cursor ?? null);
+    } catch (e) {
+      setWorkspaceError((e as Error).message);
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }
+
+  async function loadMoreEvents() {
+    if (!selectedRunId || !runDetail?.events_next_cursor) return;
+    setRunDetailLoading(true);
+    setRunDetailError("");
+    try {
+      const resp = await nativeCall<RunDetailResponse>("workspace.getRunDetail", {
+        run_id: selectedRunId,
+        events_limit: 100,
+        events_cursor: runDetail.events_next_cursor
+      });
+      setRunDetail((prev) => {
+        if (!prev) return resp;
+        return {
+          ...prev,
+          events: [...prev.events, ...(resp.events ?? [])],
+          events_next_cursor: resp.events_next_cursor ?? null
+        };
+      });
+    } catch (e) {
+      setRunDetailError((e as Error).message);
+    } finally {
+      setRunDetailLoading(false);
+    }
+  }
+
+  async function loadEventPayload(eventId: string) {
+    setSelectedEventId(eventId);
+    setEventPayloadLoading(true);
+    setEventPayloadError("");
+    try {
+      const resp = await nativeCall<LogEventPayloadResponse>(
+        "workspace.getLogEventPayload",
+        {
+          event_id: eventId
+        }
+      );
+      setEventPayload(resp);
+    } catch (e) {
+      setEventPayload(null);
+      setEventPayloadError((e as Error).message);
+    } finally {
+      setEventPayloadLoading(false);
+    }
   }
 
   return (

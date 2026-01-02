@@ -93,4 +93,20 @@ struct LogEventIndexRow {
   std::optional<std::string> summary;
 };
 
+struct LogEventQueryCursor {
+  int64_t ts_ms = 0;
+  std::string event_id;
+};
+
+struct LogEventQueryParams {
+  std::string run_id;
+  int limit = 100;
+  std::optional<LogEventQueryCursor> cursor;
+};
+
+struct LogEventQueryResult {
+  std::vector<LogEventIndexRow> rows;
+  std::optional<LogEventQueryCursor> next_cursor;
+};
+
 }  // namespace aw::store

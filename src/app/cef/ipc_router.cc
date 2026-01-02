@@ -1,11 +1,16 @@
 #include "app/cef/ipc_router.h"
 
 #include <algorithm>
+#include <functional>
 #include <fstream>
 #include <chrono>
-#include <ctime>
 #include <cstdio>
+#include <ctime>
+#include <future>
+#include <optional>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "app/win/main_window.h"
@@ -13,9 +18,13 @@
 #include "adapters/adapter_store.h"
 #include "audit/action_log.h"
 #include "bridge/snapshot.h"
+#include "include/cef_task.h"
+#include "integrations/log_indexer.h"
 #include "spdlog/spdlog.h"
+#include "store/store_worker.h"
 #include "util/fs.h"
 #include "util/json.h"
+#include "util/json_canon.h"
 
 namespace aw {
 namespace {
@@ -35,6 +44,247 @@ std::string NowIsoUtc() {
   char out[40];
   snprintf(out, sizeof(out), "%s.%03lldZ", buf, static_cast<long long>(ms));
   return out;
+}
+
+class LambdaTask final : public CefTask {
+ public:
+  explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
+  void Execute() override { fn_(); }
+
+ private:
+  std::function<void()> fn_;
+  IMPLEMENT_REFCOUNTING(LambdaTask);
+};
+
+void PostToUi(std::function<void()> fn) {
+  CefPostTask(TID_UI, new LambdaTask(std::move(fn)));
+}
+
+void PostSuccess(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                 std::string payload) {
+  PostToUi([callback, payload = std::move(payload)]() mutable {
+    callback->Success(payload);
+  });
+}
+
+void PostFailure(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                 int code,
+                 std::string message) {
+  PostToUi([callback, code, message = std::move(message)]() mutable {
+    callback->Failure(code, message.c_str());
+  });
+}
+
+struct IpcResponse {
+  bool ok = false;
+  int error_code = 500;
+  std::string payload;
+  std::string error;
+};
+
+IpcResponse OkResponse(const nlohmann::json& resp) {
+  IpcResponse out;
+  try {
+    out.ok = true;
+    out.payload = aw::util::DumpCanonical(resp);
+    return out;
+  } catch (const std::exception& e) {
+    out.ok = false;
+    out.error_code = 500;
+    out.error = e.what();
+    return out;
+  }
+}
+
+IpcResponse ErrorResponse(int code, std::string message) {
+  IpcResponse out;
+  out.ok = false;
+  out.error_code = code;
+  out.error = std::move(message);
+  return out;
+}
+
+void StartAsyncResponse(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                        std::future<IpcResponse> future) {
+  std::thread([callback, future = std::move(future)]() mutable {
+    IpcResponse resp;
+    try {
+      resp = future.get();
+    } catch (const std::exception& e) {
+      resp = ErrorResponse(500, e.what());
+    }
+    if (resp.ok) {
+      PostSuccess(callback, std::move(resp.payload));
+    } else {
+      PostFailure(callback, resp.error_code, std::move(resp.error));
+    }
+  }).detach();
+}
+
+std::optional<nlohmann::json> ParseValueJson(const aw::store::PropertyValue& value) {
+  try {
+    return aw::util::ParseJsonStrict(value.value_json);
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
+std::string PropertyString(const aw::store::PropertyMap& props, const char* key) {
+  const auto it = props.find(key);
+  if (it == props.end()) {
+    return std::string();
+  }
+  if (auto parsed = ParseValueJson(it->second)) {
+    if (parsed->is_string()) {
+      return parsed->get<std::string>();
+    }
+  }
+  return std::string();
+}
+
+std::optional<int64_t> PropertyInt64(const aw::store::PropertyMap& props, const char* key) {
+  const auto it = props.find(key);
+  if (it == props.end()) {
+    return std::nullopt;
+  }
+  if (auto parsed = ParseValueJson(it->second)) {
+    if (parsed->is_number_integer()) {
+      return parsed->get<int64_t>();
+    }
+  }
+  return std::nullopt;
+}
+
+nlohmann::json PropertyMapToJson(const aw::store::PropertyMap& props) {
+  nlohmann::json out = nlohmann::json::object();
+  for (const auto& [key, value] : props) {
+    out[key] = nlohmann::json{
+        {"value_type", value.value_type},
+        {"value_json", value.value_json},
+    };
+  }
+  return out;
+}
+
+nlohmann::json BlockWithPropertiesToJson(const aw::store::BlockWithProperties& row) {
+  nlohmann::json block;
+  block["id"] = row.block.id;
+  block["type"] = row.block.type;
+  if (row.block.parent_id) {
+    block["parent_id"] = *row.block.parent_id;
+  } else {
+    block["parent_id"] = nullptr;
+  }
+  block["created_at_ms"] = row.block.created_at_ms;
+  block["updated_at_ms"] = row.block.updated_at_ms;
+
+  nlohmann::json out;
+  out["block"] = std::move(block);
+  out["properties"] = PropertyMapToJson(row.properties);
+  return out;
+}
+
+nlohmann::json RunSummaryToJson(const aw::store::BlockWithProperties& row) {
+  nlohmann::json out;
+  out["run_id"] = row.block.id;
+  out["title"] = PropertyString(row.properties, "_title");
+  out["status"] = PropertyString(row.properties, "_status");
+  out["origin"] = PropertyString(row.properties, "_origin");
+  out["url"] = PropertyString(row.properties, "_url");
+  if (auto started = PropertyInt64(row.properties, "_started_at")) {
+    out["started_at"] = *started;
+  } else {
+    out["started_at"] = nullptr;
+  }
+  if (auto ended = PropertyInt64(row.properties, "_ended_at")) {
+    out["ended_at"] = *ended;
+  } else {
+    out["ended_at"] = nullptr;
+  }
+  out["updated_at"] = row.block.updated_at_ms;
+  return out;
+}
+
+nlohmann::json LogEventRowToJson(const aw::store::LogEventIndexRow& row) {
+  nlohmann::json out;
+  out["event_id"] = row.event_id;
+  out["source"] = row.source;
+  out["file_path"] = row.file_path;
+  out["file_offset"] = row.file_offset;
+  out["byte_len"] = row.byte_len;
+  out["payload_hash"] = row.payload_hash;
+  out["ts_ms"] = row.ts_ms;
+  out["event_type"] = row.event_type;
+  if (row.run_id) {
+    out["run_id"] = *row.run_id;
+  } else {
+    out["run_id"] = nullptr;
+  }
+  if (row.event_seq) {
+    out["event_seq"] = *row.event_seq;
+  } else {
+    out["event_seq"] = nullptr;
+  }
+  if (row.summary) {
+    out["summary"] = *row.summary;
+  } else {
+    out["summary"] = nullptr;
+  }
+  return out;
+}
+
+std::optional<aw::store::QueryCursor> ParseRunCursor(const nlohmann::json& cursor,
+                                                     std::string* error) {
+  if (!cursor.is_object()) {
+    if (error) *error = "cursor must be an object";
+    return std::nullopt;
+  }
+  if (!cursor.contains("updated_at_ms") || !cursor.contains("id")) {
+    if (error) *error = "cursor requires updated_at_ms and id";
+    return std::nullopt;
+  }
+  const auto& updated = cursor.at("updated_at_ms");
+  const auto& id = cursor.at("id");
+  if (!updated.is_number_integer() || !id.is_string()) {
+    if (error) *error = "cursor has invalid fields";
+    return std::nullopt;
+  }
+  return aw::store::QueryCursor{updated.get<int64_t>(), id.get<std::string>()};
+}
+
+nlohmann::json RunCursorToJson(const aw::store::QueryCursor& cursor) {
+  return nlohmann::json{
+      {"updated_at_ms", cursor.updated_at_ms},
+      {"id", cursor.id},
+  };
+}
+
+std::optional<aw::store::LogEventQueryCursor> ParseEventCursor(
+    const nlohmann::json& cursor,
+    std::string* error) {
+  if (!cursor.is_object()) {
+    if (error) *error = "events_cursor must be an object";
+    return std::nullopt;
+  }
+  if (!cursor.contains("ts_ms") || !cursor.contains("event_id")) {
+    if (error) *error = "events_cursor requires ts_ms and event_id";
+    return std::nullopt;
+  }
+  const auto& ts_ms = cursor.at("ts_ms");
+  const auto& event_id = cursor.at("event_id");
+  if (!ts_ms.is_number_integer() || !event_id.is_string()) {
+    if (error) *error = "events_cursor has invalid fields";
+    return std::nullopt;
+  }
+  return aw::store::LogEventQueryCursor{ts_ms.get<int64_t>(),
+                                        event_id.get<std::string>()};
+}
+
+nlohmann::json EventCursorToJson(const aw::store::LogEventQueryCursor& cursor) {
+  return nlohmann::json{
+      {"ts_ms", cursor.ts_ms},
+      {"event_id", cursor.event_id},
+  };
 }
 
 }  // namespace
@@ -153,6 +403,180 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
       }
 
       callback->Success(nlohmann::json({{"ok", true}, {"items", items}}).dump());
+      return true;
+    }
+
+    if (method == "workspace.queryRuns") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      aw::store::RunQueryParams query;
+      const auto status = params.value("status", "");
+      if (!status.empty()) {
+        query.status = status;
+      }
+      const auto origin = params.value("origin", "");
+      if (!origin.empty()) {
+        query.origin = origin;
+      }
+      int limit = params.value("limit", 50);
+      if (limit <= 0) limit = 50;
+      if (limit > 200) limit = 200;
+      query.limit = limit;
+      if (params.contains("cursor") && !params.at("cursor").is_null()) {
+        std::string cursor_err;
+        const auto cursor = ParseRunCursor(params.at("cursor"), &cursor_err);
+        if (!cursor) {
+          callback->Failure(400, cursor_err.c_str());
+          return true;
+        }
+        query.cursor = *cursor;
+      }
+
+      auto future = worker->Post([query](aw::store::StoreApi& api) {
+        aw::store::RunQueryResult result;
+        std::string err;
+        if (!api.QueryRuns(query, &result, &err)) {
+          return ErrorResponse(500, err.empty() ? "QueryRuns failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["rows"] = nlohmann::json::array();
+        for (const auto& row : result.rows) {
+          resp["rows"].push_back(RunSummaryToJson(row));
+        }
+        if (result.next_cursor) {
+          resp["next_cursor"] = RunCursorToJson(*result.next_cursor);
+        } else {
+          resp["next_cursor"] = nullptr;
+        }
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.getRunDetail") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto run_id = params.value("run_id", "");
+      if (run_id.empty()) {
+        callback->Failure(400, "workspace.getRunDetail: missing run_id");
+        return true;
+      }
+      int limit = params.value("events_limit", 100);
+      if (limit <= 0) limit = 100;
+      if (limit > 500) limit = 500;
+      std::optional<aw::store::LogEventQueryCursor> cursor;
+      if (params.contains("events_cursor") && !params.at("events_cursor").is_null()) {
+        std::string cursor_err;
+        cursor = ParseEventCursor(params.at("events_cursor"), &cursor_err);
+        if (!cursor) {
+          callback->Failure(400, cursor_err.c_str());
+          return true;
+        }
+      }
+
+      auto future = worker->Post([run_id, limit, cursor](aw::store::StoreApi& api) {
+        std::string err;
+        const auto run = api.GetBlock(run_id, &err);
+        if (!run) {
+          if (err.empty()) {
+            return ErrorResponse(404, "run not found");
+          }
+          return ErrorResponse(500, err);
+        }
+
+        std::vector<aw::store::RelationRow> rels;
+        if (!api.ListRelationsFrom(run_id, "run_rebuild", &rels, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListRelationsFrom failed" : err);
+        }
+
+        std::vector<aw::store::BlockWithProperties> rebuilds;
+        rebuilds.reserve(rels.size());
+        for (const auto& rel : rels) {
+          const auto rebuild = api.GetBlock(rel.to_id, &err);
+          if (!rebuild) {
+            if (!err.empty()) {
+              return ErrorResponse(500, err);
+            }
+            continue;
+          }
+          rebuilds.push_back(*rebuild);
+        }
+        std::sort(rebuilds.begin(), rebuilds.end(),
+                  [](const aw::store::BlockWithProperties& a,
+                     const aw::store::BlockWithProperties& b) {
+                    if (a.block.updated_at_ms != b.block.updated_at_ms) {
+                      return a.block.updated_at_ms > b.block.updated_at_ms;
+                    }
+                    return a.block.id > b.block.id;
+                  });
+
+        aw::store::LogEventQueryParams events_params;
+        events_params.run_id = run_id;
+        events_params.limit = limit;
+        events_params.cursor = cursor;
+        aw::store::LogEventQueryResult events;
+        if (!api.QueryLogEventsByRun(events_params, &events, &err)) {
+          return ErrorResponse(500, err.empty() ? "QueryLogEventsByRun failed" : err);
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["run"] = BlockWithPropertiesToJson(*run);
+        resp["rebuilds"] = nlohmann::json::array();
+        for (const auto& rebuild : rebuilds) {
+          resp["rebuilds"].push_back(BlockWithPropertiesToJson(rebuild));
+        }
+        resp["events"] = nlohmann::json::array();
+        for (const auto& event_row : events.rows) {
+          resp["events"].push_back(LogEventRowToJson(event_row));
+        }
+        if (events.next_cursor) {
+          resp["events_next_cursor"] = EventCursorToJson(*events.next_cursor);
+        } else {
+          resp["events_next_cursor"] = nullptr;
+        }
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.getLogEventPayload") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto event_id = params.value("event_id", "");
+      if (event_id.empty()) {
+        callback->Failure(400, "workspace.getLogEventPayload: missing event_id");
+        return true;
+      }
+
+      auto future = worker->Post([event_id](aw::store::StoreApi& api) {
+        std::string err;
+        const auto payload = aw::integrations::FetchLogEventPayload(api, event_id, &err);
+        if (!payload) {
+          if (err.empty()) {
+            return ErrorResponse(404, "event not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["meta"] = LogEventRowToJson(payload->meta);
+        resp["payload"] = payload->payload;
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
       return true;
     }
 

@@ -59,6 +59,8 @@ class StoreApi {
 
   bool QueryRuns(const RunQueryParams& params, RunQueryResult* out,
                  std::string* error) const;
+  bool QueryLogEventsByRun(const LogEventQueryParams& params,
+                           LogEventQueryResult* out, std::string* error) const;
 
   std::optional<LogIndexStateRow> GetLogIndexState(const std::string& source,
                                                    std::string* error) const;
