@@ -19,6 +19,7 @@ struct StoreDbOpenResult {
 };
 
 std::filesystem::path GetDefaultWorkspaceDbPath();
+int GetLatestSchemaVersion();
 
 class StoreDb {
  public:

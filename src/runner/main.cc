@@ -43,8 +43,10 @@
 #include "spdlog/sinks/basic_file_sink.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
+#include "sqlite3.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
+#include "store/store_seed.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
 #include "util/json.h"
@@ -156,6 +158,9 @@ struct Args {
   std::optional<std::wstring> run_e2e;
   std::optional<std::wstring> verify_actions;
   bool workspace_selfcheck = false;
+  bool workspace_repair = false;
+  std::optional<std::filesystem::path> export_workspace;
+  std::optional<std::filesystem::path> import_workspace;
   bool index_actions = false;
   std::optional<std::filesystem::path> actions_path;
   std::optional<std::wstring> source;
@@ -213,6 +218,28 @@ Args ParseArgs(int argc, wchar_t* argv[]) {
 
     if (a == L"--workspace-selfcheck") {
       out.workspace_selfcheck = true;
+      continue;
+    }
+    if (a == L"--workspace-repair") {
+      out.workspace_repair = true;
+      continue;
+    }
+
+    if (a == L"--export-workspace" && i + 1 < argc) {
+      out.export_workspace = std::filesystem::path(argv[++i]);
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--export-workspace")) {
+      out.export_workspace = std::filesystem::path(*v);
+      continue;
+    }
+
+    if (a == L"--import-workspace" && i + 1 < argc) {
+      out.import_workspace = std::filesystem::path(argv[++i]);
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--import-workspace")) {
+      out.import_workspace = std::filesystem::path(*v);
       continue;
     }
 
@@ -430,6 +457,9 @@ void PrintUsage() {
   printf("                         [--diagnostics-zip[=true|false]] [--diagnostics-lines=N]\n");
   printf("  IntegritellentRunner.exe --verify-actions[=PATH]\n");
   printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
+  printf("  IntegritellentRunner.exe --workspace-repair\n");
+  printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
+  printf("  IntegritellentRunner.exe --import-workspace=DIR\n");
   printf("  IntegritellentRunner.exe --index-actions --actions-path=PATH --source=ID\n");
 }
 
@@ -681,6 +711,371 @@ bool RunIndexActions(const std::filesystem::path& actions_path, const std::strin
     if (error) *error = e.what();
     return false;
   }
+}
+
+std::string GetExeVersionString();
+
+std::string PathToUtf8(const std::filesystem::path& path) {
+  const auto u8 = path.u8string();
+  std::string out;
+  out.reserve(u8.size());
+  for (char8_t c : u8) {
+    out.push_back(static_cast<char>(c));
+  }
+  return out;
+}
+
+struct ScopedSqlite {
+  sqlite3* db = nullptr;
+  ~ScopedSqlite() {
+    if (db) {
+      sqlite3_close(db);
+    }
+  }
+};
+
+bool OpenSqlite(const std::filesystem::path& path, int flags, sqlite3** out,
+                std::string* error) {
+  if (!out) {
+    if (error) *error = "sqlite output is null";
+    return false;
+  }
+  *out = nullptr;
+  const std::string path_utf8 = PathToUtf8(path);
+  sqlite3* db = nullptr;
+  const int rc = sqlite3_open_v2(path_utf8.c_str(), &db, flags, nullptr);
+  if (rc != SQLITE_OK) {
+    if (error) {
+      if (db) {
+        *error = sqlite3_errmsg(db);
+      } else {
+        *error = "sqlite open failed";
+      }
+    }
+    if (db) {
+      sqlite3_close(db);
+    }
+    return false;
+  }
+  sqlite3_busy_timeout(db, 4000);
+  *out = db;
+  return true;
+}
+
+bool ReadSchemaVersionFromDb(sqlite3* db, int* version, std::string* error) {
+  if (!db) {
+    if (error) *error = "db is null";
+    return false;
+  }
+  if (!version) {
+    if (error) *error = "version output is null";
+    return false;
+  }
+  *version = 0;
+  const char* sql = "SELECT MAX(version) FROM schema_version";
+  sqlite3_stmt* stmt = nullptr;
+  const int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+  if (rc != SQLITE_OK) {
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  const int step_rc = sqlite3_step(stmt);
+  if (step_rc == SQLITE_ROW) {
+    if (sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
+      *version = sqlite3_column_int(stmt, 0);
+    }
+  } else if (step_rc != SQLITE_DONE) {
+    if (error) *error = sqlite3_errmsg(db);
+    sqlite3_finalize(stmt);
+    return false;
+  }
+  sqlite3_finalize(stmt);
+  return true;
+}
+
+bool SqliteBackup(sqlite3* source, sqlite3* dest, std::string* error) {
+  if (!source || !dest) {
+    if (error) *error = "sqlite db is null";
+    return false;
+  }
+  sqlite3_backup* backup = sqlite3_backup_init(dest, "main", source, "main");
+  if (!backup) {
+    if (error) *error = sqlite3_errmsg(dest);
+    return false;
+  }
+  int rc = SQLITE_OK;
+  do {
+    rc = sqlite3_backup_step(backup, 128);
+    if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED) {
+      sqlite3_sleep(100);
+    }
+  } while (rc == SQLITE_OK || rc == SQLITE_BUSY || rc == SQLITE_LOCKED);
+  sqlite3_backup_finish(backup);
+  if (rc != SQLITE_DONE) {
+    if (error) *error = sqlite3_errmsg(dest);
+    return false;
+  }
+  return true;
+}
+
+bool ReadFileToString(const std::filesystem::path& path, std::string* out,
+                      std::string* error) {
+  if (!out) {
+    if (error) *error = "read buffer is null";
+    return false;
+  }
+  std::ifstream in(path, std::ios::in | std::ios::binary);
+  if (!in.is_open()) {
+    if (error) *error = "failed to open: " + path.string();
+    return false;
+  }
+  in.seekg(0, std::ios::end);
+  const auto size = in.tellg();
+  if (size < 0) {
+    if (error) *error = "failed to read: " + path.string();
+    return false;
+  }
+  const auto size_bytes = static_cast<std::streamsize>(size);
+  out->assign(static_cast<size_t>(size), '\0');
+  in.seekg(0, std::ios::beg);
+  in.read(out->data(), size_bytes);
+  if (!in) {
+    if (error) *error = "failed to read: " + path.string();
+    return false;
+  }
+  return true;
+}
+
+bool WriteFileToString(const std::filesystem::path& path, const std::string& data,
+                       std::string* error) {
+  std::ofstream out(path, std::ios::out | std::ios::binary | std::ios::trunc);
+  if (!out.is_open()) {
+    if (error) *error = "failed to write: " + path.string();
+    return false;
+  }
+  out.write(data.data(), static_cast<std::streamsize>(data.size()));
+  if (!out) {
+    if (error) *error = "failed to write: " + path.string();
+    return false;
+  }
+  return true;
+}
+
+bool CopyDirectoryRecursive(const std::filesystem::path& src,
+                            const std::filesystem::path& dst,
+                            std::string* error) {
+  std::error_code ec;
+  if (!std::filesystem::exists(src, ec)) {
+    return true;
+  }
+  if (!std::filesystem::is_directory(src, ec)) {
+    if (error) *error = "source is not a directory: " + src.string();
+    return false;
+  }
+  std::filesystem::create_directories(dst, ec);
+  if (ec) {
+    if (error) *error = "failed to create dir: " + dst.string();
+    return false;
+  }
+  for (auto it = std::filesystem::recursive_directory_iterator(src, ec);
+       it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+    if (ec) {
+      if (error) *error = "failed to read dir: " + src.string();
+      return false;
+    }
+    const auto& entry = *it;
+    const auto rel = entry.path().lexically_relative(src);
+    const auto target = dst / rel;
+    if (entry.is_directory(ec)) {
+      std::filesystem::create_directories(target, ec);
+      if (ec) {
+        if (error) *error = "failed to create dir: " + target.string();
+        return false;
+      }
+      continue;
+    }
+    if (!entry.is_regular_file(ec)) {
+      continue;
+    }
+    std::filesystem::create_directories(target.parent_path(), ec);
+    if (ec) {
+      if (error) *error = "failed to create dir: " + target.parent_path().string();
+      return false;
+    }
+    std::filesystem::copy_file(entry.path(), target,
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec) {
+      if (error) *error = "failed to copy file: " + entry.path().string();
+      return false;
+    }
+  }
+  return true;
+}
+
+void RemoveIfExists(const std::filesystem::path& path) {
+  std::error_code ec;
+  std::filesystem::remove(path, ec);
+}
+
+bool ExportWorkspaceBundle(const std::filesystem::path& bundle_dir, std::string* error) {
+  if (bundle_dir.empty()) {
+    if (error) *error = "export dir is empty";
+    return false;
+  }
+  try {
+    aw::util::EnsureDir(bundle_dir);
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+
+  const auto workspace_dir = aw::util::GetAppDataDir() / "workspace";
+  const auto db_path = aw::store::GetDefaultWorkspaceDbPath();
+  std::error_code ec;
+  if (!std::filesystem::exists(db_path, ec)) {
+    if (error) *error = "workspace db not found: " + db_path.string();
+    return false;
+  }
+
+  const auto export_db = bundle_dir / "integritellent.db";
+  RemoveIfExists(export_db);
+  RemoveIfExists(export_db.string() + "-wal");
+  RemoveIfExists(export_db.string() + "-shm");
+
+  ScopedSqlite src;
+  ScopedSqlite dst;
+  if (!OpenSqlite(db_path, SQLITE_OPEN_READONLY, &src.db, error)) {
+    return false;
+  }
+  if (!OpenSqlite(export_db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, &dst.db, error)) {
+    return false;
+  }
+  if (!SqliteBackup(src.db, dst.db, error)) {
+    return false;
+  }
+
+  int schema_version = 0;
+  if (!ReadSchemaVersionFromDb(src.db, &schema_version, error)) {
+    return false;
+  }
+
+  nlohmann::json manifest;
+  manifest["bundle_version"] = "0.1";
+  manifest["created_at"] = NowUnixMs();
+  manifest["app_version"] = GetExeVersionString();
+  manifest["schema_version"] = schema_version;
+  std::string manifest_json;
+  try {
+    manifest_json = aw::util::DumpCanonical(manifest);
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+  if (!WriteFileToString(bundle_dir / "manifest.json", manifest_json, error)) {
+    return false;
+  }
+
+  const auto payloads_src = workspace_dir / "payloads";
+  if (std::filesystem::exists(payloads_src, ec)) {
+    if (!CopyDirectoryRecursive(payloads_src, bundle_dir / "payloads", error)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool ImportWorkspaceBundle(const std::filesystem::path& bundle_dir, std::string* error) {
+  if (bundle_dir.empty()) {
+    if (error) *error = "import dir is empty";
+    return false;
+  }
+  const auto manifest_path = bundle_dir / "manifest.json";
+  std::string manifest_raw;
+  if (!ReadFileToString(manifest_path, &manifest_raw, error)) {
+    return false;
+  }
+
+  nlohmann::json manifest;
+  try {
+    manifest = aw::util::ParseJsonStrict(manifest_raw);
+  } catch (const std::exception& e) {
+    if (error) *error = std::string("invalid manifest: ") + e.what();
+    return false;
+  }
+  const std::string bundle_version = manifest.value("bundle_version", "");
+  if (bundle_version != "0.1") {
+    if (error) *error = "unsupported bundle_version: " + bundle_version;
+    return false;
+  }
+  const int manifest_schema = manifest.value("schema_version", 0);
+  if (manifest_schema <= 0) {
+    if (error) *error = "manifest missing schema_version";
+    return false;
+  }
+  const int latest_schema = aw::store::GetLatestSchemaVersion();
+  if (manifest_schema > latest_schema) {
+    if (error) {
+      *error = "bundle schema_version is newer than this build";
+    }
+    return false;
+  }
+
+  const auto bundle_db = bundle_dir / "integritellent.db";
+  std::error_code ec;
+  if (!std::filesystem::exists(bundle_db, ec)) {
+    if (error) *error = "bundle db not found: " + bundle_db.string();
+    return false;
+  }
+
+  ScopedSqlite bundle_db_handle;
+  if (!OpenSqlite(bundle_db, SQLITE_OPEN_READONLY, &bundle_db_handle.db, error)) {
+    return false;
+  }
+  int bundle_schema = 0;
+  if (!ReadSchemaVersionFromDb(bundle_db_handle.db, &bundle_schema, error)) {
+    return false;
+  }
+  if (bundle_schema != manifest_schema) {
+    if (error) *error = "manifest schema_version mismatch with bundle db";
+    return false;
+  }
+
+  const auto workspace_dir = aw::util::GetAppDataDir() / "workspace";
+  if (std::filesystem::exists(workspace_dir, ec)) {
+    const auto backup_dir = aw::util::GetAppDataDir() /
+                            ("workspace_backup_" + NowIsoUtc());
+    if (!CopyDirectoryRecursive(workspace_dir, backup_dir, error)) {
+      return false;
+    }
+  }
+
+  try {
+    aw::util::EnsureDir(workspace_dir);
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+
+  const auto target_db = workspace_dir / "integritellent.db";
+  RemoveIfExists(target_db);
+  RemoveIfExists(target_db.string() + "-wal");
+  RemoveIfExists(target_db.string() + "-shm");
+
+  std::filesystem::copy_file(bundle_db, target_db,
+                             std::filesystem::copy_options::overwrite_existing, ec);
+  if (ec) {
+    if (error) *error = "failed to copy bundle db: " + ec.message();
+    return false;
+  }
+
+  const auto payloads_src = bundle_dir / "payloads";
+  if (std::filesystem::exists(payloads_src, ec)) {
+    if (!CopyDirectoryRecursive(payloads_src, workspace_dir / "payloads", error)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool SetAppDataForRun(const std::filesystem::path& run_root) {
@@ -1820,7 +2215,8 @@ int wmain(int argc, wchar_t* argv[]) {
     return 2;
   }
   if (args.workspace_selfcheck) {
-    if (args.run_e2e || args.verify_actions) {
+    if (args.run_e2e || args.verify_actions || args.index_actions ||
+        args.export_workspace || args.import_workspace || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -1832,8 +2228,39 @@ int wmain(int argc, wchar_t* argv[]) {
     printf("SELFCHECK OK\n");
     return 0;
   }
+  if (args.export_workspace) {
+    if (args.run_e2e || args.verify_actions || args.index_actions ||
+        args.import_workspace || args.workspace_selfcheck || args.workspace_repair) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string err;
+    if (!aw::runner::ExportWorkspaceBundle(*args.export_workspace, &err)) {
+      printf("EXPORT FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("EXPORT OK: %s\n", args.export_workspace->string().c_str());
+    return 0;
+  }
+
+  if (args.import_workspace) {
+    if (args.run_e2e || args.verify_actions || args.index_actions ||
+        args.export_workspace || args.workspace_selfcheck || args.workspace_repair) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string err;
+    if (!aw::runner::ImportWorkspaceBundle(*args.import_workspace, &err)) {
+      printf("IMPORT FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("IMPORT OK: %s\n", args.import_workspace->string().c_str());
+    return 0;
+  }
+
   if (args.index_actions) {
-    if (args.run_e2e || args.verify_actions || args.workspace_selfcheck) {
+    if (args.run_e2e || args.verify_actions || args.workspace_selfcheck ||
+        args.export_workspace || args.import_workspace || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }

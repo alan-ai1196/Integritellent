@@ -164,6 +164,11 @@ std::filesystem::path GetDefaultWorkspaceDbPath() {
   return util::GetAppDataDir() / "workspace" / "integritellent.db";
 }
 
+int GetLatestSchemaVersion() {
+  const int count = static_cast<int>(sizeof(kMigrations) / sizeof(kMigrations[0]));
+  return count > 0 ? kMigrations[count - 1].version : 0;
+}
+
 StoreDb::StoreDb(StoreDbConfig config) : config_(std::move(config)) {
   if (config_.db_path.empty()) {
     config_.db_path = GetDefaultWorkspaceDbPath();
