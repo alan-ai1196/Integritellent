@@ -96,6 +96,9 @@ add_executable(AgenticWorkspace WIN32
   src/util/hash.h
   src/store/store_db.cc
   src/store/store_db.h
+  src/store/store_api.cc
+  src/store/store_api.h
+  src/store/dtos.h
 )
 
 add_executable(IntegritellentRunner
@@ -128,6 +131,9 @@ add_executable(IntegritellentRunner
   src/util/hash.h
   src/store/store_db.cc
   src/store/store_db.h
+  src/store/store_api.cc
+  src/store/store_api.h
+  src/store/dtos.h
 )
 
 target_include_directories(AgenticWorkspace PRIVATE

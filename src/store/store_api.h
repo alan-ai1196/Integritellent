@@ -1,0 +1,66 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "store/dtos.h"
+
+namespace aw::store {
+
+class StoreDb;
+
+class StoreApi {
+ public:
+  explicit StoreApi(StoreDb* db);
+
+  bool CreateBlock(const std::string& type, const std::optional<std::string>& parent_id,
+                   const PropertyMap& props, std::string* out_block_id,
+                   std::string* error);
+  std::optional<BlockWithProperties> GetBlock(const std::string& block_id,
+                                              std::string* error) const;
+  bool UpdateBlock(const std::string& block_id, const PropertyMap& patch_props,
+                   int64_t updated_at_ms, std::string* error);
+  bool DeleteBlock(const std::string& block_id, bool cascade_children, std::string* error);
+  bool ListChildren(const std::string& parent_id, std::vector<BlockRow>* out,
+                    std::string* error) const;
+
+  bool UpsertProperty(const std::string& block_id, const std::string& key,
+                      const std::string& value_type, const std::string& value_json,
+                      std::string* error);
+  bool DeleteProperty(const std::string& block_id, const std::string& key,
+                      std::string* error);
+  bool GetProperties(const std::string& block_id, PropertyMap* out,
+                     std::string* error) const;
+
+  bool AddRelation(const std::string& from_id, const std::string& to_id,
+                   const std::string& rel_type, std::string* error);
+  bool RemoveRelation(const std::string& from_id, const std::string& to_id,
+                      const std::string& rel_type, std::string* error);
+  bool ListRelationsFrom(const std::string& from_id, const std::string& rel_type,
+                         std::vector<RelationRow>* out, std::string* error) const;
+  bool ListRelationsTo(const std::string& to_id, const std::string& rel_type,
+                       std::vector<RelationRow>* out, std::string* error) const;
+
+  bool UpsertSchema(const std::string& schema_id, const std::optional<std::string>& name,
+                    const std::string& schema_json, std::string* error);
+  std::optional<SchemaRow> GetSchema(const std::string& schema_id,
+                                     std::string* error) const;
+  bool ListSchemas(std::vector<SchemaRow>* out, std::string* error) const;
+
+  bool UpsertView(const std::string& view_id, const std::string& schema_id,
+                  const std::optional<std::string>& name, const std::string& view_type,
+                  const std::string& view_json, std::string* error);
+  bool ListViews(const std::string& schema_id, std::vector<ViewRow>* out,
+                 std::string* error) const;
+  std::optional<ViewRow> GetView(const std::string& view_id, std::string* error) const;
+
+  bool QueryRuns(const RunQueryParams& params, RunQueryResult* out,
+                 std::string* error) const;
+
+ private:
+  StoreDb* db_ = nullptr;
+};
+
+}  // namespace aw::store

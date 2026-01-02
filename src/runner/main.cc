@@ -41,8 +41,11 @@
 #include "spdlog/sinks/basic_file_sink.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
+#include "store/store_api.h"
+#include "store/store_db.h"
 #include "util/fs.h"
 #include "util/json.h"
+#include "util/json_canon.h"
 
 namespace aw::runner {
 
@@ -92,6 +95,11 @@ std::string NowIsoUtcForLog() {
   char out[40];
   snprintf(out, sizeof(out), "%s.%03lldZ", buf, static_cast<long long>(ms));
   return out;
+}
+
+int64_t NowUnixMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
 std::optional<std::wstring> GetArgValue(std::wstring_view arg, std::wstring_view key) {
@@ -144,6 +152,7 @@ std::optional<bool> ParseBool(std::wstring_view value) {
 struct Args {
   std::optional<std::wstring> run_e2e;
   std::optional<std::wstring> verify_actions;
+  bool workspace_selfcheck = false;
   std::optional<std::filesystem::path> root;
   std::optional<std::filesystem::path> out_dir;
   std::optional<std::wstring> start_demo_site;
@@ -193,6 +202,11 @@ Args ParseArgs(int argc, wchar_t* argv[]) {
     }
     if (auto v = GetArgValue(a, L"--verify-actions")) {
       out.verify_actions = *v;
+      continue;
+    }
+
+    if (a == L"--workspace-selfcheck") {
+      out.workspace_selfcheck = true;
       continue;
     }
 
@@ -386,6 +400,7 @@ void PrintUsage() {
   printf("                         [--timeout-ms=N] [--step-timeout-ms=N]\n");
   printf("                         [--diagnostics-zip[=true|false]] [--diagnostics-lines=N]\n");
   printf("  IntegritellentRunner.exe --verify-actions[=PATH]\n");
+  printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
 }
 
 struct VerifyResult {
@@ -437,6 +452,186 @@ VerifyResult VerifyActionsFile(const std::filesystem::path& path) {
   }
 
   return {.ok = true};
+}
+
+bool RunWorkspaceSelfcheck(std::string* error) {
+  aw::store::StoreDb db(aw::store::StoreDbConfig{});
+  const auto open_result = db.Open();
+  if (!open_result.ok) {
+    if (error) *error = open_result.error.empty() ? "failed to open workspace db"
+                                                  : open_result.error;
+    return false;
+  }
+
+  aw::store::StoreApi api(&db);
+
+  const std::string origin_tag =
+      "selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" + std::to_string(NowUnixMs());
+
+  auto make_text = [](const std::string& text) -> aw::store::PropertyValue {
+    return aw::store::PropertyValue{
+        "text", aw::util::DumpCanonical(nlohmann::json(text))};
+  };
+
+  std::string root_id;
+  aw::store::PropertyMap root_props;
+  root_props["_title"] = make_text("Workspace selfcheck");
+  if (!api.CreateBlock("page", std::nullopt, root_props, &root_id, error)) {
+    return false;
+  }
+
+  std::optional<std::string> parent_id = root_id;
+  aw::store::PropertyMap child_props;
+  child_props["_title"] = make_text("Paragraph 1");
+  std::string child1_id;
+  if (!api.CreateBlock("paragraph", parent_id, child_props, &child1_id, error)) {
+    return false;
+  }
+  child_props["_title"] = make_text("Paragraph 2");
+  std::string child2_id;
+  if (!api.CreateBlock("paragraph", parent_id, child_props, &child2_id, error)) {
+    return false;
+  }
+
+  const std::string raw_json = "{\"b\":2,\"a\":1}";
+  const std::string expected = aw::util::DumpCanonical(aw::util::ParseJsonStrict(raw_json));
+  const std::string expected_repeat = aw::util::DumpCanonical(aw::util::ParseJsonStrict(raw_json));
+  if (expected != expected_repeat) {
+    if (error) *error = "canonical JSON is unstable";
+    return false;
+  }
+
+  aw::store::PropertyMap patch_props;
+  patch_props["meta"] = aw::store::PropertyValue{"json", raw_json};
+  if (!api.UpdateBlock(root_id, patch_props, NowUnixMs(), error)) {
+    return false;
+  }
+
+  aw::store::PropertyMap props_out;
+  if (!api.GetProperties(root_id, &props_out, error)) {
+    return false;
+  }
+  const auto meta_it = props_out.find("meta");
+  if (meta_it == props_out.end()) {
+    if (error) *error = "missing meta property after update";
+    return false;
+  }
+  if (meta_it->second.value_json != expected) {
+    if (error) *error = "canonicalized value_json mismatch";
+    return false;
+  }
+
+  if (!api.AddRelation(root_id, child1_id, "contains", error)) {
+    return false;
+  }
+  if (!api.AddRelation(root_id, child2_id, "contains", error)) {
+    return false;
+  }
+
+  std::vector<aw::store::RelationRow> rels_from;
+  if (!api.ListRelationsFrom(root_id, "contains", &rels_from, error)) {
+    return false;
+  }
+  bool found_child1 = false;
+  bool found_child2 = false;
+  for (const auto& rel : rels_from) {
+    if (rel.to_id == child1_id) {
+      found_child1 = true;
+    } else if (rel.to_id == child2_id) {
+      found_child2 = true;
+    }
+  }
+  if (!found_child1 || !found_child2) {
+    if (error) *error = "relation roundtrip failed (from)";
+    return false;
+  }
+
+  std::vector<aw::store::RelationRow> rels_to;
+  if (!api.ListRelationsTo(child1_id, "contains", &rels_to, error)) {
+    return false;
+  }
+  bool found_parent = false;
+  for (const auto& rel : rels_to) {
+    if (rel.from_id == root_id) {
+      found_parent = true;
+      break;
+    }
+  }
+  if (!found_parent) {
+    if (error) *error = "relation roundtrip failed (to)";
+    return false;
+  }
+
+  aw::store::PropertyMap run_props1;
+  run_props1["_title"] = make_text("Selfcheck Run 1");
+  run_props1["_status"] = make_text("SUCCESS");
+  run_props1["_origin"] = make_text(origin_tag);
+  std::string run1_id;
+  if (!api.CreateBlock("run", std::nullopt, run_props1, &run1_id, error)) {
+    return false;
+  }
+
+  aw::store::PropertyMap run_props2 = run_props1;
+  run_props2["_title"] = make_text("Selfcheck Run 2");
+  std::string run2_id;
+  if (!api.CreateBlock("run", std::nullopt, run_props2, &run2_id, error)) {
+    return false;
+  }
+
+  const auto now_ms = NowUnixMs();
+  if (!api.UpdateBlock(run1_id, aw::store::PropertyMap{}, now_ms - 1000, error)) {
+    return false;
+  }
+  if (!api.UpdateBlock(run2_id, aw::store::PropertyMap{}, now_ms, error)) {
+    return false;
+  }
+
+  aw::store::RunQueryParams q1;
+  q1.status = "SUCCESS";
+  q1.origin = origin_tag;
+  q1.limit = 1;
+
+  aw::store::RunQueryResult page1;
+  if (!api.QueryRuns(q1, &page1, error)) {
+    return false;
+  }
+  if (page1.rows.size() != 1) {
+    if (error) *error = "QueryRuns page1 size mismatch";
+    return false;
+  }
+  if (page1.rows[0].block.id != run2_id) {
+    if (error) *error = "QueryRuns ordering mismatch";
+    return false;
+  }
+  if (!page1.next_cursor) {
+    if (error) *error = "QueryRuns missing next cursor";
+    return false;
+  }
+
+  aw::store::RunQueryParams q2 = q1;
+  q2.cursor = page1.next_cursor;
+  aw::store::RunQueryResult page2;
+  if (!api.QueryRuns(q2, &page2, error)) {
+    return false;
+  }
+  if (page2.rows.size() != 1) {
+    if (error) *error = "QueryRuns page2 size mismatch";
+    return false;
+  }
+  if (page2.rows[0].block.id != run1_id) {
+    if (error) *error = "QueryRuns pagination mismatch";
+    return false;
+  }
+  if (page2.rows[0].block.updated_at_ms > page1.rows[0].block.updated_at_ms) {
+    if (error) *error = "QueryRuns ordering unstable";
+    return false;
+  }
+
+  api.DeleteBlock(run1_id, false, nullptr);
+  api.DeleteBlock(run2_id, false, nullptr);
+  api.DeleteBlock(root_id, true, nullptr);
+
+  return true;
 }
 
 bool SetAppDataForRun(const std::filesystem::path& run_root) {
@@ -1574,6 +1769,19 @@ int wmain(int argc, wchar_t* argv[]) {
     printf("Error: %s\n", args.error.c_str());
     aw::runner::PrintUsage();
     return 2;
+  }
+  if (args.workspace_selfcheck) {
+    if (args.run_e2e || args.verify_actions) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string err;
+    if (!aw::runner::RunWorkspaceSelfcheck(&err)) {
+      printf("SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("SELFCHECK OK\n");
+    return 0;
   }
   if (!args.run_e2e && !args.verify_actions) {
     aw::runner::PrintUsage();

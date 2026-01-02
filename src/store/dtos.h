@@ -1,0 +1,75 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace aw::store {
+
+struct BlockRow {
+  std::string id;
+  std::string type;
+  std::optional<std::string> parent_id;
+  int64_t created_at_ms = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct PropertyRow {
+  std::string block_id;
+  std::string key;
+  std::string value_type;
+  std::string value_json;
+};
+
+struct RelationRow {
+  std::string from_id;
+  std::string to_id;
+  std::string rel_type;
+};
+
+struct SchemaRow {
+  std::string schema_id;
+  std::optional<std::string> name;
+  std::string schema_json;
+};
+
+struct ViewRow {
+  std::string view_id;
+  std::string schema_id;
+  std::optional<std::string> name;
+  std::string view_type;
+  std::string view_json;
+};
+
+struct PropertyValue {
+  std::string value_type;
+  std::string value_json;
+};
+
+using PropertyMap = std::map<std::string, PropertyValue>;
+
+struct BlockWithProperties {
+  BlockRow block;
+  PropertyMap properties;
+};
+
+struct QueryCursor {
+  int64_t updated_at_ms = 0;
+  std::string id;
+};
+
+struct RunQueryParams {
+  std::optional<std::string> status;
+  std::optional<std::string> origin;
+  int limit = 50;
+  std::optional<QueryCursor> cursor;
+};
+
+struct RunQueryResult {
+  std::vector<BlockWithProperties> rows;
+  std::optional<QueryCursor> next_cursor;
+};
+
+}  // namespace aw::store
