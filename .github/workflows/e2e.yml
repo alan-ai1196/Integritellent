@@ -21,12 +21,9 @@ jobs:
           cache-dependency-path: |
             apps/ui/pnpm-lock.yaml
             apps/demo-site/pnpm-lock.yaml
-
-      - name: Enable pnpm (corepack)
+      - name: Install pnpm
+        run: npm install -g pnpm@10.27.0
         shell: pwsh
-        run: |
-          corepack enable
-          corepack prepare pnpm@10.27.0 --activate
 
       - name: Build UI
         shell: pwsh
