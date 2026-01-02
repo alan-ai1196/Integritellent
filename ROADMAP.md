@@ -1,130 +1,190 @@
 # Integritellent — Roadmap
 
-This roadmap prioritizes engineering reliability, reproducibility, and safety. The MVP has proven the core loop:
-- Dual-browser startup (UI + WebPanel), IPC connectivity
+This roadmap reflects the **current implemented direction and state** of Integritellent. It is execution-oriented: each milestone includes explicit acceptance checks and “done” criteria.
+
+Integritellent prioritizes engineering reliability, reproducibility, and safety. The project has evolved beyond a pure “agentic browser MVP” into a **workspace-first browser platform**:
+
+- A Notion-inspired **Block / Schema / Views** data model backed by SQLite
+- A stable automation loop (Adapters + self-heal + ActionLog)
+- A reproducible “time machine” layer (Snapshots + Timeline + Restore)
+- Deterministic local + CI verification gates
+
+---
+
+## Guiding Principles
+
+- **Determinism over improvisation**: adapters + controlled actions first; no unconstrained pixel agents.
+- **Observable and testable**: log-driven assertions and selfchecks over screenshot-based testing.
+- **Safe-by-default**: explicit user consent and capability gating; irreversible actions require strong confirmation.
+- **Compatibility & maintainability**: schema versioning, forward-only migrations, stable file formats.
+- **Reproducibility as a product feature**: workspaces can be exported/imported; snapshots can be restored.
+
+---
+
+## Always-on Verification Gates (Must Stay Green)
+
+### Gate A — Release E2E (Runner)
+Run the full demo flow deterministically:
+.\out\build\bin\Release\IntegritellentRunner.exe --run-e2e=demo --start-demo-site --verify-actions --out-dir=F:\Integritellent\out\e2e_runs
+
+arduino
+复制代码
+
+### Gate B — Snapshot Integrity (Runner)
+Validate snapshot ownership, payload integrity (digest/size), idempotency, retention, and delete cascade:
+.\out\build\bin\Release\IntegritellentRunner.exe --snapshot-selfcheck --out-dir=F:\Integritellent\out\e2e_runs<latest_run_dir>
+
+yaml
+复制代码
+
+CI must execute Gate A and then Gate B.
+
+---
+
+## Milestone M0 — Completed (Automation MVP v0)
+**Status**: Completed
+
+**What it proved**
+- Dual-browser startup (UI + WebPanel) with IPC connectivity
 - CDP snapshot + interactables extraction from WebPanel
 - Adapter v1 success path (demo-site v1)
 - Adapter mismatch -> REBUILD -> apply patch -> success (demo-site v2)
 - ActionLog JSONL persistence and UI tail
 
-Next milestones focus on automation hardening and ecosystem readiness.
-
----
-
-## Guiding Principles
-- **Determinism over improvisation**: adapters + controlled actions first.
-- **Observable and testable**: log-driven assertions over UI screenshot tests.
-- **Safe-by-default**: explicit user consent and capability gating.
-- **Compatibility & maintainability**: schema versioning, migration paths, stable file formats.
-
----
-
-## Milestone M0 — Completed (MVP v0)
-**Status**: Completed  
-**Acceptance**:
+**Acceptance**
 - UI (app://ui/) + WebPanel stable launch; IPC ping works
 - Snapshot returns `{url, origin, ax_tree_hash}`
-- Interactables list extracted from AX tree
+- Interactables list extracted
 - Adapter run passes demo-site v1 end-to-end
 - demo-site v2 triggers REBUILD; user selection updates adapter; rerun succeeds
 - ActionLog (`actions.jsonl`) records key events; UI tails logs
 
 ---
 
-## Milestone M1 — Automated Regression Runner (P0)
-**Goal**: Replace purely manual E2E smoke tests with a repeatable headless/offscreen runner.
+## Milestone M1 — Completed (Hermetic Regression Runner + Diagnostics)
+**Status**: Completed
 
-### Deliverables
-1) **CLI Runner Mode**
-- A non-interactive run mode (e.g., `Integritellent.exe --run-e2e demo`) that:
-  - Launches CEF offscreen or hidden window
-  - Runs adapter v1 (expect SUCCESS)
-  - Switches to v2 and triggers REBUILD
-  - Applies rebuild automatically using a deterministic selection strategy
-  - Reruns adapter and expects SUCCESS
-  - Exits with code 0 on success, non-zero on failure
+**Goal**: Replace manual E2E smoke tests with a repeatable runner and CI gate.
 
-2) **Log-driven Assertions**
-- A small verifier that reads `actions.jsonl` and validates expected event sequences for:
-  - v1 success
-  - v2 rebuild + success
+**Deliverables completed**
+- Runner binary (Release) that can:
+  - start/stop demo-site (`--start-demo-site`)
+  - run demo E2E (`--run-e2e=demo`)
+  - verify ActionLog sequences (`--verify-actions`)
+- Deterministic waits/timeouts replacing fixed sleeps
+- Debug shutdown stability (runner can run in Debug without shutdown DCHECK)
+- CI workflow builds UI + native Release, runs runner, uploads diagnostics on failure
 
-3) **CI Hook**
-- GitHub Actions workflow for Windows that:
-  - Builds C++ project
-  - Builds UI
-  - Runs demo-site (or a minimal embedded server) and executes CLI runner
-
-### Acceptance
-- One command completes the demo flow without UI interaction
-- Stable in CI on Windows runner
-- Failure produces a clear error message and a diagnostic bundle (see M3)
+**Acceptance**
+- Gate A passes locally and in CI
+- Failures produce diagnostics artifacts usable for debugging
 
 ---
 
-## Milestone M2 — Adapter Spec v0.1 + Better Diagnostics (P1)
-**Goal**: Make adapters more robust and maintainable across site changes.
+## Milestone M2 — Completed (Adapter Spec v0.1 + Rebuild Explainability)
+**Status**: Completed
 
-### Deliverables
-- Adapter schema v0.1 additions (backwards compatible):
-  - `match.url_prefixes[]` (narrower matching than origin alone)
-  - `timeouts` per state/transition
-  - `transition.retry` policy
-  - Explicit `risk_tags` propagation for elements
-  - Fingerprint decomposition (`parts`) and compatibility explanation
+**Goal**: Make adapters maintainable across site changes and rebuilds explainable.
 
-- REBUILD UI improvements:
-  - Show why rebuild was triggered (fingerprint part mismatch, missing element, assertion failure)
-  - Offer top candidates with reasons (role/name similarity, proximity)
+**Deliverables completed**
+- Adapter spec v0.1 enhancements (backward compatible):
+  - fingerprint decomposition and mismatch explanations
+  - rebuild candidate ranking with score breakdown
+  - schema validation and migration rules
+- UI displays rebuild reasons and recommendations
+- validate_adapters tool passes and demo adapters still load
 
-### Acceptance
-- demo-site v1/v2 still passes
-- REBUILD panel displays an explicit cause and recommended candidates
-- schema validation tool passes on all adapters
+**Acceptance**
+- demo-site v1/v2 still passes Gate A
+- REBUILD UI shows explicit mismatch reasons + ranked candidates
 
 ---
 
-## Milestone M3 — Safety, Governance, and Capability Tokens (P2)
-**Goal**: Replace scattered denylist/allowlist checks with an explicit capability model.
+## Milestone M3 — Completed (Workspace Data Platform: Block / Schema / Views)
+**Status**: Completed
 
-### Deliverables
-- Capability-based gating for actions:
-  - `CLICK`, `TYPE`, `EVALUATE_JS`, etc.
-- Time-bound, origin-bound tokens (grant/revoke)
-- Risk scoring that is explainable and logged
-- Strong confirmation layer for high-risk intent (even if still non-automated)
+**Goal**: Introduce a Notion-inspired, durable data layer for all workspace artifacts.
 
-### Acceptance
-- SAFE mode blocks high-risk actions consistently
-- Overrides are explicit, time-bound, audited, and reversible
-- Logs contain reason codes for allow/deny decisions
+**Deliverables completed**
+- SQLite workspace DB with migrations, WAL/busy_timeout, corruption recovery
+- StoreWorker + Store API (prepared statements, transactions, canonical JSON)
+- Block/Property/Relation model
+- Schema + Views model and View Engine v0 (table views + pagination)
+- Seeded default schemas/views + Home page blocks
+- Workspace UI driven by views (queryView)
+- actions.jsonl indexer into DB blocks (runs/rebuilds/events), with offsets and pagination queries
+- workspace export/import bundle primitives
+- workspace selfcheck/repair tooling
 
----
-
-## Milestone M4 — Packaging & Diagnostics (P3)
-**Goal**: Make Integritellent easy to install and easy to debug in the field.
-
-### Deliverables
-- Windows packaging (zip or installer) bundling:
-  - CEF runtime
-  - UI dist assets
-  - default configs
-- Diagnostic bundle export:
-  - last N lines of actions.jsonl
-  - app logs
-  - adapter versions
-  - CEF version and build info
-
-### Acceptance
-- Fresh Windows VM can run without manual DLL copying
-- Diagnostics bundle is generated on failure in CLI runner and on demand in UI
+**Acceptance**
+- Gate A passes; Workspace UI lists runs via queryView; run detail shows rebuild + events
+- Export/import restores workspace data
+- Selfcheck/repair tools succeed on normal profiles
 
 ---
 
-## LLM Integration Plan (Phased, Optional)
+## Milestone M4 — Completed (档一 v0 Release Candidate: Snapshot / Timeline / Restore)
+**Status**: Completed
+
+**Goal**: Deliver a “time machine” layer to freeze/restore workspace reading/working state safely.
+
+**Deliverables completed**
+- Snapshot block type + schema/views + sidecar payload storage (digest/size)
+- Manual Freeze Snapshot (bounded capture)
+- Restore pipeline (layout + URL + scroll best-effort) with deterministic waits and ActionLog restore events
+- Timeline UI (list, restore, pin/delete, retention)
+- Auto snapshots triggered from indexer ingestion stream (low-noise triggers + debounce + idempotency)
+- Deterministic snapshot verification:
+  - `--snapshot-selfcheck`
+- CI runs snapshot selfcheck after E2E and uploads snapshot artifacts on failure
+
+**Acceptance**
+- Gate A and Gate B both pass locally and in CI
+
+---
+
+## Next: Milestone M5 — Public v0 Packaging & Distribution (Planned)
+**Goal**: Ship a consumable Windows v0 release that users can install/run easily.
+
+**Deliverables**
+- Release packaging:
+  - portable zip bundle (or installer)
+  - includes CEF runtime, UI assets, default configs
+- Version/build metadata:
+  - app version, commit hash, DB schema_version, CEF version
+- “Support bundle” export:
+  - workspace db, snapshots metadata, recent ActionLog tail, build info
+- Documentation overhaul:
+  - Quickstart
+  - Troubleshooting
+  - How to reset/backup/restore workspace safely
+
+**Acceptance**
+- A fresh Windows VM can run the app from the packaged artifact without manual DLL copying
+- Quickstart can reproduce a working workspace and run the demo flow
+
+---
+
+## “档二 / 档三” (Higher Moat, Optional, Planned)
+
+### 档二 — Deep Workflow Blocks & Knowledge Capture (Planned)
+**Goal**: Make the workspace useful daily, independent of LLMs.
+
+Examples:
+- Clip/Pin web content into Pages as structured blocks (quotes/headings/links)
+- Search across pages/runs/snapshots
+- Better page editor (block types, keyboard workflows)
+
+### 档三 — Strictly Constrained LLM Integration (Optional)
 LLM integration is planned but constrained:
-- **Phase A**: summarization, organization, candidate recommendations (no direct execution)
-- **Phase B**: adapter patch proposals (human-in-the-loop) + regression verification
-- **Phase C**: plan generation mapped to controlled actions and adapters, under policy gating
-
+- LLMs can propose summaries, organization, rebuild suggestions, and patch drafts
+- Execution remains via policy-checked adapters and controlled actions
+- Sensitive/irreversible operations remain user-confirmed with audit trails
 Non-goals remain unchanged: no captcha/2FA bypass, no auto-payments, no credential extraction.
+
+---
+
+## Non-goals (v0 and beyond unless explicitly revisited)
+- No “free-form agent” that clicks arbitrary websites without constraints
+- No payment automation; no bypassing security controls
+- No re-hosting websites: pages remain rendered by Chromium/CEF
