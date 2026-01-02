@@ -123,6 +123,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   }
 
   CefRunMessageLoop();
+  main_window.StopStoreWorker();
   CefShutdown();
   return 0;
 }

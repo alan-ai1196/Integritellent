@@ -7,6 +7,7 @@
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "spdlog/spdlog.h"
+#include "store/store_worker.h"
 
 namespace aw
 {
@@ -26,9 +27,20 @@ namespace aw
         "https://www.paypal.com",
         "https://checkout.stripe.com",
     };
+    store_worker_ = std::make_shared<store::StoreWorker>(store::StoreDbConfig{});
   }
 
-  MainWindow::~MainWindow() = default;
+  MainWindow::~MainWindow() { StopStoreWorker(); }
+
+  void MainWindow::StopStoreWorker()
+  {
+    if (!store_worker_)
+    {
+      return;
+    }
+    store_worker_->StopAndJoin();
+    store_worker_.reset();
+  }
 
   bool MainWindow::CreateAndShow()
   {

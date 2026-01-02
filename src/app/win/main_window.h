@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -12,6 +13,9 @@
 #include "include/cef_browser.h"
 
 namespace aw {
+namespace store {
+class StoreWorker;
+}
 
 struct SplitLayout {
   RECT ui{};
@@ -52,8 +56,10 @@ class MainWindow {
   CefRefPtr<bridge::DevToolsClient> web_devtools() const { return web_devtools_; }
   const std::string& web_title() const { return web_title_; }
   bridge::RiskPolicy& risk_policy() { return risk_policy_; }
+  std::shared_ptr<store::StoreWorker> store_worker() const { return store_worker_; }
 
   const AppStartupConfig& config() const { return config_; }
+  void StopStoreWorker();
 
  private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
@@ -77,6 +83,7 @@ class MainWindow {
   std::string ui_title_;
   std::string web_title_;
   std::optional<std::string> pending_web_url_;
+  std::shared_ptr<store::StoreWorker> store_worker_;
 };
 
 }  // namespace aw

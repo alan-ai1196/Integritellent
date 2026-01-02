@@ -1,0 +1,60 @@
+#include "store/store_worker.h"
+
+#include <string>
+
+#include "spdlog/spdlog.h"
+
+namespace aw::store {
+
+StoreWorker::StoreWorker(StoreDbConfig config) : config_(std::move(config)) {
+  thread_ = std::thread([this]() { ThreadMain(); });
+}
+
+StoreWorker::~StoreWorker() { StopAndJoin(); }
+
+void StoreWorker::StopAndJoin() {
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (stopping_) {
+      return;
+    }
+    stopping_ = true;
+  }
+  cv_.notify_one();
+  if (thread_.joinable()) {
+    thread_.join();
+  }
+}
+
+void StoreWorker::ThreadMain() {
+  spdlog::info("StoreWorker thread start");
+
+  StoreDb db(config_);
+  const auto open_result = db.Open();
+  if (!open_result.ok) {
+    init_error_ = open_result.error.empty() ? "failed to open workspace db"
+                                            : open_result.error;
+    spdlog::error("StoreWorker open failed: {}", init_error_);
+  }
+
+  StoreApi api(&db);
+
+  while (true) {
+    std::function<void(StoreApi&)> task;
+    {
+      std::unique_lock<std::mutex> lock(mu_);
+      cv_.wait(lock, [&]() { return stopping_ || !tasks_.empty(); });
+      if (stopping_ && tasks_.empty()) {
+        spdlog::info("StoreWorker queue drained");
+        break;
+      }
+      task = std::move(tasks_.front());
+      tasks_.pop_front();
+    }
+    task(api);
+  }
+
+  spdlog::info("StoreWorker thread stop");
+}
+
+}  // namespace aw::store
