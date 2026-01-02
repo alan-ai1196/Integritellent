@@ -476,7 +476,9 @@ struct SnapshotRestoreContext : public std::enable_shared_from_this<SnapshotRest
 
     ApplyLayout();
     if (!SelectWebTarget()) {
-      Finish();
+      const std::string reason =
+          layout_errors.empty() ? "web_states_missing" : layout_errors.back();
+      FinishWithoutTarget(reason);
       return;
     }
     StartWebRestore();
@@ -524,6 +526,23 @@ struct SnapshotRestoreContext : public std::enable_shared_from_this<SnapshotRest
       target.scroll_y = (*chosen)["scroll_y"].get<double>();
     }
     return true;
+  }
+
+  void FinishWithoutTarget(const std::string& reason) {
+    result.block_id = kWorkspaceWebPanelId;
+    result.url.clear();
+    result.navigated_ok = false;
+    result.wait_ok = false;
+    result.scrolled_ok = false;
+    result.errors.push_back(reason);
+    web_start = std::chrono::steady_clock::now();
+
+    LogSnapshotRestore("info", "snapshot_restore_web_start", result.url,
+                       {{"snapshot_id", snapshot_id},
+                        {"block_id", result.block_id},
+                        {"url", result.url}});
+
+    FinishWeb();
   }
 
   void StartWebRestore() {

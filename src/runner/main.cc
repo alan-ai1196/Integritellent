@@ -22,9 +22,11 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
+#include "app/workspace_layout.h"
 #include "adapters/adapter_runtime.h"
 #include "adapters/adapter_store.h"
 #include "audit/action_log.h"
@@ -33,6 +35,8 @@
 #include "bridge/risk_policy.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/snapshot_payload.h"
+#include "integrations/workspace_snapshot.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "include/cef_command_line.h"
@@ -50,6 +54,7 @@
 #include "store/store_seed.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
+#include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
 
@@ -161,6 +166,7 @@ struct Args {
   bool verify_pages = false;
   bool verify_indexer_daemon = false;
   bool workspace_selfcheck = false;
+  bool snapshot_selfcheck = false;
   bool workspace_repair = false;
   std::optional<std::wstring> repair_mode;
   std::optional<std::filesystem::path> export_workspace;
@@ -232,6 +238,10 @@ Args ParseArgs(int argc, wchar_t* argv[]) {
 
     if (a == L"--workspace-selfcheck") {
       out.workspace_selfcheck = true;
+      continue;
+    }
+    if (a == L"--snapshot-selfcheck") {
+      out.snapshot_selfcheck = true;
       continue;
     }
     if (a == L"--workspace-repair") {
@@ -481,6 +491,7 @@ void PrintUsage() {
   printf("  IntegritellentRunner.exe --verify-pages\n");
   printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
   printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
+  printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
   printf("  IntegritellentRunner.exe --workspace-repair "
          "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
   printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
@@ -1337,6 +1348,812 @@ bool VerifyOrphanRepairScenario(std::string* error) {
   }
   worker.StopAndJoin();
   return true;
+}
+
+std::string PathToUtf8(const std::filesystem::path& path);
+
+struct SnapshotSelfcheckOutput {
+  bool ok = false;
+  std::string report;
+  std::string error;
+};
+
+bool StartsWith(const std::string& value, const std::string& prefix) {
+  return value.rfind(prefix, 0) == 0;
+}
+
+std::optional<std::string> ReadPropText(const aw::store::PropertyMap& props,
+                                        const std::string& key) {
+  const auto it = props.find(key);
+  if (it == props.end()) {
+    return std::nullopt;
+  }
+  try {
+    const auto parsed = aw::util::ParseJsonStrict(it->second.value_json);
+    if (parsed.is_string()) {
+      return parsed.get<std::string>();
+    }
+  } catch (...) {
+  }
+  return std::nullopt;
+}
+
+std::optional<int64_t> ReadPropInt64(const aw::store::PropertyMap& props,
+                                     const std::string& key) {
+  const auto it = props.find(key);
+  if (it == props.end()) {
+    return std::nullopt;
+  }
+  try {
+    const auto parsed = aw::util::ParseJsonStrict(it->second.value_json);
+    if (parsed.is_number_integer()) {
+      return parsed.get<int64_t>();
+    }
+  } catch (...) {
+  }
+  return std::nullopt;
+}
+
+std::optional<bool> ReadPropBool(const aw::store::PropertyMap& props,
+                                 const std::string& key) {
+  const auto it = props.find(key);
+  if (it == props.end()) {
+    return std::nullopt;
+  }
+  try {
+    const auto parsed = aw::util::ParseJsonStrict(it->second.value_json);
+    if (parsed.is_boolean()) {
+      return parsed.get<bool>();
+    }
+  } catch (...) {
+  }
+  return std::nullopt;
+}
+
+nlohmann::json BuildSelfcheckLayoutState() {
+  constexpr double kDefaultRatio = 0.35;
+  nlohmann::json layout;
+  layout["layout_version"] = "0.1";
+  layout["split_ratio"] = kDefaultRatio;
+  layout["panel_assignments"] = nlohmann::json::object(
+      {{kWorkspacePanelId, kWorkspaceWebPanelId}});
+  layout["active_panel_id"] = kWorkspacePanelId;
+  layout["focus_panel_id"] = kWorkspacePanelId;
+  return layout;
+}
+
+nlohmann::json BuildSelfcheckPayload(const std::string& kind,
+                                     const std::string& reason) {
+  nlohmann::json payload;
+  payload["snapshot_version"] = "0.1";
+  payload["created_at_ms"] = NowUnixMs();
+  payload["kind"] = kind;
+  payload["reason"] = reason;
+  payload["workspace_id"] = aw::integrations::kWorkspaceRootBlockId;
+  payload["layout"] = BuildSelfcheckLayoutState();
+
+  nlohmann::json web_state;
+  web_state["block_id"] = kWorkspaceWebPanelId;
+  web_state["url"] = "http://localhost/selfcheck";
+  web_state["scroll_ratio"] = 0.0;
+  web_state["captured_at_ms"] = NowUnixMs();
+  web_state["errors"] = nlohmann::json::array({"selfcheck"});
+  payload["web_states"] = nlohmann::json::array({web_state});
+  return payload;
+}
+
+std::optional<std::string> MapEventTypeToReason(const std::string& event_type) {
+  if (event_type == "adapter_run_start" || event_type == "run_start") {
+    return "run_start";
+  }
+  if (event_type == "adapter_run_success" || event_type == "run_success") {
+    return "run_success";
+  }
+  if (event_type == "adapter_run_fail" || event_type == "run_fail") {
+    return "run_fail";
+  }
+  if (event_type == "rebuild_enter") {
+    return "rebuild_enter";
+  }
+  if (event_type == "rebuild_apply") {
+    return "rebuild_apply";
+  }
+  return std::nullopt;
+}
+
+std::string BuildIdemKey(const std::string& workspace_id,
+                         const std::string& event_key,
+                         const std::string& reason) {
+  return workspace_id + ":" + event_key + ":" + reason;
+}
+
+struct ParsedLogEvent {
+  std::string event_id;
+  std::string event_type;
+};
+
+bool ParseLogEventsForSelfcheck(const std::filesystem::path& actions_path,
+                                std::vector<ParsedLogEvent>* out,
+                                std::string* error) {
+  if (!out) {
+    if (error) *error = "log event output is null";
+    return false;
+  }
+  out->clear();
+
+  std::error_code ec;
+  const auto abs_path = std::filesystem::absolute(actions_path, ec);
+  const auto normalized = ec ? actions_path : abs_path;
+  const std::string path_utf8 = PathToUtf8(normalized);
+
+  const auto file_size = std::filesystem::file_size(normalized, ec);
+  if (ec) {
+    if (error) *error = "failed to stat actions log";
+    return false;
+  }
+  std::ifstream in(normalized, std::ios::in | std::ios::binary);
+  if (!in.is_open()) {
+    if (error) *error = "failed to open actions log";
+    return false;
+  }
+
+  bool ends_with_newline = false;
+  if (file_size > 0) {
+    in.seekg(static_cast<std::streamoff>(file_size - 1), std::ios::beg);
+    char last = '\0';
+    in.read(&last, 1);
+    ends_with_newline = (last == '\n');
+  }
+
+  in.clear();
+  in.seekg(0, std::ios::beg);
+
+  int64_t offset = 0;
+  std::string line;
+  while (std::getline(in, line)) {
+    if (in.eof() && !ends_with_newline) {
+      break;
+    }
+    const int64_t line_offset = offset;
+    const int64_t line_len = static_cast<int64_t>(line.size());
+    offset = line_offset + line_len + 1;
+
+    nlohmann::json event;
+    try {
+      event = aw::util::ParseJsonStrict(line);
+    } catch (...) {
+      continue;
+    }
+
+    std::string event_type;
+    if (event.contains("kind") && event.at("kind").is_string()) {
+      event_type = event.at("kind").get<std::string>();
+    } else if (event.contains("type") && event.at("type").is_string()) {
+      event_type = event.at("type").get<std::string>();
+    } else {
+      event_type = "unknown";
+    }
+
+    const std::string event_id = aw::util::Sha256Hex(
+        path_utf8 + ":" + std::to_string(line_offset) + ":" +
+        std::to_string(line_len));
+    if (event_id.empty()) {
+      continue;
+    }
+    out->push_back({event_id, event_type});
+  }
+
+  return true;
+}
+
+struct AutoSnapshotCreateStats {
+  int created = 0;
+  int skipped = 0;
+};
+
+AutoSnapshotCreateStats CreateAutoSnapshotsFromEvents(
+    aw::store::StoreApi& api,
+    const std::vector<ParsedLogEvent>& events,
+    std::string* error) {
+  AutoSnapshotCreateStats stats;
+  std::unordered_set<std::string> reasons_used;
+  for (const auto& event : events) {
+    const auto reason = MapEventTypeToReason(event.event_type);
+    if (!reason) {
+      continue;
+    }
+    if (reasons_used.find(*reason) != reasons_used.end()) {
+      continue;
+    }
+    const std::string idem = BuildIdemKey(aw::integrations::kWorkspaceRootBlockId,
+                                          event.event_id, *reason);
+    bool exists = false;
+    std::string err;
+    if (!aw::integrations::SnapshotIdemExists(
+            api, aw::integrations::kWorkspaceRootBlockId, idem, &exists, &err)) {
+      if (error) *error = err.empty() ? "SnapshotIdemExists failed" : err;
+      return stats;
+    }
+    if (exists) {
+      stats.skipped++;
+      reasons_used.insert(*reason);
+      continue;
+    }
+    aw::integrations::SnapshotCreateParams params;
+    params.title = "Auto Snapshot (" + *reason + ")";
+    params.kind = "auto";
+    params.reason = *reason;
+    params.pinned = false;
+    params.idem = idem;
+    params.payload = BuildSelfcheckPayload("auto", *reason);
+
+    aw::integrations::SnapshotRecord record;
+    if (!aw::integrations::CreateSnapshotBlock(api, params, &record, &err)) {
+      if (error) *error = err.empty() ? "CreateSnapshotBlock failed" : err;
+      return stats;
+    }
+    stats.created++;
+    reasons_used.insert(*reason);
+  }
+  return stats;
+}
+
+bool QuerySnapshotIdsFromView(aw::store::StoreApi& api,
+                              std::vector<std::string>* out,
+                              std::string* error) {
+  if (!out) {
+    if (error) *error = "snapshot id output is null";
+    return false;
+  }
+  out->clear();
+  aw::store::ViewQueryParams params;
+  params.limit = 200;
+  params.workspace_id = aw::integrations::kWorkspaceRootBlockId;
+
+  while (true) {
+    aw::store::ViewQueryResult result;
+    if (!api.QueryView("snapshots_all", params, &result, error)) {
+      return false;
+    }
+    for (const auto& row : result.rows) {
+      out->push_back(row.block_id);
+    }
+    if (!result.next_cursor) {
+      break;
+    }
+    params.cursor = result.next_cursor;
+  }
+  return true;
+}
+
+struct SnapshotValidationResult {
+  int total = 0;
+  int manual = 0;
+  int auto_count = 0;
+  int auto_unpinned = 0;
+  bool has_auto_reason = false;
+  std::unordered_set<std::string> auto_idems;
+  std::string selfcheck_manual_id;
+  std::string selfcheck_payload_ref;
+};
+
+bool ValidateSnapshots(aw::store::StoreApi& api,
+                       const std::vector<std::string>& snapshot_ids,
+                       const std::unordered_set<std::string>& relation_ids,
+                       SnapshotValidationResult* out,
+                       std::vector<std::string>* warnings,
+                       std::string* error) {
+  if (!out) {
+    if (error) *error = "snapshot validation output is null";
+    return false;
+  }
+  *out = SnapshotValidationResult{};
+
+  const std::unordered_set<std::string> allowed_reasons = {
+      "manual_freeze", "run_start", "run_success", "run_fail",
+      "rebuild_enter", "rebuild_apply"};
+  const std::unordered_set<std::string> auto_reasons = {
+      "run_start", "run_success", "run_fail", "rebuild_enter", "rebuild_apply"};
+
+  const auto workspace_root = aw::util::GetAppDataDir() / "workspace";
+  for (const auto& snapshot_id : snapshot_ids) {
+    std::string err;
+    auto block = api.GetBlock(snapshot_id, &err);
+    if (!block) {
+      if (error) *error = err.empty() ? "snapshot block missing" : err;
+      return false;
+    }
+    if (block->block.type != "snapshot") {
+      if (error) *error = "snapshot block type mismatch: " + block->block.type;
+      return false;
+    }
+    if (!block->block.parent_id ||
+        *block->block.parent_id != aw::integrations::kWorkspaceRootBlockId) {
+      if (error) *error = "snapshot parent_id mismatch";
+      return false;
+    }
+    if (relation_ids.find(snapshot_id) == relation_ids.end()) {
+      if (error) *error = "snapshot missing workspace relation";
+      return false;
+    }
+
+    const auto kind = ReadPropText(block->properties, "_kind").value_or("");
+    const auto reason = ReadPropText(block->properties, "_reason").value_or("");
+    if (kind != "manual" && kind != "auto") {
+      if (error) *error = "snapshot kind invalid";
+      return false;
+    }
+    if (reason.empty() || allowed_reasons.find(reason) == allowed_reasons.end()) {
+      if (error) *error = "snapshot reason invalid";
+      return false;
+    }
+    if (kind == "manual" && reason != "manual_freeze") {
+      if (error) *error = "manual snapshot reason invalid";
+      return false;
+    }
+    if (kind == "auto" && auto_reasons.find(reason) == auto_reasons.end()) {
+      if (error) *error = "auto snapshot reason invalid";
+      return false;
+    }
+
+    const bool pinned = ReadPropBool(block->properties, "_pinned").value_or(false);
+    if (kind == "manual") {
+      out->manual++;
+    } else {
+      out->auto_count++;
+      if (!pinned) {
+        out->auto_unpinned++;
+      }
+      const auto idem = ReadPropText(block->properties, "_idem").value_or("");
+      if (idem.empty()) {
+        if (error) *error = "auto snapshot missing _idem";
+        return false;
+      }
+      if (!out->auto_idems.insert(idem).second) {
+        if (error) *error = "duplicate auto snapshot _idem";
+        return false;
+      }
+      out->has_auto_reason = out->has_auto_reason || !reason.empty();
+    }
+    if (auto_reasons.find(reason) != auto_reasons.end()) {
+      out->has_auto_reason = true;
+    }
+
+    if (kind == "manual") {
+      const auto note = ReadPropText(block->properties, "_note").value_or("");
+      if (note == "selfcheck" && out->selfcheck_manual_id.empty()) {
+        out->selfcheck_manual_id = snapshot_id;
+      }
+    }
+
+    const auto payload_ref =
+        ReadPropText(block->properties, "_payload_ref").value_or("");
+    if (payload_ref.empty()) {
+      if (error) *error = "snapshot missing _payload_ref";
+      return false;
+    }
+    if (!StartsWith(payload_ref, "snapshots/") &&
+        !StartsWith(payload_ref, "snapshots\\")) {
+      if (error) *error = "snapshot _payload_ref not in snapshots/";
+      return false;
+    }
+
+    std::error_code ec;
+    const auto candidate = workspace_root / aw::util::Utf8ToPath(payload_ref);
+    const auto canonical = aw::util::TryCanonicalize(candidate);
+    if (!canonical) {
+      if (error) *error = "snapshot payload path canonicalize failed";
+      return false;
+    }
+    if (!aw::util::IsPathWithinRoot(*canonical, workspace_root)) {
+      if (error) *error = "snapshot payload escapes workspace";
+      return false;
+    }
+    if (!std::filesystem::exists(*canonical, ec)) {
+      if (error) *error = "snapshot payload file missing";
+      return false;
+    }
+    const auto file_size = std::filesystem::file_size(*canonical, ec);
+    if (ec) {
+      if (error) *error = "failed to stat snapshot payload file";
+      return false;
+    }
+
+    std::string payload_text;
+    if (!aw::integrations::ReadSnapshotPayloadFile(payload_ref, &payload_text, &err)) {
+      if (error) *error = err.empty() ? "snapshot payload read failed" : err;
+      return false;
+    }
+
+    nlohmann::json payload;
+    try {
+      payload = aw::util::ParseJsonStrict(payload_text);
+    } catch (const std::exception& e) {
+      if (error) *error = e.what();
+      return false;
+    }
+    if (!payload.is_object()) {
+      if (error) *error = "snapshot payload not object";
+      return false;
+    }
+    if (payload.value("snapshot_version", "") != "0.1") {
+      if (error) *error = "snapshot_version mismatch";
+      return false;
+    }
+    if (payload.value("workspace_id", "") != aw::integrations::kWorkspaceRootBlockId) {
+      if (error) *error = "snapshot workspace_id mismatch";
+      return false;
+    }
+    if (payload.value("kind", "") != kind) {
+      if (error) *error = "snapshot payload kind mismatch";
+      return false;
+    }
+    if (payload.value("reason", "") != reason) {
+      if (error) *error = "snapshot payload reason mismatch";
+      return false;
+    }
+    const auto layout = payload.value("layout", nlohmann::json());
+    if (!layout.is_object()) {
+      if (error) *error = "snapshot layout missing";
+      return false;
+    }
+    const auto states = payload.value("web_states", nlohmann::json::array());
+    if (!states.is_array()) {
+      if (error) *error = "snapshot web_states invalid";
+      return false;
+    }
+    for (const auto& state : states) {
+      if (!state.is_object()) {
+        if (error) *error = "snapshot web_state invalid";
+        return false;
+      }
+      if (!state.contains("block_id") || !state.at("block_id").is_string()) {
+        if (error) *error = "snapshot web_state missing block_id";
+        return false;
+      }
+      if (!state.contains("url") || !state.at("url").is_string()) {
+        if (error) *error = "snapshot web_state missing url";
+        return false;
+      }
+      if (!state.contains("scroll_ratio") || !state.at("scroll_ratio").is_number()) {
+        if (error) *error = "snapshot web_state missing scroll_ratio";
+        return false;
+      }
+      const double ratio = state.at("scroll_ratio").get<double>();
+      if (ratio < 0.0 || ratio > 1.0) {
+        if (error) *error = "snapshot scroll_ratio out of range";
+        return false;
+      }
+    }
+
+    std::string canonical_payload;
+    try {
+      canonical_payload = aw::util::DumpCanonical(payload);
+    } catch (const std::exception& e) {
+      if (error) *error = e.what();
+      return false;
+    }
+    const std::string digest = aw::util::Sha256Hex(canonical_payload);
+    const auto stored_digest =
+        ReadPropText(block->properties, "_payload_digest").value_or("");
+    if (stored_digest.empty() || digest != stored_digest) {
+      if (error) *error = "snapshot payload digest mismatch";
+      return false;
+    }
+    const auto stored_size_opt = ReadPropInt64(block->properties, "_payload_size");
+    if (!stored_size_opt || *stored_size_opt <= 0) {
+      if (error) *error = "snapshot payload size missing";
+      return false;
+    }
+    const int64_t stored_size = *stored_size_opt;
+    const int64_t delta = std::llabs(stored_size - static_cast<int64_t>(file_size));
+    const double ratio = static_cast<double>(delta) /
+                         static_cast<double>(std::max<int64_t>(1, stored_size));
+    if (delta != 0 && ratio <= 0.01 && warnings) {
+      warnings->push_back("snapshot payload size within tolerance for " + snapshot_id);
+    }
+    if (ratio > 0.01) {
+      if (error) *error = "snapshot payload size mismatch";
+      return false;
+    }
+
+    out->total++;
+  }
+  return true;
+}
+
+bool RunSnapshotSelfcheck(const std::optional<std::filesystem::path>& out_dir,
+                          std::string* report,
+                          std::string* error) {
+  aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+  auto future = worker.Post([&](aw::store::StoreApi& api) {
+    SnapshotSelfcheckOutput out;
+    std::vector<std::string> report_lines;
+    std::vector<std::string> warnings;
+    std::string err;
+
+    std::string selfcheck_snapshot_id;
+    std::string selfcheck_payload_ref;
+    bool selfcheck_deleted = false;
+    auto cleanup = [&]() {
+      if (!selfcheck_snapshot_id.empty() && !selfcheck_deleted) {
+        aw::integrations::DeleteSnapshot(api, selfcheck_snapshot_id, nullptr);
+      }
+    };
+
+    auto fail = [&](const std::string& msg) {
+      throw std::runtime_error(msg);
+    };
+
+    try {
+      if (!aw::store::SeedWorkspace(api, &err)) {
+        fail(err.empty() ? "SeedWorkspace failed" : err);
+      }
+
+      if (!api.GetSchema("snapshots", &err)) {
+        fail(err.empty() ? "snapshots schema missing" : err);
+      }
+      if (!api.GetView("snapshots_all", &err)) {
+        fail(err.empty() ? "snapshots_all view missing" : err);
+      }
+      if (!api.GetView("snapshots_auto", &err)) {
+        fail(err.empty() ? "snapshots_auto view missing" : err);
+      }
+      if (!api.GetView("snapshots_manual", &err)) {
+        fail(err.empty() ? "snapshots_manual view missing" : err);
+      }
+
+      const auto actions_path =
+          aw::util::GetAppDataDir() / "logs" / "actions.jsonl";
+      if (!std::filesystem::exists(actions_path)) {
+        fail("actions log missing: " + actions_path.string());
+      }
+
+      const std::string source = "snapshot_selfcheck";
+      auto idx1 = aw::integrations::IndexActionsLogIncremental(
+          api, actions_path, source, 0, 0, true, nullptr);
+      if (!idx1.ok) {
+        fail("indexer pass 1 failed: " + idx1.error);
+      }
+      auto idx2 = aw::integrations::IndexActionsLogIncremental(
+          api, actions_path, source, 0, 0, true, nullptr);
+      if (!idx2.ok) {
+        fail("indexer pass 2 failed: " + idx2.error);
+      }
+      report_lines.push_back("indexer_pass1_events=" +
+                             std::to_string(idx1.stats.events_indexed));
+      report_lines.push_back("indexer_pass2_events=" +
+                             std::to_string(idx2.stats.events_indexed));
+
+      aw::integrations::SnapshotCreateParams manual_params;
+      manual_params.title = "Manual Snapshot";
+      manual_params.kind = "manual";
+      manual_params.reason = "manual_freeze";
+      manual_params.note = "selfcheck";
+      manual_params.pinned = false;
+      manual_params.payload = BuildSelfcheckPayload("manual", "manual_freeze");
+
+      aw::integrations::SnapshotRecord manual_record;
+      if (!aw::integrations::CreateSnapshotBlock(api, manual_params, &manual_record,
+                                                 &err)) {
+        fail(err.empty() ? "CreateSnapshotBlock failed" : err);
+      }
+      selfcheck_snapshot_id = manual_record.snapshot_id;
+      selfcheck_payload_ref = manual_record.payload_info.payload_ref;
+
+      std::vector<ParsedLogEvent> events;
+      if (!ParseLogEventsForSelfcheck(actions_path, &events, &err)) {
+        fail(err.empty() ? "failed to parse actions log" : err);
+      }
+      const auto create_stats =
+          CreateAutoSnapshotsFromEvents(api, events, &err);
+      if (!err.empty()) {
+        fail(err);
+      }
+      report_lines.push_back("auto_created=" + std::to_string(create_stats.created));
+      report_lines.push_back("auto_skipped=" + std::to_string(create_stats.skipped));
+
+      std::vector<std::string> snapshot_ids;
+      if (!QuerySnapshotIdsFromView(api, &snapshot_ids, &err)) {
+        fail(err.empty() ? "QueryView snapshots_all failed" : err);
+      }
+      if (snapshot_ids.empty()) {
+        fail("no snapshots found in workspace scope");
+      }
+
+      std::vector<aw::store::RelationRow> rels;
+      if (!api.ListRelationsFrom(aw::integrations::kWorkspaceRootBlockId,
+                                 aw::integrations::kWorkspaceSnapshotRelation,
+                                 &rels, &err)) {
+        fail(err.empty() ? "ListRelationsFrom failed" : err);
+      }
+      std::unordered_set<std::string> relation_ids;
+      for (const auto& rel : rels) {
+        relation_ids.insert(rel.to_id);
+      }
+
+      SnapshotValidationResult validation;
+      if (!ValidateSnapshots(api, snapshot_ids, relation_ids, &validation,
+                             &warnings, &err)) {
+        fail(err.empty() ? "snapshot validation failed" : err);
+      }
+
+      if (validation.auto_count <= 0) {
+        fail("no auto snapshots found");
+      }
+      if (validation.manual <= 0) {
+        fail("no manual snapshots found");
+      }
+      if (!validation.has_auto_reason) {
+        fail("no auto snapshots with trigger reason");
+      }
+      if (validation.selfcheck_manual_id.empty()) {
+        fail("selfcheck manual snapshot missing");
+      }
+
+      const int max_keep = aw::integrations::kAutoSnapshotRetentionMax;
+      if (validation.auto_unpinned > max_keep) {
+        fail("auto snapshot retention exceeded");
+      }
+
+      const int auto_before = validation.auto_count;
+      const auto idems_before = validation.auto_idems;
+
+      const auto create_stats2 =
+          CreateAutoSnapshotsFromEvents(api, events, &err);
+      if (!err.empty()) {
+        fail(err);
+      }
+      if (create_stats2.created != 0) {
+        fail("idempotency failed: auto snapshots created on second pass");
+      }
+
+      std::vector<std::string> snapshot_ids_after;
+      if (!QuerySnapshotIdsFromView(api, &snapshot_ids_after, &err)) {
+        fail(err.empty() ? "QueryView snapshots_all failed" : err);
+      }
+      SnapshotValidationResult validation_after;
+      if (!ValidateSnapshots(api, snapshot_ids_after, relation_ids, &validation_after,
+                             nullptr, &err)) {
+        fail(err.empty() ? "snapshot validation failed" : err);
+      }
+      if (validation_after.auto_count != auto_before) {
+        fail("idempotency failed: auto snapshot count changed");
+      }
+      if (validation_after.auto_idems != idems_before) {
+        fail("idempotency failed: auto _idem set changed");
+      }
+
+      aw::store::RunQueryParams run_q;
+      run_q.limit = 1;
+      aw::store::RunQueryResult run_page;
+      if (!api.QueryRuns(run_q, &run_page, &err)) {
+        fail(err.empty() ? "QueryRuns failed" : err);
+      }
+      const bool had_runs = !run_page.rows.empty();
+
+      int64_t events_before = 0;
+      if (!api.CountLogEventIndexBySource(source, &events_before, &err)) {
+        fail(err.empty() ? "CountLogEventIndexBySource failed" : err);
+      }
+      const bool had_events = events_before > 0;
+
+      const auto payload_path =
+          aw::util::GetAppDataDir() / "workspace" /
+          aw::util::Utf8ToPath(selfcheck_payload_ref);
+      if (!std::filesystem::exists(payload_path)) {
+        fail("selfcheck payload missing before delete");
+      }
+
+      if (!aw::integrations::DeleteSnapshot(api, selfcheck_snapshot_id, &err)) {
+        fail(err.empty() ? "DeleteSnapshot failed" : err);
+      }
+      selfcheck_deleted = true;
+
+      auto deleted_block = api.GetBlock(selfcheck_snapshot_id, &err);
+      if (deleted_block) {
+        fail("selfcheck snapshot still exists after delete");
+      }
+
+      int64_t rel_from = 0;
+      int64_t rel_to = 0;
+      if (!api.CountRelationsForBlock(selfcheck_snapshot_id, &rel_from, &rel_to,
+                                      &err)) {
+        fail(err.empty() ? "CountRelationsForBlock failed" : err);
+      }
+      if (rel_from != 0 || rel_to != 0) {
+        fail("snapshot relations still present after delete");
+      }
+
+      if (std::filesystem::exists(payload_path)) {
+        fail("snapshot payload still present after delete");
+      }
+
+      if (had_runs) {
+        aw::store::RunQueryResult run_check;
+        if (!api.QueryRuns(run_q, &run_check, &err)) {
+          fail(err.empty() ? "QueryRuns failed" : err);
+        }
+        if (run_check.rows.empty()) {
+          fail("run blocks missing after delete");
+        }
+      }
+
+      if (had_events) {
+        int64_t events_after = 0;
+        if (!api.CountLogEventIndexBySource(source, &events_after, &err)) {
+          fail(err.empty() ? "CountLogEventIndexBySource failed" : err);
+        }
+        if (events_after <= 0) {
+          fail("log_event_index missing after delete");
+        }
+      }
+
+      report_lines.push_back("snapshots_total=" +
+                             std::to_string(validation.total));
+      report_lines.push_back("snapshots_manual=" +
+                             std::to_string(validation.manual));
+      report_lines.push_back("snapshots_auto=" +
+                             std::to_string(validation.auto_count));
+      report_lines.push_back("auto_unpinned=" +
+                             std::to_string(validation.auto_unpinned));
+
+      out.ok = true;
+    } catch (const std::exception& e) {
+      out.ok = false;
+      out.error = e.what();
+    }
+
+    cleanup();
+
+    if (!warnings.empty()) {
+      for (const auto& warning : warnings) {
+        report_lines.push_back("warn: " + warning);
+      }
+    }
+
+    std::string combined;
+    for (size_t i = 0; i < report_lines.size(); ++i) {
+      if (i > 0) {
+        combined.append("\n");
+      }
+      combined.append(report_lines[i]);
+    }
+    out.report = combined;
+    return out;
+  });
+
+  SnapshotSelfcheckOutput result;
+  try {
+    result = future.get();
+  } catch (const std::exception& e) {
+    worker.StopAndJoin();
+    if (error) *error = e.what();
+    return false;
+  }
+  worker.StopAndJoin();
+
+  if (report) {
+    *report = result.report;
+  }
+  if (!result.ok && error) {
+    *error = result.error;
+  }
+
+  if (out_dir && report && !report->empty()) {
+    try {
+      aw::util::EnsureDir(*out_dir);
+      const auto report_path = *out_dir / "snapshot_selfcheck.txt";
+      std::ofstream out_file(report_path, std::ios::binary | std::ios::trunc);
+      if (out_file.is_open()) {
+        out_file.write(report->data(),
+                       static_cast<std::streamsize>(report->size()));
+      }
+    } catch (...) {
+    }
+  }
+
+  return result.ok;
 }
 
 bool RunWorkspaceSelfcheck(std::string* warning, std::string* error) {
@@ -3239,7 +4056,7 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.workspace_selfcheck) {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair) {
+        args.import_workspace || args.workspace_repair || args.snapshot_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -3256,10 +4073,32 @@ int wmain(int argc, wchar_t* argv[]) {
     }
     return 0;
   }
+  if (args.snapshot_selfcheck) {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunSnapshotSelfcheck(args.out_dir, &report, &err)) {
+      if (!report.empty()) {
+        printf("%s\n", report.c_str());
+      }
+      printf("SNAPSHOT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty()) {
+      printf("%s\n", report.c_str());
+    }
+    printf("SNAPSHOT SELFCHECK OK\n");
+    return 0;
+  }
   if (args.workspace_repair) {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_selfcheck) {
+        args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -3284,7 +4123,7 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.verify_pages) {
     if (args.run_e2e || args.verify_actions || args.verify_indexer_daemon ||
         args.index_actions || args.export_workspace || args.import_workspace ||
-        args.workspace_selfcheck || args.workspace_repair) {
+        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -3300,7 +4139,7 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.verify_indexer_daemon) {
     if (args.run_e2e || args.verify_actions || args.verify_pages || args.index_actions ||
         args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
-        args.workspace_repair) {
+        args.snapshot_selfcheck || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -3316,7 +4155,7 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.export_workspace) {
     if (args.run_e2e || args.verify_actions || args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
-        args.workspace_selfcheck || args.workspace_repair) {
+        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -3332,7 +4171,7 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.import_workspace) {
     if (args.run_e2e || args.verify_actions || args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
-        args.workspace_selfcheck || args.workspace_repair) {
+        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -3347,8 +4186,8 @@ int wmain(int argc, wchar_t* argv[]) {
 
   if (args.index_actions) {
     if (args.run_e2e || args.verify_actions || args.workspace_selfcheck ||
-        args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
-        args.import_workspace || args.workspace_repair) {
+        args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
+        args.export_workspace || args.import_workspace || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -3366,7 +4205,7 @@ int wmain(int argc, wchar_t* argv[]) {
     return 0;
   }
   if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
-      !args.verify_indexer_daemon) {
+      !args.verify_indexer_daemon && !args.snapshot_selfcheck) {
     aw::runner::PrintUsage();
     return 2;
   }

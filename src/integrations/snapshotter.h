@@ -20,6 +20,12 @@ namespace integrations {
 
 class Snapshotter {
  public:
+  struct PendingEvent {
+    int64_t last_ts_ms = 0;
+    std::string reason;
+    std::string event_key;
+  };
+
   Snapshotter(std::shared_ptr<store::StoreWorker> worker, MainWindow* main_window);
 
   Snapshotter(const Snapshotter&) = delete;
@@ -28,12 +34,6 @@ class Snapshotter {
   void OnLogEvent(const store::LogEventIndexRow& row);
 
  private:
-  struct PendingEvent {
-    int64_t last_ts_ms = 0;
-    std::string reason;
-    std::string event_key;
-  };
-
   void FlushIfDue(uint64_t generation);
 
   std::shared_ptr<store::StoreWorker> worker_;

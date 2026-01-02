@@ -119,6 +119,8 @@ add_executable(AgenticWorkspace WIN32
 
 add_executable(IntegritellentRunner
   src/runner/main.cc
+  src/app/workspace_layout.cc
+  src/app/workspace_layout.h
   src/bridge/devtools_client.cc
   src/bridge/devtools_client.h
   src/bridge/snapshot.cc
@@ -131,6 +133,8 @@ add_executable(IntegritellentRunner
   src/integrations/log_indexer.h
   src/integrations/log_indexer_service.cc
   src/integrations/log_indexer_service.h
+  src/integrations/snapshotter.cc
+  src/integrations/snapshotter.h
   src/integrations/snapshot_payload.cc
   src/integrations/snapshot_payload.h
   src/integrations/workspace_snapshot.cc
