@@ -72,6 +72,24 @@ struct RunQueryResult {
   std::optional<QueryCursor> next_cursor;
 };
 
+struct ViewQueryParams {
+  int limit = 50;
+  std::optional<QueryCursor> cursor;
+};
+
+struct ViewQueryRow {
+  std::string block_id;
+  int64_t updated_at_ms = 0;
+  std::vector<std::optional<std::string>> values_json;
+};
+
+struct ViewQueryResult {
+  std::string schema_id;
+  std::vector<std::string> columns;
+  std::vector<ViewQueryRow> rows;
+  std::optional<QueryCursor> next_cursor;
+};
+
 struct LogIndexStateRow {
   std::string source;
   std::string file_path;

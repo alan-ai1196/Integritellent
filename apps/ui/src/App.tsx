@@ -6,18 +6,21 @@ type TabKey = "Video" | "Doc" | "Web" | "Notes" | "Adapters" | "Workspace" | "Lo
 
 const tabs: TabKey[] = ["Video", "Doc", "Web", "Notes", "Adapters", "Workspace", "Logs"];
 
-type RunCursor = { updated_at_ms: number; id: string };
+type ViewCursor = { updated_at: number; id: string };
 type EventCursor = { ts_ms: number; event_id: string };
 
-type RunRow = {
-  run_id: string;
-  title: string;
-  status: string;
-  origin: string;
-  url: string;
-  started_at: number | null;
-  ended_at: number | null;
-  updated_at: number;
+type SchemaRow = {
+  schema_id: string;
+  name: string | null;
+  schema_json: string;
+};
+
+type ViewRow = {
+  view_id: string;
+  schema_id: string;
+  name: string | null;
+  view_type: string;
+  view_json: string;
 };
 
 type PropertyValue = { value_type: string; value_json: string };
@@ -44,10 +47,28 @@ type LogEventRow = {
   summary: string | null;
 };
 
-type QueryRunsResponse = {
+type QueryViewRow = {
+  block_id: string;
+  updated_at: number;
+  values: Record<string, any>;
+};
+
+type ListSchemasResponse = {
   ok: boolean;
-  rows: RunRow[];
-  next_cursor?: RunCursor | null;
+  rows: SchemaRow[];
+};
+
+type ListViewsResponse = {
+  ok: boolean;
+  rows: ViewRow[];
+};
+
+type QueryViewResponse = {
+  ok: boolean;
+  schema_id: string;
+  columns: string[];
+  rows: QueryViewRow[];
+  next_cursor?: ViewCursor | null;
 };
 
 type RunDetailResponse = {
@@ -62,6 +83,13 @@ type LogEventPayloadResponse = {
   ok: boolean;
   meta: LogEventRow;
   payload: any;
+};
+
+type SchemaJson = {
+  schema_id?: string;
+  block_type?: string;
+  title_key?: string;
+  properties?: Record<string, { type?: string }>;
 };
 
 function parseValueJson(valueJson?: string) {
@@ -96,6 +124,48 @@ function shortText(value: string, max = 32) {
   return `${value.slice(0, max - 3)}...`;
 }
 
+function parseSchemaJson(raw?: string): SchemaJson | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as SchemaJson;
+  } catch {
+    return null;
+  }
+}
+
+function columnLabel(key: string) {
+  switch (key) {
+    case "_title":
+      return "Title";
+    case "_status":
+      return "Status";
+    case "_origin":
+      return "Origin";
+    case "_url":
+      return "URL";
+    case "_started_at":
+      return "Started";
+    case "_ended_at":
+      return "Ended";
+    default:
+      return key.startsWith("_") ? key.slice(1) : key;
+  }
+}
+
+function formatViewValue(value: any, valueType?: string) {
+  if (value === null || value === undefined) return "-";
+  if (valueType === "timestamp" && typeof value === "number") {
+    return formatTs(value);
+  }
+  if (typeof value === "string") {
+    return shortText(value, 36);
+  }
+  if (typeof value === "number") {
+    return value.toString();
+  }
+  return shortText(JSON.stringify(value), 36);
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("Web");
   const [url, setUrl] = useState("http://localhost:5174/?v=v1");
@@ -109,8 +179,14 @@ export function App() {
   const [logFilter, setLogFilter] = useState<string>("");
   const [rebuildFilter, setRebuildFilter] = useState<string>("");
   const [safeOverride, setSafeOverride] = useState<boolean>(false);
-  const [workspaceRuns, setWorkspaceRuns] = useState<RunRow[]>([]);
-  const [workspaceNextCursor, setWorkspaceNextCursor] = useState<RunCursor | null>(null);
+  const [workspaceSchemas, setWorkspaceSchemas] = useState<SchemaRow[]>([]);
+  const [workspaceViews, setWorkspaceViews] = useState<ViewRow[]>([]);
+  const [workspaceViewId, setWorkspaceViewId] = useState<string>("");
+  const [workspaceViewName, setWorkspaceViewName] = useState<string>("Runs");
+  const [workspaceColumns, setWorkspaceColumns] = useState<string[]>([]);
+  const [workspaceRows, setWorkspaceRows] = useState<QueryViewRow[]>([]);
+  const [workspaceNextCursor, setWorkspaceNextCursor] = useState<ViewCursor | null>(null);
+  const [workspacePropTypes, setWorkspacePropTypes] = useState<Record<string, string>>({});
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
   const [workspaceError, setWorkspaceError] = useState<string>("");
   const [selectedRunId, setSelectedRunId] = useState<string>("");
@@ -157,18 +233,52 @@ export function App() {
     let alive = true;
     setWorkspaceLoading(true);
     setWorkspaceError("");
-    nativeCall<QueryRunsResponse>("workspace.queryRuns", { limit: 50 })
-      .then((resp) => {
+    (async () => {
+      try {
+        const schemaResp = await nativeCall<ListSchemasResponse>("workspace.listSchemas", {});
         if (!alive) return;
-        setWorkspaceRuns(resp.rows ?? []);
+        setWorkspaceSchemas(schemaResp.rows ?? []);
+        const runsSchema = schemaResp.rows?.find((row) => row.schema_id === "runs");
+        if (!runsSchema) {
+          throw new Error("runs schema not found");
+        }
+        const parsedSchema = parseSchemaJson(runsSchema.schema_json);
+        const nextTypes: Record<string, string> = {};
+        if (parsedSchema?.properties) {
+          for (const [key, value] of Object.entries(parsedSchema.properties)) {
+            if (value?.type) {
+              nextTypes[key] = value.type;
+            }
+          }
+        }
+        setWorkspacePropTypes(nextTypes);
+
+        const viewsResp = await nativeCall<ListViewsResponse>("workspace.listViews", {
+          schema_id: "runs"
+        });
+        if (!alive) return;
+        setWorkspaceViews(viewsResp.rows ?? []);
+        const defaultView =
+          viewsResp.rows?.find((row) => row.view_id === "runs_all") ?? viewsResp.rows?.[0];
+        if (!defaultView) {
+          throw new Error("runs views not found");
+        }
+        setWorkspaceViewId(defaultView.view_id);
+        setWorkspaceViewName(defaultView.name ?? defaultView.view_id);
+
+        const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
+          view_id: defaultView.view_id
+        });
+        if (!alive) return;
+        setWorkspaceColumns(resp.columns ?? []);
+        setWorkspaceRows(resp.rows ?? []);
         setWorkspaceNextCursor(resp.next_cursor ?? null);
-      })
-      .catch((e) => {
+      } catch (e) {
         if (alive) setWorkspaceError((e as Error).message);
-      })
-      .finally(() => {
+      } finally {
         if (alive) setWorkspaceLoading(false);
-      });
+      }
+    })();
     return () => {
       alive = false;
     };
@@ -251,12 +361,17 @@ export function App() {
         const runUrl = runDetail ? propString(runProps, "_url") : "";
         const runStarted = runDetail ? propNumber(runProps, "_started_at") : null;
         const runEnded = runDetail ? propNumber(runProps, "_ended_at") : null;
+        const runColumns = workspaceColumns.length ? workspaceColumns : ["_title"];
+        const runGridStyle = {
+          gridTemplateColumns: `repeat(${runColumns.length}, minmax(0, 1fr))`
+        };
 
         return (
           <div className="workspace-grid">
             <div className="card">
               <div className="workspace-header">
                 <div>Runs</div>
+                <span className="muted">{workspaceViewName}</span>
                 <div className="spacer" />
                 <button onClick={() => void refreshRuns()} disabled={workspaceLoading}>
                   Refresh
@@ -270,30 +385,36 @@ export function App() {
               {workspaceError ? <div className="muted">{workspaceError}</div> : null}
               {workspaceLoading ? <div className="muted">loading...</div> : null}
               <div className="runs-table">
-                <div className="runs-row runs-header">
-                  <div className="cell">Title</div>
-                  <div className="cell">Status</div>
-                  <div className="cell">Origin</div>
-                  <div className="cell">URL</div>
-                  <div className="cell">Started</div>
-                  <div className="cell">Ended</div>
+                <div className="runs-row runs-header" style={runGridStyle}>
+                  {runColumns.map((column) => (
+                    <div key={column} className="cell">
+                      {columnLabel(column)}
+                    </div>
+                  ))}
                 </div>
-                {workspaceRuns.map((run) => (
+                {workspaceRows.map((row) => (
                   <div
-                    key={run.run_id}
-                    className={`runs-row ${selectedRunId === run.run_id ? "active" : ""}`}
-                    onClick={() => setSelectedRunId(run.run_id)}
+                    key={row.block_id}
+                    className={`runs-row ${selectedRunId === row.block_id ? "active" : ""}`}
+                    style={runGridStyle}
+                    onClick={() => setSelectedRunId(row.block_id)}
                   >
-                    <div className="cell">{shortText(run.title || run.run_id, 36)}</div>
-                    <div className="cell">{run.status || "-"}</div>
-                    <div className="cell">{shortText(run.origin || "-", 28)}</div>
-                    <div className="cell">{shortText(run.url || "-", 28)}</div>
-                    <div className="cell">{formatTs(run.started_at)}</div>
-                    <div className="cell">{formatTs(run.ended_at)}</div>
+                    {runColumns.map((column) => {
+                      const rawValue = row.values?.[column];
+                      const value =
+                        column === "_title" && (rawValue === null || rawValue === undefined)
+                          ? row.block_id
+                          : rawValue;
+                      return (
+                        <div key={`${row.block_id}_${column}`} className="cell">
+                          {formatViewValue(value, workspacePropTypes[column])}
+                        </div>
+                      );
+                    })}
                   </div>
                 ))}
               </div>
-              {!workspaceRuns.length && !workspaceLoading ? (
+              {!workspaceRows.length && !workspaceLoading ? (
                 <div className="muted" style={{ marginTop: 8 }}>
                   No runs indexed yet.
                 </div>
@@ -495,11 +616,15 @@ export function App() {
   }
 
   async function refreshRuns() {
+    if (!workspaceViewId) return;
     setWorkspaceLoading(true);
     setWorkspaceError("");
     try {
-      const resp = await nativeCall<QueryRunsResponse>("workspace.queryRuns", { limit: 50 });
-      setWorkspaceRuns(resp.rows ?? []);
+      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
+        view_id: workspaceViewId
+      });
+      setWorkspaceColumns(resp.columns ?? []);
+      setWorkspaceRows(resp.rows ?? []);
       setWorkspaceNextCursor(resp.next_cursor ?? null);
     } catch (e) {
       setWorkspaceError((e as Error).message);
@@ -509,15 +634,15 @@ export function App() {
   }
 
   async function loadMoreRuns() {
-    if (!workspaceNextCursor) return;
+    if (!workspaceViewId || !workspaceNextCursor) return;
     setWorkspaceLoading(true);
     setWorkspaceError("");
     try {
-      const resp = await nativeCall<QueryRunsResponse>("workspace.queryRuns", {
-        limit: 50,
+      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
+        view_id: workspaceViewId,
         cursor: workspaceNextCursor
       });
-      setWorkspaceRuns((prev) => [...prev, ...(resp.rows ?? [])]);
+      setWorkspaceRows((prev) => [...prev, ...(resp.rows ?? [])]);
       setWorkspaceNextCursor(resp.next_cursor ?? null);
     } catch (e) {
       setWorkspaceError((e as Error).message);

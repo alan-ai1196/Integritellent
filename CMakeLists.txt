@@ -101,6 +101,8 @@ add_executable(AgenticWorkspace WIN32
   src/store/store_api.cc
   src/store/store_api.h
   src/store/dtos.h
+  src/store/store_seed.cc
+  src/store/store_seed.h
   src/store/store_worker.cc
   src/store/store_worker.h
 )
@@ -140,6 +142,8 @@ add_executable(IntegritellentRunner
   src/store/store_api.cc
   src/store/store_api.h
   src/store/dtos.h
+  src/store/store_seed.cc
+  src/store/store_seed.h
   src/store/store_worker.cc
   src/store/store_worker.h
 )

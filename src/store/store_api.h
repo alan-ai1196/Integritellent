@@ -57,6 +57,9 @@ class StoreApi {
                  std::string* error) const;
   std::optional<ViewRow> GetView(const std::string& view_id, std::string* error) const;
 
+  bool QueryView(const std::string& view_id, const ViewQueryParams& params,
+                 ViewQueryResult* out, std::string* error) const;
+
   bool QueryRuns(const RunQueryParams& params, RunQueryResult* out,
                  std::string* error) const;
   bool QueryLogEventsByRun(const LogEventQueryParams& params,

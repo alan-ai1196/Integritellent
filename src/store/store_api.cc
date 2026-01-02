@@ -3,10 +3,12 @@
 #include <atomic>
 #include <chrono>
 #include <exception>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
 
+#include "nlohmann/json.hpp"
 #include "sqlite3.h"
 #include "store/store_db.h"
 #include "util/json_canon.h"
@@ -203,6 +205,166 @@ bool BindOptionalInt64(sqlite3_stmt* stmt, int index,
   }
   return sqlite3_bind_int64(stmt, index,
                             static_cast<sqlite3_int64>(*value)) == SQLITE_OK;
+}
+
+struct SchemaSpec {
+  std::string schema_id;
+  std::string block_type;
+  std::map<std::string, std::string> property_types;
+};
+
+struct ViewFilterSpec {
+  std::string op;
+  std::string key;
+  nlohmann::json value;
+};
+
+struct ViewSpec {
+  std::string view_id;
+  std::string schema_id;
+  std::string type;
+  std::vector<std::string> columns;
+  std::vector<ViewFilterSpec> filters;
+  int page_size = 50;
+};
+
+bool ParseSchemaSpec(const std::string& schema_json, SchemaSpec* out, std::string* error) {
+  if (!out) {
+    if (error) *error = "schema spec output is null";
+    return false;
+  }
+  out->schema_id.clear();
+  out->block_type.clear();
+  out->property_types.clear();
+  nlohmann::json parsed;
+  try {
+    parsed = aw::util::ParseJsonStrict(schema_json);
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+  if (!parsed.is_object()) {
+    if (error) *error = "schema_json must be an object";
+    return false;
+  }
+  if (parsed.contains("schema_id") && parsed.at("schema_id").is_string()) {
+    out->schema_id = parsed.at("schema_id").get<std::string>();
+  }
+  if (parsed.contains("block_type") && parsed.at("block_type").is_string()) {
+    out->block_type = parsed.at("block_type").get<std::string>();
+  }
+  if (out->block_type.empty()) {
+    if (error) *error = "schema_json missing block_type";
+    return false;
+  }
+  if (parsed.contains("properties") && parsed.at("properties").is_object()) {
+    for (const auto& item : parsed.at("properties").items()) {
+      if (!item.value().is_object()) {
+        continue;
+      }
+      if (!item.value().contains("type") || !item.value().at("type").is_string()) {
+        continue;
+      }
+      out->property_types[item.key()] = item.value().at("type").get<std::string>();
+    }
+  }
+  return true;
+}
+
+bool ParseViewSpec(const std::string& view_json, ViewSpec* out, std::string* error) {
+  if (!out) {
+    if (error) *error = "view spec output is null";
+    return false;
+  }
+  out->view_id.clear();
+  out->schema_id.clear();
+  out->type.clear();
+  out->columns.clear();
+  out->filters.clear();
+  out->page_size = 50;
+  nlohmann::json parsed;
+  try {
+    parsed = aw::util::ParseJsonStrict(view_json);
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+  if (!parsed.is_object()) {
+    if (error) *error = "view_json must be an object";
+    return false;
+  }
+  if (parsed.contains("view_id") && parsed.at("view_id").is_string()) {
+    out->view_id = parsed.at("view_id").get<std::string>();
+  }
+  if (parsed.contains("schema_id") && parsed.at("schema_id").is_string()) {
+    out->schema_id = parsed.at("schema_id").get<std::string>();
+  }
+  if (parsed.contains("type") && parsed.at("type").is_string()) {
+    out->type = parsed.at("type").get<std::string>();
+  }
+  if (!out->type.empty() && out->type != "table") {
+    if (error) *error = "view_json type must be 'table'";
+    return false;
+  }
+  if (!parsed.contains("columns") || !parsed.at("columns").is_array()) {
+    if (error) *error = "view_json columns must be an array";
+    return false;
+  }
+  for (const auto& col : parsed.at("columns")) {
+    if (!col.is_string()) {
+      if (error) *error = "view_json columns must be strings";
+      return false;
+    }
+    out->columns.push_back(col.get<std::string>());
+  }
+  if (parsed.contains("filters")) {
+    if (!parsed.at("filters").is_array()) {
+      if (error) *error = "view_json filters must be an array";
+      return false;
+    }
+    for (const auto& filter : parsed.at("filters")) {
+      if (!filter.is_object()) {
+        if (error) *error = "view_json filter must be an object";
+        return false;
+      }
+      if (!filter.contains("op") || !filter.at("op").is_string()) {
+        if (error) *error = "view_json filter missing op";
+        return false;
+      }
+      if (!filter.contains("key") || !filter.at("key").is_string()) {
+        if (error) *error = "view_json filter missing key";
+        return false;
+      }
+      ViewFilterSpec spec;
+      spec.op = filter.at("op").get<std::string>();
+      spec.key = filter.at("key").get<std::string>();
+      if (filter.contains("value")) {
+        spec.value = filter.at("value");
+      } else {
+        spec.value = nullptr;
+      }
+      out->filters.push_back(std::move(spec));
+    }
+  }
+  if (parsed.contains("page_size")) {
+    const auto& page_size = parsed.at("page_size");
+    if (page_size.is_number_integer()) {
+      out->page_size = page_size.get<int>();
+    }
+  }
+  return true;
+}
+
+std::string EscapeLikePattern(const std::string& value) {
+  std::string out;
+  out.reserve(value.size());
+  for (const char c : value) {
+    if (c == '%' || c == '_' || c == '\\') {
+      out.push_back('\\');
+    }
+    out.push_back(c);
+  }
+  return out;
 }
 
 }  // namespace
@@ -970,6 +1132,204 @@ std::optional<ViewRow> StoreApi::GetView(const std::string& view_id,
   row.view_type = ColumnText(stmt.stmt, 3);
   row.view_json = ColumnText(stmt.stmt, 4);
   return row;
+}
+
+bool StoreApi::QueryView(const std::string& view_id, const ViewQueryParams& params,
+                         ViewQueryResult* out, std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  out->schema_id.clear();
+  out->columns.clear();
+  out->rows.clear();
+  out->next_cursor.reset();
+  if (view_id.empty()) {
+    if (error) *error = "view_id is required";
+    return false;
+  }
+
+  std::string err;
+  const auto view = GetView(view_id, &err);
+  if (!view) {
+    if (error) *error = err.empty() ? "view not found" : err;
+    return false;
+  }
+  const auto schema = GetSchema(view->schema_id, &err);
+  if (!schema) {
+    if (error) *error = err.empty() ? "schema not found" : err;
+    return false;
+  }
+
+  SchemaSpec schema_spec;
+  if (!ParseSchemaSpec(schema->schema_json, &schema_spec, &err)) {
+    if (error) *error = err.empty() ? "invalid schema_json" : err;
+    return false;
+  }
+  ViewSpec view_spec;
+  if (!ParseViewSpec(view->view_json, &view_spec, &err)) {
+    if (error) *error = err.empty() ? "invalid view_json" : err;
+    return false;
+  }
+  if (!view_spec.schema_id.empty() && view_spec.schema_id != view->schema_id) {
+    if (error) *error = "view_json schema_id mismatch";
+    return false;
+  }
+  if (!view_spec.view_id.empty() && view_spec.view_id != view_id) {
+    if (error) *error = "view_json view_id mismatch";
+    return false;
+  }
+
+  out->schema_id = view->schema_id;
+  out->columns = view_spec.columns;
+
+  int limit = params.limit > 0 ? params.limit : view_spec.page_size;
+  if (limit <= 0) limit = 50;
+  if (limit > 200) limit = 200;
+
+  enum class BindType { kText, kInt64, kNull };
+  struct BindParam {
+    BindType type = BindType::kNull;
+    std::string text;
+    int64_t int64_value = 0;
+  };
+  std::vector<BindParam> binds;
+  std::string sql = "SELECT b.id, b.updated_at FROM blocks b WHERE b.type = ?";
+  binds.push_back(BindParam{BindType::kText, schema_spec.block_type, 0});
+
+  bool no_results = false;
+  for (size_t i = 0; i < view_spec.filters.size(); ++i) {
+    const auto& filter = view_spec.filters[i];
+    const std::string alias = "p" + std::to_string(i);
+    if (filter.op == "eq") {
+      std::string value_json;
+      try {
+        value_json = aw::util::DumpCanonical(filter.value);
+      } catch (const std::exception& e) {
+        if (error) *error = e.what();
+        return false;
+      }
+      sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
+             " WHERE " + alias + ".block_id = b.id AND " + alias +
+             ".key = ? AND " + alias + ".value_json = ?)";
+      binds.push_back(BindParam{BindType::kText, filter.key, 0});
+      binds.push_back(BindParam{BindType::kText, value_json, 0});
+    } else if (filter.op == "contains") {
+      if (!filter.value.is_string()) {
+        if (error) *error = "contains filter value must be string";
+        return false;
+      }
+      const std::string pattern = "%" + EscapeLikePattern(filter.value.get<std::string>()) + "%";
+      sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
+             " WHERE " + alias + ".block_id = b.id AND " + alias +
+             ".key = ? AND " + alias + ".value_json LIKE ? ESCAPE '\\')";
+      binds.push_back(BindParam{BindType::kText, filter.key, 0});
+      binds.push_back(BindParam{BindType::kText, pattern, 0});
+    } else if (filter.op == "in") {
+      if (!filter.value.is_array()) {
+        if (error) *error = "in filter value must be array";
+        return false;
+      }
+      const auto& values = filter.value;
+      if (values.empty()) {
+        no_results = true;
+        break;
+      }
+      std::string placeholders;
+      for (size_t j = 0; j < values.size(); ++j) {
+        if (j > 0) placeholders += ",";
+        placeholders += "?";
+      }
+      sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
+             " WHERE " + alias + ".block_id = b.id AND " + alias +
+             ".key = ? AND " + alias + ".value_json IN (" + placeholders + "))";
+      binds.push_back(BindParam{BindType::kText, filter.key, 0});
+      for (const auto& value : values) {
+        std::string value_json;
+        try {
+          value_json = aw::util::DumpCanonical(value);
+        } catch (const std::exception& e) {
+          if (error) *error = e.what();
+          return false;
+        }
+        binds.push_back(BindParam{BindType::kText, value_json, 0});
+      }
+    } else {
+      if (error) *error = "unsupported filter op: " + filter.op;
+      return false;
+    }
+  }
+  if (no_results) {
+    return true;
+  }
+  if (params.cursor) {
+    sql += " AND (b.updated_at < ? OR (b.updated_at = ? AND b.id < ?))";
+    binds.push_back(BindParam{BindType::kInt64, "", params.cursor->updated_at_ms});
+    binds.push_back(BindParam{BindType::kInt64, "", params.cursor->updated_at_ms});
+    binds.push_back(BindParam{BindType::kText, params.cursor->id, 0});
+  }
+  sql += " ORDER BY b.updated_at DESC, b.id DESC LIMIT ?";
+  binds.push_back(BindParam{BindType::kInt64, "", limit});
+
+  ScopedStmt stmt;
+  if (!Prepare(db, sql.c_str(), &stmt.stmt, error)) {
+    return false;
+  }
+  for (size_t i = 0; i < binds.size(); ++i) {
+    const int index = static_cast<int>(i + 1);
+    const auto& bind = binds[i];
+    int rc = SQLITE_OK;
+    if (bind.type == BindType::kText) {
+      rc = sqlite3_bind_text(stmt.stmt, index, bind.text.c_str(), -1, SQLITE_TRANSIENT);
+    } else if (bind.type == BindType::kInt64) {
+      rc = sqlite3_bind_int64(stmt.stmt, index,
+                              static_cast<sqlite3_int64>(bind.int64_value));
+    } else {
+      rc = sqlite3_bind_null(stmt.stmt, index);
+    }
+    if (rc != SQLITE_OK) {
+      if (error) *error = sqlite3_errmsg(db);
+      return false;
+    }
+  }
+
+  while (true) {
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      const std::string block_id = ColumnText(stmt.stmt, 0);
+      const int64_t updated_at_ms = ColumnInt64(stmt.stmt, 1);
+      PropertyMap props;
+      if (!GetProperties(block_id, &props, error)) {
+        return false;
+      }
+      ViewQueryRow row;
+      row.block_id = block_id;
+      row.updated_at_ms = updated_at_ms;
+      row.values_json.resize(out->columns.size());
+      for (size_t i = 0; i < out->columns.size(); ++i) {
+        const auto it = props.find(out->columns[i]);
+        if (it != props.end()) {
+          row.values_json[i] = it->second.value_json;
+        }
+      }
+      out->rows.push_back(std::move(row));
+      continue;
+    }
+    if (rc == SQLITE_DONE) {
+      break;
+    }
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+
+  if (!out->rows.empty() && static_cast<int>(out->rows.size()) == limit) {
+    const auto& last = out->rows.back();
+    out->next_cursor = QueryCursor{last.updated_at_ms, last.block_id};
+  }
+
+  return true;
 }
 
 bool StoreApi::QueryRuns(const RunQueryParams& params, RunQueryResult* out,

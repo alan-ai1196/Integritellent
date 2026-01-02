@@ -3,6 +3,7 @@
 #include <string>
 
 #include "spdlog/spdlog.h"
+#include "store/store_seed.h"
 
 namespace aw::store {
 
@@ -38,6 +39,13 @@ void StoreWorker::ThreadMain() {
   }
 
   StoreApi api(&db);
+  std::string seed_error;
+  if (!SeedWorkspace(api, &seed_error)) {
+    if (seed_error.empty()) {
+      seed_error = "unknown error";
+    }
+    spdlog::warn("Workspace seed failed: {}", seed_error);
+  }
 
   while (true) {
     std::function<void(StoreApi&)> task;

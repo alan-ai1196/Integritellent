@@ -259,6 +259,32 @@ nlohmann::json RunCursorToJson(const aw::store::QueryCursor& cursor) {
   };
 }
 
+std::optional<aw::store::QueryCursor> ParseViewCursor(const nlohmann::json& cursor,
+                                                      std::string* error) {
+  if (!cursor.is_object()) {
+    if (error) *error = "cursor must be an object";
+    return std::nullopt;
+  }
+  if (!cursor.contains("updated_at") || !cursor.contains("id")) {
+    if (error) *error = "cursor requires updated_at and id";
+    return std::nullopt;
+  }
+  const auto& updated = cursor.at("updated_at");
+  const auto& id = cursor.at("id");
+  if (!updated.is_number_integer() || !id.is_string()) {
+    if (error) *error = "cursor has invalid fields";
+    return std::nullopt;
+  }
+  return aw::store::QueryCursor{updated.get<int64_t>(), id.get<std::string>()};
+}
+
+nlohmann::json ViewCursorToJson(const aw::store::QueryCursor& cursor) {
+  return nlohmann::json{
+      {"updated_at", cursor.updated_at_ms},
+      {"id", cursor.id},
+  };
+}
+
 std::optional<aw::store::LogEventQueryCursor> ParseEventCursor(
     const nlohmann::json& cursor,
     std::string* error) {
@@ -285,6 +311,32 @@ nlohmann::json EventCursorToJson(const aw::store::LogEventQueryCursor& cursor) {
       {"ts_ms", cursor.ts_ms},
       {"event_id", cursor.event_id},
   };
+}
+
+nlohmann::json SchemaRowToJson(const aw::store::SchemaRow& row) {
+  nlohmann::json out;
+  out["schema_id"] = row.schema_id;
+  if (row.name) {
+    out["name"] = *row.name;
+  } else {
+    out["name"] = nullptr;
+  }
+  out["schema_json"] = row.schema_json;
+  return out;
+}
+
+nlohmann::json ViewRowToJson(const aw::store::ViewRow& row) {
+  nlohmann::json out;
+  out["view_id"] = row.view_id;
+  out["schema_id"] = row.schema_id;
+  if (row.name) {
+    out["name"] = *row.name;
+  } else {
+    out["name"] = nullptr;
+  }
+  out["view_type"] = row.view_type;
+  out["view_json"] = row.view_json;
+  return out;
 }
 
 }  // namespace
@@ -403,6 +455,185 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
       }
 
       callback->Success(nlohmann::json({{"ok", true}, {"items", items}}).dump());
+      return true;
+    }
+
+    if (method == "workspace.listSchemas") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      auto future = worker->Post([](aw::store::StoreApi& api) {
+        std::vector<aw::store::SchemaRow> rows;
+        std::string err;
+        if (!api.ListSchemas(&rows, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListSchemas failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["rows"] = nlohmann::json::array();
+        for (const auto& row : rows) {
+          resp["rows"].push_back(SchemaRowToJson(row));
+        }
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.getSchema") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto schema_id = params.value("schema_id", "");
+      if (schema_id.empty()) {
+        callback->Failure(400, "workspace.getSchema: missing schema_id");
+        return true;
+      }
+      auto future = worker->Post([schema_id](aw::store::StoreApi& api) {
+        std::string err;
+        const auto row = api.GetSchema(schema_id, &err);
+        if (!row) {
+          if (err.empty()) {
+            return ErrorResponse(404, "schema not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["schema"] = SchemaRowToJson(*row);
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.listViews") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto schema_id = params.value("schema_id", "");
+      if (schema_id.empty()) {
+        callback->Failure(400, "workspace.listViews: missing schema_id");
+        return true;
+      }
+      auto future = worker->Post([schema_id](aw::store::StoreApi& api) {
+        std::vector<aw::store::ViewRow> rows;
+        std::string err;
+        if (!api.ListViews(schema_id, &rows, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListViews failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["rows"] = nlohmann::json::array();
+        for (const auto& row : rows) {
+          resp["rows"].push_back(ViewRowToJson(row));
+        }
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.getView") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto view_id = params.value("view_id", "");
+      if (view_id.empty()) {
+        callback->Failure(400, "workspace.getView: missing view_id");
+        return true;
+      }
+      auto future = worker->Post([view_id](aw::store::StoreApi& api) {
+        std::string err;
+        const auto row = api.GetView(view_id, &err);
+        if (!row) {
+          if (err.empty()) {
+            return ErrorResponse(404, "view not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["view"] = ViewRowToJson(*row);
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.queryView") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto view_id = params.value("view_id", "");
+      if (view_id.empty()) {
+        callback->Failure(400, "workspace.queryView: missing view_id");
+        return true;
+      }
+      aw::store::ViewQueryParams query;
+      int limit = params.value("limit", 0);
+      if (limit < 0) limit = 0;
+      if (limit > 200) limit = 200;
+      query.limit = limit;
+      if (params.contains("cursor") && !params.at("cursor").is_null()) {
+        std::string cursor_err;
+        const auto cursor = ParseViewCursor(params.at("cursor"), &cursor_err);
+        if (!cursor) {
+          callback->Failure(400, cursor_err.c_str());
+          return true;
+        }
+        query.cursor = *cursor;
+      }
+
+      auto future = worker->Post([view_id, query](aw::store::StoreApi& api) {
+        aw::store::ViewQueryResult result;
+        std::string err;
+        if (!api.QueryView(view_id, query, &result, &err)) {
+          return ErrorResponse(500, err.empty() ? "QueryView failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["schema_id"] = result.schema_id;
+        resp["columns"] = result.columns;
+        resp["rows"] = nlohmann::json::array();
+        for (const auto& row : result.rows) {
+          nlohmann::json values = nlohmann::json::object();
+          for (size_t i = 0; i < result.columns.size(); ++i) {
+            const auto& key = result.columns[i];
+            if (i >= row.values_json.size() || !row.values_json[i]) {
+              values[key] = nullptr;
+              continue;
+            }
+            try {
+              values[key] = aw::util::ParseJsonStrict(*row.values_json[i]);
+            } catch (...) {
+              values[key] = nullptr;
+            }
+          }
+          nlohmann::json row_json;
+          row_json["block_id"] = row.block_id;
+          row_json["updated_at"] = row.updated_at_ms;
+          row_json["values"] = std::move(values);
+          resp["rows"].push_back(std::move(row_json));
+        }
+        if (result.next_cursor) {
+          resp["next_cursor"] = ViewCursorToJson(*result.next_cursor);
+        } else {
+          resp["next_cursor"] = nullptr;
+        }
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
       return true;
     }
 
