@@ -12,6 +12,7 @@ struct BlockRow {
   std::string id;
   std::string type;
   std::optional<std::string> parent_id;
+  int64_t position = 0;
   int64_t created_at_ms = 0;
   int64_t updated_at_ms = 0;
 };

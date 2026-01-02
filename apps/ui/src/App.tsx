@@ -166,6 +166,10 @@ function formatViewValue(value: any, valueType?: string) {
   return shortText(JSON.stringify(value), 36);
 }
 
+function makeTextProp(value: string): PropertyValue {
+  return { value_type: "text", value_json: JSON.stringify(value ?? "") };
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("Web");
   const [url, setUrl] = useState("http://localhost:5174/?v=v1");
@@ -189,6 +193,16 @@ export function App() {
   const [workspacePropTypes, setWorkspacePropTypes] = useState<Record<string, string>>({});
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
   const [workspaceError, setWorkspaceError] = useState<string>("");
+  const [pagesViewId, setPagesViewId] = useState<string>("");
+  const [pagesColumns, setPagesColumns] = useState<string[]>([]);
+  const [pagesRows, setPagesRows] = useState<QueryViewRow[]>([]);
+  const [pagesLoading, setPagesLoading] = useState<boolean>(false);
+  const [pagesError, setPagesError] = useState<string>("");
+  const [selectedPageId, setSelectedPageId] = useState<string>("");
+  const [pageTitle, setPageTitle] = useState<string>("");
+  const [pageChildren, setPageChildren] = useState<BlockWithProperties[]>([]);
+  const [pageChildrenLoading, setPageChildrenLoading] = useState<boolean>(false);
+  const [pageChildrenError, setPageChildrenError] = useState<string>("");
   const [selectedRunId, setSelectedRunId] = useState<string>("");
   const [runDetail, setRunDetail] = useState<RunDetailResponse | null>(null);
   const [runDetailLoading, setRunDetailLoading] = useState<boolean>(false);
@@ -286,6 +300,78 @@ export function App() {
 
   useEffect(() => {
     if (activeTab !== "Workspace") return;
+    let alive = true;
+    setPagesLoading(true);
+    setPagesError("");
+    (async () => {
+      try {
+        const viewsResp = await nativeCall<ListViewsResponse>("workspace.listViews", {
+          schema_id: "pages"
+        });
+        if (!alive) return;
+        const defaultView =
+          viewsResp.rows?.find((row) => row.view_id === "pages_all") ?? viewsResp.rows?.[0];
+        if (!defaultView) {
+          throw new Error("pages view not found");
+        }
+        setPagesViewId(defaultView.view_id);
+
+        const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
+          view_id: defaultView.view_id
+        });
+        if (!alive) return;
+        setPagesColumns(resp.columns ?? []);
+        setPagesRows(resp.rows ?? []);
+        if (!selectedPageId && resp.rows?.length) {
+          setSelectedPageId(resp.rows[0].block_id);
+        }
+      } catch (e) {
+        if (alive) setPagesError((e as Error).message);
+      } finally {
+        if (alive) setPagesLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== "Workspace") return;
+    if (!selectedPageId) {
+      setPageChildren([]);
+      setPageTitle("");
+      return;
+    }
+    let alive = true;
+    setPageChildrenLoading(true);
+    setPageChildrenError("");
+    const currentRow = pagesRows.find((row) => row.block_id === selectedPageId);
+    if (currentRow) {
+      setPageTitle(
+        typeof currentRow.values?._title === "string" ? currentRow.values._title : ""
+      );
+    }
+    nativeCall<{ ok: boolean; rows: BlockWithProperties[] }>("workspace.listChildren", {
+      parent_id: selectedPageId
+    })
+      .then((resp) => {
+        if (!alive) return;
+        setPageChildren(resp.rows ?? []);
+      })
+      .catch((e) => {
+        if (alive) setPageChildrenError((e as Error).message);
+      })
+      .finally(() => {
+        if (alive) setPageChildrenLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeTab, selectedPageId, pagesRows]);
+
+  useEffect(() => {
+    if (activeTab !== "Workspace") return;
     if (!selectedRunId) return;
     let alive = true;
     setRunDetailLoading(true);
@@ -365,185 +451,368 @@ export function App() {
         const runGridStyle = {
           gridTemplateColumns: `repeat(${runColumns.length}, minmax(0, 1fr))`
         };
+        const pageColumns = pagesColumns.length ? pagesColumns : ["_title"];
+        const pageGridStyle = {
+          gridTemplateColumns: `repeat(${pageColumns.length}, minmax(0, 1fr))`
+        };
 
         return (
           <div className="workspace-grid">
-            <div className="card">
-              <div className="workspace-header">
-                <div>Runs</div>
-                <span className="muted">{workspaceViewName}</span>
-                <div className="spacer" />
-                <button onClick={() => void refreshRuns()} disabled={workspaceLoading}>
-                  Refresh
-                </button>
-                {workspaceNextCursor ? (
-                  <button onClick={() => void loadMoreRuns()} disabled={workspaceLoading}>
-                    Load more
+            <div className="workspace-column">
+              <div className="card">
+                <div className="workspace-header">
+                  <div>Pages</div>
+                  <div className="spacer" />
+                  <button onClick={() => void refreshPages()} disabled={pagesLoading}>
+                    Refresh
                   </button>
-                ) : null}
-              </div>
-              {workspaceError ? <div className="muted">{workspaceError}</div> : null}
-              {workspaceLoading ? <div className="muted">loading...</div> : null}
-              <div className="runs-table">
-                <div className="runs-row runs-header" style={runGridStyle}>
-                  {runColumns.map((column) => (
-                    <div key={column} className="cell">
-                      {columnLabel(column)}
+                </div>
+                {pagesError ? <div className="muted">{pagesError}</div> : null}
+                {pagesLoading ? <div className="muted">loading...</div> : null}
+                <div className="pages-table">
+                  <div className="pages-row pages-header" style={pageGridStyle}>
+                    {pageColumns.map((column) => (
+                      <div key={column} className="cell">
+                        {columnLabel(column)}
+                      </div>
+                    ))}
+                  </div>
+                  {pagesRows.map((row) => (
+                    <div
+                      key={row.block_id}
+                      className={`pages-row ${selectedPageId === row.block_id ? "active" : ""}`}
+                      style={pageGridStyle}
+                      onClick={() => setSelectedPageId(row.block_id)}
+                    >
+                      {pageColumns.map((column) => {
+                        const rawValue = row.values?.[column];
+                        const value =
+                          column === "_title" && (rawValue === null || rawValue === undefined)
+                            ? row.block_id
+                            : rawValue;
+                        return (
+                          <div key={`${row.block_id}_${column}`} className="cell">
+                            {formatViewValue(value)}
+                          </div>
+                        );
+                      })}
                     </div>
                   ))}
                 </div>
-                {workspaceRows.map((row) => (
-                  <div
-                    key={row.block_id}
-                    className={`runs-row ${selectedRunId === row.block_id ? "active" : ""}`}
-                    style={runGridStyle}
-                    onClick={() => setSelectedRunId(row.block_id)}
-                  >
-                    {runColumns.map((column) => {
-                      const rawValue = row.values?.[column];
-                      const value =
-                        column === "_title" && (rawValue === null || rawValue === undefined)
-                          ? row.block_id
-                          : rawValue;
-                      return (
-                        <div key={`${row.block_id}_${column}`} className="cell">
-                          {formatViewValue(value, workspacePropTypes[column])}
-                        </div>
-                      );
-                    })}
+                {!pagesRows.length && !pagesLoading ? (
+                  <div className="muted" style={{ marginTop: 8 }}>
+                    No pages yet.
                   </div>
-                ))}
-              </div>
-              {!workspaceRows.length && !workspaceLoading ? (
-                <div className="muted" style={{ marginTop: 8 }}>
-                  No runs indexed yet.
-                </div>
-              ) : null}
-            </div>
-
-            <div className="card">
-              <div className="workspace-header">
-                <div>Run detail</div>
-                <div className="spacer" />
-                {selectedRunId ? (
-                  <span className="mono">{shortText(selectedRunId, 18)}</span>
                 ) : null}
               </div>
-              {!selectedRunId ? (
-                <div className="muted" style={{ marginTop: 6 }}>
-                  Select a run to view details.
-                </div>
-              ) : null}
-              {runDetailLoading ? <div className="muted">loading...</div> : null}
-              {runDetailError ? <div className="muted">{runDetailError}</div> : null}
-              {selectedRunId && runDetail ? (
-                <>
-                  <div className="detail-section">
-                    <div className="section-title">Run</div>
-                    <div className="kv-grid">
-                      <div className="kv">
-                        <span className="muted">Title</span>
-                        <span>{runTitle || "-"}</span>
-                      </div>
-                      <div className="kv">
-                        <span className="muted">Status</span>
-                        <span>{runStatus || "-"}</span>
-                      </div>
-                      <div className="kv">
-                        <span className="muted">Origin</span>
-                        <span>{runOrigin || "-"}</span>
-                      </div>
-                      <div className="kv">
-                        <span className="muted">URL</span>
-                        <span>{shortText(runUrl || "-", 40)}</span>
-                      </div>
-                      <div className="kv">
-                        <span className="muted">Started</span>
-                        <span>{formatTs(runStarted)}</span>
-                      </div>
-                      <div className="kv">
-                        <span className="muted">Ended</span>
-                        <span>{formatTs(runEnded)}</span>
-                      </div>
-                      <div className="kv">
-                        <span className="muted">Updated</span>
-                        <span>{formatTs(runDetail.run.block.updated_at_ms)}</span>
-                      </div>
-                    </div>
-                  </div>
 
-                  {runDetail.rebuilds.length ? (
-                    <div className="detail-section">
-                      <div className="section-title">Rebuilds</div>
-                      <div className="rebuild-list">
-                        {runDetail.rebuilds.map((rebuild) => {
-                          const props = rebuild.properties ?? {};
-                          const title = propString(props, "_title") || rebuild.block.id;
-                          const status = propString(props, "_status");
-                          const reason = propString(props, "_reason");
-                          const patch = propString(props, "_patch_summary");
-                          return (
-                            <div key={rebuild.block.id} className="rebuild-card">
-                              <div className="rebuild-title">{shortText(title, 48)}</div>
-                              <div className="muted">status: {status || "-"}</div>
-                              {reason ? <div className="muted">reason: {shortText(reason, 60)}</div> : null}
-                              {patch ? <div className="muted">patch: {shortText(patch, 60)}</div> : null}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+              <div className="card">
+                <div className="workspace-header">
+                  <div>Runs</div>
+                  <span className="muted">{workspaceViewName}</span>
+                  <div className="spacer" />
+                  <button onClick={() => void refreshRuns()} disabled={workspaceLoading}>
+                    Refresh
+                  </button>
+                  {workspaceNextCursor ? (
+                    <button onClick={() => void loadMoreRuns()} disabled={workspaceLoading}>
+                      Load more
+                    </button>
                   ) : null}
-
-                  <div className="detail-section">
-                    <div className="section-title">Events</div>
-                    <div className="events-table">
-                      <div className="events-row events-header">
-                        <div className="cell">Time</div>
-                        <div className="cell">Type</div>
-                        <div className="cell">Summary</div>
+                </div>
+                {workspaceError ? <div className="muted">{workspaceError}</div> : null}
+                {workspaceLoading ? <div className="muted">loading...</div> : null}
+                <div className="runs-table">
+                  <div className="runs-row runs-header" style={runGridStyle}>
+                    {runColumns.map((column) => (
+                      <div key={column} className="cell">
+                        {columnLabel(column)}
                       </div>
-                      {runDetail.events.map((event) => (
-                        <div
-                          key={event.event_id}
-                          className={`events-row ${
-                            selectedEventId === event.event_id ? "active" : ""
-                          }`}
-                          onClick={() => void loadEventPayload(event.event_id)}
-                        >
-                          <div className="cell">{formatTs(event.ts_ms)}</div>
-                          <div className="cell">{event.event_type}</div>
-                          <div className="cell">
-                            {shortText(event.summary || event.event_type, 64)}
+                    ))}
+                  </div>
+                  {workspaceRows.map((row) => (
+                    <div
+                      key={row.block_id}
+                      className={`runs-row ${selectedRunId === row.block_id ? "active" : ""}`}
+                      style={runGridStyle}
+                      onClick={() => setSelectedRunId(row.block_id)}
+                    >
+                      {runColumns.map((column) => {
+                        const rawValue = row.values?.[column];
+                        const value =
+                          column === "_title" && (rawValue === null || rawValue === undefined)
+                            ? row.block_id
+                            : rawValue;
+                        return (
+                          <div key={`${row.block_id}_${column}`} className="cell">
+                            {formatViewValue(value, workspacePropTypes[column])}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
-                    {runDetail.events_next_cursor ? (
-                      <button
-                        style={{ marginTop: 8 }}
-                        onClick={() => void loadMoreEvents()}
-                        disabled={runDetailLoading}
-                      >
-                        Load more events
-                      </button>
-                    ) : null}
+                  ))}
+                </div>
+                {!workspaceRows.length && !workspaceLoading ? (
+                  <div className="muted" style={{ marginTop: 8 }}>
+                    No runs indexed yet.
                   </div>
+                ) : null}
+              </div>
+            </div>
 
-                  <div className="detail-section">
-                    <div className="section-title">Payload</div>
-                    {eventPayloadLoading ? <div className="muted">loading...</div> : null}
-                    {eventPayloadError ? <div className="muted">{eventPayloadError}</div> : null}
-                    {eventPayload ? (
-                      <pre className="mono payload-box">
-                        {JSON.stringify(eventPayload.payload, null, 2)}
-                      </pre>
-                    ) : (
-                      <div className="muted">Select an event to load payload.</div>
-                    )}
+            <div className="workspace-column">
+              <div className="card">
+                <div className="workspace-header">
+                  <div>Page editor</div>
+                  <div className="spacer" />
+                  {selectedPageId ? (
+                    <span className="mono">{shortText(selectedPageId, 18)}</span>
+                  ) : null}
+                </div>
+                {!selectedPageId ? (
+                  <div className="muted" style={{ marginTop: 6 }}>
+                    Select a page to edit.
                   </div>
-                </>
-              ) : null}
+                ) : null}
+                {selectedPageId ? (
+                  <>
+                    <input
+                      className="page-title-input"
+                      value={pageTitle}
+                      onChange={(e) => setPageTitle(e.target.value)}
+                      onBlur={() => void savePageTitle()}
+                      placeholder="Untitled"
+                    />
+                    {pageChildrenError ? <div className="muted">{pageChildrenError}</div> : null}
+                    {pageChildrenLoading ? <div className="muted">loading...</div> : null}
+                    <div className="page-blocks">
+                      {pageChildren.map((child, index) => {
+                        const props = child.properties ?? {};
+                        const isParagraph = child.block.type === "paragraph";
+                        const isCode = child.block.type === "code";
+                        const textValue = propString(props, "text");
+                        const codeValue = propString(props, "code");
+                        const langValue = propString(props, "language");
+                        return (
+                          <div key={child.block.id} className="page-block">
+                            <div className="block-header">
+                              <span className="muted">{child.block.type}</span>
+                              <div className="spacer" />
+                              <button
+                                onClick={() => void moveChildBlock(child.block.id, index - 1)}
+                                disabled={index === 0 || pageChildrenLoading}
+                              >
+                                Up
+                              </button>
+                              <button
+                                onClick={() => void moveChildBlock(child.block.id, index + 1)}
+                                disabled={index >= pageChildren.length - 1 || pageChildrenLoading}
+                              >
+                                Down
+                              </button>
+                              <button
+                                onClick={() => void deleteChildBlock(child.block.id)}
+                                disabled={pageChildrenLoading}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                            {isParagraph ? (
+                              <textarea
+                                className="page-textarea"
+                                value={textValue}
+                                onChange={(e) =>
+                                  updateChildLocal(child.block.id, "text", e.target.value)
+                                }
+                                onBlur={(e) =>
+                                  void saveChildProp(child.block.id, "text", e.target.value)
+                                }
+                                placeholder="Write a paragraph..."
+                              />
+                            ) : null}
+                            {isCode ? (
+                              <>
+                                <input
+                                  className="page-code-lang"
+                                  value={langValue}
+                                  onChange={(e) =>
+                                    updateChildLocal(child.block.id, "language", e.target.value)
+                                  }
+                                  onBlur={(e) =>
+                                    void saveChildProp(child.block.id, "language", e.target.value)
+                                  }
+                                  placeholder="language"
+                                />
+                                <textarea
+                                  className="page-code"
+                                  value={codeValue}
+                                  onChange={(e) =>
+                                    updateChildLocal(child.block.id, "code", e.target.value)
+                                  }
+                                  onBlur={(e) =>
+                                    void saveChildProp(child.block.id, "code", e.target.value)
+                                  }
+                                  placeholder="Code..."
+                                />
+                              </>
+                            ) : null}
+                            {!isParagraph && !isCode ? (
+                              <div className="muted">Unsupported block type.</div>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="page-actions">
+                      <button
+                        onClick={() => void addChildBlock("paragraph")}
+                        disabled={pageChildrenLoading}
+                      >
+                        Add paragraph
+                      </button>
+                      <button
+                        onClick={() => void addChildBlock("code")}
+                        disabled={pageChildrenLoading}
+                      >
+                        Add code
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+              </div>
+
+              <div className="card">
+                <div className="workspace-header">
+                  <div>Run detail</div>
+                  <div className="spacer" />
+                  {selectedRunId ? (
+                    <span className="mono">{shortText(selectedRunId, 18)}</span>
+                  ) : null}
+                </div>
+                {!selectedRunId ? (
+                  <div className="muted" style={{ marginTop: 6 }}>
+                    Select a run to view details.
+                  </div>
+                ) : null}
+                {runDetailLoading ? <div className="muted">loading...</div> : null}
+                {runDetailError ? <div className="muted">{runDetailError}</div> : null}
+                {selectedRunId && runDetail ? (
+                  <>
+                    <div className="detail-section">
+                      <div className="section-title">Run</div>
+                      <div className="kv-grid">
+                        <div className="kv">
+                          <span className="muted">Title</span>
+                          <span>{runTitle || "-"}</span>
+                        </div>
+                        <div className="kv">
+                          <span className="muted">Status</span>
+                          <span>{runStatus || "-"}</span>
+                        </div>
+                        <div className="kv">
+                          <span className="muted">Origin</span>
+                          <span>{runOrigin || "-"}</span>
+                        </div>
+                        <div className="kv">
+                          <span className="muted">URL</span>
+                          <span>{shortText(runUrl || "-", 40)}</span>
+                        </div>
+                        <div className="kv">
+                          <span className="muted">Started</span>
+                          <span>{formatTs(runStarted)}</span>
+                        </div>
+                        <div className="kv">
+                          <span className="muted">Ended</span>
+                          <span>{formatTs(runEnded)}</span>
+                        </div>
+                        <div className="kv">
+                          <span className="muted">Updated</span>
+                          <span>{formatTs(runDetail.run.block.updated_at_ms)}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {runDetail.rebuilds.length ? (
+                      <div className="detail-section">
+                        <div className="section-title">Rebuilds</div>
+                        <div className="rebuild-list">
+                          {runDetail.rebuilds.map((rebuild) => {
+                            const props = rebuild.properties ?? {};
+                            const title = propString(props, "_title") || rebuild.block.id;
+                            const status = propString(props, "_status");
+                            const reason = propString(props, "_reason");
+                            const patch = propString(props, "_patch_summary");
+                            return (
+                              <div key={rebuild.block.id} className="rebuild-card">
+                                <div className="rebuild-title">{shortText(title, 48)}</div>
+                                <div className="muted">status: {status || "-"}</div>
+                                {reason ? (
+                                  <div className="muted">
+                                    reason: {shortText(reason, 60)}
+                                  </div>
+                                ) : null}
+                                {patch ? (
+                                  <div className="muted">patch: {shortText(patch, 60)}</div>
+                                ) : null}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div className="detail-section">
+                      <div className="section-title">Events</div>
+                      <div className="events-table">
+                        <div className="events-row events-header">
+                          <div className="cell">Time</div>
+                          <div className="cell">Type</div>
+                          <div className="cell">Summary</div>
+                        </div>
+                        {runDetail.events.map((event) => (
+                          <div
+                            key={event.event_id}
+                            className={`events-row ${
+                              selectedEventId === event.event_id ? "active" : ""
+                            }`}
+                            onClick={() => void loadEventPayload(event.event_id)}
+                          >
+                            <div className="cell">{formatTs(event.ts_ms)}</div>
+                            <div className="cell">{event.event_type}</div>
+                            <div className="cell">
+                              {shortText(event.summary || event.event_type, 64)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      {runDetail.events_next_cursor ? (
+                        <button
+                          style={{ marginTop: 8 }}
+                          onClick={() => void loadMoreEvents()}
+                          disabled={runDetailLoading}
+                        >
+                          Load more events
+                        </button>
+                      ) : null}
+                    </div>
+
+                    <div className="detail-section">
+                      <div className="section-title">Payload</div>
+                      {eventPayloadLoading ? <div className="muted">loading...</div> : null}
+                      {eventPayloadError ? (
+                        <div className="muted">{eventPayloadError}</div>
+                      ) : null}
+                      {eventPayload ? (
+                        <pre className="mono payload-box">
+                          {JSON.stringify(eventPayload.payload, null, 2)}
+                        </pre>
+                      ) : (
+                        <div className="muted">Select an event to load payload.</div>
+                      )}
+                    </div>
+                  </>
+                ) : null}
+              </div>
             </div>
           </div>
         );
@@ -648,6 +917,131 @@ export function App() {
       setWorkspaceError((e as Error).message);
     } finally {
       setWorkspaceLoading(false);
+    }
+  }
+
+  async function refreshPages() {
+    if (!pagesViewId) return;
+    setPagesLoading(true);
+    setPagesError("");
+    try {
+      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
+        view_id: pagesViewId
+      });
+      setPagesColumns(resp.columns ?? []);
+      setPagesRows(resp.rows ?? []);
+    } catch (e) {
+      setPagesError((e as Error).message);
+    } finally {
+      setPagesLoading(false);
+    }
+  }
+
+  async function reloadPageChildren() {
+    if (!selectedPageId) return;
+    setPageChildrenLoading(true);
+    setPageChildrenError("");
+    try {
+      const resp = await nativeCall<{ ok: boolean; rows: BlockWithProperties[] }>(
+        "workspace.listChildren",
+        { parent_id: selectedPageId }
+      );
+      setPageChildren(resp.rows ?? []);
+    } catch (e) {
+      setPageChildrenError((e as Error).message);
+    } finally {
+      setPageChildrenLoading(false);
+    }
+  }
+
+  async function savePageTitle() {
+    if (!selectedPageId) return;
+    setPageChildrenError("");
+    try {
+      await nativeCall("workspace.updateBlock", {
+        block_id: selectedPageId,
+        patch: { _title: makeTextProp(pageTitle) }
+      });
+      setPagesRows((prev) =>
+        prev.map((row) =>
+          row.block_id === selectedPageId
+            ? { ...row, values: { ...row.values, _title: pageTitle } }
+            : row
+        )
+      );
+    } catch (e) {
+      setPageChildrenError((e as Error).message);
+    }
+  }
+
+  function updateChildLocal(blockId: string, key: string, value: string) {
+    setPageChildren((prev) =>
+      prev.map((child) => {
+        if (child.block.id !== blockId) return child;
+        return {
+          ...child,
+          properties: { ...child.properties, [key]: makeTextProp(value) }
+        };
+      })
+    );
+  }
+
+  async function saveChildProp(blockId: string, key: string, value: string) {
+    try {
+      await nativeCall("workspace.updateBlock", {
+        block_id: blockId,
+        patch: { [key]: makeTextProp(value) }
+      });
+    } catch (e) {
+      setPageChildrenError((e as Error).message);
+    }
+  }
+
+  async function addChildBlock(type: "paragraph" | "code") {
+    if (!selectedPageId) return;
+    const props: Record<string, PropertyValue> = {};
+    if (type === "paragraph") {
+      props.text = makeTextProp("");
+    } else {
+      props.language = makeTextProp("plaintext");
+      props.code = makeTextProp("");
+    }
+    setPageChildrenError("");
+    try {
+      await nativeCall("workspace.createChildBlock", {
+        parent_id: selectedPageId,
+        type,
+        props,
+        insert_index: pageChildren.length
+      });
+      await reloadPageChildren();
+    } catch (e) {
+      setPageChildrenError((e as Error).message);
+    }
+  }
+
+  async function moveChildBlock(blockId: string, newIndex: number) {
+    if (!selectedPageId) return;
+    setPageChildrenError("");
+    try {
+      await nativeCall("workspace.moveChildBlock", {
+        parent_id: selectedPageId,
+        block_id: blockId,
+        new_index: newIndex
+      });
+      await reloadPageChildren();
+    } catch (e) {
+      setPageChildrenError((e as Error).message);
+    }
+  }
+
+  async function deleteChildBlock(blockId: string) {
+    setPageChildrenError("");
+    try {
+      await nativeCall("workspace.deleteBlock", { block_id: blockId, cascade: true });
+      await reloadPageChildren();
+    } catch (e) {
+      setPageChildrenError((e as Error).message);
     }
   }
 

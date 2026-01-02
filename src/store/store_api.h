@@ -18,14 +18,24 @@ class StoreApi {
   bool CreateBlock(const std::string& type, const std::optional<std::string>& parent_id,
                    const PropertyMap& props, std::string* out_block_id,
                    std::string* error);
+  bool CreateChildBlock(const std::string& parent_id, const std::string& type,
+                        const PropertyMap& props, int insert_index,
+                        std::string* out_block_id, std::string* error);
   bool UpsertBlockRow(const BlockRow& block, std::string* error);
   std::optional<BlockWithProperties> GetBlock(const std::string& block_id,
                                               std::string* error) const;
   bool UpdateBlock(const std::string& block_id, const PropertyMap& patch_props,
                    int64_t updated_at_ms, std::string* error);
+  bool UpdateBlockProps(const std::string& block_id, const PropertyMap& patch_props,
+                        std::string* error);
   bool DeleteBlock(const std::string& block_id, bool cascade_children, std::string* error);
   bool ListChildren(const std::string& parent_id, std::vector<BlockRow>* out,
                     std::string* error) const;
+  bool ListChildrenOrdered(const std::string& parent_id,
+                           std::vector<BlockWithProperties>* out,
+                           std::string* error) const;
+  bool MoveChildBlock(const std::string& parent_id, const std::string& block_id,
+                      int new_index, std::string* error);
 
   bool UpsertProperty(const std::string& block_id, const std::string& key,
                       const std::string& value_type, const std::string& value_json,

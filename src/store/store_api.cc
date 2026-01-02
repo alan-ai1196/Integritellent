@@ -1,5 +1,6 @@
 #include "store/store_api.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <exception>
@@ -367,6 +368,125 @@ std::string EscapeLikePattern(const std::string& value) {
   return out;
 }
 
+struct ChildEntry {
+  std::string id;
+  int64_t position = 0;
+  int64_t created_at_ms = 0;
+};
+
+bool LoadChildEntries(sqlite3* db, const std::string& parent_id,
+                      std::vector<ChildEntry>* out, std::string* error) {
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  out->clear();
+  const char* sql =
+      "SELECT id, position, created_at FROM blocks WHERE parent_id=? "
+      "ORDER BY position ASC, created_at ASC, id ASC";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+  while (true) {
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      ChildEntry entry;
+      entry.id = ColumnText(stmt.stmt, 0);
+      entry.position = ColumnInt64(stmt.stmt, 1);
+      entry.created_at_ms = ColumnInt64(stmt.stmt, 2);
+      out->push_back(std::move(entry));
+      continue;
+    }
+    if (rc == SQLITE_DONE) break;
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
+}
+
+bool NormalizeChildPositions(sqlite3* db, std::vector<ChildEntry>* entries,
+                             std::string* error) {
+  if (!entries) {
+    if (error) *error = "entries is null";
+    return false;
+  }
+  const char* sql = "UPDATE blocks SET position=? WHERE id=?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  int64_t next_pos = 1000;
+  for (auto& entry : *entries) {
+    if (entry.position != next_pos) {
+      sqlite3_reset(stmt.stmt);
+      sqlite3_clear_bindings(stmt.stmt);
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(next_pos));
+      sqlite3_bind_text(stmt.stmt, 2, entry.id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error)) {
+        return false;
+      }
+      entry.position = next_pos;
+    }
+    next_pos += 1000;
+  }
+  return true;
+}
+
+int ClampIndex(int index, size_t size) {
+  if (index < 0) return 0;
+  if (static_cast<size_t>(index) > size) return static_cast<int>(size);
+  return index;
+}
+
+int64_t ComputeInsertPosition(const std::vector<ChildEntry>& entries, int index,
+                              bool* needs_normalize) {
+  if (needs_normalize) *needs_normalize = false;
+  if (entries.empty()) {
+    return 1000;
+  }
+  const int clamped = ClampIndex(index, entries.size());
+  if (clamped <= 0) {
+    if (entries.front().position > 1000) {
+      return entries.front().position - 1000;
+    }
+    if (needs_normalize) *needs_normalize = true;
+    return 0;
+  }
+  if (static_cast<size_t>(clamped) >= entries.size()) {
+    if (entries.back().position >= 1000) {
+      return entries.back().position + 1000;
+    }
+    if (needs_normalize) *needs_normalize = true;
+    return 0;
+  }
+  const int64_t prev = entries[static_cast<size_t>(clamped - 1)].position;
+  const int64_t next = entries[static_cast<size_t>(clamped)].position;
+  if (next - prev > 1) {
+    return prev + (next - prev) / 2;
+  }
+  if (needs_normalize) *needs_normalize = true;
+  return 0;
+}
+
+int64_t ComputeInsertPositionAfterNormalize(const std::vector<ChildEntry>& entries,
+                                            int index) {
+  if (entries.empty()) {
+    return 1000;
+  }
+  const int clamped = ClampIndex(index, entries.size());
+  if (clamped <= 0) {
+    return entries.front().position / 2;
+  }
+  if (static_cast<size_t>(clamped) >= entries.size()) {
+    return entries.back().position + 1000;
+  }
+  const int64_t prev = entries[static_cast<size_t>(clamped - 1)].position;
+  const int64_t next = entries[static_cast<size_t>(clamped)].position;
+  return prev + (next - prev) / 2;
+}
+
 }  // namespace
 
 StoreApi::StoreApi(StoreDb* db) : db_(db) {}
@@ -445,6 +565,105 @@ bool StoreApi::CreateBlock(const std::string& type, const std::optional<std::str
   return true;
 }
 
+bool StoreApi::CreateChildBlock(const std::string& parent_id, const std::string& type,
+                                const PropertyMap& props, int insert_index,
+                                std::string* out_block_id, std::string* error) {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (parent_id.empty()) {
+    if (error) *error = "parent_id is required";
+    return false;
+  }
+  if (type.empty()) {
+    if (error) *error = "type is required";
+    return false;
+  }
+  if (!out_block_id) {
+    if (error) *error = "out_block_id is null";
+    return false;
+  }
+  if (!BlockExists(db, parent_id, error)) {
+    if (error && error->empty()) {
+      *error = "parent block not found";
+    }
+    return false;
+  }
+
+  Transaction txn(db, error);
+  if (!txn.ok()) {
+    return false;
+  }
+
+  std::vector<ChildEntry> siblings;
+  if (!LoadChildEntries(db, parent_id, &siblings, error)) {
+    return false;
+  }
+  bool needs_normalize = false;
+  int64_t position = ComputeInsertPosition(siblings, insert_index, &needs_normalize);
+  if (needs_normalize) {
+    if (!NormalizeChildPositions(db, &siblings, error)) {
+      return false;
+    }
+    position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
+  }
+
+  const auto now_ms = NowUnixMs();
+  const std::string block_id = NewBlockId();
+
+  {
+    const char* sql =
+        "INSERT INTO blocks (id, type, parent_id, position, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error)) {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, type.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 3, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(position));
+    sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(now_ms));
+    sqlite3_bind_int64(stmt.stmt, 6, static_cast<sqlite3_int64>(now_ms));
+    if (!StepDone(db, stmt.stmt, error)) {
+      return false;
+    }
+  }
+
+  if (!props.empty()) {
+    const char* sql =
+        "INSERT INTO properties (block_id, key, value_type, value_json) "
+        "VALUES (?, ?, ?, ?)";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error)) {
+      return false;
+    }
+    for (const auto& [key, value] : props) {
+      std::string canon_json;
+      if (!CanonicalizeJsonString(value.value_json, &canon_json, error)) {
+        return false;
+      }
+      if (!ValidateValueSize(canon_json, error)) {
+        return false;
+      }
+      sqlite3_reset(stmt.stmt);
+      sqlite3_clear_bindings(stmt.stmt);
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 3, value.value_type.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error)) {
+        return false;
+      }
+    }
+  }
+
+  if (!txn.Commit(error)) {
+    return false;
+  }
+  *out_block_id = block_id;
+  return true;
+}
+
 bool StoreApi::UpsertBlockRow(const BlockRow& block, std::string* error) {
   sqlite3* db = DbOrError(db_, error);
   if (!db) return false;
@@ -477,7 +696,7 @@ std::optional<BlockWithProperties> StoreApi::GetBlock(const std::string& block_i
   if (!db) return std::nullopt;
 
   const char* sql =
-      "SELECT id, type, parent_id, created_at, updated_at FROM blocks WHERE id=?";
+      "SELECT id, type, parent_id, position, created_at, updated_at FROM blocks WHERE id=?";
   ScopedStmt stmt;
   if (!Prepare(db, sql, &stmt.stmt, error)) {
     return std::nullopt;
@@ -569,6 +788,13 @@ bool StoreApi::UpdateBlock(const std::string& block_id, const PropertyMap& patch
   }
 
   return txn.Commit(error);
+}
+
+bool StoreApi::UpdateBlockProps(const std::string& block_id,
+                                const PropertyMap& patch_props,
+                                std::string* error) {
+  const auto now_ms = NowUnixMs();
+  return UpdateBlock(block_id, patch_props, now_ms, error);
 }
 
 bool StoreApi::DeleteBlock(const std::string& block_id, bool cascade_children,
@@ -683,7 +909,7 @@ bool StoreApi::ListChildren(const std::string& parent_id, std::vector<BlockRow>*
   out->clear();
 
   const char* sql =
-      "SELECT id, type, parent_id, created_at, updated_at "
+      "SELECT id, type, parent_id, position, created_at, updated_at "
       "FROM blocks WHERE parent_id=? ORDER BY updated_at DESC, id DESC";
   ScopedStmt stmt;
   if (!Prepare(db, sql, &stmt.stmt, error)) {
@@ -697,8 +923,9 @@ bool StoreApi::ListChildren(const std::string& parent_id, std::vector<BlockRow>*
       row.id = ColumnText(stmt.stmt, 0);
       row.type = ColumnText(stmt.stmt, 1);
       row.parent_id = ColumnTextOptional(stmt.stmt, 2);
-      row.created_at_ms = ColumnInt64(stmt.stmt, 3);
-      row.updated_at_ms = ColumnInt64(stmt.stmt, 4);
+      row.position = ColumnInt64(stmt.stmt, 3);
+      row.created_at_ms = ColumnInt64(stmt.stmt, 4);
+      row.updated_at_ms = ColumnInt64(stmt.stmt, 5);
       out->push_back(std::move(row));
       continue;
     }
@@ -709,6 +936,122 @@ bool StoreApi::ListChildren(const std::string& parent_id, std::vector<BlockRow>*
     return false;
   }
   return true;
+}
+
+bool StoreApi::ListChildrenOrdered(const std::string& parent_id,
+                                   std::vector<BlockWithProperties>* out,
+                                   std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  out->clear();
+
+  const char* sql =
+      "SELECT id, type, parent_id, position, created_at, updated_at "
+      "FROM blocks WHERE parent_id=? ORDER BY position ASC, created_at ASC, id ASC";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+  while (true) {
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      BlockRow block;
+      block.id = ColumnText(stmt.stmt, 0);
+      block.type = ColumnText(stmt.stmt, 1);
+      block.parent_id = ColumnTextOptional(stmt.stmt, 2);
+      block.position = ColumnInt64(stmt.stmt, 3);
+      block.created_at_ms = ColumnInt64(stmt.stmt, 4);
+      block.updated_at_ms = ColumnInt64(stmt.stmt, 5);
+
+      PropertyMap props;
+      if (!GetProperties(block.id, &props, error)) {
+        return false;
+      }
+      BlockWithProperties row;
+      row.block = std::move(block);
+      row.properties = std::move(props);
+      out->push_back(std::move(row));
+      continue;
+    }
+    if (rc == SQLITE_DONE) {
+      break;
+    }
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
+}
+
+bool StoreApi::MoveChildBlock(const std::string& parent_id, const std::string& block_id,
+                              int new_index, std::string* error) {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (parent_id.empty()) {
+    if (error) *error = "parent_id is required";
+    return false;
+  }
+  if (block_id.empty()) {
+    if (error) *error = "block_id is required";
+    return false;
+  }
+
+  Transaction txn(db, error);
+  if (!txn.ok()) {
+    return false;
+  }
+
+  std::vector<ChildEntry> siblings;
+  if (!LoadChildEntries(db, parent_id, &siblings, error)) {
+    return false;
+  }
+  auto it = std::find_if(siblings.begin(), siblings.end(),
+                         [&](const ChildEntry& entry) { return entry.id == block_id; });
+  if (it == siblings.end()) {
+    if (error) *error = "block not found for parent";
+    return false;
+  }
+  const int current_index = static_cast<int>(std::distance(siblings.begin(), it));
+  const int64_t current_position = it->position;
+  siblings.erase(it);
+
+  const int clamped_index = ClampIndex(new_index, siblings.size());
+  if (clamped_index == current_index) {
+    return txn.Commit(error);
+  }
+
+  bool needs_normalize = false;
+  int64_t new_position = ComputeInsertPosition(siblings, clamped_index, &needs_normalize);
+  if (needs_normalize) {
+    if (!NormalizeChildPositions(db, &siblings, error)) {
+      return false;
+    }
+    new_position = ComputeInsertPositionAfterNormalize(siblings, clamped_index);
+  }
+  if (new_position == current_position && !needs_normalize) {
+    return txn.Commit(error);
+  }
+
+  const int64_t now_ms = NowUnixMs();
+  const char* sql =
+      "UPDATE blocks SET position=?, updated_at=? WHERE id=? AND parent_id=?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(new_position));
+  sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(now_ms));
+  sqlite3_bind_text(stmt.stmt, 3, block_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(stmt.stmt, 4, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+  if (!StepDone(db, stmt.stmt, error)) {
+    return false;
+  }
+
+  return txn.Commit(error);
 }
 
 bool StoreApi::UpsertProperty(const std::string& block_id, const std::string& key,
@@ -1399,12 +1742,13 @@ bool StoreApi::QueryRuns(const RunQueryParams& params, RunQueryResult* out,
   while (true) {
     const int rc = sqlite3_step(stmt.stmt);
     if (rc == SQLITE_ROW) {
-      BlockRow block;
-      block.id = ColumnText(stmt.stmt, 0);
-      block.type = ColumnText(stmt.stmt, 1);
-      block.parent_id = ColumnTextOptional(stmt.stmt, 2);
-      block.created_at_ms = ColumnInt64(stmt.stmt, 3);
-      block.updated_at_ms = ColumnInt64(stmt.stmt, 4);
+  BlockRow block;
+  block.id = ColumnText(stmt.stmt, 0);
+  block.type = ColumnText(stmt.stmt, 1);
+  block.parent_id = ColumnTextOptional(stmt.stmt, 2);
+  block.position = ColumnInt64(stmt.stmt, 3);
+  block.created_at_ms = ColumnInt64(stmt.stmt, 4);
+  block.updated_at_ms = ColumnInt64(stmt.stmt, 5);
 
       PropertyMap props;
       if (!GetProperties(block.id, &props, error)) {

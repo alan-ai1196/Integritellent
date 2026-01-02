@@ -96,10 +96,16 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_run_ts ON log_event_index(run_id,
 CREATE INDEX IF NOT EXISTS idx_log_event_index_type_ts ON log_event_index(event_type, ts_ms);
 )sql";
 
+const char kMigration004[] = R"sql(-- 004_blocks_position.sql
+ALTER TABLE blocks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_blocks_parent_position ON blocks(parent_id, position);
+)sql";
+
 const MigrationDef kMigrations[] = {
     {1, "001_init", kMigration001},
     {2, "002_indexes", kMigration002},
     {3, "003_log_indexer", kMigration003},
+    {4, "004_blocks_position", kMigration004},
 };
 
 bool ExecSql(sqlite3* db, const std::string& sql, std::string* error) {

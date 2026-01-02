@@ -339,6 +339,42 @@ nlohmann::json ViewRowToJson(const aw::store::ViewRow& row) {
   return out;
 }
 
+bool ParsePropertyMap(const nlohmann::json& input, aw::store::PropertyMap* out,
+                      std::string* error) {
+  if (!out) {
+    if (error) *error = "props output is null";
+    return false;
+  }
+  out->clear();
+  if (input.is_null()) {
+    return true;
+  }
+  if (!input.is_object()) {
+    if (error) *error = "props must be an object";
+    return false;
+  }
+  for (const auto& item : input.items()) {
+    const auto& value = item.value();
+    if (!value.is_object()) {
+      if (error) *error = "prop entry must be an object";
+      return false;
+    }
+    if (!value.contains("value_type") || !value.at("value_type").is_string()) {
+      if (error) *error = "prop missing value_type";
+      return false;
+    }
+    if (!value.contains("value_json") || !value.at("value_json").is_string()) {
+      if (error) *error = "prop missing value_json";
+      return false;
+    }
+    aw::store::PropertyValue prop;
+    prop.value_type = value.at("value_type").get<std::string>();
+    prop.value_json = value.at("value_json").get<std::string>();
+    out->emplace(item.key(), std::move(prop));
+  }
+  return true;
+}
+
 }  // namespace
 
 IpcRouter::IpcRouter(MainWindow* main_window) : main_window_(main_window) {
@@ -631,6 +667,156 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
         } else {
           resp["next_cursor"] = nullptr;
         }
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.listChildren") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto parent_id = params.value("parent_id", "");
+      if (parent_id.empty()) {
+        callback->Failure(400, "workspace.listChildren: missing parent_id");
+        return true;
+      }
+      auto future = worker->Post([parent_id](aw::store::StoreApi& api) {
+        std::vector<aw::store::BlockWithProperties> rows;
+        std::string err;
+        if (!api.ListChildrenOrdered(parent_id, &rows, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListChildrenOrdered failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["rows"] = nlohmann::json::array();
+        for (const auto& row : rows) {
+          resp["rows"].push_back(BlockWithPropertiesToJson(row));
+        }
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.createChildBlock") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto parent_id = params.value("parent_id", "");
+      const auto type = params.value("type", "");
+      if (parent_id.empty() || type.empty()) {
+        callback->Failure(400, "workspace.createChildBlock: missing parent_id or type");
+        return true;
+      }
+      aw::store::PropertyMap props;
+      if (params.contains("props") && !params.at("props").is_null()) {
+        std::string parse_err;
+        if (!ParsePropertyMap(params.at("props"), &props, &parse_err)) {
+          callback->Failure(400, parse_err.c_str());
+          return true;
+        }
+      }
+      int insert_index = params.value("insert_index", -1);
+      auto future = worker->Post([parent_id, type, props, insert_index](
+                                     aw::store::StoreApi& api) {
+        std::string err;
+        std::string block_id;
+        if (!api.CreateChildBlock(parent_id, type, props, insert_index, &block_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "CreateChildBlock failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["block_id"] = block_id;
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.moveChildBlock") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto parent_id = params.value("parent_id", "");
+      const auto block_id = params.value("block_id", "");
+      if (parent_id.empty() || block_id.empty()) {
+        callback->Failure(400, "workspace.moveChildBlock: missing parent_id or block_id");
+        return true;
+      }
+      const int new_index = params.value("new_index", -1);
+      auto future = worker->Post([parent_id, block_id, new_index](
+                                     aw::store::StoreApi& api) {
+        std::string err;
+        if (!api.MoveChildBlock(parent_id, block_id, new_index, &err)) {
+          return ErrorResponse(500, err.empty() ? "MoveChildBlock failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.updateBlock") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto block_id = params.value("block_id", "");
+      if (block_id.empty()) {
+        callback->Failure(400, "workspace.updateBlock: missing block_id");
+        return true;
+      }
+      aw::store::PropertyMap props;
+      if (params.contains("patch") && !params.at("patch").is_null()) {
+        std::string parse_err;
+        if (!ParsePropertyMap(params.at("patch"), &props, &parse_err)) {
+          callback->Failure(400, parse_err.c_str());
+          return true;
+        }
+      }
+      auto future = worker->Post([block_id, props](aw::store::StoreApi& api) {
+        std::string err;
+        if (!api.UpdateBlockProps(block_id, props, &err)) {
+          return ErrorResponse(500, err.empty() ? "UpdateBlockProps failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "workspace.deleteBlock") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      const auto block_id = params.value("block_id", "");
+      if (block_id.empty()) {
+        callback->Failure(400, "workspace.deleteBlock: missing block_id");
+        return true;
+      }
+      const bool cascade = params.value("cascade", true);
+      auto future = worker->Post([block_id, cascade](aw::store::StoreApi& api) {
+        std::string err;
+        if (!api.DeleteBlock(block_id, cascade, &err)) {
+          return ErrorResponse(500, err.empty() ? "DeleteBlock failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
         return OkResponse(resp);
       });
       StartAsyncResponse(callback, std::move(future));
