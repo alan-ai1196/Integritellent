@@ -18,6 +18,7 @@ class StoreWorker;
 }
 namespace integrations {
 class LogIndexerService;
+struct LogIndexerStatus;
 }
 
 struct SplitLayout {
@@ -64,6 +65,7 @@ class MainWindow {
   const AppStartupConfig& config() const { return config_; }
   void StopStoreWorker();
   void RequestLogReindex(bool from_beginning);
+  bool GetLogIndexerStatus(aw::integrations::LogIndexerStatus* out) const;
 
  private:
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);

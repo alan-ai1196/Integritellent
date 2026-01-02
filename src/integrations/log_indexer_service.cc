@@ -15,6 +15,12 @@ constexpr int64_t kMaxBytesPerTick = 2 * 1024 * 1024;
 constexpr int kBackoffMinMs = 250;
 constexpr int kBackoffMaxMs = 2000;
 
+int64_t NowUnixMs() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
 }  // namespace
 
 LogIndexerService::LogIndexerService(std::shared_ptr<store::StoreWorker> worker,
@@ -30,6 +36,11 @@ void LogIndexerService::Start() {
   if (thread_.joinable()) {
     return;
   }
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    status_.state = "idle";
+    status_.last_error.clear();
+  }
   thread_ = std::thread([this]() { ThreadMain(); });
 }
 
@@ -40,6 +51,7 @@ void LogIndexerService::Stop() {
       return;
     }
     stopping_ = true;
+    status_.state = "idle";
   }
   cv_.notify_one();
   if (thread_.joinable()) {
@@ -54,6 +66,11 @@ void LogIndexerService::RequestReindex(bool from_beginning) {
     reindex_from_beginning_ = from_beginning;
   }
   cv_.notify_one();
+}
+
+LogIndexerStatus LogIndexerService::GetStatus() const {
+  std::lock_guard<std::mutex> lock(mu_);
+  return status_;
 }
 
 void LogIndexerService::ThreadMain() {
@@ -79,6 +96,11 @@ void LogIndexerService::ThreadMain() {
     }
 
     if (!worker_) {
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        status_.state = "error";
+        status_.last_error = "store worker unavailable";
+      }
       backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
       continue;
     }
@@ -96,12 +118,22 @@ void LogIndexerService::ThreadMain() {
       result = future.get();
     } catch (const std::exception& e) {
       spdlog::warn("LogIndexerService tick failed: {}", e.what());
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        status_.state = "error";
+        status_.last_error = e.what();
+      }
       backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
       continue;
     }
 
     if (!result.ok) {
       spdlog::warn("LogIndexerService tick failed: {}", result.error);
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        status_.state = "error";
+        status_.last_error = result.error;
+      }
       backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
       continue;
     }
@@ -111,8 +143,20 @@ void LogIndexerService::ThreadMain() {
     } else {
       backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
     }
+
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      status_.last_index_time_ms = NowUnixMs();
+      status_.last_offset = result.stats.last_offset;
+      status_.last_error.clear();
+      status_.state = (result.stats.lines_read > 0) ? "running" : "idle";
+    }
   }
 
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    status_.state = "idle";
+  }
   spdlog::info("LogIndexerService thread stop");
 }
 

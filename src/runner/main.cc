@@ -32,6 +32,7 @@
 #include "bridge/snapshot.h"
 #include "bridge/risk_policy.h"
 #include "integrations/log_indexer.h"
+#include "integrations/log_indexer_service.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "include/cef_command_line.h"
@@ -157,8 +158,11 @@ std::optional<bool> ParseBool(std::wstring_view value) {
 struct Args {
   std::optional<std::wstring> run_e2e;
   std::optional<std::wstring> verify_actions;
+  bool verify_pages = false;
+  bool verify_indexer_daemon = false;
   bool workspace_selfcheck = false;
   bool workspace_repair = false;
+  std::optional<std::wstring> repair_mode;
   std::optional<std::filesystem::path> export_workspace;
   std::optional<std::filesystem::path> import_workspace;
   bool index_actions = false;
@@ -216,12 +220,30 @@ Args ParseArgs(int argc, wchar_t* argv[]) {
       continue;
     }
 
+    if (a == L"--verify-pages") {
+      out.verify_pages = true;
+      continue;
+    }
+
+    if (a == L"--verify-indexer-daemon") {
+      out.verify_indexer_daemon = true;
+      continue;
+    }
+
     if (a == L"--workspace-selfcheck") {
       out.workspace_selfcheck = true;
       continue;
     }
     if (a == L"--workspace-repair") {
       out.workspace_repair = true;
+      continue;
+    }
+    if (a == L"--mode" && i + 1 < argc) {
+      out.repair_mode = argv[++i];
+      continue;
+    }
+    if (auto v = GetArgValue(a, L"--mode")) {
+      out.repair_mode = *v;
       continue;
     }
 
@@ -456,8 +478,10 @@ void PrintUsage() {
   printf("                         [--timeout-ms=N] [--step-timeout-ms=N]\n");
   printf("                         [--diagnostics-zip[=true|false]] [--diagnostics-lines=N]\n");
   printf("  IntegritellentRunner.exe --verify-actions[=PATH]\n");
+  printf("  IntegritellentRunner.exe --verify-pages\n");
+  printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
   printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
-  printf("  IntegritellentRunner.exe --workspace-repair\n");
+  printf("  IntegritellentRunner.exe --workspace-repair [--mode=attach-orphans|delete-orphans]\n");
   printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
   printf("  IntegritellentRunner.exe --import-workspace=DIR\n");
   printf("  IntegritellentRunner.exe --index-actions --actions-path=PATH --source=ID\n");
@@ -466,6 +490,12 @@ void PrintUsage() {
 struct VerifyResult {
   bool ok = false;
   std::string error;
+};
+
+enum class RepairMode {
+  kReportOnly,
+  kAttachOrphans,
+  kDeleteOrphans,
 };
 
 VerifyResult VerifyActionsFile(const std::filesystem::path& path) {
@@ -514,6 +544,797 @@ VerifyResult VerifyActionsFile(const std::filesystem::path& path) {
   return {.ok = true};
 }
 
+std::string CanonicalStringValue(const std::string& value) {
+  return aw::util::DumpCanonical(nlohmann::json(value));
+}
+
+std::optional<RepairMode> ParseRepairModeArg(const std::optional<std::wstring>& mode_arg,
+                                             std::string* error) {
+  if (!mode_arg) {
+    return RepairMode::kReportOnly;
+  }
+  const std::string mode = aw::util::ToLowerAscii(NarrowAscii(*mode_arg));
+  if (mode.empty() || mode == "report-only") {
+    return RepairMode::kReportOnly;
+  }
+  if (mode == "attach-orphans" || mode == "attach") {
+    return RepairMode::kAttachOrphans;
+  }
+  if (mode == "delete-orphans" || mode == "delete") {
+    return RepairMode::kDeleteOrphans;
+  }
+  if (error) {
+    *error = "invalid --mode value: " + mode;
+  }
+  return std::nullopt;
+}
+
+bool FindPageByTitle(aw::store::StoreApi& api, const std::string& title,
+                     std::string* out_id, std::string* error) {
+  if (!out_id) {
+    if (error) *error = "out_id is null";
+    return false;
+  }
+  out_id->clear();
+
+  aw::store::ViewQueryParams params;
+  params.limit = 200;
+  const std::string title_json = CanonicalStringValue(title);
+  bool checked_columns = false;
+  size_t title_index = 0;
+
+  while (true) {
+    aw::store::ViewQueryResult result;
+    if (!api.QueryView("pages_all", params, &result, error)) {
+      return false;
+    }
+    if (!checked_columns) {
+      const auto it =
+          std::find(result.columns.begin(), result.columns.end(), "_title");
+      if (it == result.columns.end()) {
+        if (error) *error = "pages_all view missing _title column";
+        return false;
+      }
+      title_index = static_cast<size_t>(std::distance(result.columns.begin(), it));
+      checked_columns = true;
+    }
+    for (const auto& row : result.rows) {
+      if (title_index < row.values_json.size()) {
+        const auto& value_json = row.values_json[title_index];
+        if (value_json && *value_json == title_json) {
+          *out_id = row.block_id;
+          return true;
+        }
+      }
+    }
+    if (!result.next_cursor) {
+      break;
+    }
+    params.cursor = result.next_cursor;
+  }
+
+  return true;
+}
+
+std::string OrphanActionCategory(int64_t child_count, int64_t rel_from, int64_t rel_to) {
+  if (child_count == 0 && rel_from == 0 && rel_to == 0) {
+    return "SAFE_DELETE";
+  }
+  if (rel_from > 0 || rel_to > 0) {
+    return "REPORT_ONLY";
+  }
+  return "SAFE_ATTACH";
+}
+
+std::string FormatOrphanDetail(const aw::store::BlockRow& row, int64_t child_count,
+                               int64_t rel_from, int64_t rel_to) {
+  const std::string parent = row.parent_id ? *row.parent_id : "null";
+  const std::string action = OrphanActionCategory(child_count, rel_from, rel_to);
+  std::string out;
+  out.reserve(180);
+  out.append("block_id=").append(row.id);
+  out.append(" type=").append(row.type);
+  out.append(" parent_id=").append(parent);
+  out.append(" created_at=").append(std::to_string(row.created_at_ms));
+  out.append(" updated_at=").append(std::to_string(row.updated_at_ms));
+  out.append(" children=").append(std::to_string(child_count));
+  out.append(" relations_from=").append(std::to_string(rel_from));
+  out.append(" relations_to=").append(std::to_string(rel_to));
+  out.append(" action=").append(action);
+  return out;
+}
+
+bool EnsureLostFoundPage(aw::store::StoreApi& api, std::string* out_id,
+                         std::string* error) {
+  if (!out_id) {
+    if (error) *error = "out_id is null";
+    return false;
+  }
+  std::string page_id;
+  if (!FindPageByTitle(api, "Lost+Found", &page_id, error)) {
+    return false;
+  }
+  if (page_id.empty()) {
+    aw::store::PropertyMap props;
+    props["_title"] = aw::store::PropertyValue{"text", CanonicalStringValue("Lost+Found")};
+    if (!api.CreateBlock("page", std::nullopt, props, &page_id, error)) {
+      return false;
+    }
+  }
+  *out_id = page_id;
+  return true;
+}
+
+bool RepairWorkspace(aw::store::StoreApi& api, RepairMode mode,
+                     std::vector<std::string>* warnings, std::string* error) {
+  std::vector<std::string> local_warnings;
+  auto& warn = warnings ? *warnings : local_warnings;
+
+  if (!aw::store::SeedWorkspace(api, error)) {
+    return false;
+  }
+
+  std::vector<aw::store::LogIndexStateRow> states;
+  if (!api.ListLogIndexStates(&states, error)) {
+    return false;
+  }
+  for (const auto& state : states) {
+    if (state.file_path.empty()) {
+      continue;
+    }
+    std::error_code ec;
+    const std::filesystem::path path = state.file_path;
+    if (!std::filesystem::exists(path, ec)) {
+      warn.push_back("log file missing for source " + state.source);
+      continue;
+    }
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec) {
+      warn.push_back("log file stat failed for source " + state.source);
+      continue;
+    }
+    if (static_cast<int64_t>(size) < state.last_offset) {
+      aw::store::LogIndexStateRow updated = state;
+      updated.last_offset = 0;
+      updated.updated_at_ms = NowUnixMs();
+      if (!api.UpsertLogIndexState(updated, error)) {
+        return false;
+      }
+      warn.push_back("reset log offset for source " + state.source);
+    }
+  }
+
+  std::vector<aw::store::RelationIntegrityRow> dangling;
+  if (!api.ListDanglingRelations(100, &dangling, error)) {
+    return false;
+  }
+  int removed = 0;
+  int unresolved = 0;
+  for (const auto& rel : dangling) {
+    if (rel.missing_from && rel.missing_to) {
+      if (!api.RemoveRelation(rel.relation.from_id, rel.relation.to_id,
+                              rel.relation.rel_type, error)) {
+        return false;
+      }
+      removed++;
+    } else {
+      unresolved++;
+    }
+  }
+  if (removed > 0) {
+    warn.push_back("removed dangling relations: " + std::to_string(removed));
+  }
+  if (unresolved > 0) {
+    warn.push_back("dangling relations remain: " + std::to_string(unresolved));
+  }
+
+  std::vector<aw::store::BlockRow> orphans;
+  if (!api.ListOrphanBlocks(200, &orphans, error)) {
+    return false;
+  }
+  if (!orphans.empty()) {
+    int attached = 0;
+    int deleted = 0;
+    int skipped = 0;
+    std::string lost_found_id;
+
+    for (const auto& orphan : orphans) {
+      int64_t child_count = 0;
+      int64_t rel_from = 0;
+      int64_t rel_to = 0;
+      if (!api.CountChildBlocks(orphan.id, &child_count, error)) {
+        return false;
+      }
+      if (!api.CountRelationsForBlock(orphan.id, &rel_from, &rel_to, error)) {
+        return false;
+      }
+      const bool deletable = (child_count == 0 && rel_from == 0 && rel_to == 0);
+
+      if (mode == RepairMode::kDeleteOrphans && deletable) {
+        if (!api.DeleteBlock(orphan.id, false, error)) {
+          return false;
+        }
+        deleted++;
+        continue;
+      }
+
+      if (mode == RepairMode::kAttachOrphans ||
+          (mode == RepairMode::kDeleteOrphans && !deletable)) {
+        if (lost_found_id.empty()) {
+          if (!EnsureLostFoundPage(api, &lost_found_id, error)) {
+            return false;
+          }
+        }
+        if (!api.ReparentBlock(orphan.id, lost_found_id,
+                               std::numeric_limits<int>::max(), error)) {
+          return false;
+        }
+        attached++;
+        continue;
+      }
+
+      skipped++;
+    }
+
+    if (mode == RepairMode::kReportOnly) {
+      warn.push_back("orphan blocks detected: " + std::to_string(orphans.size()));
+    } else {
+      if (deleted > 0) {
+        warn.push_back("deleted orphans: " + std::to_string(deleted));
+      }
+      if (attached > 0) {
+        warn.push_back("attached orphans: " + std::to_string(attached));
+      }
+      if (skipped > 0) {
+        warn.push_back("orphan blocks skipped: " + std::to_string(skipped));
+      }
+    }
+  }
+
+  return true;
+}
+
+std::filesystem::path DefaultOutDir();
+
+bool RunVerifyPages(std::string* summary, std::string* error) {
+  const std::string page_title = "Selfcheck Pages Test";
+
+  struct VerifyPagesState {
+    std::string page_id;
+    std::vector<std::string> order;
+  };
+
+  aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+  auto future = worker.Post([&](aw::store::StoreApi& api) {
+    auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
+    std::string err;
+    if (!aw::store::SeedWorkspace(api, &err)) {
+      fail(err.empty() ? "SeedWorkspace failed" : err);
+    }
+
+    std::string page_id;
+    if (!FindPageByTitle(api, page_title, &page_id, &err)) {
+      fail(err.empty() ? "FindPageByTitle failed" : err);
+    }
+    if (page_id.empty()) {
+      aw::store::PropertyMap props;
+      props["_title"] =
+          aw::store::PropertyValue{"text", CanonicalStringValue(page_title)};
+      if (!api.CreateBlock("page", std::nullopt, props, &page_id, &err)) {
+        fail(err.empty() ? "CreateBlock page failed" : err);
+      }
+    }
+
+    std::vector<aw::store::BlockWithProperties> children;
+    if (!api.ListChildrenOrdered(page_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+
+    const std::string p1_json = CanonicalStringValue("p1");
+    const std::string p2_json = CanonicalStringValue("p2");
+    const std::string lang_json = CanonicalStringValue("txt");
+    const std::string code_json = CanonicalStringValue("c1");
+
+    auto prop_matches = [](const aw::store::PropertyMap& props,
+                           const std::string& key, const std::string& value_json) {
+      const auto it = props.find(key);
+      return it != props.end() && it->second.value_json == value_json;
+    };
+
+    bool has_p1 = false;
+    bool has_p2 = false;
+    bool has_code = false;
+    for (const auto& child : children) {
+      if (child.block.type == "paragraph" && prop_matches(child.properties, "text", p1_json)) {
+        has_p1 = true;
+      } else if (child.block.type == "paragraph" &&
+                 prop_matches(child.properties, "text", p2_json)) {
+        has_p2 = true;
+      } else if (child.block.type == "code" &&
+                 prop_matches(child.properties, "language", lang_json) &&
+                 prop_matches(child.properties, "code", code_json)) {
+        has_code = true;
+      }
+    }
+
+    int insert_index = static_cast<int>(children.size());
+    if (!has_p1) {
+      aw::store::PropertyMap props;
+      props["text"] = aw::store::PropertyValue{"text", p1_json};
+      std::string block_id;
+      if (!api.CreateChildBlock(page_id, "paragraph", props, insert_index++, &block_id,
+                                &err)) {
+        fail(err.empty() ? "CreateChildBlock p1 failed" : err);
+      }
+    }
+    if (!has_p2) {
+      aw::store::PropertyMap props;
+      props["text"] = aw::store::PropertyValue{"text", p2_json};
+      std::string block_id;
+      if (!api.CreateChildBlock(page_id, "paragraph", props, insert_index++, &block_id,
+                                &err)) {
+        fail(err.empty() ? "CreateChildBlock p2 failed" : err);
+      }
+    }
+    if (!has_code) {
+      aw::store::PropertyMap props;
+      props["language"] = aw::store::PropertyValue{"text", lang_json};
+      props["code"] = aw::store::PropertyValue{"text", code_json};
+      std::string block_id;
+      if (!api.CreateChildBlock(page_id, "code", props, insert_index++, &block_id,
+                                &err)) {
+        fail(err.empty() ? "CreateChildBlock code failed" : err);
+      }
+    }
+
+    if (!api.ListChildrenOrdered(page_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+    if (children.size() < 3) {
+      fail("expected at least 3 child blocks");
+    }
+
+    const std::string last_id = children.back().block.id;
+    if (!api.MoveChildBlock(page_id, last_id, 0, &err)) {
+      fail(err.empty() ? "MoveChildBlock last->first failed" : err);
+    }
+    if (!api.ListChildrenOrdered(page_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+    const std::string first_id = children.front().block.id;
+    if (!api.MoveChildBlock(page_id, first_id, static_cast<int>(children.size()), &err)) {
+      fail(err.empty() ? "MoveChildBlock first->last failed" : err);
+    }
+    if (!api.ListChildrenOrdered(page_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+
+    for (size_t i = 1; i < children.size(); ++i) {
+      if (children[i - 1].block.position >= children[i].block.position) {
+        fail("child positions are not strictly increasing");
+      }
+    }
+
+    VerifyPagesState state;
+    state.page_id = page_id;
+    state.order.reserve(children.size());
+    for (const auto& child : children) {
+      state.order.push_back(child.block.id);
+    }
+    return state;
+  });
+
+  VerifyPagesState state;
+  try {
+    state = future.get();
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    worker.StopAndJoin();
+    return false;
+  }
+  worker.StopAndJoin();
+
+  aw::store::StoreWorker reload_worker(aw::store::StoreDbConfig{});
+  auto reload_future = reload_worker.Post([&](aw::store::StoreApi& api) {
+    std::string err;
+    std::vector<aw::store::BlockWithProperties> children;
+    if (!api.ListChildrenOrdered(state.page_id, &children, &err)) {
+      throw std::runtime_error(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+    std::vector<std::string> order;
+    order.reserve(children.size());
+    for (const auto& child : children) {
+      order.push_back(child.block.id);
+    }
+    for (size_t i = 1; i < children.size(); ++i) {
+      if (children[i - 1].block.position >= children[i].block.position) {
+        throw std::runtime_error("child positions are not strictly increasing");
+      }
+    }
+    return order;
+  });
+
+  std::vector<std::string> reloaded_order;
+  try {
+    reloaded_order = reload_future.get();
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    reload_worker.StopAndJoin();
+    return false;
+  }
+  reload_worker.StopAndJoin();
+
+  if (reloaded_order != state.order) {
+    if (error) *error = "child order mismatch after reopen";
+    return false;
+  }
+
+  if (summary) {
+    *summary = "page_id=" + state.page_id +
+               " children=" + std::to_string(state.order.size()) +
+               " positions_ok=true";
+  }
+  return true;
+}
+
+bool RunVerifyIndexerDaemon(std::string* summary, std::string* error) {
+  const auto out_dir = DefaultOutDir();
+  const std::string run_id =
+      "verify_indexer_" + std::to_string(GetCurrentProcessId()) + "_" +
+      std::to_string(NowUnixMs());
+  const auto work_dir = out_dir / run_id;
+  const auto log_path = work_dir / "actions.jsonl";
+  const auto db_path = work_dir / "integritellent.db";
+
+  try {
+    aw::util::EnsureDir(work_dir);
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+
+  auto dump_line = [](const nlohmann::json& j) {
+    return aw::util::DumpCanonical(j);
+  };
+
+  const std::string run_tag = "run-test-1";
+  std::vector<std::string> initial_lines;
+  initial_lines.push_back(dump_line({{"kind", "adapter_run_start"},
+                                     {"ts_ms", 1000},
+                                     {"adapter_id", "demo"},
+                                     {"run_id", run_tag},
+                                     {"origin", "verify-indexer"}}));
+  initial_lines.push_back(dump_line({{"kind", "snapshot"},
+                                     {"ts_ms", 1100},
+                                     {"run_id", run_tag}}));
+  initial_lines.push_back(dump_line({{"kind", "action_attempt"},
+                                     {"ts_ms", 1200},
+                                     {"run_id", run_tag}}));
+  initial_lines.push_back(dump_line({{"kind", "rebuild_enter"},
+                                     {"ts_ms", 1300},
+                                     {"run_id", run_tag},
+                                     {"adapter_id", "demo"},
+                                     {"payload", {{"reason", "missing"}}}}));
+  initial_lines.push_back(dump_line({{"kind", "rebuild_apply"},
+                                     {"ts_ms", 1400},
+                                     {"run_id", run_tag},
+                                     {"adapter_id", "demo"},
+                                     {"payload",
+                                      {{"element_name", "button"},
+                                       {"role", "button"},
+                                       {"name", "OK"}}}}));
+  initial_lines.push_back(dump_line({{"kind", "adapter_run_success"},
+                                     {"ts_ms", 1500},
+                                     {"run_id", run_tag}}));
+
+  {
+    std::ofstream out(log_path, std::ios::out | std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      if (error) *error = "failed to create fixture log file";
+      return false;
+    }
+    for (const auto& line : initial_lines) {
+      out << line << "\n";
+    }
+  }
+
+  aw::store::StoreDbConfig config;
+  config.db_path = db_path;
+  auto worker = std::make_shared<aw::store::StoreWorker>(config);
+  aw::integrations::LogIndexerService service(worker, log_path, "verify-daemon");
+  service.Start();
+
+  auto wait_for = [](const std::function<bool()>& predicate, int timeout_ms) {
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+      if (predicate()) return true;
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return predicate();
+  };
+
+  auto count_events = [&](int64_t* out_count) -> bool {
+    auto future = worker->Post([&](aw::store::StoreApi& api) {
+      std::string err;
+      int64_t count = 0;
+      if (!api.CountLogEventIndexBySource("verify-daemon", &count, &err)) {
+        throw std::runtime_error(err.empty() ? "CountLogEventIndexBySource failed" : err);
+      }
+      return count;
+    });
+    try {
+      *out_count = future.get();
+      return true;
+    } catch (const std::exception& e) {
+      if (error) *error = e.what();
+      return false;
+    }
+  };
+
+  auto get_last_offset = [&](int64_t* out_offset) -> bool {
+    auto future = worker->Post([&](aw::store::StoreApi& api) {
+      std::string err;
+      const auto state = api.GetLogIndexState("verify-daemon", &err);
+      if (!state) {
+        throw std::runtime_error(err.empty() ? "log_index_state missing" : err);
+      }
+      return state->last_offset;
+    });
+    try {
+      *out_offset = future.get();
+      return true;
+    } catch (const std::exception& e) {
+      if (error) *error = e.what();
+      return false;
+    }
+  };
+
+  const int64_t initial_count = static_cast<int64_t>(initial_lines.size());
+  bool count_error = false;
+  if (!wait_for([&]() {
+        int64_t count = 0;
+        if (!count_events(&count)) {
+          count_error = true;
+          return true;
+        }
+        return count >= initial_count;
+      },
+      2000)) {
+    if (error) *error = "indexer did not process initial lines";
+    service.Stop();
+    worker->StopAndJoin();
+    return false;
+  }
+  if (count_error) {
+    service.Stop();
+    worker->StopAndJoin();
+    return false;
+  }
+
+  int64_t count_after_initial = 0;
+  if (!count_events(&count_after_initial)) {
+    service.Stop();
+    worker->StopAndJoin();
+    return false;
+  }
+
+  const std::string extra_line =
+      dump_line({{"kind", "action_success"}, {"ts_ms", 1600}, {"run_id", run_tag}});
+  const std::string partial_line =
+      dump_line({{"kind", "adapter_run_fail"}, {"ts_ms", 1700}, {"run_id", run_tag}});
+  const int64_t partial_len = static_cast<int64_t>(partial_line.size());
+
+  {
+    std::ofstream out(log_path, std::ios::out | std::ios::binary | std::ios::app);
+    if (!out.is_open()) {
+      if (error) *error = "failed to append fixture log file";
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+    out << extra_line << "\n";
+    out << partial_line;
+  }
+
+  const int64_t expected_after_append = count_after_initial + 1;
+  count_error = false;
+  if (!wait_for([&]() {
+        int64_t count = 0;
+        if (!count_events(&count)) {
+          count_error = true;
+          return true;
+        }
+        return count >= expected_after_append;
+      },
+      2000)) {
+    if (error) *error = "indexer did not process appended line";
+    service.Stop();
+    worker->StopAndJoin();
+    return false;
+  }
+  if (count_error) {
+    service.Stop();
+    worker->StopAndJoin();
+    return false;
+  }
+
+  {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(log_path, ec);
+    if (!ec) {
+      int64_t last_offset = 0;
+      if (!get_last_offset(&last_offset)) {
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+      const int64_t expected_offset = static_cast<int64_t>(size) - partial_len;
+      if (last_offset != expected_offset) {
+        if (error) *error = "last_offset advanced into partial line";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+    }
+  }
+
+  {
+    std::ofstream out(log_path, std::ios::out | std::ios::binary | std::ios::app);
+    if (!out.is_open()) {
+      if (error) *error = "failed to finalize fixture log file";
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+    out << "\n";
+  }
+
+  const int64_t expected_final = expected_after_append + 1;
+  count_error = false;
+  if (!wait_for([&]() {
+        int64_t count = 0;
+        if (!count_events(&count)) {
+          count_error = true;
+          return true;
+        }
+        return count >= expected_final;
+      },
+      2000)) {
+    if (error) *error = "indexer did not process partial line completion";
+    service.Stop();
+    worker->StopAndJoin();
+    return false;
+  }
+  if (count_error) {
+    service.Stop();
+    worker->StopAndJoin();
+    return false;
+  }
+
+  int64_t final_offset = 0;
+  if (!get_last_offset(&final_offset)) {
+    service.Stop();
+    worker->StopAndJoin();
+    return false;
+  }
+  {
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(log_path, ec);
+    if (!ec && final_offset != static_cast<int64_t>(size)) {
+      if (error) *error = "last_offset mismatch after final newline";
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+  }
+
+  service.Stop();
+
+  aw::integrations::LogIndexerService service2(worker, log_path, "verify-daemon");
+  service2.Start();
+  std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  service2.Stop();
+
+  int64_t count_after_restart = 0;
+  if (!count_events(&count_after_restart)) {
+    worker->StopAndJoin();
+    return false;
+  }
+  worker->StopAndJoin();
+
+  if (count_after_restart != expected_final) {
+    if (error) *error = "duplicate events detected after restart";
+    return false;
+  }
+
+  if (summary) {
+    *summary = "events=" + std::to_string(count_after_restart) +
+               " last_offset=" + std::to_string(final_offset);
+  }
+  return true;
+}
+
+bool VerifyOrphanRepairScenario(std::string* error) {
+  const std::string run_id =
+      "selfcheck_orphan_" + std::to_string(GetCurrentProcessId()) + "_" +
+      std::to_string(NowUnixMs());
+  const auto work_dir = std::filesystem::temp_directory_path() / run_id;
+  const auto db_path = work_dir / "integritellent.db";
+
+  try {
+    aw::util::EnsureDir(work_dir);
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+
+  aw::store::StoreDbConfig config;
+  config.db_path = db_path;
+  aw::store::StoreWorker worker(config);
+  auto future = worker.Post([&](aw::store::StoreApi& api) {
+    auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
+    std::string err;
+    if (!aw::store::SeedWorkspace(api, &err)) {
+      fail(err.empty() ? "SeedWorkspace failed" : err);
+    }
+
+    aw::store::PropertyMap props;
+    props["text"] = aw::store::PropertyValue{"text", CanonicalStringValue("orphan")};
+    std::string orphan_id;
+    if (!api.CreateBlock("paragraph", std::optional<std::string>("missing_parent"),
+                         props, &orphan_id, &err)) {
+      fail(err.empty() ? "CreateBlock orphan failed" : err);
+    }
+
+    std::vector<std::string> warnings;
+    if (!RepairWorkspace(api, RepairMode::kAttachOrphans, &warnings, &err)) {
+      fail(err.empty() ? "RepairWorkspace failed" : err);
+    }
+
+    std::string lost_found_id;
+    if (!FindPageByTitle(api, "Lost+Found", &lost_found_id, &err)) {
+      fail(err.empty() ? "FindPageByTitle Lost+Found failed" : err);
+    }
+    if (lost_found_id.empty()) {
+      fail("Lost+Found page missing after repair");
+    }
+
+    std::vector<aw::store::BlockWithProperties> children;
+    if (!api.ListChildrenOrdered(lost_found_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+    bool found = false;
+    for (const auto& child : children) {
+      if (child.block.id == orphan_id) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      fail("orphan not attached to Lost+Found");
+    }
+
+    std::vector<aw::store::BlockRow> orphans;
+    if (!api.ListOrphanBlocks(5, &orphans, &err)) {
+      fail(err.empty() ? "ListOrphanBlocks failed" : err);
+    }
+    if (!orphans.empty()) {
+      fail("orphan repair test left orphan blocks");
+    }
+  });
+
+  try {
+    future.get();
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    worker.StopAndJoin();
+    return false;
+  }
+  worker.StopAndJoin();
+  return true;
+}
+
 bool RunWorkspaceSelfcheck(std::string* error) {
   aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
   auto future = worker.Post([&](aw::store::StoreApi& api) {
@@ -542,11 +1363,25 @@ bool RunWorkspaceSelfcheck(std::string* error) {
     }
 
     std::vector<aw::store::BlockRow> orphans;
-    if (!api.ListOrphanBlocks(5, &orphans, &err)) {
+    if (!api.ListOrphanBlocks(20, &orphans, &err)) {
       fail(err.empty() ? "ListOrphanBlocks failed" : err);
     }
     if (!orphans.empty()) {
-      fail("orphan child block found: " + orphans.front().id);
+      std::string details = "orphan blocks detected: " + std::to_string(orphans.size());
+      for (const auto& orphan : orphans) {
+        int64_t child_count = 0;
+        int64_t rel_from = 0;
+        int64_t rel_to = 0;
+        if (!api.CountChildBlocks(orphan.id, &child_count, &err)) {
+          fail(err.empty() ? "CountChildBlocks failed" : err);
+        }
+        if (!api.CountRelationsForBlock(orphan.id, &rel_from, &rel_to, &err)) {
+          fail(err.empty() ? "CountRelationsForBlock failed" : err);
+        }
+        details.append("\n  ");
+        details.append(FormatOrphanDetail(orphan, child_count, rel_from, rel_to));
+      }
+      fail(details);
     }
 
     std::vector<aw::store::RelationIntegrityRow> dangling;
@@ -787,79 +1622,20 @@ bool RunWorkspaceSelfcheck(std::string* error) {
     return false;
   }
   worker.StopAndJoin();
+  if (!VerifyOrphanRepairScenario(error)) {
+    return false;
+  }
   return true;
 }
 
-bool RunWorkspaceRepair(std::string* warning) {
+bool RunWorkspaceRepair(RepairMode mode, std::string* warning) {
   aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
   std::vector<std::string> warnings;
   auto future = worker.Post([&](aw::store::StoreApi& api) {
     auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
     std::string err;
-    if (!aw::store::SeedWorkspace(api, &err)) {
-      fail(err.empty() ? "SeedWorkspace failed" : err);
-    }
-
-    std::vector<aw::store::LogIndexStateRow> states;
-    if (!api.ListLogIndexStates(&states, &err)) {
-      fail(err.empty() ? "ListLogIndexStates failed" : err);
-    }
-    for (const auto& state : states) {
-      if (state.file_path.empty()) {
-        continue;
-      }
-      std::error_code ec;
-      const std::filesystem::path path = state.file_path;
-      if (!std::filesystem::exists(path, ec)) {
-        warnings.push_back("log file missing for source " + state.source);
-        continue;
-      }
-      const auto size = std::filesystem::file_size(path, ec);
-      if (ec) {
-        warnings.push_back("log file stat failed for source " + state.source);
-        continue;
-      }
-      if (static_cast<int64_t>(size) < state.last_offset) {
-        aw::store::LogIndexStateRow updated = state;
-        updated.last_offset = 0;
-        updated.updated_at_ms = NowUnixMs();
-        if (!api.UpsertLogIndexState(updated, &err)) {
-          fail(err.empty() ? "UpsertLogIndexState failed" : err);
-        }
-        warnings.push_back("reset log offset for source " + state.source);
-      }
-    }
-
-    std::vector<aw::store::RelationIntegrityRow> dangling;
-    if (!api.ListDanglingRelations(100, &dangling, &err)) {
-      fail(err.empty() ? "ListDanglingRelations failed" : err);
-    }
-    int removed = 0;
-    int unresolved = 0;
-    for (const auto& rel : dangling) {
-      if (rel.missing_from && rel.missing_to) {
-        if (!api.RemoveRelation(rel.relation.from_id, rel.relation.to_id,
-                                rel.relation.rel_type, &err)) {
-          fail(err.empty() ? "RemoveRelation failed" : err);
-        }
-        removed++;
-      } else {
-        unresolved++;
-      }
-    }
-    if (removed > 0) {
-      warnings.push_back("removed dangling relations: " + std::to_string(removed));
-    }
-    if (unresolved > 0) {
-      warnings.push_back("dangling relations remain: " + std::to_string(unresolved));
-    }
-
-    std::vector<aw::store::BlockRow> orphans;
-    if (!api.ListOrphanBlocks(100, &orphans, &err)) {
-      fail(err.empty() ? "ListOrphanBlocks failed" : err);
-    }
-    if (!orphans.empty()) {
-      warnings.push_back("orphan blocks detected: " + std::to_string(orphans.size()));
+    if (!RepairWorkspace(api, mode, &warnings, &err)) {
+      fail(err.empty() ? "RepairWorkspace failed" : err);
     }
   });
 
@@ -2412,8 +3188,9 @@ int wmain(int argc, wchar_t* argv[]) {
     return 2;
   }
   if (args.workspace_selfcheck) {
-    if (args.run_e2e || args.verify_actions || args.index_actions ||
-        args.export_workspace || args.import_workspace || args.workspace_repair) {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -2426,13 +3203,21 @@ int wmain(int argc, wchar_t* argv[]) {
     return 0;
   }
   if (args.workspace_repair) {
-    if (args.run_e2e || args.verify_actions || args.index_actions ||
-        args.export_workspace || args.import_workspace || args.workspace_selfcheck) {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_selfcheck) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string mode_err;
+    const auto mode = aw::runner::ParseRepairModeArg(args.repair_mode, &mode_err);
+    if (!mode) {
+      printf("Error: %s\n", mode_err.c_str());
       aw::runner::PrintUsage();
       return 2;
     }
     std::string warn;
-    if (!aw::runner::RunWorkspaceRepair(&warn)) {
+    if (!aw::runner::RunWorkspaceRepair(*mode, &warn)) {
       printf("REPAIR FAIL: %s\n", warn.c_str());
       return 1;
     }
@@ -2442,9 +3227,42 @@ int wmain(int argc, wchar_t* argv[]) {
     printf("REPAIR OK\n");
     return 0;
   }
+  if (args.verify_pages) {
+    if (args.run_e2e || args.verify_actions || args.verify_indexer_daemon ||
+        args.index_actions || args.export_workspace || args.import_workspace ||
+        args.workspace_selfcheck || args.workspace_repair) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string out;
+    std::string err;
+    if (!aw::runner::RunVerifyPages(&out, &err)) {
+      printf("VERIFY-PAGES FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("VERIFY-PAGES PASS: %s\n", out.c_str());
+    return 0;
+  }
+  if (args.verify_indexer_daemon) {
+    if (args.run_e2e || args.verify_actions || args.verify_pages || args.index_actions ||
+        args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
+        args.workspace_repair) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string out;
+    std::string err;
+    if (!aw::runner::RunVerifyIndexerDaemon(&out, &err)) {
+      printf("VERIFY-INDEXER-DAEMON FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("VERIFY-INDEXER-DAEMON PASS: %s\n", out.c_str());
+    return 0;
+  }
   if (args.export_workspace) {
     if (args.run_e2e || args.verify_actions || args.index_actions ||
-        args.import_workspace || args.workspace_selfcheck || args.workspace_repair) {
+        args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
+        args.workspace_selfcheck || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -2459,7 +3277,8 @@ int wmain(int argc, wchar_t* argv[]) {
 
   if (args.import_workspace) {
     if (args.run_e2e || args.verify_actions || args.index_actions ||
-        args.export_workspace || args.workspace_selfcheck || args.workspace_repair) {
+        args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
+        args.workspace_selfcheck || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -2474,7 +3293,8 @@ int wmain(int argc, wchar_t* argv[]) {
 
   if (args.index_actions) {
     if (args.run_e2e || args.verify_actions || args.workspace_selfcheck ||
-        args.export_workspace || args.import_workspace || args.workspace_repair) {
+        args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
+        args.import_workspace || args.workspace_repair) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -2491,7 +3311,8 @@ int wmain(int argc, wchar_t* argv[]) {
     printf("INDEX OK: %s\n", args.actions_path->string().c_str());
     return 0;
   }
-  if (!args.run_e2e && !args.verify_actions) {
+  if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
+      !args.verify_indexer_daemon) {
     aw::runner::PrintUsage();
     return 2;
   }

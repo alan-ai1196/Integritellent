@@ -20,6 +20,7 @@
 #include "bridge/snapshot.h"
 #include "include/cef_task.h"
 #include "integrations/log_indexer.h"
+#include "integrations/log_indexer_service.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
@@ -830,6 +831,22 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
       resp["ok"] = true;
       resp["requested"] = true;
       resp["from_beginning"] = from_beginning;
+      callback->Success(aw::util::DumpCanonical(resp));
+      return true;
+    }
+
+    if (method == "workspace.getIndexerStatus") {
+      aw::integrations::LogIndexerStatus status;
+      if (!main_window_->GetLogIndexerStatus(&status)) {
+        callback->Failure(409, "log indexer not ready");
+        return true;
+      }
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["state"] = status.state;
+      resp["last_index_time"] = status.last_index_time_ms;
+      resp["last_offset"] = status.last_offset;
+      resp["last_error"] = status.last_error;
       callback->Success(aw::util::DumpCanonical(resp));
       return true;
     }

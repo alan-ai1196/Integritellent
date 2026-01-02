@@ -85,6 +85,14 @@ type LogEventPayloadResponse = {
   payload: any;
 };
 
+type IndexerStatusResponse = {
+  ok: boolean;
+  state: string;
+  last_index_time: number;
+  last_offset: number;
+  last_error: string;
+};
+
 type SchemaJson = {
   schema_id?: string;
   block_type?: string;
@@ -194,6 +202,8 @@ export function App() {
   const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
   const [workspaceError, setWorkspaceError] = useState<string>("");
   const [reindexFromBeginning, setReindexFromBeginning] = useState<boolean>(false);
+  const [indexerStatus, setIndexerStatus] = useState<IndexerStatusResponse | null>(null);
+  const [indexerStatusError, setIndexerStatusError] = useState<string>("");
   const [pagesViewId, setPagesViewId] = useState<string>("");
   const [pagesColumns, setPagesColumns] = useState<string[]>([]);
   const [pagesRows, setPagesRows] = useState<QueryViewRow[]>([]);
@@ -339,6 +349,28 @@ export function App() {
 
   useEffect(() => {
     if (activeTab !== "Workspace") return;
+    let alive = true;
+    const tick = async () => {
+      try {
+        const resp = await nativeCall<IndexerStatusResponse>("workspace.getIndexerStatus", {});
+        if (!alive) return;
+        setIndexerStatus(resp);
+        setIndexerStatusError("");
+      } catch (e) {
+        if (!alive) return;
+        setIndexerStatusError((e as Error).message);
+      }
+    };
+    const id = window.setInterval(tick, 1000);
+    void tick();
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (activeTab !== "Workspace") return;
     if (!selectedPageId) {
       setPageChildren([]);
       setPageTitle("");
@@ -456,6 +488,11 @@ export function App() {
         const pageGridStyle = {
           gridTemplateColumns: `repeat(${pageColumns.length}, minmax(0, 1fr))`
         };
+        const indexerState =
+          indexerStatus?.state ?? (indexerStatusError ? "error" : "unknown");
+        const indexerLastIndex = indexerStatus?.last_index_time ?? 0;
+        const indexerOffset = indexerStatus?.last_offset ?? 0;
+        const indexerError = indexerStatusError || indexerStatus?.last_error || "";
 
         return (
           <div className="workspace-grid">
@@ -567,6 +604,29 @@ export function App() {
                 {!workspaceRows.length && !workspaceLoading ? (
                   <div className="muted" style={{ marginTop: 8 }}>
                     No runs indexed yet.
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="card">
+                <div className="workspace-header">
+                  <div>Indexer status</div>
+                  <div className="spacer" />
+                  <span className={`status-pill ${indexerState}`}>{indexerState}</span>
+                </div>
+                <div className="kv-grid indexer-grid">
+                  <div className="kv">
+                    <span className="muted">Last index</span>
+                    <span>{formatTs(indexerLastIndex) || "-"}</span>
+                  </div>
+                  <div className="kv">
+                    <span className="muted">Last offset</span>
+                    <span>{indexerOffset}</span>
+                  </div>
+                </div>
+                {indexerError ? (
+                  <div className="muted" style={{ marginTop: 6 }}>
+                    {indexerError}
                   </div>
                 ) : null}
               </div>

@@ -133,6 +133,34 @@ body {
   cursor: pointer;
 }
 
+.status-pill {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.status-pill.running {
+  background: rgba(34, 197, 94, 0.18);
+  color: #c6f6d5;
+}
+
+.status-pill.idle {
+  background: rgba(148, 163, 184, 0.16);
+  color: rgba(231, 234, 243, 0.85);
+}
+
+.status-pill.error {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+}
+
+.indexer-grid {
+  margin-top: 4px;
+}
+
 .runs-table {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 10px;

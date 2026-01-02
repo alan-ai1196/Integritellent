@@ -37,6 +37,8 @@ class StoreApi {
                            std::string* error) const;
   bool MoveChildBlock(const std::string& parent_id, const std::string& block_id,
                       int new_index, std::string* error);
+  bool ReparentBlock(const std::string& block_id, const std::string& new_parent_id,
+                     int insert_index, std::string* error);
 
   bool UpsertProperty(const std::string& block_id, const std::string& key,
                       const std::string& value_type, const std::string& value_json,
@@ -55,6 +57,10 @@ class StoreApi {
   bool ListRelationsTo(const std::string& to_id, const std::string& rel_type,
                        std::vector<RelationRow>* out, std::string* error) const;
   bool ListOrphanBlocks(int limit, std::vector<BlockRow>* out, std::string* error) const;
+  bool CountChildBlocks(const std::string& parent_id, int64_t* out,
+                        std::string* error) const;
+  bool CountRelationsForBlock(const std::string& block_id, int64_t* out_from,
+                              int64_t* out_to, std::string* error) const;
   bool ListDanglingRelations(int limit, std::vector<RelationIntegrityRow>* out,
                              std::string* error) const;
 
@@ -89,6 +95,8 @@ class StoreApi {
   bool InsertLogEventIndex(const LogEventIndexRow& row, std::string* error);
   std::optional<LogEventIndexRow> GetLogEventIndex(const std::string& event_id,
                                                    std::string* error) const;
+  bool CountLogEventIndexBySource(const std::string& source, int64_t* out,
+                                  std::string* error) const;
 
  private:
   StoreDb* db_ = nullptr;

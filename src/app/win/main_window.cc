@@ -62,6 +62,20 @@ namespace aw
     log_indexer_->RequestReindex(from_beginning);
   }
 
+  bool MainWindow::GetLogIndexerStatus(aw::integrations::LogIndexerStatus *out) const
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (!log_indexer_)
+    {
+      return false;
+    }
+    *out = log_indexer_->GetStatus();
+    return true;
+  }
+
   bool MainWindow::CreateAndShow()
   {
     WNDCLASSEXW wc = {};

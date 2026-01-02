@@ -1080,6 +1080,72 @@ bool StoreApi::MoveChildBlock(const std::string& parent_id, const std::string& b
   return txn.Commit(error);
 }
 
+bool StoreApi::ReparentBlock(const std::string& block_id, const std::string& new_parent_id,
+                             int insert_index, std::string* error) {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (block_id.empty()) {
+    if (error) *error = "block_id is required";
+    return false;
+  }
+  if (new_parent_id.empty()) {
+    if (error) *error = "new_parent_id is required";
+    return false;
+  }
+  if (!BlockExists(db, block_id, error)) {
+    if (error && error->empty()) {
+      *error = "block not found";
+    }
+    return false;
+  }
+  if (!BlockExists(db, new_parent_id, error)) {
+    if (error && error->empty()) {
+      *error = "parent block not found";
+    }
+    return false;
+  }
+
+  Transaction txn(db, error);
+  if (!txn.ok()) {
+    return false;
+  }
+
+  std::vector<ChildEntry> siblings;
+  if (!LoadChildEntries(db, new_parent_id, &siblings, error)) {
+    return false;
+  }
+  siblings.erase(std::remove_if(siblings.begin(), siblings.end(),
+                                [&](const ChildEntry& entry) {
+                                  return entry.id == block_id;
+                                }),
+                 siblings.end());
+  bool needs_normalize = false;
+  int64_t position = ComputeInsertPosition(siblings, insert_index, &needs_normalize);
+  if (needs_normalize) {
+    if (!NormalizeChildPositions(db, &siblings, error)) {
+      return false;
+    }
+    position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
+  }
+
+  const int64_t now_ms = NowUnixMs();
+  const char* sql =
+      "UPDATE blocks SET parent_id=?, position=?, updated_at=? WHERE id=?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, new_parent_id.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(position));
+  sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(now_ms));
+  sqlite3_bind_text(stmt.stmt, 4, block_id.c_str(), -1, SQLITE_TRANSIENT);
+  if (!StepDone(db, stmt.stmt, error)) {
+    return false;
+  }
+
+  return txn.Commit(error);
+}
+
 bool StoreApi::UpsertProperty(const std::string& block_id, const std::string& key,
                               const std::string& value_type,
                               const std::string& value_json, std::string* error) {
@@ -1362,6 +1428,80 @@ bool StoreApi::ListOrphanBlocks(int limit, std::vector<BlockRow>* out,
     if (error) *error = sqlite3_errmsg(db);
     return false;
   }
+  return true;
+}
+
+bool StoreApi::CountChildBlocks(const std::string& parent_id, int64_t* out,
+                                std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  *out = 0;
+
+  const char* sql = "SELECT COUNT(*) FROM blocks WHERE parent_id=?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+  const int rc = sqlite3_step(stmt.stmt);
+  if (rc == SQLITE_ROW) {
+    *out = ColumnInt64(stmt.stmt, 0);
+    return true;
+  }
+  if (rc != SQLITE_DONE) {
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
+}
+
+bool StoreApi::CountRelationsForBlock(const std::string& block_id, int64_t* out_from,
+                                      int64_t* out_to, std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out_from || !out_to) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  *out_from = 0;
+  *out_to = 0;
+
+  {
+    const char* sql = "SELECT COUNT(*) FROM relations WHERE from_block_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error)) {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      *out_from = ColumnInt64(stmt.stmt, 0);
+    } else if (rc != SQLITE_DONE) {
+      if (error) *error = sqlite3_errmsg(db);
+      return false;
+    }
+  }
+
+  {
+    const char* sql = "SELECT COUNT(*) FROM relations WHERE to_block_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error)) {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      *out_to = ColumnInt64(stmt.stmt, 0);
+    } else if (rc != SQLITE_DONE) {
+      if (error) *error = sqlite3_errmsg(db);
+      return false;
+    }
+  }
+
   return true;
 }
 
@@ -2166,6 +2306,34 @@ std::optional<LogEventIndexRow> StoreApi::GetLogEventIndex(const std::string& ev
   row.event_seq = ColumnInt64Optional(stmt.stmt, 9);
   row.summary = ColumnTextOptional(stmt.stmt, 10);
   return row;
+}
+
+bool StoreApi::CountLogEventIndexBySource(const std::string& source, int64_t* out,
+                                          std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  *out = 0;
+
+  const char* sql = "SELECT COUNT(*) FROM log_event_index WHERE source=?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_text(stmt.stmt, 1, source.c_str(), -1, SQLITE_TRANSIENT);
+  const int rc = sqlite3_step(stmt.stmt);
+  if (rc == SQLITE_ROW) {
+    *out = ColumnInt64(stmt.stmt, 0);
+    return true;
+  }
+  if (rc != SQLITE_DONE) {
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
 }
 
 }  // namespace aw::store
