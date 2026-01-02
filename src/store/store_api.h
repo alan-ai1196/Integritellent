@@ -54,6 +54,9 @@ class StoreApi {
                          std::vector<RelationRow>* out, std::string* error) const;
   bool ListRelationsTo(const std::string& to_id, const std::string& rel_type,
                        std::vector<RelationRow>* out, std::string* error) const;
+  bool ListOrphanBlocks(int limit, std::vector<BlockRow>* out, std::string* error) const;
+  bool ListDanglingRelations(int limit, std::vector<RelationIntegrityRow>* out,
+                             std::string* error) const;
 
   bool RunInTransaction(const std::function<bool(StoreApi&)>& fn, std::string* error);
 
@@ -62,6 +65,7 @@ class StoreApi {
   std::optional<SchemaRow> GetSchema(const std::string& schema_id,
                                      std::string* error) const;
   bool ListSchemas(std::vector<SchemaRow>* out, std::string* error) const;
+  bool GetSchemaVersion(int* version, std::string* error) const;
 
   bool UpsertView(const std::string& view_id, const std::string& schema_id,
                   const std::optional<std::string>& name, const std::string& view_type,
@@ -80,6 +84,7 @@ class StoreApi {
 
   std::optional<LogIndexStateRow> GetLogIndexState(const std::string& source,
                                                    std::string* error) const;
+  bool ListLogIndexStates(std::vector<LogIndexStateRow>* out, std::string* error) const;
   bool UpsertLogIndexState(const LogIndexStateRow& state, std::string* error);
   bool InsertLogEventIndex(const LogEventIndexRow& row, std::string* error);
   std::optional<LogEventIndexRow> GetLogEventIndex(const std::string& event_id,

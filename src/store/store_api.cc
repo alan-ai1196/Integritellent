@@ -1320,6 +1320,98 @@ bool StoreApi::ListRelationsTo(const std::string& to_id, const std::string& rel_
   return true;
 }
 
+bool StoreApi::ListOrphanBlocks(int limit, std::vector<BlockRow>* out,
+                                std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  out->clear();
+
+  if (limit <= 0) {
+    limit = 50;
+  }
+
+  const char* sql =
+      "SELECT b.id, b.type, b.parent_id, b.position, b.created_at, b.updated_at "
+      "FROM blocks b "
+      "LEFT JOIN blocks p ON b.parent_id = p.id "
+      "WHERE b.parent_id IS NOT NULL AND p.id IS NULL "
+      "ORDER BY b.updated_at DESC, b.id DESC LIMIT ?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(limit));
+  while (true) {
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      BlockRow row;
+      row.id = ColumnText(stmt.stmt, 0);
+      row.type = ColumnText(stmt.stmt, 1);
+      row.parent_id = ColumnTextOptional(stmt.stmt, 2);
+      row.position = ColumnInt64(stmt.stmt, 3);
+      row.created_at_ms = ColumnInt64(stmt.stmt, 4);
+      row.updated_at_ms = ColumnInt64(stmt.stmt, 5);
+      out->push_back(std::move(row));
+      continue;
+    }
+    if (rc == SQLITE_DONE) break;
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
+}
+
+bool StoreApi::ListDanglingRelations(int limit,
+                                     std::vector<RelationIntegrityRow>* out,
+                                     std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  out->clear();
+
+  if (limit <= 0) {
+    limit = 50;
+  }
+
+  const char* sql =
+      "SELECT r.from_block_id, r.to_block_id, r.rel_type, "
+      "bfrom.id IS NULL, bto.id IS NULL "
+      "FROM relations r "
+      "LEFT JOIN blocks bfrom ON bfrom.id = r.from_block_id "
+      "LEFT JOIN blocks bto ON bto.id = r.to_block_id "
+      "WHERE bfrom.id IS NULL OR bto.id IS NULL "
+      "LIMIT ?";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(limit));
+  while (true) {
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      RelationIntegrityRow row;
+      row.relation.from_id = ColumnText(stmt.stmt, 0);
+      row.relation.to_id = ColumnText(stmt.stmt, 1);
+      row.relation.rel_type = ColumnText(stmt.stmt, 2);
+      row.missing_from = sqlite3_column_int(stmt.stmt, 3) != 0;
+      row.missing_to = sqlite3_column_int(stmt.stmt, 4) != 0;
+      out->push_back(std::move(row));
+      continue;
+    }
+    if (rc == SQLITE_DONE) break;
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
+}
+
 bool StoreApi::RunInTransaction(const std::function<bool(StoreApi&)>& fn,
                                 std::string* error) {
   sqlite3* db = DbOrError(db_, error);
@@ -1425,6 +1517,33 @@ bool StoreApi::ListSchemas(std::vector<SchemaRow>* out, std::string* error) cons
     return false;
   }
   return true;
+}
+
+bool StoreApi::GetSchemaVersion(int* version, std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!version) {
+    if (error) *error = "version output is null";
+    return false;
+  }
+  *version = 0;
+  const char* sql = "SELECT MAX(version) FROM schema_version";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  const int rc = sqlite3_step(stmt.stmt);
+  if (rc == SQLITE_ROW) {
+    if (sqlite3_column_type(stmt.stmt, 0) != SQLITE_NULL) {
+      *version = sqlite3_column_int(stmt.stmt, 0);
+    }
+    return true;
+  }
+  if (rc == SQLITE_DONE) {
+    return true;
+  }
+  if (error) *error = sqlite3_errmsg(db);
+  return false;
 }
 
 bool StoreApi::UpsertView(const std::string& view_id, const std::string& schema_id,
@@ -1755,7 +1874,7 @@ bool StoreApi::QueryRuns(const RunQueryParams& params, RunQueryResult* out,
   }
 
   const char* sql =
-      "SELECT b.id, b.type, b.parent_id, b.created_at, b.updated_at "
+      "SELECT b.id, b.type, b.parent_id, b.position, b.created_at, b.updated_at "
       "FROM blocks b "
       "LEFT JOIN properties ps ON ps.block_id = b.id AND ps.key = '_status' "
       "LEFT JOIN properties po ON po.block_id = b.id AND po.key = '_origin' "
@@ -1898,7 +2017,7 @@ bool StoreApi::QueryLogEventsByRun(const LogEventQueryParams& params,
 }
 
 std::optional<LogIndexStateRow> StoreApi::GetLogIndexState(const std::string& source,
-                                                           std::string* error) const {
+                                                          std::string* error) const {
   sqlite3* db = DbOrError(db_, error);
   if (!db) return std::nullopt;
 
@@ -1922,6 +2041,39 @@ std::optional<LogIndexStateRow> StoreApi::GetLogIndexState(const std::string& so
   row.last_offset = ColumnInt64(stmt.stmt, 2);
   row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
   return row;
+}
+
+bool StoreApi::ListLogIndexStates(std::vector<LogIndexStateRow>* out,
+                                  std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  out->clear();
+
+  const char* sql = "SELECT source, file_path, last_offset, updated_at FROM log_index_state";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  while (true) {
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      LogIndexStateRow row;
+      row.source = ColumnText(stmt.stmt, 0);
+      row.file_path = ColumnText(stmt.stmt, 1);
+      row.last_offset = ColumnInt64(stmt.stmt, 2);
+      row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
+      out->push_back(std::move(row));
+      continue;
+    }
+    if (rc == SQLITE_DONE) break;
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
 }
 
 bool StoreApi::UpsertLogIndexState(const LogIndexStateRow& state, std::string* error) {

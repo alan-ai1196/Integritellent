@@ -527,154 +527,256 @@ bool RunWorkspaceSelfcheck(std::string* error) {
 
     auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
 
-    std::string root_id;
-    aw::store::PropertyMap root_props;
-    root_props["_title"] = make_text("Workspace selfcheck");
     std::string err;
-    if (!api.CreateBlock("page", std::nullopt, root_props, &root_id, &err)) {
-      fail(err.empty() ? "CreateBlock failed" : err);
+    if (!aw::store::SeedWorkspace(api, &err)) {
+      fail(err.empty() ? "SeedWorkspace failed" : err);
     }
 
-    std::optional<std::string> parent_id = root_id;
-    aw::store::PropertyMap child_props;
-    child_props["_title"] = make_text("Paragraph 1");
-    std::string child1_id;
-    if (!api.CreateBlock("paragraph", parent_id, child_props, &child1_id, &err)) {
-      fail(err.empty() ? "CreateBlock child1 failed" : err);
+    int schema_version = 0;
+    if (!api.GetSchemaVersion(&schema_version, &err)) {
+      fail(err.empty() ? "GetSchemaVersion failed" : err);
     }
-    child_props["_title"] = make_text("Paragraph 2");
-    std::string child2_id;
-    if (!api.CreateBlock("paragraph", parent_id, child_props, &child2_id, &err)) {
-      fail(err.empty() ? "CreateBlock child2 failed" : err);
+    const int latest_schema = aw::store::GetLatestSchemaVersion();
+    if (schema_version < latest_schema) {
+      fail("workspace schema_version is behind latest migration");
     }
 
-    const std::string raw_json = "{\"b\":2,\"a\":1}";
-    const std::string expected = aw::util::DumpCanonical(aw::util::ParseJsonStrict(raw_json));
-    const std::string expected_repeat =
-        aw::util::DumpCanonical(aw::util::ParseJsonStrict(raw_json));
-    if (expected != expected_repeat) {
-      fail("canonical JSON is unstable");
+    std::vector<aw::store::BlockRow> orphans;
+    if (!api.ListOrphanBlocks(5, &orphans, &err)) {
+      fail(err.empty() ? "ListOrphanBlocks failed" : err);
+    }
+    if (!orphans.empty()) {
+      fail("orphan child block found: " + orphans.front().id);
     }
 
-    aw::store::PropertyMap patch_props;
-    patch_props["meta"] = aw::store::PropertyValue{"json", raw_json};
-    if (!api.UpdateBlock(root_id, patch_props, NowUnixMs(), &err)) {
-      fail(err.empty() ? "UpdateBlock failed" : err);
+    std::vector<aw::store::RelationIntegrityRow> dangling;
+    if (!api.ListDanglingRelations(5, &dangling, &err)) {
+      fail(err.empty() ? "ListDanglingRelations failed" : err);
+    }
+    if (!dangling.empty()) {
+      const auto& rel = dangling.front().relation;
+      fail("dangling relation found: " + rel.from_id + " -> " + rel.to_id);
     }
 
-    aw::store::PropertyMap props_out;
-    if (!api.GetProperties(root_id, &props_out, &err)) {
-      fail(err.empty() ? "GetProperties failed" : err);
+    std::vector<aw::store::LogIndexStateRow> states;
+    if (!api.ListLogIndexStates(&states, &err)) {
+      fail(err.empty() ? "ListLogIndexStates failed" : err);
     }
-    const auto meta_it = props_out.find("meta");
-    if (meta_it == props_out.end()) {
-      fail("missing meta property after update");
-    }
-    if (meta_it->second.value_json != expected) {
-      fail("canonicalized value_json mismatch");
-    }
-
-    if (!api.AddRelation(root_id, child1_id, "contains", &err)) {
-      fail(err.empty() ? "AddRelation child1 failed" : err);
-    }
-    if (!api.AddRelation(root_id, child2_id, "contains", &err)) {
-      fail(err.empty() ? "AddRelation child2 failed" : err);
-    }
-
-    std::vector<aw::store::RelationRow> rels_from;
-    if (!api.ListRelationsFrom(root_id, "contains", &rels_from, &err)) {
-      fail(err.empty() ? "ListRelationsFrom failed" : err);
-    }
-    bool found_child1 = false;
-    bool found_child2 = false;
-    for (const auto& rel : rels_from) {
-      if (rel.to_id == child1_id) {
-        found_child1 = true;
-      } else if (rel.to_id == child2_id) {
-        found_child2 = true;
+    for (const auto& state : states) {
+      if (state.file_path.empty()) {
+        continue;
+      }
+      std::error_code ec;
+      const std::filesystem::path path = state.file_path;
+      if (!std::filesystem::exists(path, ec)) {
+        fail("log_index_state file missing: " + state.file_path);
+      }
+      const auto size = std::filesystem::file_size(path, ec);
+      if (ec) {
+        fail("failed to stat log file: " + state.file_path);
+      }
+      if (static_cast<int64_t>(size) < state.last_offset) {
+        fail("log_index_state offset exceeds file size for source " + state.source);
       }
     }
-    if (!found_child1 || !found_child2) {
-      fail("relation roundtrip failed (from)");
-    }
 
-    std::vector<aw::store::RelationRow> rels_to;
-    if (!api.ListRelationsTo(child1_id, "contains", &rels_to, &err)) {
-      fail(err.empty() ? "ListRelationsTo failed" : err);
-    }
-    bool found_parent = false;
-    for (const auto& rel : rels_to) {
-      if (rel.from_id == root_id) {
-        found_parent = true;
-        break;
-      }
-    }
-    if (!found_parent) {
-      fail("relation roundtrip failed (to)");
-    }
-
-    aw::store::PropertyMap run_props1;
-    run_props1["_title"] = make_text("Selfcheck Run 1");
-    run_props1["_status"] = make_text("SUCCESS");
-    run_props1["_origin"] = make_text(origin_tag);
+    std::string root_id;
     std::string run1_id;
-    if (!api.CreateBlock("run", std::nullopt, run_props1, &run1_id, &err)) {
-      fail(err.empty() ? "CreateBlock run1 failed" : err);
-    }
-
-    aw::store::PropertyMap run_props2 = run_props1;
-    run_props2["_title"] = make_text("Selfcheck Run 2");
     std::string run2_id;
-    if (!api.CreateBlock("run", std::nullopt, run_props2, &run2_id, &err)) {
-      fail(err.empty() ? "CreateBlock run2 failed" : err);
+
+    auto cleanup = [&]() {
+      if (!run1_id.empty()) {
+        api.DeleteBlock(run1_id, false, nullptr);
+      }
+      if (!run2_id.empty()) {
+        api.DeleteBlock(run2_id, false, nullptr);
+      }
+      if (!root_id.empty()) {
+        api.DeleteBlock(root_id, true, nullptr);
+      }
+    };
+
+    try {
+      aw::store::PropertyMap root_props;
+      root_props["_title"] = make_text("Workspace selfcheck");
+      if (!api.CreateBlock("page", std::nullopt, root_props, &root_id, &err)) {
+        fail(err.empty() ? "CreateBlock failed" : err);
+      }
+
+      std::optional<std::string> parent_id = root_id;
+      aw::store::PropertyMap child_props;
+      child_props["text"] = make_text("Paragraph 1");
+      std::string child1_id;
+      if (!api.CreateBlock("paragraph", parent_id, child_props, &child1_id, &err)) {
+        fail(err.empty() ? "CreateBlock child1 failed" : err);
+      }
+      child_props["text"] = make_text("Paragraph 2");
+      std::string child2_id;
+      if (!api.CreateBlock("paragraph", parent_id, child_props, &child2_id, &err)) {
+        fail(err.empty() ? "CreateBlock child2 failed" : err);
+      }
+
+      const std::string raw_json = "{\"b\":2,\"a\":1}";
+      const std::string expected =
+          aw::util::DumpCanonical(aw::util::ParseJsonStrict(raw_json));
+      const std::string expected_repeat =
+          aw::util::DumpCanonical(aw::util::ParseJsonStrict(raw_json));
+      if (expected != expected_repeat) {
+        fail("canonical JSON is unstable");
+      }
+
+      aw::store::PropertyMap patch_props;
+      patch_props["meta"] = aw::store::PropertyValue{"json", raw_json};
+      if (!api.UpdateBlock(root_id, patch_props, NowUnixMs(), &err)) {
+        fail(err.empty() ? "UpdateBlock failed" : err);
+      }
+
+      aw::store::PropertyMap props_out;
+      if (!api.GetProperties(root_id, &props_out, &err)) {
+        fail(err.empty() ? "GetProperties failed" : err);
+      }
+      const auto meta_it = props_out.find("meta");
+      if (meta_it == props_out.end()) {
+        fail("missing meta property after update");
+      }
+      if (meta_it->second.value_json != expected) {
+        fail("canonicalized value_json mismatch");
+      }
+
+      if (!api.AddRelation(root_id, child1_id, "contains", &err)) {
+        fail(err.empty() ? "AddRelation child1 failed" : err);
+      }
+      if (!api.AddRelation(root_id, child2_id, "contains", &err)) {
+        fail(err.empty() ? "AddRelation child2 failed" : err);
+      }
+
+      std::vector<aw::store::RelationRow> rels_from;
+      if (!api.ListRelationsFrom(root_id, "contains", &rels_from, &err)) {
+        fail(err.empty() ? "ListRelationsFrom failed" : err);
+      }
+      bool found_child1 = false;
+      bool found_child2 = false;
+      for (const auto& rel : rels_from) {
+        if (rel.to_id == child1_id) {
+          found_child1 = true;
+        } else if (rel.to_id == child2_id) {
+          found_child2 = true;
+        }
+      }
+      if (!found_child1 || !found_child2) {
+        fail("relation roundtrip failed (from)");
+      }
+
+      std::vector<aw::store::RelationRow> rels_to;
+      if (!api.ListRelationsTo(child1_id, "contains", &rels_to, &err)) {
+        fail(err.empty() ? "ListRelationsTo failed" : err);
+      }
+      bool found_parent = false;
+      for (const auto& rel : rels_to) {
+        if (rel.from_id == root_id) {
+          found_parent = true;
+          break;
+        }
+      }
+      if (!found_parent) {
+        fail("relation roundtrip failed (to)");
+      }
+
+      aw::store::PropertyMap run_props1;
+      run_props1["_title"] = make_text("Selfcheck Run 1");
+      run_props1["_status"] = make_text("SUCCESS");
+      run_props1["_origin"] = make_text(origin_tag);
+      if (!api.CreateBlock("run", std::nullopt, run_props1, &run1_id, &err)) {
+        fail(err.empty() ? "CreateBlock run1 failed" : err);
+      }
+
+      aw::store::PropertyMap run_props2 = run_props1;
+      run_props2["_title"] = make_text("Selfcheck Run 2");
+      if (!api.CreateBlock("run", std::nullopt, run_props2, &run2_id, &err)) {
+        fail(err.empty() ? "CreateBlock run2 failed" : err);
+      }
+
+      const auto now_ms = NowUnixMs();
+      const auto future_ms = now_ms + 1000000000;
+      if (!api.UpdateBlock(run1_id, aw::store::PropertyMap{}, future_ms - 1000, &err)) {
+        fail(err.empty() ? "UpdateBlock run1 failed" : err);
+      }
+      if (!api.UpdateBlock(run2_id, aw::store::PropertyMap{}, future_ms, &err)) {
+        fail(err.empty() ? "UpdateBlock run2 failed" : err);
+      }
+
+      aw::store::RunQueryParams q1;
+      q1.status = "SUCCESS";
+      q1.origin = origin_tag;
+      q1.limit = 1;
+
+      aw::store::RunQueryResult page1;
+      if (!api.QueryRuns(q1, &page1, &err)) {
+        fail(err.empty() ? "QueryRuns page1 failed" : err);
+      }
+      if (page1.rows.size() != 1) {
+        fail("QueryRuns page1 size mismatch");
+      }
+      if (page1.rows[0].block.id != run2_id) {
+        fail("QueryRuns ordering mismatch");
+      }
+      if (!page1.next_cursor) {
+        fail("QueryRuns missing next cursor");
+      }
+
+      aw::store::RunQueryParams q2 = q1;
+      q2.cursor = page1.next_cursor;
+      aw::store::RunQueryResult page2;
+      if (!api.QueryRuns(q2, &page2, &err)) {
+        fail(err.empty() ? "QueryRuns page2 failed" : err);
+      }
+      if (page2.rows.size() != 1) {
+        fail("QueryRuns page2 size mismatch");
+      }
+      if (page2.rows[0].block.id != run1_id) {
+        fail("QueryRuns pagination mismatch");
+      }
+      if (page2.rows[0].block.updated_at_ms > page1.rows[0].block.updated_at_ms) {
+        fail("QueryRuns ordering unstable");
+      }
+
+      aw::store::ViewQueryParams vq1;
+      vq1.limit = 1;
+      aw::store::ViewQueryResult vpage1;
+      if (!api.QueryView("runs_all", vq1, &vpage1, &err)) {
+        fail(err.empty() ? "QueryView page1 failed" : err);
+      }
+      if (vpage1.rows.size() != 1) {
+        fail("QueryView page1 size mismatch");
+      }
+      if (vpage1.rows[0].block_id != run2_id) {
+        fail("QueryView ordering mismatch");
+      }
+      if (!vpage1.next_cursor) {
+        fail("QueryView missing next cursor");
+      }
+
+      aw::store::ViewQueryParams vq2 = vq1;
+      vq2.cursor = vpage1.next_cursor;
+      aw::store::ViewQueryResult vpage2;
+      if (!api.QueryView("runs_all", vq2, &vpage2, &err)) {
+        fail(err.empty() ? "QueryView page2 failed" : err);
+      }
+      if (vpage2.rows.size() != 1) {
+        fail("QueryView page2 size mismatch");
+      }
+      if (vpage2.rows[0].block_id != run1_id) {
+        fail("QueryView pagination mismatch");
+      }
+      if (vpage2.rows[0].block_id == vpage1.rows[0].block_id) {
+        fail("QueryView duplicate row across pages");
+      }
+    } catch (...) {
+      cleanup();
+      throw;
     }
 
-    const auto now_ms = NowUnixMs();
-    if (!api.UpdateBlock(run1_id, aw::store::PropertyMap{}, now_ms - 1000, &err)) {
-      fail(err.empty() ? "UpdateBlock run1 failed" : err);
-    }
-    if (!api.UpdateBlock(run2_id, aw::store::PropertyMap{}, now_ms, &err)) {
-      fail(err.empty() ? "UpdateBlock run2 failed" : err);
-    }
-
-    aw::store::RunQueryParams q1;
-    q1.status = "SUCCESS";
-    q1.origin = origin_tag;
-    q1.limit = 1;
-
-    aw::store::RunQueryResult page1;
-    if (!api.QueryRuns(q1, &page1, &err)) {
-      fail(err.empty() ? "QueryRuns page1 failed" : err);
-    }
-    if (page1.rows.size() != 1) {
-      fail("QueryRuns page1 size mismatch");
-    }
-    if (page1.rows[0].block.id != run2_id) {
-      fail("QueryRuns ordering mismatch");
-    }
-    if (!page1.next_cursor) {
-      fail("QueryRuns missing next cursor");
-    }
-
-    aw::store::RunQueryParams q2 = q1;
-    q2.cursor = page1.next_cursor;
-    aw::store::RunQueryResult page2;
-    if (!api.QueryRuns(q2, &page2, &err)) {
-      fail(err.empty() ? "QueryRuns page2 failed" : err);
-    }
-    if (page2.rows.size() != 1) {
-      fail("QueryRuns page2 size mismatch");
-    }
-    if (page2.rows[0].block.id != run1_id) {
-      fail("QueryRuns pagination mismatch");
-    }
-    if (page2.rows[0].block.updated_at_ms > page1.rows[0].block.updated_at_ms) {
-      fail("QueryRuns ordering unstable");
-    }
-
-    api.DeleteBlock(run1_id, false, nullptr);
-    api.DeleteBlock(run2_id, false, nullptr);
-    api.DeleteBlock(root_id, true, nullptr);
+    cleanup();
   });
 
   try {
@@ -685,6 +787,101 @@ bool RunWorkspaceSelfcheck(std::string* error) {
     return false;
   }
   worker.StopAndJoin();
+  return true;
+}
+
+bool RunWorkspaceRepair(std::string* warning) {
+  aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+  std::vector<std::string> warnings;
+  auto future = worker.Post([&](aw::store::StoreApi& api) {
+    auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
+    std::string err;
+    if (!aw::store::SeedWorkspace(api, &err)) {
+      fail(err.empty() ? "SeedWorkspace failed" : err);
+    }
+
+    std::vector<aw::store::LogIndexStateRow> states;
+    if (!api.ListLogIndexStates(&states, &err)) {
+      fail(err.empty() ? "ListLogIndexStates failed" : err);
+    }
+    for (const auto& state : states) {
+      if (state.file_path.empty()) {
+        continue;
+      }
+      std::error_code ec;
+      const std::filesystem::path path = state.file_path;
+      if (!std::filesystem::exists(path, ec)) {
+        warnings.push_back("log file missing for source " + state.source);
+        continue;
+      }
+      const auto size = std::filesystem::file_size(path, ec);
+      if (ec) {
+        warnings.push_back("log file stat failed for source " + state.source);
+        continue;
+      }
+      if (static_cast<int64_t>(size) < state.last_offset) {
+        aw::store::LogIndexStateRow updated = state;
+        updated.last_offset = 0;
+        updated.updated_at_ms = NowUnixMs();
+        if (!api.UpsertLogIndexState(updated, &err)) {
+          fail(err.empty() ? "UpsertLogIndexState failed" : err);
+        }
+        warnings.push_back("reset log offset for source " + state.source);
+      }
+    }
+
+    std::vector<aw::store::RelationIntegrityRow> dangling;
+    if (!api.ListDanglingRelations(100, &dangling, &err)) {
+      fail(err.empty() ? "ListDanglingRelations failed" : err);
+    }
+    int removed = 0;
+    int unresolved = 0;
+    for (const auto& rel : dangling) {
+      if (rel.missing_from && rel.missing_to) {
+        if (!api.RemoveRelation(rel.relation.from_id, rel.relation.to_id,
+                                rel.relation.rel_type, &err)) {
+          fail(err.empty() ? "RemoveRelation failed" : err);
+        }
+        removed++;
+      } else {
+        unresolved++;
+      }
+    }
+    if (removed > 0) {
+      warnings.push_back("removed dangling relations: " + std::to_string(removed));
+    }
+    if (unresolved > 0) {
+      warnings.push_back("dangling relations remain: " + std::to_string(unresolved));
+    }
+
+    std::vector<aw::store::BlockRow> orphans;
+    if (!api.ListOrphanBlocks(100, &orphans, &err)) {
+      fail(err.empty() ? "ListOrphanBlocks failed" : err);
+    }
+    if (!orphans.empty()) {
+      warnings.push_back("orphan blocks detected: " + std::to_string(orphans.size()));
+    }
+  });
+
+  try {
+    future.get();
+  } catch (const std::exception& e) {
+    if (warning) *warning = e.what();
+    worker.StopAndJoin();
+    return false;
+  }
+  worker.StopAndJoin();
+
+  if (warning && !warnings.empty()) {
+    std::string combined;
+    for (size_t i = 0; i < warnings.size(); ++i) {
+      if (i > 0) {
+        combined.append("; ");
+      }
+      combined.append(warnings[i]);
+    }
+    *warning = combined;
+  }
   return true;
 }
 
@@ -2226,6 +2423,23 @@ int wmain(int argc, wchar_t* argv[]) {
       return 1;
     }
     printf("SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.workspace_repair) {
+    if (args.run_e2e || args.verify_actions || args.index_actions ||
+        args.export_workspace || args.import_workspace || args.workspace_selfcheck) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string warn;
+    if (!aw::runner::RunWorkspaceRepair(&warn)) {
+      printf("REPAIR FAIL: %s\n", warn.c_str());
+      return 1;
+    }
+    if (!warn.empty()) {
+      printf("REPAIR WARN: %s\n", warn.c_str());
+    }
+    printf("REPAIR OK\n");
     return 0;
   }
   if (args.export_workspace) {

@@ -4,8 +4,13 @@
 - `id`: text primary key
 - `type`: text (block kind)
 - `parent_id`: nullable text
+- `position`: integer ordering hint (child blocks)
 - `created_at`: unix ms integer
 - `updated_at`: unix ms integer
+
+## Child ordering
+- Order by `position` ASC, `created_at` ASC, `id` ASC.
+- New children use sparse positions (1000, 2000, 3000...) to avoid churn.
 
 ## Properties
 Properties are stored as rows in the `properties` table:

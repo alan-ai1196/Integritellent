@@ -30,6 +30,12 @@ struct RelationRow {
   std::string rel_type;
 };
 
+struct RelationIntegrityRow {
+  RelationRow relation;
+  bool missing_from = false;
+  bool missing_to = false;
+};
+
 struct SchemaRow {
   std::string schema_id;
   std::optional<std::string> name;

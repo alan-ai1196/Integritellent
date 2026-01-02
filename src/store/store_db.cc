@@ -101,11 +101,17 @@ ALTER TABLE blocks ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS idx_blocks_parent_position ON blocks(parent_id, position);
 )sql";
 
+const char kMigration005[] = R"sql(-- 005_guardrails.sql
+CREATE INDEX IF NOT EXISTS idx_properties_block_key ON properties(block_id, key);
+CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(file_path, file_offset);
+)sql";
+
 const MigrationDef kMigrations[] = {
     {1, "001_init", kMigration001},
     {2, "002_indexes", kMigration002},
     {3, "003_log_indexer", kMigration003},
     {4, "004_blocks_position", kMigration004},
+    {5, "005_guardrails", kMigration005},
 };
 
 bool ExecSql(sqlite3* db, const std::string& sql, std::string* error) {
