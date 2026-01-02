@@ -62,6 +62,42 @@ function columnLabel(key) {
             return key.startsWith("_") ? key.slice(1) : key;
     }
 }
+const systemPreviewKeys = [
+    "_title",
+    "_status",
+    "_reason",
+    "_error",
+    "_origin",
+    "_url",
+    "_started_at",
+    "_ended_at"
+];
+function formatPreviewValue(key, props) {
+    const raw = props[key]?.value_json;
+    const parsed = parseValueJson(raw);
+    if (parsed === null || parsed === undefined)
+        return null;
+    if ((key === "_started_at" || key === "_ended_at") && typeof parsed === "number") {
+        return formatTs(parsed);
+    }
+    if (typeof parsed === "string") {
+        return parsed.length ? shortText(parsed, 80) : "(empty)";
+    }
+    if (typeof parsed === "number" || typeof parsed === "boolean") {
+        return String(parsed);
+    }
+    return shortText(JSON.stringify(parsed), 80);
+}
+function buildPreviewEntries(props) {
+    const entries = [];
+    for (const key of systemPreviewKeys) {
+        const value = formatPreviewValue(key, props);
+        if (value === null)
+            continue;
+        entries.push({ key, label: columnLabel(key), value });
+    }
+    return entries;
+}
 function formatViewValue(value, valueType) {
     if (value === null || value === undefined)
         return "-";
@@ -115,6 +151,8 @@ export function App() {
     const [pageChildren, setPageChildren] = useState([]);
     const [pageChildrenLoading, setPageChildrenLoading] = useState(false);
     const [pageChildrenError, setPageChildrenError] = useState("");
+    const [systemBlockExpanded, setSystemBlockExpanded] = useState({});
+    const [systemBlockDetails, setSystemBlockDetails] = useState({});
     const [selectedRunId, setSelectedRunId] = useState("");
     const [runDetail, setRunDetail] = useState(null);
     const [runDetailLoading, setRunDetailLoading] = useState(false);
@@ -319,6 +357,10 @@ export function App() {
         };
     }, [activeTab, selectedPageId, pagesRows]);
     useEffect(() => {
+        setSystemBlockExpanded({});
+        setSystemBlockDetails({});
+    }, [selectedPageId]);
+    useEffect(() => {
         if (activeTab !== "Workspace")
             return;
         if (!selectedRunId)
@@ -398,10 +440,30 @@ export function App() {
                                                         const props = child.properties ?? {};
                                                         const isParagraph = child.block.type === "paragraph";
                                                         const isCode = child.block.type === "code";
+                                                        const isSystem = !isParagraph && !isCode;
                                                         const textValue = propString(props, "text");
                                                         const codeValue = propString(props, "code");
                                                         const langValue = propString(props, "language");
-                                                        return (_jsxs("div", { className: "page-block", children: [_jsxs("div", { className: "block-header", children: [_jsx("span", { className: "muted", children: child.block.type }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void moveChildBlock(child.block.id, index - 1), disabled: index === 0 || pageChildrenLoading, children: "Up" }), _jsx("button", { onClick: () => void moveChildBlock(child.block.id, index + 1), disabled: index >= pageChildren.length - 1 || pageChildrenLoading, children: "Down" }), _jsx("button", { onClick: () => void deleteChildBlock(child.block.id), disabled: pageChildrenLoading, children: "Delete" })] }), isParagraph ? (_jsx("textarea", { className: "page-textarea", value: textValue, onChange: (e) => updateChildLocal(child.block.id, "text", e.target.value), onBlur: (e) => void saveChildProp(child.block.id, "text", e.target.value), placeholder: "Write a paragraph..." })) : null, isCode ? (_jsxs(_Fragment, { children: [_jsx("input", { className: "page-code-lang", value: langValue, onChange: (e) => updateChildLocal(child.block.id, "language", e.target.value), onBlur: (e) => void saveChildProp(child.block.id, "language", e.target.value), placeholder: "language" }), _jsx("textarea", { className: "page-code", value: codeValue, onChange: (e) => updateChildLocal(child.block.id, "code", e.target.value), onBlur: (e) => void saveChildProp(child.block.id, "code", e.target.value), placeholder: "Code..." })] })) : null, !isParagraph && !isCode ? (_jsx("div", { className: "muted", children: "Unsupported block type." })) : null] }, child.block.id));
+                                                        const systemDetail = systemBlockDetails[child.block.id];
+                                                        const previewProps = systemDetail?.data?.properties ?? props;
+                                                        const previewEntries = isSystem ? buildPreviewEntries(previewProps) : [];
+                                                        const isExpanded = systemBlockExpanded[child.block.id] ?? false;
+                                                        return (_jsx("div", { className: `page-block ${isSystem ? "system-block" : ""}`, children: isSystem ? (_jsxs(_Fragment, { children: [_jsxs("div", { className: "block-header", children: [_jsxs("span", { className: "system-block-title", children: ["System block: ", child.block.type] }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => {
+                                                                                    const nextExpanded = !isExpanded;
+                                                                                    setSystemBlockExpanded((prev) => ({
+                                                                                        ...prev,
+                                                                                        [child.block.id]: nextExpanded
+                                                                                    }));
+                                                                                    if (nextExpanded) {
+                                                                                        void loadSystemBlock(child.block.id);
+                                                                                    }
+                                                                                }, children: isExpanded ? "Hide JSON" : "View JSON" })] }), _jsxs("div", { className: "system-block-body", children: [_jsxs("div", { className: "system-block-id", children: [_jsx("span", { className: "muted", children: "block_id" }), _jsx("span", { className: "mono", children: child.block.id }), _jsx("button", { className: "system-block-copy", onClick: () => void copyBlockId(child.block.id), children: "Copy" })] }), _jsxs("div", { className: "system-block-preview", children: [_jsx("div", { className: "muted", children: "Preview" }), previewEntries.length ? (previewEntries.map((entry) => (_jsxs("div", { className: "system-block-kv", children: [_jsx("span", { className: "muted", children: entry.label }), _jsx("span", { children: entry.value })] }, `${child.block.id}_${entry.key}`)))) : (_jsx("div", { className: "muted", children: "(no preview properties)" }))] }), isExpanded ? (_jsx("div", { className: "system-block-json", children: systemDetail?.loading
+                                                                                    ? "loading..."
+                                                                                    : systemDetail?.error
+                                                                                        ? systemDetail.error
+                                                                                        : systemDetail?.data
+                                                                                            ? JSON.stringify(systemDetail.data.properties ?? {}, null, 2)
+                                                                                            : "(no data)" })) : null] })] })) : (_jsxs(_Fragment, { children: [_jsxs("div", { className: "block-header", children: [_jsx("span", { className: "muted", children: child.block.type }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void moveChildBlock(child.block.id, index - 1), disabled: index === 0 || pageChildrenLoading, children: "Up" }), _jsx("button", { onClick: () => void moveChildBlock(child.block.id, index + 1), disabled: index >= pageChildren.length - 1 || pageChildrenLoading, children: "Down" }), _jsx("button", { onClick: () => void deleteChildBlock(child.block.id), disabled: pageChildrenLoading, children: "Delete" })] }), isParagraph ? (_jsx("textarea", { className: "page-textarea", value: textValue, onChange: (e) => updateChildLocal(child.block.id, "text", e.target.value), onBlur: (e) => void saveChildProp(child.block.id, "text", e.target.value), placeholder: "Write a paragraph..." })) : null, isCode ? (_jsxs(_Fragment, { children: [_jsx("input", { className: "page-code-lang", value: langValue, onChange: (e) => updateChildLocal(child.block.id, "language", e.target.value), onBlur: (e) => void saveChildProp(child.block.id, "language", e.target.value), placeholder: "language" }), _jsx("textarea", { className: "page-code", value: codeValue, onChange: (e) => updateChildLocal(child.block.id, "code", e.target.value), onBlur: (e) => void saveChildProp(child.block.id, "code", e.target.value), placeholder: "Code..." })] })) : null] })) }, child.block.id));
                                                     }) }), _jsxs("div", { className: "page-actions", children: [_jsx("button", { onClick: () => void addChildBlock("paragraph"), disabled: pageChildrenLoading, children: "Add paragraph" }), _jsx("button", { onClick: () => void addChildBlock("code"), disabled: pageChildrenLoading, children: "Add code" })] })] })) : null] }), _jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Run detail" }), _jsx("div", { className: "spacer" }), selectedRunId ? (_jsx("span", { className: "mono", children: shortText(selectedRunId, 18) })) : null] }), !selectedRunId ? (_jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Select a run to view details." })) : null, runDetailLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, runDetailError ? _jsx("div", { className: "muted", children: runDetailError }) : null, selectedRunId && runDetail ? (_jsxs(_Fragment, { children: [_jsxs("div", { className: "detail-section", children: [_jsx("div", { className: "section-title", children: "Run" }), _jsxs("div", { className: "kv-grid", children: [_jsxs("div", { className: "kv", children: [_jsx("span", { className: "muted", children: "Title" }), _jsx("span", { children: runTitle || "-" })] }), _jsxs("div", { className: "kv", children: [_jsx("span", { className: "muted", children: "Status" }), _jsx("span", { children: runStatus || "-" })] }), _jsxs("div", { className: "kv", children: [_jsx("span", { className: "muted", children: "Origin" }), _jsx("span", { children: runOrigin || "-" })] }), _jsxs("div", { className: "kv", children: [_jsx("span", { className: "muted", children: "URL" }), _jsx("span", { children: shortText(runUrl || "-", 40) })] }), _jsxs("div", { className: "kv", children: [_jsx("span", { className: "muted", children: "Started" }), _jsx("span", { children: formatTs(runStarted) })] }), _jsxs("div", { className: "kv", children: [_jsx("span", { className: "muted", children: "Ended" }), _jsx("span", { children: formatTs(runEnded) })] }), _jsxs("div", { className: "kv", children: [_jsx("span", { className: "muted", children: "Updated" }), _jsx("span", { children: formatTs(runDetail.run.block.updated_at_ms) })] })] })] }), runDetail.rebuilds.length ? (_jsxs("div", { className: "detail-section", children: [_jsx("div", { className: "section-title", children: "Rebuilds" }), _jsx("div", { className: "rebuild-list", children: runDetail.rebuilds.map((rebuild) => {
                                                                 const props = rebuild.properties ?? {};
                                                                 const title = propString(props, "_title") || rebuild.block.id;
@@ -565,6 +627,37 @@ export function App() {
         }
         catch (e) {
             setPageChildrenError(e.message);
+        }
+    }
+    async function copyBlockId(blockId) {
+        try {
+            await navigator.clipboard.writeText(blockId);
+        }
+        catch {
+        }
+    }
+    async function loadSystemBlock(blockId) {
+        if (systemBlockDetails[blockId]?.loading || systemBlockDetails[blockId]?.data) {
+            return;
+        }
+        setSystemBlockDetails((prev) => ({
+            ...prev,
+            [blockId]: { loading: true }
+        }));
+        try {
+            const resp = await nativeCall("workspace.getBlock", {
+                block_id: blockId
+            });
+            setSystemBlockDetails((prev) => ({
+                ...prev,
+                [blockId]: { loading: false, data: { block: resp.block, properties: resp.properties } }
+            }));
+        }
+        catch (e) {
+            setSystemBlockDetails((prev) => ({
+                ...prev,
+                [blockId]: { loading: false, error: e.message }
+            }));
         }
     }
     async function addChildBlock(type) {
