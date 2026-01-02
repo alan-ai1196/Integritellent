@@ -90,6 +90,8 @@ add_executable(AgenticWorkspace WIN32
   src/util/fs.h
   src/util/json.cc
   src/util/json.h
+  src/util/json_canon.cc
+  src/util/json_canon.h
   src/util/hash.cc
   src/util/hash.h
   src/store/store_db.cc
@@ -120,6 +122,8 @@ add_executable(IntegritellentRunner
   src/util/fs.h
   src/util/json.cc
   src/util/json.h
+  src/util/json_canon.cc
+  src/util/json_canon.h
   src/util/hash.cc
   src/util/hash.h
   src/store/store_db.cc
