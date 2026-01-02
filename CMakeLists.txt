@@ -31,6 +31,7 @@ endforeach()
 find_package(fmt CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
+find_package(unofficial-sqlite3 CONFIG REQUIRED)
 
 # Make our FindCEF.cmake discoverable
 list(PREPEND CMAKE_MODULE_PATH "${AW_ROOT_DIR}/cmake")
@@ -91,6 +92,8 @@ add_executable(AgenticWorkspace WIN32
   src/util/json.h
   src/util/hash.cc
   src/util/hash.h
+  src/store/store_db.cc
+  src/store/store_db.h
 )
 
 add_executable(IntegritellentRunner
@@ -119,6 +122,8 @@ add_executable(IntegritellentRunner
   src/util/json.h
   src/util/hash.cc
   src/util/hash.h
+  src/store/store_db.cc
+  src/store/store_db.h
 )
 
 target_include_directories(AgenticWorkspace PRIVATE
@@ -152,6 +157,7 @@ target_link_libraries(AgenticWorkspace PRIVATE
   spdlog::spdlog
   fmt::fmt
   nlohmann_json::nlohmann_json
+  unofficial::sqlite3::sqlite3
 )
 
 target_link_libraries(IntegritellentRunner PRIVATE
@@ -163,6 +169,7 @@ target_link_libraries(IntegritellentRunner PRIVATE
   spdlog::spdlog
   fmt::fmt
   nlohmann_json::nlohmann_json
+  unofficial::sqlite3::sqlite3
 )
 
 target_compile_options(AgenticWorkspace PRIVATE

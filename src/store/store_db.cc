@@ -1,0 +1,356 @@
+#include "store/store_db.h"
+
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <string>
+#include <utility>
+
+#include "spdlog/spdlog.h"
+#include "sqlite3.h"
+#include "util/fs.h"
+
+namespace aw::store {
+namespace {
+
+struct MigrationDef {
+  int version;
+  const char* name;
+  const char* sql;
+};
+
+const char kMigration001[] = R"sql(-- 001_init.sql
+CREATE TABLE IF NOT EXISTS schema_version (
+  version INTEGER PRIMARY KEY,
+  applied_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS blocks (
+  id TEXT PRIMARY KEY,
+  type TEXT NOT NULL,
+  parent_id TEXT NULL,
+  created_at INTEGER,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS properties (
+  block_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value_type TEXT NOT NULL,
+  value_json TEXT NOT NULL,
+  PRIMARY KEY (block_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS relations (
+  from_block_id TEXT NOT NULL,
+  to_block_id TEXT NOT NULL,
+  rel_type TEXT NOT NULL,
+  PRIMARY KEY (from_block_id, to_block_id, rel_type)
+);
+
+CREATE TABLE IF NOT EXISTS schemas (
+  schema_id TEXT PRIMARY KEY,
+  name TEXT,
+  schema_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS views (
+  view_id TEXT PRIMARY KEY,
+  schema_id TEXT NOT NULL,
+  name TEXT,
+  view_type TEXT NOT NULL,
+  view_json TEXT NOT NULL
+);
+)sql";
+
+const char kMigration002[] = R"sql(-- 002_indexes.sql
+CREATE INDEX IF NOT EXISTS idx_blocks_type_updated_at ON blocks(type, updated_at);
+CREATE INDEX IF NOT EXISTS idx_relations_from_type ON relations(from_block_id, rel_type);
+CREATE INDEX IF NOT EXISTS idx_relations_to_type ON relations(to_block_id, rel_type);
+CREATE INDEX IF NOT EXISTS idx_properties_key ON properties(key);
+)sql";
+
+const MigrationDef kMigrations[] = {
+    {1, "001_init", kMigration001},
+    {2, "002_indexes", kMigration002},
+};
+
+bool ExecSql(sqlite3* db, const std::string& sql, std::string* error) {
+  char* err_msg = nullptr;
+  const int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &err_msg);
+  if (rc != SQLITE_OK) {
+    if (error) {
+      if (err_msg) {
+        *error = err_msg;
+      } else if (db) {
+        *error = sqlite3_errmsg(db);
+      } else {
+        *error = "sqlite exec failed";
+      }
+    }
+    sqlite3_free(err_msg);
+    return false;
+  }
+  return true;
+}
+
+int64_t NowUnixMs() {
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+}
+
+std::string TimestampForFilename() {
+  const auto now = std::chrono::system_clock::now();
+  const auto now_t = std::chrono::system_clock::to_time_t(now);
+  std::tm tm{};
+  gmtime_s(&tm, &now_t);
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%04d%02d%02dT%02d%02d%02dZ",
+                tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+                tm.tm_hour, tm.tm_min, tm.tm_sec);
+  return std::string(buf);
+}
+
+std::string PathToUtf8(const std::filesystem::path& path) {
+  const auto u8 = path.u8string();
+  std::string out;
+  out.reserve(u8.size());
+  for (char8_t c : u8) {
+    out.push_back(static_cast<char>(c));
+  }
+  return out;
+}
+
+bool IsCorruptionCode(int code) {
+  return code == SQLITE_CORRUPT || code == SQLITE_NOTADB;
+}
+
+}  // namespace
+
+std::filesystem::path GetDefaultWorkspaceDbPath() {
+  return util::GetAppDataDir() / "workspace" / "integritellent.db";
+}
+
+StoreDb::StoreDb(StoreDbConfig config) : config_(std::move(config)) {
+  if (config_.db_path.empty()) {
+    config_.db_path = GetDefaultWorkspaceDbPath();
+  }
+}
+
+StoreDb::~StoreDb() { Close(); }
+
+StoreDbOpenResult StoreDb::Open() {
+  StoreDbOpenResult result;
+  Close();
+
+  if (config_.db_path.empty()) {
+    result.error = "workspace db path is empty";
+    return result;
+  }
+
+  try {
+    util::EnsureDir(config_.db_path.parent_path());
+  } catch (const std::exception& e) {
+    result.error = e.what();
+    return result;
+  }
+
+  const std::string path_utf8 = PathToUtf8(config_.db_path);
+  const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
+  int rc = sqlite3_open_v2(path_utf8.c_str(), &db_, flags, nullptr);
+  if (rc != SQLITE_OK) {
+    if (db_) {
+      result.error = sqlite3_errmsg(db_);
+      sqlite3_close(db_);
+      db_ = nullptr;
+    } else {
+      result.error = "sqlite open failed";
+    }
+    return result;
+  }
+
+  sqlite3_extended_result_codes(db_, 1);
+
+  std::string err;
+  if (!InitPragmas(&err) || !RunMigrations(&err)) {
+    const int err_code = sqlite3_extended_errcode(db_);
+    if (IsCorruptionCode(err_code)) {
+      spdlog::warn("Workspace DB corruption detected ({}). Backing up and recreating.", err);
+      Close();
+      std::string backup_err;
+      if (!BackupCorruptDb(&backup_err)) {
+        result.error = backup_err;
+        return result;
+      }
+      rc = sqlite3_open_v2(path_utf8.c_str(), &db_, flags, nullptr);
+      if (rc != SQLITE_OK) {
+        if (db_) {
+          result.error = sqlite3_errmsg(db_);
+          sqlite3_close(db_);
+          db_ = nullptr;
+        } else {
+          result.error = "sqlite open failed";
+        }
+        return result;
+      }
+      sqlite3_extended_result_codes(db_, 1);
+      err.clear();
+      if (!InitPragmas(&err) || !RunMigrations(&err)) {
+        result.error = err;
+        Close();
+        return result;
+      }
+      result.ok = true;
+      result.recovered_from_corruption = true;
+      return result;
+    }
+    result.error = err;
+    Close();
+    return result;
+  }
+
+  result.ok = true;
+  return result;
+}
+
+void StoreDb::Close() {
+  if (!db_) {
+    return;
+  }
+  sqlite3_close(db_);
+  db_ = nullptr;
+}
+
+bool StoreDb::InitPragmas(std::string* error) {
+  if (!db_) {
+    if (error) *error = "db not open";
+    return false;
+  }
+  if (sqlite3_busy_timeout(db_, config_.busy_timeout_ms) != SQLITE_OK) {
+    if (error) *error = sqlite3_errmsg(db_);
+    return false;
+  }
+  if (!ExecSql(db_, "PRAGMA journal_mode=WAL;", error)) {
+    return false;
+  }
+  if (!ExecSql(db_, "PRAGMA foreign_keys=ON;", error)) {
+    return false;
+  }
+  return true;
+}
+
+bool StoreDb::RunMigrations(std::string* error) {
+  if (!db_) {
+    if (error) *error = "db not open";
+    return false;
+  }
+  const int current = CurrentSchemaVersion(error);
+  if (current < 0) {
+    return false;
+  }
+  for (const auto& migration : kMigrations) {
+    if (migration.version <= current) {
+      continue;
+    }
+    spdlog::info("Workspace DB migration {} ({})", migration.version, migration.name);
+    if (!ApplyMigration(migration.version, migration.name, migration.sql, error)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool StoreDb::ApplyMigration(int version, const char* name, const std::string& sql,
+                             std::string* error) {
+  if (!ExecSql(db_, "BEGIN IMMEDIATE;", error)) {
+    return false;
+  }
+  if (!ExecSql(db_, sql, error)) {
+    ExecSql(db_, "ROLLBACK;", nullptr);
+    return false;
+  }
+  if (!InsertSchemaVersion(version, error)) {
+    ExecSql(db_, "ROLLBACK;", nullptr);
+    return false;
+  }
+  if (!ExecSql(db_, "COMMIT;", error)) {
+    ExecSql(db_, "ROLLBACK;", nullptr);
+    return false;
+  }
+  spdlog::info("Workspace DB migration {} applied", version);
+  return true;
+}
+
+bool StoreDb::InsertSchemaVersion(int version, std::string* error) {
+  const char* sql = "INSERT INTO schema_version (version, applied_at) VALUES (?, ?)";
+  sqlite3_stmt* stmt = nullptr;
+  int rc = sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr);
+  if (rc != SQLITE_OK) {
+    if (error) *error = sqlite3_errmsg(db_);
+    return false;
+  }
+  sqlite3_bind_int(stmt, 1, version);
+  sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(NowUnixMs()));
+  rc = sqlite3_step(stmt);
+  sqlite3_finalize(stmt);
+  if (rc != SQLITE_DONE) {
+    if (error) *error = sqlite3_errmsg(db_);
+    return false;
+  }
+  return true;
+}
+
+int StoreDb::CurrentSchemaVersion(std::string* error) const {
+  const char* check_sql =
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'";
+  sqlite3_stmt* stmt = nullptr;
+  int rc = sqlite3_prepare_v2(db_, check_sql, -1, &stmt, nullptr);
+  if (rc != SQLITE_OK) {
+    if (error) *error = sqlite3_errmsg(db_);
+    return -1;
+  }
+  rc = sqlite3_step(stmt);
+  const bool has_table = (rc == SQLITE_ROW);
+  sqlite3_finalize(stmt);
+  if (!has_table) {
+    return 0;
+  }
+
+  const char* sql = "SELECT MAX(version) FROM schema_version";
+  rc = sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr);
+  if (rc != SQLITE_OK) {
+    if (error) *error = sqlite3_errmsg(db_);
+    return -1;
+  }
+  rc = sqlite3_step(stmt);
+  int version = 0;
+  if (rc == SQLITE_ROW) {
+    if (sqlite3_column_type(stmt, 0) != SQLITE_NULL) {
+      version = sqlite3_column_int(stmt, 0);
+    }
+  } else if (rc != SQLITE_DONE) {
+    if (error) *error = sqlite3_errmsg(db_);
+    sqlite3_finalize(stmt);
+    return -1;
+  }
+  sqlite3_finalize(stmt);
+  return version;
+}
+
+bool StoreDb::BackupCorruptDb(std::string* error) {
+  std::error_code ec;
+  if (!std::filesystem::exists(config_.db_path, ec) || ec) {
+    return true;
+  }
+  auto backup_path = config_.db_path;
+  backup_path += ".corrupt_" + TimestampForFilename();
+  std::filesystem::rename(config_.db_path, backup_path, ec);
+  if (ec) {
+    if (error) *error = "failed to backup workspace db: " + ec.message();
+    return false;
+  }
+  spdlog::warn("Workspace DB backed up to {}", backup_path.string());
+  return true;
+}
+
+}  // namespace aw::store
