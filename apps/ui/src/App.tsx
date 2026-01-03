@@ -2,9 +2,7 @@ import React, { useEffect, useState } from "react";
 import { nativeCall } from "./lib/nativeBridge";
 import "./styles/app.css";
 
-type TabKey = "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
-
-const baseTabs: TabKey[] = ["Home", "Workspace", "Timeline", "Templates", "Settings"];
+type SectionKey = "Workbench" | "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
 
 type ViewCursor = { updated_at: number; id: string };
 type EventCursor = { ts_ms: number; event_id: string };
@@ -154,7 +152,69 @@ type BuildInfoResponse = {
   };
 };
 
-type SettingsSection = "About" | "Support" | "Share" | "Advanced" | "Developer";
+type SettingsSection =
+  | "About"
+  | "Support"
+  | "Share Defaults"
+  | "Privacy"
+  | "Developer";
+
+type WorkbenchWorkspace = {
+  workspace_id: string;
+  name: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+  last_opened_at_ms: number;
+  is_default: boolean;
+  layout_version?: string | null;
+  ui_prefs?: Record<string, any> | null;
+};
+
+type WorkbenchTab = {
+  tab_id: string;
+  workspace_id: string;
+  title_last: string;
+  url_last: string;
+  color: string;
+  resume_state: string;
+  last_scroll?: Record<string, any> | null;
+  offline_artifacts?: Record<string, any> | null;
+  position: number;
+};
+
+type WorkbenchPane = {
+  pane_id: string;
+  workspace_id: string;
+  tab_id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  z_index: number;
+  is_focused: boolean;
+};
+
+type PaneDragState = {
+  pane_id: string;
+  mode: "move" | "resize";
+  startMouseX: number;
+  startMouseY: number;
+  startX: number;
+  startY: number;
+  startW: number;
+  startH: number;
+};
+
+type WorkbenchStateResponse = {
+  ok: boolean;
+  workspaces?: WorkbenchWorkspace[];
+  workspace?: WorkbenchWorkspace | null;
+  active_workspace_id?: string | null;
+  tabs?: WorkbenchTab[];
+  panes?: WorkbenchPane[];
+  active_tab_id?: string | null;
+  live?: { state: string; tab_id?: string | null; pane_id?: string | null };
+};
 
 type UiSettingsResponse = {
   ok: boolean;
@@ -329,7 +389,7 @@ function buildAboutText(info?: BuildInfoResponse | null) {
 }
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<TabKey>("Home");
+  const [activeSection, setActiveSection] = useState<SectionKey>("Workbench");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("About");
   const [developerMode, setDeveloperMode] = useState<boolean>(false);
   const [developerModeForced, setDeveloperModeForced] = useState<boolean>(false);
@@ -371,6 +431,9 @@ export function App() {
   const [reindexFromBeginning, setReindexFromBeginning] = useState<boolean>(false);
   const [reindexBusy, setReindexBusy] = useState<boolean>(false);
   const [reindexOp, setReindexOp] = useState<OpStatusResponse | null>(null);
+  const [reindexTimedOut, setReindexTimedOut] = useState<boolean>(false);
+  const [reindexLastOpId, setReindexLastOpId] = useState<string>("");
+  const reindexRunRef = React.useRef<number>(0);
   const [indexerStatus, setIndexerStatus] = useState<IndexerStatusResponse | null>(null);
   const [indexerStatusError, setIndexerStatusError] = useState<string>("");
   const [selectedPageId, setSelectedPageId] = useState<string>("");
@@ -423,12 +486,52 @@ export function App() {
   const [templatesError, setTemplatesError] = useState<string>("");
   const [lastRestoreAt, setLastRestoreAt] = useState<number | null>(null);
   const [lastRestoreId, setLastRestoreId] = useState<string>("");
+  const [workbenchLoading, setWorkbenchLoading] = useState<boolean>(false);
+  const [workbenchError, setWorkbenchError] = useState<string>("");
+  const [workspaces, setWorkspaces] = useState<WorkbenchWorkspace[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>("");
+  const [workbenchTabs, setWorkbenchTabs] = useState<WorkbenchTab[]>([]);
+  const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string>("");
+  const [addressValue, setAddressValue] = useState<string>("");
+  const [workspaceSearch, setWorkspaceSearch] = useState<string>("");
+  const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
+  const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
+  const [sidebarSectionsOpen, setSidebarSectionsOpen] = useState<Record<string, boolean>>({
+    workbench: true,
+    tabs: true,
+    timeline: true,
+    templates: true
+  });
   const workspaceRootId = "page_home";
   const effectiveDeveloperMode = developerMode || developerModeForced;
-  const tabs = baseTabs;
-  const settingsTabs: SettingsSection[] = effectiveDeveloperMode
-    ? ["About", "Support", "Share", "Advanced", "Developer"]
-    : ["About", "Support", "Share", "Advanced"];
+  const settingsTabs: SettingsSection[] = [
+    "About",
+    "Support",
+    "Share Defaults",
+    "Privacy",
+    "Developer"
+  ];
+  const settingsLabels: Record<SettingsSection, string> = {
+    About: "About",
+    Support: "Support Bundle",
+    "Share Defaults": "Share Defaults",
+    Privacy: "Privacy",
+    Developer: "Developer"
+  };
+  const activeWorkspace = workspaces.find(
+    (workspace) => workspace.workspace_id === activeWorkspaceId
+  );
+  const sortedWorkbenchTabs = [...workbenchTabs].sort((a, b) => a.position - b.position);
+  const sortedWorkbenchPanes = [...workbenchPanes].sort((a, b) => a.z_index - b.z_index);
+  const workspaceQuery = workspaceSearch.trim().toLowerCase();
+  const filteredWorkspaces = [...workspaces]
+    .filter((workspace) => {
+      if (!workspaceQuery) return true;
+      return workspace.name.toLowerCase().includes(workspaceQuery);
+    })
+    .sort((a, b) => b.last_opened_at_ms - a.last_opened_at_ms);
 
   // Derived data for the REBUILD wizard panel (referenced by render helpers below).
   // Keep these above any closures/JSX that access them to avoid TS TDZ errors.
@@ -441,6 +544,9 @@ export function App() {
   const partsMissing: string[] = reasonDetail?.parts_missing ?? [];
   const missingElements: string[] = reasonDetail?.missing_elements ?? [];
   const assertionsFailed: string[] = reasonDetail?.assertions_failed ?? [];
+  const canvasRef = React.useRef<HTMLDivElement | null>(null);
+  const panesRef = React.useRef<WorkbenchPane[]>([]);
+  const dragStateRef = React.useRef<PaneDragState | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -468,13 +574,98 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!effectiveDeveloperMode && settingsSection === "Developer") {
-      setSettingsSection("About");
-    }
-  }, [effectiveDeveloperMode, settingsSection]);
+    void loadWorkbenchState();
+  }, []);
 
   useEffect(() => {
-    if (activeTab !== "Settings") return;
+    panesRef.current = workbenchPanes;
+  }, [workbenchPanes]);
+
+  useEffect(() => {
+    const handleMove = (event: MouseEvent) => {
+      const drag = dragStateRef.current;
+      if (!drag) return;
+      const pane = panesRef.current.find((item) => item.pane_id === drag.pane_id);
+      if (!pane) return;
+      const bounds = canvasRef.current?.getBoundingClientRect();
+      const dx = event.clientX - drag.startMouseX;
+      const dy = event.clientY - drag.startMouseY;
+      const minW = 160;
+      const minH = 120;
+      if (drag.mode === "move") {
+        let nextX = drag.startX + dx;
+        let nextY = drag.startY + dy;
+        if (bounds) {
+          nextX = Math.max(0, Math.min(nextX, bounds.width - drag.startW));
+          nextY = Math.max(0, Math.min(nextY, bounds.height - drag.startH));
+        }
+        setWorkbenchPanes((prev) =>
+          prev.map((item) =>
+            item.pane_id === drag.pane_id ? { ...item, x: nextX, y: nextY } : item
+          )
+        );
+      } else {
+        let nextW = drag.startW + dx;
+        let nextH = drag.startH + dy;
+        if (bounds) {
+          nextW = Math.min(nextW, bounds.width - drag.startX);
+          nextH = Math.min(nextH, bounds.height - drag.startY);
+        }
+        nextW = Math.max(minW, nextW);
+        nextH = Math.max(minH, nextH);
+        setWorkbenchPanes((prev) =>
+          prev.map((item) =>
+            item.pane_id === drag.pane_id ? { ...item, w: nextW, h: nextH } : item
+          )
+        );
+      }
+    };
+
+    const handleUp = () => {
+      const drag = dragStateRef.current;
+      if (!drag) return;
+      dragStateRef.current = null;
+      document.body.style.userSelect = "";
+      const pane = panesRef.current.find((item) => item.pane_id === drag.pane_id);
+      if (pane) {
+        void persistPaneLayout(pane);
+      }
+    };
+
+    window.addEventListener("mousemove", handleMove);
+    window.addEventListener("mouseup", handleUp);
+    return () => {
+      window.removeEventListener("mousemove", handleMove);
+      window.removeEventListener("mouseup", handleUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!activeTabId) {
+      setAddressValue("");
+      return;
+    }
+    const tab = workbenchTabs.find((row) => row.tab_id === activeTabId);
+    setAddressValue(tab?.url_last ?? "");
+  }, [activeTabId, workbenchTabs]);
+
+  useEffect(() => {
+    const defaults = { workbench: true, tabs: true, timeline: true, templates: true };
+    const prefs = activeWorkspace?.ui_prefs;
+    if (
+      prefs &&
+      typeof prefs === "object" &&
+      prefs.sidebar_sections &&
+      typeof prefs.sidebar_sections === "object"
+    ) {
+      setSidebarSectionsOpen({ ...defaults, ...prefs.sidebar_sections });
+    } else {
+      setSidebarSectionsOpen(defaults);
+    }
+  }, [activeWorkspaceId, activeWorkspace?.ui_prefs]);
+
+  useEffect(() => {
+    if (activeSection !== "Settings") return;
     if (settingsSection !== "Developer" || !effectiveDeveloperMode) return;
     let alive = true;
     const tick = async () => {
@@ -491,21 +682,21 @@ export function App() {
       alive = false;
       window.clearInterval(id);
     };
-  }, [activeTab, settingsSection, logFilter, effectiveDeveloperMode]);
+  }, [activeSection, settingsSection, logFilter, effectiveDeveloperMode]);
 
   useEffect(() => {
-    if (activeTab !== "Settings") return;
+    if (activeSection !== "Settings") return;
     if (settingsSection !== "About") return;
     void refreshBuildInfo();
-  }, [activeTab, settingsSection]);
+  }, [activeSection, settingsSection]);
 
   useEffect(() => {
-    if (activeTab !== "Templates") return;
+    if (activeSection !== "Templates") return;
     void refreshTemplates();
-  }, [activeTab]);
+  }, [activeSection]);
 
   useEffect(() => {
-    if (activeTab !== "Workspace") return;
+    if (activeSection !== "Workspace") return;
     let alive = true;
     setWorkspaceLoading(true);
     setWorkspaceError("");
@@ -531,10 +722,10 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [activeTab, workspaceSchemaId]);
+  }, [activeSection, workspaceSchemaId]);
 
   useEffect(() => {
-    if (activeTab !== "Workspace") return;
+    if (activeSection !== "Workspace") return;
     if (!workspaceSchemaId) return;
     let alive = true;
     setWorkspaceLoading(true);
@@ -593,15 +784,15 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [activeTab, workspaceSchemaId, workspaceSchemas, workspaceViewId]);
+  }, [activeSection, workspaceSchemaId, workspaceSchemas, workspaceViewId]);
 
   useEffect(() => {
-    if (activeTab !== "Home" && activeTab !== "Timeline") return;
+    if (activeSection !== "Workbench" && activeSection !== "Timeline") return;
     void refreshSnapshots();
-  }, [activeTab]);
+  }, [activeSection]);
 
   useEffect(() => {
-    if (activeTab !== "Home" && activeTab !== "Workspace") return;
+    if (activeSection !== "Workbench" && activeSection !== "Workspace") return;
     let alive = true;
     const tick = async () => {
       try {
@@ -620,10 +811,10 @@ export function App() {
       alive = false;
       window.clearInterval(id);
     };
-  }, [activeTab]);
+  }, [activeSection]);
 
   useEffect(() => {
-    if (activeTab !== "Workspace") return;
+    if (activeSection !== "Workspace") return;
     if (workspaceSchemaId !== "pages") {
       setPageChildren([]);
       setPageTitle("");
@@ -660,7 +851,7 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [activeTab, workspaceSchemaId, selectedPageId, workspaceRows]);
+  }, [activeSection, workspaceSchemaId, selectedPageId, workspaceRows]);
 
   useEffect(() => {
     setSystemBlockExpanded({});
@@ -668,7 +859,7 @@ export function App() {
   }, [selectedPageId]);
 
   useEffect(() => {
-    if (activeTab !== "Workspace") return;
+    if (activeSection !== "Workspace") return;
     if (workspaceSchemaId !== "runs") return;
     if (!selectedRowId) return;
     let alive = true;
@@ -696,10 +887,493 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [activeTab, workspaceSchemaId, selectedRowId]);
+  }, [activeSection, workspaceSchemaId, selectedRowId]);
+
+  function pickTabColor() {
+    const palette = [
+      "#0f766e",
+      "#1d4ed8",
+      "#7c3aed",
+      "#b45309",
+      "#be123c",
+      "#0f766e",
+      "#3f6212",
+      "#b91c1c"
+    ];
+    return palette[workbenchTabs.length % palette.length];
+  }
+
+  async function loadWorkbenchState() {
+    setWorkbenchLoading(true);
+    setWorkbenchError("");
+    try {
+      const resp = await nativeCall<WorkbenchStateResponse>("state.getWorkbenchState");
+      if (!resp.ok) throw new Error("Failed to load workbench state.");
+      setWorkspaces(resp.workspaces ?? []);
+      setActiveWorkspaceId(resp.active_workspace_id ?? "");
+      setWorkbenchTabs(resp.tabs ?? []);
+      setWorkbenchPanes(resp.panes ?? []);
+      setActiveTabId(resp.active_tab_id ?? "");
+    } catch (e) {
+      setWorkbenchError((e as Error).message);
+    } finally {
+      setWorkbenchLoading(false);
+    }
+  }
+
+  async function updateWorkspacePrefs(nextPrefs: Record<string, any>) {
+    if (!activeWorkspaceId) return;
+    const base =
+      activeWorkspace?.ui_prefs && typeof activeWorkspace.ui_prefs === "object"
+        ? activeWorkspace.ui_prefs
+        : {};
+    const merged = { ...base, ...nextPrefs };
+    setWorkspaces((prev) =>
+      prev.map((workspace) =>
+        workspace.workspace_id === activeWorkspaceId
+          ? { ...workspace, ui_prefs: merged }
+          : workspace
+      )
+    );
+    try {
+      await nativeCall("workspace.update", {
+        workspace_id: activeWorkspaceId,
+        ui_prefs: merged
+      });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  function toggleSidebarSection(section: "workbench" | "tabs" | "timeline" | "templates") {
+    setSidebarSectionsOpen((prev) => {
+      const next = { ...prev, [section]: !prev[section] };
+      void updateWorkspacePrefs({ sidebar_sections: next });
+      return next;
+    });
+  }
+
+  async function createWorkspace() {
+    const name = window.prompt("Workspace name", "New workspace");
+    if (name === null) return;
+    setWorkspaceActionError("");
+    try {
+      const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
+        "workspace.create",
+        {
+          name: name.trim() || "Workspace",
+          set_default: workspaces.length === 0
+        }
+      );
+      const workspace = resp.workspace;
+      setWorkspaces((prev) => [...prev, workspace]);
+      await switchWorkspace(workspace.workspace_id);
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function renameWorkspace(workspace: WorkbenchWorkspace) {
+    const name = window.prompt("Rename workspace", workspace.name);
+    if (name === null) return;
+    setWorkspaceActionError("");
+    try {
+      const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
+        "workspace.update",
+        { workspace_id: workspace.workspace_id, name: name.trim() || workspace.name }
+      );
+      setWorkspaces((prev) =>
+        prev.map((row) => (row.workspace_id === workspace.workspace_id ? resp.workspace : row))
+      );
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function copyWorkspace(workspace: WorkbenchWorkspace) {
+    const name = window.prompt("Copy workspace as", `Copy of ${workspace.name}`);
+    if (name === null) return;
+    setWorkspaceActionError("");
+    try {
+      await nativeCall("workspace.copy", {
+        workspace_id: workspace.workspace_id,
+        name: name.trim()
+      });
+      await loadWorkbenchState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function deleteWorkspace(workspace: WorkbenchWorkspace) {
+    if (!window.confirm(`Delete workspace "${workspace.name}"?`)) return;
+    setWorkspaceActionError("");
+    try {
+      await nativeCall("workspace.delete", { workspace_id: workspace.workspace_id });
+      await loadWorkbenchState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function setDefaultWorkspace(workspaceId: string) {
+    if (!workspaceId) return;
+    setWorkspaceActionError("");
+    try {
+      await nativeCall("workspace.setDefault", { workspace_id: workspaceId });
+      await loadWorkbenchState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function switchWorkspace(workspaceId: string) {
+    if (!workspaceId || workspaceId === activeWorkspaceId) return;
+    setWorkspaceActionError("");
+    setActiveWorkspaceId(workspaceId);
+    setActiveTabId("");
+    setWorkbenchTabs([]);
+    setWorkbenchPanes([]);
+    try {
+      await nativeCall("workspace.switch", { workspace_id: workspaceId });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    } finally {
+      await loadWorkbenchState();
+    }
+  }
+
+  async function createWorkbenchTab() {
+    if (!activeWorkspaceId) {
+      setWorkspaceActionError("Create a workspace first.");
+      return;
+    }
+    setWorkspaceActionError("");
+    try {
+      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+        workspace_id: activeWorkspaceId,
+        title_last: "New tab",
+        url_last: "",
+        color: pickTabColor(),
+        resume_state: "unloaded"
+      });
+      const tab = resp.tab;
+      setWorkbenchTabs((prev) => [...prev, tab]);
+      await setActiveTab(tab.tab_id);
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function setActiveTab(tabId: string) {
+    setActiveTabId(tabId);
+    if (!activeWorkspaceId || !tabId) return;
+    try {
+      await nativeCall("tab.setActive", { workspace_id: activeWorkspaceId, tab_id: tabId });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function updateTabUrl(tabId: string, nextUrl: string) {
+    if (!tabId) return;
+    setWorkbenchTabs((prev) =>
+      prev.map((tab) => (tab.tab_id === tabId ? { ...tab, url_last: nextUrl } : tab))
+    );
+    try {
+      await nativeCall("tab.update", { tab_id: tabId, url_last: nextUrl });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function deleteTab(tabId: string) {
+    if (!tabId) return;
+    const target = workbenchTabs.find((tab) => tab.tab_id === tabId);
+    if (target && !window.confirm(`Close tab "${target.title_last || "Untitled"}"?`)) return;
+    setWorkspaceActionError("");
+    try {
+      const panesToDelete = workbenchPanes.filter((pane) => pane.tab_id === tabId);
+      for (const pane of panesToDelete) {
+        await nativeCall("pane.delete", { pane_id: pane.pane_id });
+      }
+      await nativeCall("tab.delete", { tab_id: tabId });
+      setWorkbenchTabs((prev) => prev.filter((tab) => tab.tab_id !== tabId));
+      setWorkbenchPanes((prev) => prev.filter((pane) => pane.tab_id !== tabId));
+      if (activeTabId === tabId) {
+        const nextTab = workbenchTabs.find((tab) => tab.tab_id !== tabId);
+        setActiveTabId(nextTab?.tab_id ?? "");
+        if (nextTab?.tab_id && activeWorkspaceId) {
+          await nativeCall("tab.setActive", {
+            workspace_id: activeWorkspaceId,
+            tab_id: nextTab.tab_id
+          });
+        }
+      }
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function reorderTabs(sourceId: string, targetId: string) {
+    if (!activeWorkspaceId) return;
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    const ordered = [...sortedWorkbenchTabs];
+    const fromIndex = ordered.findIndex((tab) => tab.tab_id === sourceId);
+    const toIndex = ordered.findIndex((tab) => tab.tab_id === targetId);
+    if (fromIndex === -1 || toIndex === -1) return;
+    const [moved] = ordered.splice(fromIndex, 1);
+    ordered.splice(toIndex, 0, moved);
+    const orderedIds = ordered.map((tab) => tab.tab_id);
+    setWorkbenchTabs(
+      ordered.map((tab, idx) => ({
+        ...tab,
+        position: idx
+      }))
+    );
+    try {
+      await nativeCall("tab.reorder", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  function handleTabDragStart(tabId: string, event: React.DragEvent) {
+    setDraggingTabId(tabId);
+    event.dataTransfer.setData("text/plain", tabId);
+    event.dataTransfer.effectAllowed = "move";
+  }
+
+  function handleTabDragOver(tabId: string, event: React.DragEvent) {
+    if (!draggingTabId || draggingTabId === tabId) return;
+    event.preventDefault();
+    setTabDropTargetId(tabId);
+  }
+
+  async function handleTabDrop(tabId: string, event: React.DragEvent) {
+    event.preventDefault();
+    if (!draggingTabId || draggingTabId === tabId) return;
+    await reorderTabs(draggingTabId, tabId);
+    setTabDropTargetId(null);
+  }
+
+  function handleTabDragEnd() {
+    setDraggingTabId(null);
+    setTabDropTargetId(null);
+  }
+
+  async function createPaneForTab(tabId: string, x: number, y: number) {
+    if (!activeWorkspaceId || !tabId) return;
+    try {
+      const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+        workspace_id: activeWorkspaceId,
+        tab_id: tabId,
+        x,
+        y,
+        w: 420,
+        h: 280,
+        is_focused: true
+      });
+      const pane = resp.pane;
+      setWorkbenchPanes((prev) => [...prev, pane]);
+      await focusPane(pane.pane_id);
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  function handleCanvasDragOver(event: React.DragEvent) {
+    if (!draggingTabId) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  }
+
+  async function handleCanvasDrop(event: React.DragEvent) {
+    event.preventDefault();
+    const tabId = draggingTabId || event.dataTransfer.getData("text/plain");
+    setDraggingTabId(null);
+    setTabDropTargetId(null);
+    if (!tabId || !canvasRef.current) return;
+    const bounds = canvasRef.current.getBoundingClientRect();
+    const width = 420;
+    const height = 280;
+    let x = event.clientX - bounds.left - width / 2;
+    let y = event.clientY - bounds.top - height / 2;
+    x = Math.max(0, Math.min(x, bounds.width - width));
+    y = Math.max(0, Math.min(y, bounds.height - height));
+    await createPaneForTab(tabId, x, y);
+  }
+
+  function startPaneDrag(
+    event: React.MouseEvent,
+    pane: WorkbenchPane,
+    mode: "move" | "resize"
+  ) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    dragStateRef.current = {
+      pane_id: pane.pane_id,
+      mode,
+      startMouseX: event.clientX,
+      startMouseY: event.clientY,
+      startX: pane.x,
+      startY: pane.y,
+      startW: pane.w,
+      startH: pane.h
+    };
+    document.body.style.userSelect = "none";
+    void focusPane(pane.pane_id);
+  }
+
+  async function persistPaneLayout(pane: WorkbenchPane) {
+    try {
+      await nativeCall("pane.update", {
+        pane_id: pane.pane_id,
+        x: pane.x,
+        y: pane.y,
+        w: pane.w,
+        h: pane.h
+      });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function focusPane(paneId: string) {
+    if (!activeWorkspaceId || !paneId) return;
+    setWorkbenchPanes((prev) => {
+      const maxZ = prev.reduce((acc, item) => Math.max(acc, item.z_index), 0);
+      return prev.map((item) =>
+        item.pane_id === paneId
+          ? { ...item, is_focused: true, z_index: maxZ + 1 }
+          : { ...item, is_focused: false }
+      );
+    });
+    try {
+      await nativeCall("pane.focus", { workspace_id: activeWorkspaceId, pane_id: paneId });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function deletePane(paneId: string) {
+    if (!paneId) return;
+    setWorkspaceActionError("");
+    try {
+      await nativeCall("pane.delete", { pane_id: paneId });
+      setWorkbenchPanes((prev) => prev.filter((pane) => pane.pane_id !== paneId));
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
 
   const tabContent = (() => {
-    switch (activeTab) {
+    switch (activeSection) {
+      case "Workbench": {
+        const hasWorkspace = Boolean(activeWorkspaceId);
+        return (
+          <div className="workbench-shell">
+            {workbenchLoading ? (
+              <div className="workbench-banner">Loading workbench...</div>
+            ) : null}
+            {workbenchError ? (
+              <div className="workbench-banner error">{workbenchError}</div>
+            ) : null}
+            {!hasWorkspace ? (
+              <div className="workbench-empty">
+                <div className="workbench-empty-title">Create your first workspace</div>
+                <div className="muted">
+                  Workspaces store tabs, panes, and offline cache state.
+                </div>
+                <button onClick={() => void createWorkspace()}>Create workspace</button>
+              </div>
+            ) : (
+              <div
+                className={`workbench-canvas ${draggingTabId ? "dragging" : ""}`}
+                ref={canvasRef}
+                onDragOver={handleCanvasDragOver}
+                onDrop={(event) => void handleCanvasDrop(event)}
+              >
+                {sortedWorkbenchPanes.map((pane) => {
+                  const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
+                  const resumeState = tab?.resume_state ?? "unloaded";
+                  const showUnloaded = resumeState === "unloaded";
+                  const showOfflineReady = resumeState === "offline_ready";
+                  return (
+                    <div
+                      key={pane.pane_id}
+                      className={`pane ${pane.is_focused ? "focused" : ""}`}
+                      style={{
+                        left: pane.x,
+                        top: pane.y,
+                        width: pane.w,
+                        height: pane.h,
+                        zIndex: pane.z_index
+                      }}
+                      onMouseDown={() => void focusPane(pane.pane_id)}
+                    >
+                      <div
+                        className="pane-header"
+                        onMouseDown={(event) => startPaneDrag(event, pane, "move")}
+                      >
+                        <span
+                          className="pane-color"
+                          style={{ background: tab?.color || "#94a3b8" }}
+                        />
+                        <span className="pane-title">
+                          {tab?.title_last || "Untitled tab"}
+                        </span>
+                        {showUnloaded ? <span className="pane-dot unloaded" /> : null}
+                        {!showUnloaded && showOfflineReady ? (
+                          <span className="pane-dot offline" />
+                        ) : null}
+                        <button
+                          className="pane-close"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void deletePane(pane.pane_id);
+                          }}
+                        >
+                          x
+                        </button>
+                      </div>
+                      <div className="pane-body">
+                        <div className="pane-placeholder">
+                          <div className="pane-placeholder-title">
+                            {tab?.title_last || "Untitled tab"}
+                          </div>
+                          <div className="pane-placeholder-url">
+                            {tab?.url_last || "No URL set"}
+                          </div>
+                          <div className="pane-placeholder-meta">
+                            {resumeState.replace("_", " ")}
+                          </div>
+                          <div className="pane-actions">
+                            <button disabled={!showOfflineReady}>Offline preview</button>
+                            <button disabled={!tab?.url_last}>Load live</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div
+                        className="pane-resize"
+                        onMouseDown={(event) => startPaneDrag(event, pane, "resize")}
+                      />
+                    </div>
+                  );
+                })}
+                {!sortedWorkbenchPanes.length ? (
+                  <div className="workbench-empty canvas-empty">
+                    <div className="workbench-empty-title">Drag a tab into the canvas</div>
+                    <div className="muted">
+                      Tabs open as offline-ready panes before you load live.
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
+        );
+      }
       case "Home": {
         const pinnedSnapshots = snapshotRows.filter((row) => Boolean(row.values?._pinned));
         const lastSnapshotId = snapshotLastId;
@@ -1519,8 +2193,8 @@ export function App() {
                 <div className="spacer" />
                 <button
                   onClick={() => {
-                    setActiveTab("Settings");
-                    setSettingsSection("Share");
+                    setActiveSection("Settings");
+                    setSettingsSection("Share Defaults");
                   }}
                 >
                   Export Template (Safe)
@@ -1658,7 +2332,7 @@ export function App() {
                     }`}
                   onClick={() => setSettingsSection(section)}
                 >
-                  {section}
+                  {settingsLabels[section]}
                 </button>
               ))}
             </div>
@@ -1704,7 +2378,7 @@ export function App() {
               {settingsSection === "Support" ? (
                 <div className="card">
                   <div className="workspace-header">
-                    <div>Support</div>
+                    <div>Support Bundle</div>
                     <div className="spacer" />
                     <button onClick={() => void exportSupportBundle()} disabled={supportExporting}>
                       {supportExporting ? "Exporting..." : "Export Support Bundle"}
@@ -1756,10 +2430,10 @@ export function App() {
                   ) : null}
                 </div>
               ) : null}
-              {settingsSection === "Share" ? (
+              {settingsSection === "Share Defaults" ? (
                 <div className="card">
                   <div className="workspace-header">
-                    <div>Share</div>
+                    <div>Share Defaults</div>
                     <div className="spacer" />
                     <button onClick={() => void exportShareTemplate()} disabled={shareExporting}>
                       {shareExporting ? "Exporting..." : "Export Template (Safe)"}
@@ -1818,248 +2492,269 @@ export function App() {
                   </div>
                 </div>
               ) : null}
-              {settingsSection === "Advanced" ? (
+              {settingsSection === "Privacy" ? (
                 <div className="card">
                   <div className="workspace-header">
-                    <div>Advanced</div>
+                    <div>Privacy</div>
                   </div>
                   <div className="muted" style={{ marginTop: 6 }}>
-                    Enable developer tools and diagnostics panels.
+                    Template exports default to privacy-safe settings. Configure sensitive
+                    defaults in Share Defaults when available.
                   </div>
-                  <label className="checkbox" style={{ marginTop: 12 }}>
-                    <input
-                      type="checkbox"
-                      checked={effectiveDeveloperMode}
-                      onChange={(e) => void updateDeveloperMode(e.target.checked)}
-                      disabled={developerModeForced}
-                    />
-                    <span>Developer Mode</span>
-                  </label>
-                  {developerModeForced ? (
-                    <div className="muted" style={{ marginTop: 6 }}>
-                      Forced via <span className="mono">--dev-ui</span>.
-                    </div>
-                  ) : null}
                 </div>
               ) : null}
-              {settingsSection === "Developer" && effectiveDeveloperMode ? (
+              {settingsSection === "Developer" ? (
                 <div className="settings-stack">
                   <div className="card">
                     <div className="workspace-header">
-                      <div>Developer controls</div>
+                      <div>Developer mode</div>
                       <div className="spacer" />
                       {developerModeForced ? (
                         <span className="muted">--dev-ui</span>
                       ) : null}
                     </div>
-                    <div className="dev-actions">
-                      <label className="field">
-                        <span className="muted">Open URL</span>
-                        <div className="field-row">
+                    <div className="muted" style={{ marginTop: 6 }}>
+                      Enable developer tools and diagnostics panels.
+                    </div>
+                    <label className="checkbox" style={{ marginTop: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={effectiveDeveloperMode}
+                        onChange={(e) => void updateDeveloperMode(e.target.checked)}
+                        disabled={developerModeForced}
+                      />
+                      <span>Developer Mode</span>
+                    </label>
+                    {developerModeForced ? (
+                      <div className="muted" style={{ marginTop: 6 }}>
+                        Forced via <span className="mono">--dev-ui</span>.
+                      </div>
+                    ) : null}
+                  </div>
+                  {effectiveDeveloperMode ? (
+                    <>
+                      <div className="card">
+                        <div className="workspace-header">
+                          <div>Developer controls</div>
+                          <div className="spacer" />
+                          {developerModeForced ? (
+                            <span className="muted">--dev-ui</span>
+                          ) : null}
+                        </div>
+                        <div className="dev-actions">
+                          <label className="field">
+                            <span className="muted">Open URL</span>
+                            <div className="field-row">
+                              <input
+                                value={url}
+                                onChange={(e) => setUrl(e.target.value)}
+                                placeholder="https://example.com"
+                              />
+                              <button onClick={() => openUrl(url)} disabled={!url.trim()}>
+                                Open URL
+                              </button>
+                            </div>
+                          </label>
+                          <div className="dev-buttons">
+                            <button onClick={() => openUrl("http://localhost:5174/?v=v1")}>
+                              Demo v1
+                            </button>
+                            <button onClick={() => openUrl("http://localhost:5174/?v=v2")}>
+                              Demo v2
+                            </button>
+                            <button onClick={() => runAdapter("http://localhost:5174/?v=v1")}>
+                              Run Adapter v1
+                            </button>
+                            <button onClick={() => runAdapter("http://localhost:5174/?v=v2")}>
+                              Run Adapter v2
+                            </button>
+                            <button
+                              onClick={async () => {
+                                const next = !safeOverride;
+                                await nativeCall("setSafeModeOverride", { enabled: next });
+                                setSafeOverride(next);
+                              }}
+                            >
+                              SAFE override: {safeOverride ? "ON" : "OFF"}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="card">
+                        <div className="workspace-header">
+                          <div>Adapter run</div>
+                        </div>
+                        {adapterRunJson ? (
+                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
+                            {adapterRunJson}
+                          </pre>
+                        ) : (
+                          <div className="muted" style={{ marginTop: 6 }}>
+                            Run an adapter to see output.
+                          </div>
+                        )}
+                      </div>
+                      {rebuild ? (
+                        <div className="card">
+                          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                            <div>REBUILD wizard</div>
+                            <input
+                              style={{ flex: 1 }}
+                              value={rebuildFilter}
+                              onChange={(e) => setRebuildFilter(e.target.value)}
+                              placeholder="filter candidates"
+                            />
+                          </div>
+                          <div className="muted" style={{ marginTop: 6 }}>
+                            element: <span className="mono">{rebuild.element_name}</span> ·
+                            reason: <span className="mono">{rebuild.reason}</span>
+                          </div>
+                          {reasonDetail ? (
+                            <div
+                              className="muted"
+                              style={{
+                                marginTop: 6,
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 4
+                              }}
+                            >
+                              {partsMismatched.length ? (
+                                <div>
+                                  fingerprint mismatch:{" "}
+                                  <span className="mono">{partsMismatched.join(", ")}</span>
+                                </div>
+                              ) : null}
+                              {partsMissing.length ? (
+                                <div>
+                                  fingerprint parts missing:{" "}
+                                  <span className="mono">{partsMissing.join(", ")}</span>
+                                </div>
+                              ) : null}
+                              {missingElements.length ? (
+                                <div>
+                                  missing elements:{" "}
+                                  <span className="mono">{missingElements.join(", ")}</span>
+                                </div>
+                              ) : null}
+                              {assertionsFailed.length ? (
+                                <div>
+                                  assertions failed:{" "}
+                                  <span className="mono">{assertionsFailed.join(", ")}</span>
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : null}
+                          {rebuildRecommendations.length ? (
+                            <div
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                gap: 6,
+                                marginTop: 10
+                              }}
+                            >
+                              <div className="muted">top recommendations</div>
+                              {rebuildRecommendations.slice(0, 10).map((c, idx) => (
+                                <button
+                                  key={`rec-${c.element_id ?? idx}`}
+                                  onClick={() => applyRebuildChoice(c)}
+                                >
+                                  {c.role} - {c.name} (score{" "}
+                                  {c.score_total?.toFixed?.(2) ?? c.score_total})
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
+                          <div
+                            style={{
+                              display: "flex",
+                              flexDirection: "column",
+                              gap: 6,
+                              marginTop: 10
+                            }}
+                          >
+                            {rebuildCandidates
+                              .filter((c) => {
+                                const text = `${c.role ?? ""} ${c.name ?? ""}`.toLowerCase();
+                                return rebuildFilter
+                                  ? text.includes(rebuildFilter.toLowerCase())
+                                  : true;
+                              })
+                              .slice(0, 50)
+                              .map((c, idx) => (
+                                <button
+                                  key={`${c.element_id ?? idx}`}
+                                  onClick={() => applyRebuildChoice(c)}
+                                >
+                                  {c.role} - {c.name}
+                                </button>
+                              ))}
+                          </div>
+                          {rebuildCandidates.length > 50 ? (
+                            <div className="muted" style={{ marginTop: 8 }}>
+                              showing first 50 candidates
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      <div className="card">
+                        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                          <div>ActionLog tail</div>
                           <input
-                            value={url}
-                            onChange={(e) => setUrl(e.target.value)}
-                            placeholder="https://example.com"
+                            style={{ flex: 1 }}
+                            value={logFilter}
+                            onChange={(e) => setLogFilter(e.target.value)}
+                            placeholder="filter substring (optional)"
                           />
-                          <button onClick={() => openUrl(url)} disabled={!url.trim()}>
-                            Open URL
+                        </div>
+                        {logsJson ? (
+                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
+                            {logsJson}
+                          </pre>
+                        ) : (
+                          <div className="muted" style={{ marginTop: 6 }}>
+                            waiting...
+                          </div>
+                        )}
+                      </div>
+                      <div className="card">
+                        <div className="workspace-header">
+                          <div>WebPanel snapshot</div>
+                        </div>
+                        <div
+                          style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}
+                        >
+                          <button
+                            onClick={async () => {
+                              const r = await nativeCall("getSnapshot");
+                              setSnapshotJson(JSON.stringify(r, null, 2));
+                            }}
+                          >
+                            getSnapshot
+                          </button>
+                          <button
+                            onClick={async () => {
+                              const r = await nativeCall("listInteractables");
+                              setInteractablesJson(JSON.stringify(r, null, 2));
+                            }}
+                          >
+                            listInteractables
                           </button>
                         </div>
-                      </label>
-                      <div className="dev-buttons">
-                        <button onClick={() => openUrl("http://localhost:5174/?v=v1")}>
-                          Demo v1
-                        </button>
-                        <button onClick={() => openUrl("http://localhost:5174/?v=v2")}>
-                          Demo v2
-                        </button>
-                        <button onClick={() => runAdapter("http://localhost:5174/?v=v1")}>
-                          Run Adapter v1
-                        </button>
-                        <button onClick={() => runAdapter("http://localhost:5174/?v=v2")}>
-                          Run Adapter v2
-                        </button>
-                        <button
-                          onClick={async () => {
-                            const next = !safeOverride;
-                            await nativeCall("setSafeModeOverride", { enabled: next });
-                            setSafeOverride(next);
-                          }}
-                        >
-                          SAFE override: {safeOverride ? "ON" : "OFF"}
-                        </button>
+                        {snapshotJson ? (
+                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
+                            {snapshotJson}
+                          </pre>
+                        ) : null}
+                        {interactablesJson ? (
+                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
+                            {interactablesJson}
+                          </pre>
+                        ) : null}
                       </div>
-                    </div>
-                  </div>
-                  <div className="card">
-                    <div className="workspace-header">
-                      <div>Adapter run</div>
-                    </div>
-                    {adapterRunJson ? (
-                      <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                        {adapterRunJson}
-                      </pre>
-                    ) : (
-                      <div className="muted" style={{ marginTop: 6 }}>
-                        Run an adapter to see output.
-                      </div>
-                    )}
-                  </div>
-                  {rebuild ? (
-                    <div className="card">
-                      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                        <div>REBUILD wizard</div>
-                        <input
-                          style={{ flex: 1 }}
-                          value={rebuildFilter}
-                          onChange={(e) => setRebuildFilter(e.target.value)}
-                          placeholder="filter candidates"
-                        />
-                      </div>
-                      <div className="muted" style={{ marginTop: 6 }}>
-                        element: <span className="mono">{rebuild.element_name}</span> · reason:{" "}
-                        <span className="mono">{rebuild.reason}</span>
-                      </div>
-                      {reasonDetail ? (
-                        <div
-                          className="muted"
-                          style={{
-                            marginTop: 6,
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 4
-                          }}
-                        >
-                          {partsMismatched.length ? (
-                            <div>
-                              fingerprint mismatch:{" "}
-                              <span className="mono">{partsMismatched.join(", ")}</span>
-                            </div>
-                          ) : null}
-                          {partsMissing.length ? (
-                            <div>
-                              fingerprint parts missing:{" "}
-                              <span className="mono">{partsMissing.join(", ")}</span>
-                            </div>
-                          ) : null}
-                          {missingElements.length ? (
-                            <div>
-                              missing elements:{" "}
-                              <span className="mono">{missingElements.join(", ")}</span>
-                            </div>
-                          ) : null}
-                          {assertionsFailed.length ? (
-                            <div>
-                              assertions failed:{" "}
-                              <span className="mono">{assertionsFailed.join(", ")}</span>
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      {rebuildRecommendations.length ? (
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 6,
-                            marginTop: 10
-                          }}
-                        >
-                          <div className="muted">top recommendations</div>
-                          {rebuildRecommendations.slice(0, 10).map((c, idx) => (
-                            <button
-                              key={`rec-${c.element_id ?? idx}`}
-                              onClick={() => applyRebuildChoice(c)}
-                            >
-                              {c.role} - {c.name} (score{" "}
-                              {c.score_total?.toFixed?.(2) ?? c.score_total})
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                      <div
-                        style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 6,
-                          marginTop: 10
-                        }}
-                      >
-                        {rebuildCandidates
-                          .filter((c) => {
-                            const text = `${c.role ?? ""} ${c.name ?? ""}`.toLowerCase();
-                            return rebuildFilter ? text.includes(rebuildFilter.toLowerCase()) : true;
-                          })
-                          .slice(0, 50)
-                          .map((c, idx) => (
-                            <button
-                              key={`${c.element_id ?? idx}`}
-                              onClick={() => applyRebuildChoice(c)}
-                            >
-                              {c.role} - {c.name}
-                            </button>
-                          ))}
-                      </div>
-                      {rebuildCandidates.length > 50 ? (
-                        <div className="muted" style={{ marginTop: 8 }}>
-                          showing first 50 candidates
-                        </div>
-                      ) : null}
-                    </div>
+                    </>
                   ) : null}
-                  <div className="card">
-                    <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                      <div>ActionLog tail</div>
-                      <input
-                        style={{ flex: 1 }}
-                        value={logFilter}
-                        onChange={(e) => setLogFilter(e.target.value)}
-                        placeholder="filter substring (optional)"
-                      />
-                    </div>
-                    {logsJson ? (
-                      <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                        {logsJson}
-                      </pre>
-                    ) : (
-                      <div className="muted" style={{ marginTop: 6 }}>
-                        waiting...
-                      </div>
-                    )}
-                  </div>
-                  <div className="card">
-                    <div className="workspace-header">
-                      <div>WebPanel snapshot</div>
-                    </div>
-                    <div style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}>
-                      <button
-                        onClick={async () => {
-                          const r = await nativeCall("getSnapshot");
-                          setSnapshotJson(JSON.stringify(r, null, 2));
-                        }}
-                      >
-                        getSnapshot
-                      </button>
-                      <button
-                        onClick={async () => {
-                          const r = await nativeCall("listInteractables");
-                          setInteractablesJson(JSON.stringify(r, null, 2));
-                        }}
-                      >
-                        listInteractables
-                      </button>
-                    </div>
-                    {snapshotJson ? (
-                      <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                        {snapshotJson}
-                      </pre>
-                    ) : null}
-                    {interactablesJson ? (
-                      <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                        {interactablesJson}
-                      </pre>
-                    ) : null}
-                  </div>
                 </div>
               ) : null}
             </div>
@@ -2215,7 +2910,7 @@ export function App() {
     setShareImportBanner(
       "Imported template. No account/session data included. URLs are sanitized."
     );
-    setActiveTab("Workspace");
+    setActiveSection("Workspace");
     setWorkspaceSchemaId("pages");
     setWorkspaceViewId("");
     setSelectedRowId(entry);
@@ -2538,10 +3233,6 @@ export function App() {
     }
   }
 
-  const reindexRunRef = React.useRef<number>(0);
-  const [reindexTimedOut, setReindexTimedOut] = useState<boolean>(false);
-  const [reindexLastOpId, setReindexLastOpId] = useState<string>("");
-
   async function requestReindex() {
     const runToken = ++reindexRunRef.current;
     setWorkspaceError("");
@@ -2773,29 +3464,331 @@ export function App() {
     }
   }
 
+  const contentClassName =
+    activeSection === "Workbench" ? "content workbench-content" : "content";
+
   return (
     <div className="app">
-      <div className="app-header">
-        <div className="brand">
-          <div className="brand-title">Integritellent</div>
-          <div className="brand-subtitle">Public v0</div>
-        </div>
-        <div className="main-nav">
-          {tabs.map((t) => (
+      <div className="app-shell">
+        <aside className="sidebar">
+          <div className="sidebar-header">
+            <div className="brand">
+              <div className="brand-title">Integritellent</div>
+              <div className="brand-subtitle">Public v0</div>
+            </div>
+            {effectiveDeveloperMode ? <span className="dev-pill">Developer</span> : null}
+          </div>
+          <div className="sidebar-block workspace-switcher">
+            <div className="sidebar-block-header">
+              <div className="sidebar-title">Workspaces</div>
+              <button className="mini-button" onClick={() => void createWorkspace()}>
+                New
+              </button>
+            </div>
+            <input
+              value={workspaceSearch}
+              onChange={(e) => setWorkspaceSearch(e.target.value)}
+              placeholder="Search workspaces"
+            />
+            <div className="workspace-list">
+              {filteredWorkspaces.map((workspace) => {
+                const isActive = workspace.workspace_id === activeWorkspaceId;
+                const lastOpened = workspace.last_opened_at_ms
+                  ? formatTs(workspace.last_opened_at_ms)
+                  : "";
+                return (
+                  <div
+                    key={workspace.workspace_id}
+                    className={`workspace-item ${isActive ? "active" : ""}`}
+                  >
+                    <button
+                      className="workspace-select"
+                      onClick={() => void switchWorkspace(workspace.workspace_id)}
+                    >
+                      <span className="workspace-name">{workspace.name}</span>
+                      {workspace.is_default ? (
+                        <span className="workspace-badge">Default</span>
+                      ) : null}
+                    </button>
+                    <div className="workspace-meta muted">
+                      {lastOpened ? `Opened ${lastOpened}` : "Not opened yet"}
+                    </div>
+                    <div className="workspace-actions">
+                      <button onClick={() => void renameWorkspace(workspace)}>Rename</button>
+                      <button onClick={() => void copyWorkspace(workspace)}>Copy</button>
+                      <button
+                        onClick={() => void setDefaultWorkspace(workspace.workspace_id)}
+                        disabled={workspace.is_default}
+                      >
+                        Set default
+                      </button>
+                      <button onClick={() => void deleteWorkspace(workspace)}>Delete</button>
+                    </div>
+                  </div>
+                );
+              })}
+              {!filteredWorkspaces.length ? (
+                <div className="muted" style={{ marginTop: 8 }}>
+                  No workspaces yet.
+                </div>
+              ) : null}
+            </div>
+            {workspaceActionError ? (
+              <div className="muted" style={{ marginTop: 6 }}>
+                {workspaceActionError}
+              </div>
+            ) : null}
+          </div>
+          <div className="sidebar-section">
             <button
-              key={t}
-              className={`nav-button ${t === activeTab ? "active" : ""}`}
-              onClick={() => setActiveTab(t)}
+              className="sidebar-section-header"
+              onClick={() => toggleSidebarSection("workbench")}
             >
-              {t}
+              <span>Workbench</span>
+              <span className={`chevron ${sidebarSectionsOpen.workbench ? "open" : ""}`}>
+                &gt;
+              </span>
             </button>
-          ))}
-        </div>
-        <div className="header-meta">
-          {effectiveDeveloperMode ? <span className="dev-pill">Developer</span> : null}
+            {sidebarSectionsOpen.workbench ? (
+              <div className="sidebar-section-body">
+                <button
+                  className={`sidebar-link ${activeSection === "Workbench" ? "active" : ""}`}
+                  onClick={() => setActiveSection("Workbench")}
+                >
+                  Open Workbench
+                </button>
+              </div>
+            ) : null}
+          </div>
+          <div className="sidebar-section">
+            <button
+              className="sidebar-section-header"
+              onClick={() => toggleSidebarSection("tabs")}
+            >
+              <span>Tabs</span>
+              <span className={`chevron ${sidebarSectionsOpen.tabs ? "open" : ""}`}>
+                &gt;
+              </span>
+            </button>
+            {sidebarSectionsOpen.tabs ? (
+              <div className="sidebar-section-body">
+                <button
+                  className="sidebar-link"
+                  onClick={() => void createWorkbenchTab()}
+                  disabled={!activeWorkspaceId}
+                >
+                  New tab
+                </button>
+                <div className="tab-list">
+                  {sortedWorkbenchTabs.map((tab) => {
+                    const resumeState = tab.resume_state;
+                    const showUnloaded = resumeState === "unloaded";
+                    const showOfflineReady = resumeState === "offline_ready";
+                    return (
+                      <div
+                        key={tab.tab_id}
+                        className={`tab-row ${activeTabId === tab.tab_id ? "active" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""
+                          }`}
+                        draggable
+                        onDragStart={(event) => handleTabDragStart(tab.tab_id, event)}
+                        onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
+                        onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
+                        onDragEnd={handleTabDragEnd}
+                        onClick={() => void setActiveTab(tab.tab_id)}
+                      >
+                        <span
+                          className="tab-color"
+                          style={{ background: tab.color || "#94a3b8" }}
+                        />
+                        <span className="tab-title">
+                          {tab.title_last || "Untitled tab"}
+                        </span>
+                        {showUnloaded ? <span className="status-dot unloaded" /> : null}
+                        {!showUnloaded && showOfflineReady ? (
+                          <span className="status-dot offline" />
+                        ) : null}
+                        <button
+                          className="tab-close"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void deleteTab(tab.tab_id);
+                          }}
+                        >
+                          x
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {!sortedWorkbenchTabs.length ? (
+                    <div className="muted" style={{ marginTop: 6 }}>
+                      No tabs yet.
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+          </div>
+          <div className="sidebar-section">
+            <button
+              className="sidebar-section-header"
+              onClick={() => toggleSidebarSection("timeline")}
+            >
+              <span>Snapshots / Timeline</span>
+              <span className={`chevron ${sidebarSectionsOpen.timeline ? "open" : ""}`}>
+                &gt;
+              </span>
+            </button>
+            {sidebarSectionsOpen.timeline ? (
+              <div className="sidebar-section-body">
+                <button
+                  className={`sidebar-link ${activeSection === "Timeline" ? "active" : ""}`}
+                  onClick={() => setActiveSection("Timeline")}
+                >
+                  Open timeline
+                </button>
+                {snapshotLastId ? (
+                  <div className="muted sidebar-meta">
+                    Last snapshot: {shortText(snapshotLastId, 12)}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <div className="sidebar-section">
+            <button
+              className="sidebar-section-header"
+              onClick={() => toggleSidebarSection("templates")}
+            >
+              <span>Templates</span>
+              <span className={`chevron ${sidebarSectionsOpen.templates ? "open" : ""}`}>
+                &gt;
+              </span>
+            </button>
+            {sidebarSectionsOpen.templates ? (
+              <div className="sidebar-section-body">
+                <button
+                  className={`sidebar-link ${activeSection === "Templates" ? "active" : ""}`}
+                  onClick={() => setActiveSection("Templates")}
+                >
+                  Open templates
+                </button>
+              </div>
+            ) : null}
+          </div>
+          {effectiveDeveloperMode ? (
+            <div className="sidebar-section">
+              <button className="sidebar-section-header" onClick={() => setActiveSection("Workspace")}>
+                <span>Workspace Data</span>
+                <span className="chevron open">&gt;</span>
+              </button>
+              <div className="sidebar-section-body">
+                <button
+                  className={`sidebar-link ${activeSection === "Workspace" ? "active" : ""}`}
+                  onClick={() => setActiveSection("Workspace")}
+                >
+                  Open workspace data
+                </button>
+              </div>
+            </div>
+          ) : null}
+          <div className="sidebar-footer">
+            <div className="section-title">Settings</div>
+            {settingsTabs.map((section) => (
+              <button
+                key={section}
+                className={`sidebar-link ${activeSection === "Settings" && settingsSection === section
+                    ? "active"
+                    : ""
+                  }`}
+                onClick={() => {
+                  setActiveSection("Settings");
+                  setSettingsSection(section);
+                }}
+              >
+                {settingsLabels[section]}
+              </button>
+            ))}
+          </div>
+        </aside>
+        <div className="main">
+          <div className="topbar">
+            <div className="tabstrip">
+              <button
+                className="tabstrip-new"
+                onClick={() => void createWorkbenchTab()}
+                disabled={!activeWorkspaceId}
+              >
+                +
+              </button>
+              <div className="tabstrip-list">
+                {sortedWorkbenchTabs.map((tab) => {
+                  const resumeState = tab.resume_state;
+                  const showUnloaded = resumeState === "unloaded";
+                  const showOfflineReady = resumeState === "offline_ready";
+                  return (
+                    <div
+                      key={tab.tab_id}
+                      className={`tabstrip-item ${activeTabId === tab.tab_id ? "active" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""
+                        }`}
+                      draggable
+                      onDragStart={(event) => handleTabDragStart(tab.tab_id, event)}
+                      onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
+                      onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
+                      onDragEnd={handleTabDragEnd}
+                      onClick={() => void setActiveTab(tab.tab_id)}
+                    >
+                      <span
+                        className="tab-color"
+                        style={{ background: tab.color || "#94a3b8" }}
+                      />
+                      <span className="tab-title">
+                        {tab.title_last || "Untitled"}
+                      </span>
+                      {showUnloaded ? <span className="status-dot unloaded" /> : null}
+                      {!showUnloaded && showOfflineReady ? (
+                        <span className="status-dot offline" />
+                      ) : null}
+                      <button
+                        className="tab-close"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void deleteTab(tab.tab_id);
+                        }}
+                      >
+                        x
+                      </button>
+                    </div>
+                  );
+                })}
+                {!sortedWorkbenchTabs.length ? (
+                  <div className="tabstrip-empty">No tabs</div>
+                ) : null}
+              </div>
+            </div>
+            <div className="address-bar">
+              <input
+                value={addressValue}
+                onChange={(event) => setAddressValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    void updateTabUrl(activeTabId, addressValue.trim());
+                  }
+                }}
+                placeholder="Search or enter URL"
+                disabled={!activeTabId}
+              />
+              <button
+                className="button primary"
+                onClick={() => void updateTabUrl(activeTabId, addressValue.trim())}
+                disabled={!activeTabId}
+              >
+                Set
+              </button>
+            </div>
+          </div>
+          <div className={contentClassName}>{tabContent}</div>
         </div>
       </div>
-      <div className="content">{tabContent}</div>
       {snapshotModalOpen ? (
         <div className="modal-backdrop">
           <div className="modal">

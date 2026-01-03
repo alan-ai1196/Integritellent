@@ -55,6 +55,41 @@ struct ViewRow {
   std::string view_json;
 };
 
+struct WorkspaceRow {
+  std::string workspace_id;
+  std::string name;
+  int64_t created_at_ms = 0;
+  int64_t updated_at_ms = 0;
+  int64_t last_opened_at_ms = 0;
+  bool is_default = false;
+  std::optional<std::string> layout_version;
+  std::optional<std::string> ui_prefs_json;
+};
+
+struct TabRow {
+  std::string tab_id;
+  std::string workspace_id;
+  std::string title_last;
+  std::string url_last;
+  std::string color;
+  std::string resume_state;
+  std::optional<std::string> last_scroll_json;
+  std::optional<std::string> offline_artifacts_json;
+  int64_t position = 0;
+};
+
+struct PaneRow {
+  std::string pane_id;
+  std::string workspace_id;
+  std::string tab_id;
+  double x = 0.0;
+  double y = 0.0;
+  double w = 0.0;
+  double h = 0.0;
+  int64_t z_index = 0;
+  bool is_focused = false;
+};
+
 struct PropertyValue {
   std::string value_type;
   std::string value_json;

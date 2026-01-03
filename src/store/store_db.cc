@@ -137,6 +137,53 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_type_ts ON log_event_index(event_
 CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(file_path, file_offset);
 )sql";
 
+    const char kMigration007[] = R"sql(-- 007_workbench.sql
+CREATE TABLE IF NOT EXISTS workspaces (
+  workspace_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  last_opened_at_ms INTEGER NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  layout_version TEXT NULL,
+  ui_prefs TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_workspaces_last_opened ON workspaces(last_opened_at_ms);
+CREATE INDEX IF NOT EXISTS idx_workspaces_is_default ON workspaces(is_default);
+
+CREATE TABLE IF NOT EXISTS tabs (
+  tab_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  title_last TEXT NULL,
+  url_last TEXT NULL,
+  color TEXT NULL,
+  resume_state TEXT NOT NULL,
+  last_scroll TEXT NULL,
+  offline_artifacts TEXT NULL,
+  position INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_tabs_workspace_id ON tabs(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_tabs_workspace_position ON tabs(workspace_id, position);
+
+CREATE TABLE IF NOT EXISTS panes (
+  pane_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  tab_id TEXT NOT NULL,
+  x REAL NOT NULL,
+  y REAL NOT NULL,
+  w REAL NOT NULL,
+  h REAL NOT NULL,
+  z_index INTEGER NOT NULL DEFAULT 0,
+  is_focused INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_panes_workspace_id ON panes(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_panes_tab_id ON panes(tab_id);
+CREATE INDEX IF NOT EXISTS idx_panes_workspace_z ON panes(workspace_id, z_index);
+)sql";
+
     const MigrationDef kMigrations[] = {
         {1, "001_init", kMigration001},
         {2, "002_indexes", kMigration002},
@@ -144,6 +191,7 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
         {4, "004_blocks_position", kMigration004},
         {5, "005_guardrails", kMigration005},
         {6, "006_log_indexer_backfill", kMigration006},
+        {7, "007_workbench", kMigration007},
     };
 
     bool ExecSql(sqlite3 *db, const std::string &sql, std::string *error)

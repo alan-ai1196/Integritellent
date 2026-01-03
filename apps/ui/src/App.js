@@ -1,8 +1,7 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
-import { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { nativeCall } from "./lib/nativeBridge";
 import "./styles/app.css";
-const baseTabs = ["Home", "Workspace", "Timeline", "Templates", "Settings"];
 function parseValueJson(valueJson) {
     if (!valueJson)
         return null;
@@ -141,7 +140,7 @@ function buildAboutText(info) {
     return lines.join("\n");
 }
 export function App() {
-    const [activeTab, setActiveTab] = useState("Home");
+    const [activeSection, setActiveSection] = useState("Workbench");
     const [settingsSection, setSettingsSection] = useState("About");
     const [developerMode, setDeveloperMode] = useState(false);
     const [developerModeForced, setDeveloperModeForced] = useState(false);
@@ -160,6 +159,7 @@ export function App() {
     const [snapshotModalOpen, setSnapshotModalOpen] = useState(false);
     const [snapshotBusy, setSnapshotBusy] = useState(false);
     const [snapshotError, setSnapshotError] = useState("");
+    const [freezeOp, setFreezeOp] = useState(null);
     const [snapshotLastId, setSnapshotLastId] = useState("");
     const [restoreBusy, setRestoreBusy] = useState(false);
     const [restoreError, setRestoreError] = useState("");
@@ -180,6 +180,11 @@ export function App() {
     const [workspaceSchemaId, setWorkspaceSchemaId] = useState("");
     const [workspaceSchemaName, setWorkspaceSchemaName] = useState("");
     const [reindexFromBeginning, setReindexFromBeginning] = useState(false);
+    const [reindexBusy, setReindexBusy] = useState(false);
+    const [reindexOp, setReindexOp] = useState(null);
+    const [reindexTimedOut, setReindexTimedOut] = useState(false);
+    const [reindexLastOpId, setReindexLastOpId] = useState("");
+    const reindexRunRef = React.useRef(0);
     const [indexerStatus, setIndexerStatus] = useState(null);
     const [indexerStatusError, setIndexerStatusError] = useState("");
     const [selectedPageId, setSelectedPageId] = useState("");
@@ -228,12 +233,51 @@ export function App() {
     const [templatesError, setTemplatesError] = useState("");
     const [lastRestoreAt, setLastRestoreAt] = useState(null);
     const [lastRestoreId, setLastRestoreId] = useState("");
+    const [workbenchLoading, setWorkbenchLoading] = useState(false);
+    const [workbenchError, setWorkbenchError] = useState("");
+    const [workspaces, setWorkspaces] = useState([]);
+    const [activeWorkspaceId, setActiveWorkspaceId] = useState("");
+    const [workbenchTabs, setWorkbenchTabs] = useState([]);
+    const [workbenchPanes, setWorkbenchPanes] = useState([]);
+    const [activeTabId, setActiveTabId] = useState("");
+    const [addressValue, setAddressValue] = useState("");
+    const [workspaceSearch, setWorkspaceSearch] = useState("");
+    const [workspaceActionError, setWorkspaceActionError] = useState("");
+    const [draggingTabId, setDraggingTabId] = useState(null);
+    const [tabDropTargetId, setTabDropTargetId] = useState(null);
+    const [sidebarSectionsOpen, setSidebarSectionsOpen] = useState({
+        workbench: true,
+        tabs: true,
+        timeline: true,
+        templates: true
+    });
     const workspaceRootId = "page_home";
     const effectiveDeveloperMode = developerMode || developerModeForced;
-    const tabs = baseTabs;
-    const settingsTabs = effectiveDeveloperMode
-        ? ["About", "Support", "Share", "Advanced", "Developer"]
-        : ["About", "Support", "Share", "Advanced"];
+    const settingsTabs = [
+        "About",
+        "Support",
+        "Share Defaults",
+        "Privacy",
+        "Developer"
+    ];
+    const settingsLabels = {
+        About: "About",
+        Support: "Support Bundle",
+        "Share Defaults": "Share Defaults",
+        Privacy: "Privacy",
+        Developer: "Developer"
+    };
+    const activeWorkspace = workspaces.find((workspace) => workspace.workspace_id === activeWorkspaceId);
+    const sortedWorkbenchTabs = [...workbenchTabs].sort((a, b) => a.position - b.position);
+    const sortedWorkbenchPanes = [...workbenchPanes].sort((a, b) => a.z_index - b.z_index);
+    const workspaceQuery = workspaceSearch.trim().toLowerCase();
+    const filteredWorkspaces = [...workspaces]
+        .filter((workspace) => {
+        if (!workspaceQuery)
+            return true;
+        return workspace.name.toLowerCase().includes(workspaceQuery);
+    })
+        .sort((a, b) => b.last_opened_at_ms - a.last_opened_at_ms);
     // Derived data for the REBUILD wizard panel (referenced by render helpers below).
     // Keep these above any closures/JSX that access them to avoid TS TDZ errors.
     const rebuild = adapterRunObj?.payload?.status === "REBUILD" ? adapterRunObj.payload.rebuild : null;
@@ -244,6 +288,9 @@ export function App() {
     const partsMissing = reasonDetail?.parts_missing ?? [];
     const missingElements = reasonDetail?.missing_elements ?? [];
     const assertionsFailed = reasonDetail?.assertions_failed ?? [];
+    const canvasRef = React.useRef(null);
+    const panesRef = React.useRef([]);
+    const dragStateRef = React.useRef(null);
     useEffect(() => {
         (async () => {
             try {
@@ -270,12 +317,86 @@ export function App() {
         })();
     }, []);
     useEffect(() => {
-        if (!effectiveDeveloperMode && settingsSection === "Developer") {
-            setSettingsSection("About");
-        }
-    }, [effectiveDeveloperMode, settingsSection]);
+        void loadWorkbenchState();
+    }, []);
     useEffect(() => {
-        if (activeTab !== "Settings")
+        panesRef.current = workbenchPanes;
+    }, [workbenchPanes]);
+    useEffect(() => {
+        const handleMove = (event) => {
+            const drag = dragStateRef.current;
+            if (!drag)
+                return;
+            const pane = panesRef.current.find((item) => item.pane_id === drag.pane_id);
+            if (!pane)
+                return;
+            const bounds = canvasRef.current?.getBoundingClientRect();
+            const dx = event.clientX - drag.startMouseX;
+            const dy = event.clientY - drag.startMouseY;
+            const minW = 160;
+            const minH = 120;
+            if (drag.mode === "move") {
+                let nextX = drag.startX + dx;
+                let nextY = drag.startY + dy;
+                if (bounds) {
+                    nextX = Math.max(0, Math.min(nextX, bounds.width - drag.startW));
+                    nextY = Math.max(0, Math.min(nextY, bounds.height - drag.startH));
+                }
+                setWorkbenchPanes((prev) => prev.map((item) => item.pane_id === drag.pane_id ? { ...item, x: nextX, y: nextY } : item));
+            }
+            else {
+                let nextW = drag.startW + dx;
+                let nextH = drag.startH + dy;
+                if (bounds) {
+                    nextW = Math.min(nextW, bounds.width - drag.startX);
+                    nextH = Math.min(nextH, bounds.height - drag.startY);
+                }
+                nextW = Math.max(minW, nextW);
+                nextH = Math.max(minH, nextH);
+                setWorkbenchPanes((prev) => prev.map((item) => item.pane_id === drag.pane_id ? { ...item, w: nextW, h: nextH } : item));
+            }
+        };
+        const handleUp = () => {
+            const drag = dragStateRef.current;
+            if (!drag)
+                return;
+            dragStateRef.current = null;
+            document.body.style.userSelect = "";
+            const pane = panesRef.current.find((item) => item.pane_id === drag.pane_id);
+            if (pane) {
+                void persistPaneLayout(pane);
+            }
+        };
+        window.addEventListener("mousemove", handleMove);
+        window.addEventListener("mouseup", handleUp);
+        return () => {
+            window.removeEventListener("mousemove", handleMove);
+            window.removeEventListener("mouseup", handleUp);
+        };
+    }, []);
+    useEffect(() => {
+        if (!activeTabId) {
+            setAddressValue("");
+            return;
+        }
+        const tab = workbenchTabs.find((row) => row.tab_id === activeTabId);
+        setAddressValue(tab?.url_last ?? "");
+    }, [activeTabId, workbenchTabs]);
+    useEffect(() => {
+        const defaults = { workbench: true, tabs: true, timeline: true, templates: true };
+        const prefs = activeWorkspace?.ui_prefs;
+        if (prefs &&
+            typeof prefs === "object" &&
+            prefs.sidebar_sections &&
+            typeof prefs.sidebar_sections === "object") {
+            setSidebarSectionsOpen({ ...defaults, ...prefs.sidebar_sections });
+        }
+        else {
+            setSidebarSectionsOpen(defaults);
+        }
+    }, [activeWorkspaceId, activeWorkspace?.ui_prefs]);
+    useEffect(() => {
+        if (activeSection !== "Settings")
             return;
         if (settingsSection !== "Developer" || !effectiveDeveloperMode)
             return;
@@ -297,21 +418,21 @@ export function App() {
             alive = false;
             window.clearInterval(id);
         };
-    }, [activeTab, settingsSection, logFilter, effectiveDeveloperMode]);
+    }, [activeSection, settingsSection, logFilter, effectiveDeveloperMode]);
     useEffect(() => {
-        if (activeTab !== "Settings")
+        if (activeSection !== "Settings")
             return;
         if (settingsSection !== "About")
             return;
         void refreshBuildInfo();
-    }, [activeTab, settingsSection]);
+    }, [activeSection, settingsSection]);
     useEffect(() => {
-        if (activeTab !== "Templates")
+        if (activeSection !== "Templates")
             return;
         void refreshTemplates();
-    }, [activeTab]);
+    }, [activeSection]);
     useEffect(() => {
-        if (activeTab !== "Workspace")
+        if (activeSection !== "Workspace")
             return;
         let alive = true;
         setWorkspaceLoading(true);
@@ -342,9 +463,9 @@ export function App() {
         return () => {
             alive = false;
         };
-    }, [activeTab, workspaceSchemaId]);
+    }, [activeSection, workspaceSchemaId]);
     useEffect(() => {
-        if (activeTab !== "Workspace")
+        if (activeSection !== "Workspace")
             return;
         if (!workspaceSchemaId)
             return;
@@ -406,14 +527,14 @@ export function App() {
         return () => {
             alive = false;
         };
-    }, [activeTab, workspaceSchemaId, workspaceSchemas, workspaceViewId]);
+    }, [activeSection, workspaceSchemaId, workspaceSchemas, workspaceViewId]);
     useEffect(() => {
-        if (activeTab !== "Home" && activeTab !== "Timeline")
+        if (activeSection !== "Workbench" && activeSection !== "Timeline")
             return;
         void refreshSnapshots();
-    }, [activeTab]);
+    }, [activeSection]);
     useEffect(() => {
-        if (activeTab !== "Home" && activeTab !== "Workspace")
+        if (activeSection !== "Workbench" && activeSection !== "Workspace")
             return;
         let alive = true;
         const tick = async () => {
@@ -436,9 +557,9 @@ export function App() {
             alive = false;
             window.clearInterval(id);
         };
-    }, [activeTab]);
+    }, [activeSection]);
     useEffect(() => {
-        if (activeTab !== "Workspace")
+        if (activeSection !== "Workspace")
             return;
         if (workspaceSchemaId !== "pages") {
             setPageChildren([]);
@@ -477,13 +598,13 @@ export function App() {
         return () => {
             alive = false;
         };
-    }, [activeTab, workspaceSchemaId, selectedPageId, workspaceRows]);
+    }, [activeSection, workspaceSchemaId, selectedPageId, workspaceRows]);
     useEffect(() => {
         setSystemBlockExpanded({});
         setSystemBlockDetails({});
     }, [selectedPageId]);
     useEffect(() => {
-        if (activeTab !== "Workspace")
+        if (activeSection !== "Workspace")
             return;
         if (workspaceSchemaId !== "runs")
             return;
@@ -517,9 +638,399 @@ export function App() {
         return () => {
             alive = false;
         };
-    }, [activeTab, workspaceSchemaId, selectedRowId]);
+    }, [activeSection, workspaceSchemaId, selectedRowId]);
+    function pickTabColor() {
+        const palette = [
+            "#0f766e",
+            "#1d4ed8",
+            "#7c3aed",
+            "#b45309",
+            "#be123c",
+            "#0f766e",
+            "#3f6212",
+            "#b91c1c"
+        ];
+        return palette[workbenchTabs.length % palette.length];
+    }
+    async function loadWorkbenchState() {
+        setWorkbenchLoading(true);
+        setWorkbenchError("");
+        try {
+            const resp = await nativeCall("state.getWorkbenchState");
+            if (!resp.ok)
+                throw new Error("Failed to load workbench state.");
+            setWorkspaces(resp.workspaces ?? []);
+            setActiveWorkspaceId(resp.active_workspace_id ?? "");
+            setWorkbenchTabs(resp.tabs ?? []);
+            setWorkbenchPanes(resp.panes ?? []);
+            setActiveTabId(resp.active_tab_id ?? "");
+        }
+        catch (e) {
+            setWorkbenchError(e.message);
+        }
+        finally {
+            setWorkbenchLoading(false);
+        }
+    }
+    async function updateWorkspacePrefs(nextPrefs) {
+        if (!activeWorkspaceId)
+            return;
+        const base = activeWorkspace?.ui_prefs && typeof activeWorkspace.ui_prefs === "object"
+            ? activeWorkspace.ui_prefs
+            : {};
+        const merged = { ...base, ...nextPrefs };
+        setWorkspaces((prev) => prev.map((workspace) => workspace.workspace_id === activeWorkspaceId
+            ? { ...workspace, ui_prefs: merged }
+            : workspace));
+        try {
+            await nativeCall("workspace.update", {
+                workspace_id: activeWorkspaceId,
+                ui_prefs: merged
+            });
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    function toggleSidebarSection(section) {
+        setSidebarSectionsOpen((prev) => {
+            const next = { ...prev, [section]: !prev[section] };
+            void updateWorkspacePrefs({ sidebar_sections: next });
+            return next;
+        });
+    }
+    async function createWorkspace() {
+        const name = window.prompt("Workspace name", "New workspace");
+        if (name === null)
+            return;
+        setWorkspaceActionError("");
+        try {
+            const resp = await nativeCall("workspace.create", {
+                name: name.trim() || "Workspace",
+                set_default: workspaces.length === 0
+            });
+            const workspace = resp.workspace;
+            setWorkspaces((prev) => [...prev, workspace]);
+            await switchWorkspace(workspace.workspace_id);
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function renameWorkspace(workspace) {
+        const name = window.prompt("Rename workspace", workspace.name);
+        if (name === null)
+            return;
+        setWorkspaceActionError("");
+        try {
+            const resp = await nativeCall("workspace.update", { workspace_id: workspace.workspace_id, name: name.trim() || workspace.name });
+            setWorkspaces((prev) => prev.map((row) => (row.workspace_id === workspace.workspace_id ? resp.workspace : row)));
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function copyWorkspace(workspace) {
+        const name = window.prompt("Copy workspace as", `Copy of ${workspace.name}`);
+        if (name === null)
+            return;
+        setWorkspaceActionError("");
+        try {
+            await nativeCall("workspace.copy", {
+                workspace_id: workspace.workspace_id,
+                name: name.trim()
+            });
+            await loadWorkbenchState();
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function deleteWorkspace(workspace) {
+        if (!window.confirm(`Delete workspace "${workspace.name}"?`))
+            return;
+        setWorkspaceActionError("");
+        try {
+            await nativeCall("workspace.delete", { workspace_id: workspace.workspace_id });
+            await loadWorkbenchState();
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function setDefaultWorkspace(workspaceId) {
+        if (!workspaceId)
+            return;
+        setWorkspaceActionError("");
+        try {
+            await nativeCall("workspace.setDefault", { workspace_id: workspaceId });
+            await loadWorkbenchState();
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function switchWorkspace(workspaceId) {
+        if (!workspaceId || workspaceId === activeWorkspaceId)
+            return;
+        setWorkspaceActionError("");
+        setActiveWorkspaceId(workspaceId);
+        setActiveTabId("");
+        setWorkbenchTabs([]);
+        setWorkbenchPanes([]);
+        try {
+            await nativeCall("workspace.switch", { workspace_id: workspaceId });
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+        finally {
+            await loadWorkbenchState();
+        }
+    }
+    async function createWorkbenchTab() {
+        if (!activeWorkspaceId) {
+            setWorkspaceActionError("Create a workspace first.");
+            return;
+        }
+        setWorkspaceActionError("");
+        try {
+            const resp = await nativeCall("tab.create", {
+                workspace_id: activeWorkspaceId,
+                title_last: "New tab",
+                url_last: "",
+                color: pickTabColor(),
+                resume_state: "unloaded"
+            });
+            const tab = resp.tab;
+            setWorkbenchTabs((prev) => [...prev, tab]);
+            await setActiveTab(tab.tab_id);
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function setActiveTab(tabId) {
+        setActiveTabId(tabId);
+        if (!activeWorkspaceId || !tabId)
+            return;
+        try {
+            await nativeCall("tab.setActive", { workspace_id: activeWorkspaceId, tab_id: tabId });
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function updateTabUrl(tabId, nextUrl) {
+        if (!tabId)
+            return;
+        setWorkbenchTabs((prev) => prev.map((tab) => (tab.tab_id === tabId ? { ...tab, url_last: nextUrl } : tab)));
+        try {
+            await nativeCall("tab.update", { tab_id: tabId, url_last: nextUrl });
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function deleteTab(tabId) {
+        if (!tabId)
+            return;
+        const target = workbenchTabs.find((tab) => tab.tab_id === tabId);
+        if (target && !window.confirm(`Close tab "${target.title_last || "Untitled"}"?`))
+            return;
+        setWorkspaceActionError("");
+        try {
+            const panesToDelete = workbenchPanes.filter((pane) => pane.tab_id === tabId);
+            for (const pane of panesToDelete) {
+                await nativeCall("pane.delete", { pane_id: pane.pane_id });
+            }
+            await nativeCall("tab.delete", { tab_id: tabId });
+            setWorkbenchTabs((prev) => prev.filter((tab) => tab.tab_id !== tabId));
+            setWorkbenchPanes((prev) => prev.filter((pane) => pane.tab_id !== tabId));
+            if (activeTabId === tabId) {
+                const nextTab = workbenchTabs.find((tab) => tab.tab_id !== tabId);
+                setActiveTabId(nextTab?.tab_id ?? "");
+                if (nextTab?.tab_id && activeWorkspaceId) {
+                    await nativeCall("tab.setActive", {
+                        workspace_id: activeWorkspaceId,
+                        tab_id: nextTab.tab_id
+                    });
+                }
+            }
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function reorderTabs(sourceId, targetId) {
+        if (!activeWorkspaceId)
+            return;
+        if (!sourceId || !targetId || sourceId === targetId)
+            return;
+        const ordered = [...sortedWorkbenchTabs];
+        const fromIndex = ordered.findIndex((tab) => tab.tab_id === sourceId);
+        const toIndex = ordered.findIndex((tab) => tab.tab_id === targetId);
+        if (fromIndex === -1 || toIndex === -1)
+            return;
+        const [moved] = ordered.splice(fromIndex, 1);
+        ordered.splice(toIndex, 0, moved);
+        const orderedIds = ordered.map((tab) => tab.tab_id);
+        setWorkbenchTabs(ordered.map((tab, idx) => ({
+            ...tab,
+            position: idx
+        })));
+        try {
+            await nativeCall("tab.reorder", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    function handleTabDragStart(tabId, event) {
+        setDraggingTabId(tabId);
+        event.dataTransfer.setData("text/plain", tabId);
+        event.dataTransfer.effectAllowed = "move";
+    }
+    function handleTabDragOver(tabId, event) {
+        if (!draggingTabId || draggingTabId === tabId)
+            return;
+        event.preventDefault();
+        setTabDropTargetId(tabId);
+    }
+    async function handleTabDrop(tabId, event) {
+        event.preventDefault();
+        if (!draggingTabId || draggingTabId === tabId)
+            return;
+        await reorderTabs(draggingTabId, tabId);
+        setTabDropTargetId(null);
+    }
+    function handleTabDragEnd() {
+        setDraggingTabId(null);
+        setTabDropTargetId(null);
+    }
+    async function createPaneForTab(tabId, x, y) {
+        if (!activeWorkspaceId || !tabId)
+            return;
+        try {
+            const resp = await nativeCall("pane.create", {
+                workspace_id: activeWorkspaceId,
+                tab_id: tabId,
+                x,
+                y,
+                w: 420,
+                h: 280,
+                is_focused: true
+            });
+            const pane = resp.pane;
+            setWorkbenchPanes((prev) => [...prev, pane]);
+            await focusPane(pane.pane_id);
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    function handleCanvasDragOver(event) {
+        if (!draggingTabId)
+            return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+    }
+    async function handleCanvasDrop(event) {
+        event.preventDefault();
+        const tabId = draggingTabId || event.dataTransfer.getData("text/plain");
+        setDraggingTabId(null);
+        setTabDropTargetId(null);
+        if (!tabId || !canvasRef.current)
+            return;
+        const bounds = canvasRef.current.getBoundingClientRect();
+        const width = 420;
+        const height = 280;
+        let x = event.clientX - bounds.left - width / 2;
+        let y = event.clientY - bounds.top - height / 2;
+        x = Math.max(0, Math.min(x, bounds.width - width));
+        y = Math.max(0, Math.min(y, bounds.height - height));
+        await createPaneForTab(tabId, x, y);
+    }
+    function startPaneDrag(event, pane, mode) {
+        if (event.button !== 0)
+            return;
+        event.stopPropagation();
+        dragStateRef.current = {
+            pane_id: pane.pane_id,
+            mode,
+            startMouseX: event.clientX,
+            startMouseY: event.clientY,
+            startX: pane.x,
+            startY: pane.y,
+            startW: pane.w,
+            startH: pane.h
+        };
+        document.body.style.userSelect = "none";
+        void focusPane(pane.pane_id);
+    }
+    async function persistPaneLayout(pane) {
+        try {
+            await nativeCall("pane.update", {
+                pane_id: pane.pane_id,
+                x: pane.x,
+                y: pane.y,
+                w: pane.w,
+                h: pane.h
+            });
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function focusPane(paneId) {
+        if (!activeWorkspaceId || !paneId)
+            return;
+        setWorkbenchPanes((prev) => {
+            const maxZ = prev.reduce((acc, item) => Math.max(acc, item.z_index), 0);
+            return prev.map((item) => item.pane_id === paneId
+                ? { ...item, is_focused: true, z_index: maxZ + 1 }
+                : { ...item, is_focused: false });
+        });
+        try {
+            await nativeCall("pane.focus", { workspace_id: activeWorkspaceId, pane_id: paneId });
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
+    async function deletePane(paneId) {
+        if (!paneId)
+            return;
+        setWorkspaceActionError("");
+        try {
+            await nativeCall("pane.delete", { pane_id: paneId });
+            setWorkbenchPanes((prev) => prev.filter((pane) => pane.pane_id !== paneId));
+        }
+        catch (e) {
+            setWorkspaceActionError(e.message);
+        }
+    }
     const tabContent = (() => {
-        switch (activeTab) {
+        switch (activeSection) {
+            case "Workbench": {
+                const hasWorkspace = Boolean(activeWorkspaceId);
+                return (_jsxs("div", { className: "workbench-shell", children: [workbenchLoading ? (_jsx("div", { className: "workbench-banner", children: "Loading workbench..." })) : null, workbenchError ? (_jsx("div", { className: "workbench-banner error", children: workbenchError })) : null, !hasWorkspace ? (_jsxs("div", { className: "workbench-empty", children: [_jsx("div", { className: "workbench-empty-title", children: "Create your first workspace" }), _jsx("div", { className: "muted", children: "Workspaces store tabs, panes, and offline cache state." }), _jsx("button", { onClick: () => void createWorkspace(), children: "Create workspace" })] })) : (_jsxs("div", { className: `workbench-canvas ${draggingTabId ? "dragging" : ""}`, ref: canvasRef, onDragOver: handleCanvasDragOver, onDrop: (event) => void handleCanvasDrop(event), children: [sortedWorkbenchPanes.map((pane) => {
+                                    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
+                                    const resumeState = tab?.resume_state ?? "unloaded";
+                                    const showUnloaded = resumeState === "unloaded";
+                                    const showOfflineReady = resumeState === "offline_ready";
+                                    return (_jsxs("div", { className: `pane ${pane.is_focused ? "focused" : ""}`, style: {
+                                            left: pane.x,
+                                            top: pane.y,
+                                            width: pane.w,
+                                            height: pane.h,
+                                            zIndex: pane.z_index
+                                        }, onMouseDown: () => void focusPane(pane.pane_id), children: [_jsxs("div", { className: "pane-header", onMouseDown: (event) => startPaneDrag(event, pane, "move"), children: [_jsx("span", { className: "pane-color", style: { background: tab?.color || "#94a3b8" } }), _jsx("span", { className: "pane-title", children: tab?.title_last || "Untitled tab" }), showUnloaded ? _jsx("span", { className: "pane-dot unloaded" }) : null, !showUnloaded && showOfflineReady ? (_jsx("span", { className: "pane-dot offline" })) : null, _jsx("button", { className: "pane-close", onClick: (event) => {
+                                                            event.stopPropagation();
+                                                            void deletePane(pane.pane_id);
+                                                        }, children: "x" })] }), _jsx("div", { className: "pane-body", children: _jsxs("div", { className: "pane-placeholder", children: [_jsx("div", { className: "pane-placeholder-title", children: tab?.title_last || "Untitled tab" }), _jsx("div", { className: "pane-placeholder-url", children: tab?.url_last || "No URL set" }), _jsx("div", { className: "pane-placeholder-meta", children: resumeState.replace("_", " ") }), _jsxs("div", { className: "pane-actions", children: [_jsx("button", { disabled: !showOfflineReady, children: "Offline preview" }), _jsx("button", { disabled: !tab?.url_last, children: "Load live" })] })] }) }), _jsx("div", { className: "pane-resize", onMouseDown: (event) => startPaneDrag(event, pane, "resize") })] }, pane.pane_id));
+                                }), !sortedWorkbenchPanes.length ? (_jsxs("div", { className: "workbench-empty canvas-empty", children: [_jsx("div", { className: "workbench-empty-title", children: "Drag a tab into the canvas" }), _jsx("div", { className: "muted", children: "Tabs open as offline-ready panes before you load live." })] })) : null] }))] }));
+            }
             case "Home": {
                 const pinnedSnapshots = snapshotRows.filter((row) => Boolean(row.values?._pinned));
                 const lastSnapshotId = snapshotLastId;
@@ -552,7 +1063,20 @@ export function App() {
                 const selectedRow = selectedRowId && workspaceRows.length
                     ? workspaceRows.find((row) => row.block_id === selectedRowId)
                     : null;
-                return (_jsxs("div", { className: "workspace-shell", children: [_jsxs("div", { className: "card workspace-sidebar", children: [_jsx("div", { className: "section-title", children: "Schemas" }), workspaceError ? _jsx("div", { className: "muted", children: workspaceError }) : null, _jsxs("div", { className: "sidebar-list", children: [workspaceSchemas.map((schema) => (_jsxs("button", { className: `sidebar-item ${workspaceSchemaId === schema.schema_id ? "active" : ""}`, onClick: () => setWorkspaceSchemaId(schema.schema_id), children: [_jsx("div", { className: "sidebar-title", children: schema.name ?? schema.schema_id }), _jsx("div", { className: "muted", children: schema.schema_id })] }, schema.schema_id))), !workspaceSchemas.length && workspaceLoading ? (_jsx("div", { className: "muted", children: "loading..." })) : null] }), _jsx("div", { className: "divider" }), _jsx("div", { className: "section-title", children: "Views" }), _jsxs("div", { className: "sidebar-list", children: [workspaceViews.map((view) => (_jsxs("button", { className: `sidebar-item ${workspaceViewId === view.view_id ? "active" : ""}`, onClick: () => setWorkspaceViewId(view.view_id), children: [_jsx("div", { className: "sidebar-title", children: view.name ?? view.view_id }), _jsx("div", { className: "muted", children: view.view_type })] }, view.view_id))), !workspaceViews.length && workspaceLoading ? (_jsx("div", { className: "muted", children: "loading..." })) : null] })] }), _jsxs("div", { className: "workspace-main", children: [shareImportBanner ? (_jsxs("div", { className: "info-banner", children: [_jsx("span", { children: shareImportBanner }), _jsx("button", { onClick: () => setShareImportBanner(""), children: "Dismiss" })] })) : null, _jsxs("div", { className: "card workspace-table", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: workspaceSchemaName || "Workspace" }), _jsx("span", { className: "muted", children: workspaceViewName }), _jsx("div", { className: "spacer" }), workspaceSchemaId === "runs" ? (_jsxs(_Fragment, { children: [_jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: reindexFromBeginning, onChange: (e) => setReindexFromBeginning(e.target.checked) }), _jsx("span", { children: "from beginning" })] }), _jsx("button", { onClick: () => void requestReindex(), disabled: workspaceLoading, children: "Reindex logs" })] })) : null, _jsx("button", { onClick: () => void refreshWorkspaceView(), disabled: workspaceLoading, children: "Refresh" }), workspaceNextCursor ? (_jsx("button", { onClick: () => void loadMoreWorkspaceRows(), disabled: workspaceLoading, children: "Load more" })) : null] }), workspaceLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, workspaceError ? _jsx("div", { className: "muted", children: workspaceError }) : null, _jsxs("div", { className: "runs-table", children: [_jsx("div", { className: "runs-row runs-header", style: rowGridStyle, children: rowColumns.map((column) => (_jsx("div", { className: "cell", children: columnLabel(column) }, column))) }), workspaceRows.map((row) => (_jsx("div", { className: `runs-row ${selectedRowId === row.block_id ? "active" : ""}`, style: rowGridStyle, onClick: () => {
+                return (_jsxs("div", { className: "workspace-shell", children: [_jsxs("div", { className: "card workspace-sidebar", children: [_jsx("div", { className: "section-title", children: "Schemas" }), workspaceError ? _jsx("div", { className: "muted", children: workspaceError }) : null, _jsxs("div", { className: "sidebar-list", children: [workspaceSchemas.map((schema) => (_jsxs("button", { className: `sidebar-item ${workspaceSchemaId === schema.schema_id ? "active" : ""}`, onClick: () => setWorkspaceSchemaId(schema.schema_id), children: [_jsx("div", { className: "sidebar-title", children: schema.name ?? schema.schema_id }), _jsx("div", { className: "muted", children: schema.schema_id })] }, schema.schema_id))), !workspaceSchemas.length && workspaceLoading ? (_jsx("div", { className: "muted", children: "loading..." })) : null] }), _jsx("div", { className: "divider" }), _jsx("div", { className: "section-title", children: "Views" }), _jsxs("div", { className: "sidebar-list", children: [workspaceViews.map((view) => (_jsxs("button", { className: `sidebar-item ${workspaceViewId === view.view_id ? "active" : ""}`, onClick: () => setWorkspaceViewId(view.view_id), children: [_jsx("div", { className: "sidebar-title", children: view.name ?? view.view_id }), _jsx("div", { className: "muted", children: view.view_type })] }, view.view_id))), !workspaceViews.length && workspaceLoading ? (_jsx("div", { className: "muted", children: "loading..." })) : null] })] }), _jsxs("div", { className: "workspace-main", children: [shareImportBanner ? (_jsxs("div", { className: "info-banner", children: [_jsx("span", { children: shareImportBanner }), _jsx("button", { onClick: () => setShareImportBanner(""), children: "Dismiss" })] })) : null, _jsxs("div", { className: "card workspace-table", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: workspaceSchemaName || "Workspace" }), _jsx("span", { className: "muted", children: workspaceViewName }), _jsx("div", { className: "spacer" }), workspaceSchemaId === "runs" ? (_jsxs(_Fragment, { children: [_jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: reindexFromBeginning, onChange: (e) => setReindexFromBeginning(e.target.checked) }), _jsx("span", { children: "from beginning" })] }), _jsx("button", { onClick: () => void requestReindex(), disabled: workspaceLoading || reindexBusy, children: reindexBusy ? "Reindexing..." : "Reindex logs" })] })) : null, _jsx("button", { onClick: () => void refreshWorkspaceView(), disabled: workspaceLoading, children: "Refresh" }), workspaceNextCursor ? (_jsx("button", { onClick: () => void loadMoreWorkspaceRows(), disabled: workspaceLoading, children: "Load more" })) : null] }), workspaceLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, workspaceError ? _jsx("div", { className: "muted", children: workspaceError }) : null, workspaceSchemaId === "runs" ? (_jsxs("div", { className: "muted", style: { marginTop: 6 }, children: [_jsxs("div", { children: ["Indexer: ", _jsx("span", { className: "mono", children: indexerStatus?.state || "-" }), typeof indexerStatus?.last_offset === "number"
+                                                            ? ` · offset ${indexerStatus.last_offset}`
+                                                            : "", indexerStatus?.last_error ? ` · ${indexerStatus.last_error}` : ""] }), reindexOp ? (_jsxs("div", { children: ["Reindex op: ", _jsx("span", { className: "mono", children: reindexOp.state }), reindexOp.message ? ` · ${reindexOp.message}` : "", _jsx("button", { style: { marginLeft: 8 }, onClick: async () => {
+                                                                try {
+                                                                    await copyDiagnostics("reindex", {
+                                                                        op_id: reindexLastOpId,
+                                                                        from_beginning: reindexFromBeginning,
+                                                                        timed_out: reindexTimedOut,
+                                                                        status: reindexOp
+                                                                    });
+                                                                }
+                                                                catch {
+                                                                }
+                                                            }, children: "Copy diagnostics" }), reindexTimedOut ? (_jsx("button", { style: { marginLeft: 8 }, onClick: () => void requestReindex(), disabled: workspaceLoading || reindexBusy, children: "Retry" })) : null] })) : null] })) : null, _jsxs("div", { className: "runs-table", children: [_jsx("div", { className: "runs-row runs-header", style: rowGridStyle, children: rowColumns.map((column) => (_jsx("div", { className: "cell", children: columnLabel(column) }, column))) }), workspaceRows.map((row) => (_jsx("div", { className: `runs-row ${selectedRowId === row.block_id ? "active" : ""}`, style: rowGridStyle, onClick: () => {
                                                         setSelectedRowId(row.block_id);
                                                         if (workspaceSchemaId === "pages") {
                                                             setSelectedPageId(row.block_id);
@@ -611,15 +1135,21 @@ export function App() {
                 return (_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Snapshot timeline" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => {
                                         setSnapshotError("");
                                         setSnapshotModalOpen(true);
-                                    }, disabled: snapshotBusy, children: snapshotBusy ? "Freezing..." : "Freeze now" }), _jsx("button", { onClick: () => void restoreSnapshot(snapshotLastId), disabled: !snapshotLastId || restoreBusy, children: restoreBusy ? "Restoring..." : "Restore Latest" }), _jsx("button", { onClick: () => void refreshSnapshots(), disabled: snapshotLoading, children: "Refresh" })] }), snapshotLastId ? (_jsxs("div", { className: "muted", children: ["Last snapshot: ", _jsx("span", { className: "mono", children: shortText(snapshotLastId, 18) })] })) : (_jsx("div", { className: "muted", children: "Capture layout + url + scroll for the WebPanel." })), snapshotError ? _jsx("div", { className: "muted", children: snapshotError }) : null, restoreError ? _jsx("div", { className: "muted", children: restoreError }) : null, restoreResult ? (_jsxs("div", { className: "muted", style: { marginTop: 6 }, children: [_jsxs("div", { children: ["Restore: ", restoreResult.overall_ok ? "ok" : "check failures"] }), restoreResult.results?.map((item) => (_jsxs("div", { children: [shortText(item.url || item.block_id, 48), " \u00B7 nav", " ", item.navigated_ok ? "ok" : "fail", " \u00B7 wait", " ", item.wait_ok ? "ok" : "fail", " \u00B7 scroll", " ", item.scrolled_ok ? "ok" : "fail"] }, `${item.block_id}_${item.url}`)))] })) : null, snapshotLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, snapshotListError ? _jsx("div", { className: "muted", children: snapshotListError }) : null, _jsxs("div", { className: "snapshots-table", children: [_jsxs("div", { className: "snapshots-row snapshots-header", children: [_jsx("div", { className: "cell", children: "Created" }), _jsx("div", { className: "cell", children: "Kind" }), _jsx("div", { className: "cell", children: "Reason" }), _jsx("div", { className: "cell", children: "Note" }), _jsx("div", { className: "cell", children: "Pinned" }), _jsx("div", { className: "cell", children: "Actions" })] }), snapshotRows.map((row) => {
+                                    }, disabled: snapshotBusy, children: snapshotBusy ? "Freezing..." : "Freeze now" }), _jsx("button", { onClick: () => void restoreSnapshot(snapshotLastId), disabled: !snapshotLastId || restoreBusy, children: restoreBusy ? "Restoring..." : "Restore Latest" }), _jsx("button", { onClick: () => void refreshSnapshots(), disabled: snapshotLoading, children: "Refresh" })] }), snapshotLastId ? (_jsxs("div", { className: "muted", children: ["Last snapshot: ", _jsx("span", { className: "mono", children: shortText(snapshotLastId, 18) })] })) : (_jsx("div", { className: "muted", children: "Capture layout + url + scroll for the WebPanel." })), snapshotError ? _jsx("div", { className: "muted", children: snapshotError }) : null, freezeOp ? (_jsxs("div", { className: "muted", style: { marginTop: 6 }, children: [_jsxs("div", { children: ["Freeze: ", _jsx("span", { className: "mono", children: freezeOp.state }), freezeOp.message ? ` · ${freezeOp.message}` : ""] }), _jsx("button", { onClick: async () => {
+                                        try {
+                                            await navigator.clipboard.writeText(JSON.stringify(freezeOp, null, 2));
+                                        }
+                                        catch {
+                                        }
+                                    }, children: "Copy diagnostics" })] })) : null, restoreError ? _jsx("div", { className: "muted", children: restoreError }) : null, restoreResult ? (_jsxs("div", { className: "muted", style: { marginTop: 6 }, children: [_jsxs("div", { children: ["Restore: ", restoreResult.overall_ok ? "ok" : "check failures"] }), restoreResult.results?.map((item) => (_jsxs("div", { children: [shortText(item.url || item.block_id, 48), " \u00B7 nav", " ", item.navigated_ok ? "ok" : "fail", " \u00B7 wait", " ", item.wait_ok ? "ok" : "fail", " \u00B7 scroll", " ", item.scrolled_ok ? "ok" : "fail"] }, `${item.block_id}_${item.url}`)))] })) : null, snapshotLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, snapshotListError ? _jsx("div", { className: "muted", children: snapshotListError }) : null, _jsxs("div", { className: "snapshots-table", children: [_jsxs("div", { className: "snapshots-row snapshots-header", children: [_jsx("div", { className: "cell", children: "Created" }), _jsx("div", { className: "cell", children: "Kind" }), _jsx("div", { className: "cell", children: "Reason" }), _jsx("div", { className: "cell", children: "Note" }), _jsx("div", { className: "cell", children: "Pinned" }), _jsx("div", { className: "cell", children: "Actions" })] }), snapshotRows.map((row) => {
                                     const values = row.values ?? {};
                                     const pinned = Boolean(values._pinned);
                                     return (_jsxs("div", { className: "snapshots-row", children: [_jsx("div", { className: "cell", children: formatTs(row.updated_at) || "-" }), _jsx("div", { className: "cell", children: values._kind ?? "-" }), _jsx("div", { className: "cell", children: values._reason ?? "-" }), _jsx("div", { className: "cell", children: values._note ? shortText(values._note, 40) : "-" }), _jsx("div", { className: "cell", children: pinned ? "yes" : "-" }), _jsxs("div", { className: "cell", children: [_jsx("button", { onClick: () => void restoreSnapshot(row.block_id), children: "Restore" }), _jsx("button", { onClick: () => void pinSnapshot(row.block_id, !pinned), children: pinned ? "Unpin" : "Pin" }), _jsx("button", { onClick: () => void deleteSnapshot(row.block_id, pinned), children: "Delete" })] })] }, row.block_id));
                                 }), !snapshotRows.length && !snapshotLoading ? (_jsx("div", { className: "muted", style: { marginTop: 8 }, children: "No snapshots yet." })) : null] })] }));
             case "Templates":
                 return (_jsxs("div", { className: "templates-shell", children: [_jsxs("div", { className: "card templates-actions", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Templates" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => {
-                                                setActiveTab("Settings");
-                                                setSettingsSection("Share");
+                                                setActiveSection("Settings");
+                                                setSettingsSection("Share Defaults");
                                             }, children: "Export Template (Safe)" }), _jsx("button", { onClick: () => void importShareTemplate(), disabled: shareImporting, children: shareImporting ? "Importing..." : "Import Template" }), _jsx("button", { onClick: () => void refreshTemplates(), disabled: templatesLoading, children: "Refresh" })] }), templatesError ? _jsx("div", { className: "muted", children: templatesError }) : null, templatesLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null] }), _jsxs("div", { className: "templates-grid", children: [_jsxs("div", { className: "card", children: [_jsx("div", { className: "section-title", children: "Built-in templates" }), templatesBuiltIn.length ? (_jsx("div", { className: "template-list", children: templatesBuiltIn.map((entry) => (_jsxs("div", { className: "template-card", children: [_jsx("div", { className: "template-title", children: entry.name }), _jsx("div", { className: "muted", children: entry.description || "No description provided." }), _jsxs("div", { className: "template-meta", children: ["Entry page:", " ", _jsx("span", { className: "mono", children: entry.entry_page_id ? shortText(entry.entry_page_id, 18) : "-" })] }), _jsxs("div", { className: "template-actions", children: [_jsx("button", { onClick: () => void importTemplateFromList(entry.zip_path), children: "Import" }), entry.folder_path ? (_jsx("button", { onClick: async () => {
                                                                     try {
                                                                         await openPath(entry.folder_path || entry.zip_path);
@@ -660,38 +1190,40 @@ export function App() {
                     { label: "Logs dir", value: info?.paths?.logs_dir },
                     { label: "Native status", value: nativeStatus }
                 ];
-                return (_jsxs("div", { className: "settings-shell", children: [_jsxs("div", { className: "card settings-nav", children: [_jsx("div", { className: "section-title", children: "Settings" }), settingsTabs.map((section) => (_jsx("button", { className: `settings-link ${settingsSection === section ? "active" : ""}`, onClick: () => setSettingsSection(section), children: section }, section)))] }), _jsxs("div", { className: "settings-content", children: [settingsSection === "About" ? (_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "About" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void refreshBuildInfo(), disabled: buildInfoLoading, children: "Refresh" })] }), buildInfoError ? _jsx("div", { className: "muted", children: buildInfoError }) : null, buildInfoLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, info?.portable_ui_leakage ? (_jsxs("div", { className: "warning-banner", children: [_jsx("div", { className: "warning-title", children: "Portable UI leakage detected" }), _jsx("div", { children: "This portable build resolved the UI from a repo/dev path. Packaging should fail if this persists." })] })) : null, info ? (_jsx("div", { className: "about-table", children: aboutRows.map((row) => (_jsxs("div", { className: "about-row", children: [_jsx("span", { className: "muted", children: row.label }), _jsx("span", { className: "mono about-value", children: row.value || "-" })] }, row.label))) })) : null, _jsxs("div", { className: "about-actions", children: [_jsx("button", { onClick: () => void copyBuildInfo(), disabled: !info, children: "Copy Info" }), buildInfoCopied ? _jsx("span", { className: "muted", children: buildInfoCopied }) : null] })] })) : null, settingsSection === "Support" ? (_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Support" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void exportSupportBundle(), disabled: supportExporting, children: supportExporting ? "Exporting..." : "Export Support Bundle" })] }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Safe by default. The database is excluded unless you opt in." }), _jsxs("div", { className: "support-options", children: [_jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: supportIncludeDb, onChange: (e) => setSupportIncludeDb(e.target.checked) }), _jsx("span", { children: "Include DB (may contain notes)" })] }), _jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: supportIncludeFullActions, onChange: (e) => setSupportIncludeFullActions(e.target.checked) }), _jsx("span", { children: "Include full actions.jsonl" })] }), _jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: supportIncludeSnapshots, onChange: (e) => setSupportIncludeSnapshots(e.target.checked) }), _jsx("span", { children: "Include snapshots" })] }), _jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: supportRedactUrls, onChange: (e) => setSupportRedactUrls(e.target.checked) }), _jsx("span", { children: "Redact URLs" })] })] }), supportError ? _jsx("div", { className: "muted", children: supportError }) : null, supportPath ? (_jsxs("div", { className: "support-result", children: [_jsx("span", { className: "mono support-path", children: supportPath }), _jsx("button", { onClick: () => void openSupportFolder(), children: "Open Folder" })] })) : null] })) : null, settingsSection === "Share" ? (_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Share" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void exportShareTemplate(), disabled: shareExporting, children: shareExporting ? "Exporting..." : "Export Template (Safe)" })] }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Safe template export. URLs are sanitized. Runs, logs, snapshots, and sessions are excluded." }), _jsxs("div", { className: "share-form", children: [_jsxs("label", { className: "share-field", children: [_jsx("span", { className: "muted", children: "Template name" }), _jsx("input", { className: "share-input", value: shareName, onChange: (e) => setShareName(e.target.value), placeholder: "Template name" })] }), _jsxs("label", { className: "share-field", children: [_jsx("span", { className: "muted", children: "Description (optional)" }), _jsx("textarea", { className: "share-textarea", value: shareDescription, onChange: (e) => setShareDescription(e.target.value), placeholder: "Short description", rows: 3 })] })] }), _jsxs("div", { className: "share-actions", children: [_jsx("button", { onClick: () => void pickShareFolder(), children: "Choose Folder" }), shareOutDir ? (_jsx("span", { className: "mono share-path", children: shareOutDir })) : (_jsx("span", { className: "muted", children: "Using default output folder." }))] }), shareExportError ? _jsx("div", { className: "muted", children: shareExportError }) : null, shareZipPath ? (_jsxs("div", { className: "share-result", children: [_jsx("span", { className: "mono share-path", children: shareZipPath }), _jsx("button", { onClick: () => void openShareFolder(), children: "Open Folder" }), _jsx("button", { onClick: () => void copyShareMessage(), disabled: !shareCardText, children: "Copy Share Message" })] })) : null, _jsx("div", { className: "share-divider" }), _jsxs("div", { className: "share-import", children: [_jsx("div", { className: "share-section-title", children: "Import Template" }), _jsx("button", { onClick: () => void importShareTemplate(), disabled: shareImporting, children: shareImporting ? "Importing..." : "Import Template..." }), shareImportError ? _jsx("div", { className: "muted", children: shareImportError }) : null] })] })) : null, settingsSection === "Advanced" ? (_jsxs("div", { className: "card", children: [_jsx("div", { className: "workspace-header", children: _jsx("div", { children: "Advanced" }) }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Enable developer tools and diagnostics panels." }), _jsxs("label", { className: "checkbox", style: { marginTop: 12 }, children: [_jsx("input", { type: "checkbox", checked: effectiveDeveloperMode, onChange: (e) => void updateDeveloperMode(e.target.checked), disabled: developerModeForced }), _jsx("span", { children: "Developer Mode" })] }), developerModeForced ? (_jsxs("div", { className: "muted", style: { marginTop: 6 }, children: ["Forced via ", _jsx("span", { className: "mono", children: "--dev-ui" }), "."] })) : null] })) : null, settingsSection === "Developer" && effectiveDeveloperMode ? (_jsxs("div", { className: "settings-stack", children: [_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Developer controls" }), _jsx("div", { className: "spacer" }), developerModeForced ? (_jsx("span", { className: "muted", children: "--dev-ui" })) : null] }), _jsxs("div", { className: "dev-actions", children: [_jsxs("label", { className: "field", children: [_jsx("span", { className: "muted", children: "Open URL" }), _jsxs("div", { className: "field-row", children: [_jsx("input", { value: url, onChange: (e) => setUrl(e.target.value), placeholder: "https://example.com" }), _jsx("button", { onClick: () => openUrl(url), disabled: !url.trim(), children: "Open URL" })] })] }), _jsxs("div", { className: "dev-buttons", children: [_jsx("button", { onClick: () => openUrl("http://localhost:5174/?v=v1"), children: "Demo v1" }), _jsx("button", { onClick: () => openUrl("http://localhost:5174/?v=v2"), children: "Demo v2" }), _jsx("button", { onClick: () => runAdapter("http://localhost:5174/?v=v1"), children: "Run Adapter v1" }), _jsx("button", { onClick: () => runAdapter("http://localhost:5174/?v=v2"), children: "Run Adapter v2" }), _jsxs("button", { onClick: async () => {
-                                                                        const next = !safeOverride;
-                                                                        await nativeCall("setSafeModeOverride", { enabled: next });
-                                                                        setSafeOverride(next);
-                                                                    }, children: ["SAFE override: ", safeOverride ? "ON" : "OFF"] })] })] })] }), _jsxs("div", { className: "card", children: [_jsx("div", { className: "workspace-header", children: _jsx("div", { children: "Adapter run" }) }), adapterRunJson ? (_jsx("pre", { className: "mono", style: { marginTop: 10, whiteSpace: "pre-wrap" }, children: adapterRunJson })) : (_jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Run an adapter to see output." }))] }), rebuild ? (_jsxs("div", { className: "card", children: [_jsxs("div", { style: { display: "flex", gap: 8, alignItems: "center" }, children: [_jsx("div", { children: "REBUILD wizard" }), _jsx("input", { style: { flex: 1 }, value: rebuildFilter, onChange: (e) => setRebuildFilter(e.target.value), placeholder: "filter candidates" })] }), _jsxs("div", { className: "muted", style: { marginTop: 6 }, children: ["element: ", _jsx("span", { className: "mono", children: rebuild.element_name }), " \u00B7 reason:", " ", _jsx("span", { className: "mono", children: rebuild.reason })] }), reasonDetail ? (_jsxs("div", { className: "muted", style: {
-                                                        marginTop: 6,
-                                                        display: "flex",
-                                                        flexDirection: "column",
-                                                        gap: 4
-                                                    }, children: [partsMismatched.length ? (_jsxs("div", { children: ["fingerprint mismatch:", " ", _jsx("span", { className: "mono", children: partsMismatched.join(", ") })] })) : null, partsMissing.length ? (_jsxs("div", { children: ["fingerprint parts missing:", " ", _jsx("span", { className: "mono", children: partsMissing.join(", ") })] })) : null, missingElements.length ? (_jsxs("div", { children: ["missing elements:", " ", _jsx("span", { className: "mono", children: missingElements.join(", ") })] })) : null, assertionsFailed.length ? (_jsxs("div", { children: ["assertions failed:", " ", _jsx("span", { className: "mono", children: assertionsFailed.join(", ") })] })) : null] })) : null, rebuildRecommendations.length ? (_jsxs("div", { style: {
-                                                        display: "flex",
-                                                        flexDirection: "column",
-                                                        gap: 6,
-                                                        marginTop: 10
-                                                    }, children: [_jsx("div", { className: "muted", children: "top recommendations" }), rebuildRecommendations.slice(0, 10).map((c, idx) => (_jsxs("button", { onClick: () => applyRebuildChoice(c), children: [c.role, " - ", c.name, " (score", " ", c.score_total?.toFixed?.(2) ?? c.score_total, ")"] }, `rec-${c.element_id ?? idx}`)))] })) : null, _jsx("div", { style: {
-                                                        display: "flex",
-                                                        flexDirection: "column",
-                                                        gap: 6,
-                                                        marginTop: 10
-                                                    }, children: rebuildCandidates
-                                                        .filter((c) => {
-                                                        const text = `${c.role ?? ""} ${c.name ?? ""}`.toLowerCase();
-                                                        return rebuildFilter ? text.includes(rebuildFilter.toLowerCase()) : true;
-                                                    })
-                                                        .slice(0, 50)
-                                                        .map((c, idx) => (_jsxs("button", { onClick: () => applyRebuildChoice(c), children: [c.role, " - ", c.name] }, `${c.element_id ?? idx}`))) }), rebuildCandidates.length > 50 ? (_jsx("div", { className: "muted", style: { marginTop: 8 }, children: "showing first 50 candidates" })) : null] })) : null, _jsxs("div", { className: "card", children: [_jsxs("div", { style: { display: "flex", gap: 8, alignItems: "center" }, children: [_jsx("div", { children: "ActionLog tail" }), _jsx("input", { style: { flex: 1 }, value: logFilter, onChange: (e) => setLogFilter(e.target.value), placeholder: "filter substring (optional)" })] }), logsJson ? (_jsx("pre", { className: "mono", style: { marginTop: 10, whiteSpace: "pre-wrap" }, children: logsJson })) : (_jsx("div", { className: "muted", style: { marginTop: 6 }, children: "waiting..." }))] }), _jsxs("div", { className: "card", children: [_jsx("div", { className: "workspace-header", children: _jsx("div", { children: "WebPanel snapshot" }) }), _jsxs("div", { style: { display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }, children: [_jsx("button", { onClick: async () => {
-                                                                const r = await nativeCall("getSnapshot");
-                                                                setSnapshotJson(JSON.stringify(r, null, 2));
-                                                            }, children: "getSnapshot" }), _jsx("button", { onClick: async () => {
-                                                                const r = await nativeCall("listInteractables");
-                                                                setInteractablesJson(JSON.stringify(r, null, 2));
-                                                            }, children: "listInteractables" })] }), snapshotJson ? (_jsx("pre", { className: "mono", style: { marginTop: 10, whiteSpace: "pre-wrap" }, children: snapshotJson })) : null, interactablesJson ? (_jsx("pre", { className: "mono", style: { marginTop: 10, whiteSpace: "pre-wrap" }, children: interactablesJson })) : null] })] })) : null] })] }));
+                return (_jsxs("div", { className: "settings-shell", children: [_jsxs("div", { className: "card settings-nav", children: [_jsx("div", { className: "section-title", children: "Settings" }), settingsTabs.map((section) => (_jsx("button", { className: `settings-link ${settingsSection === section ? "active" : ""}`, onClick: () => setSettingsSection(section), children: settingsLabels[section] }, section)))] }), _jsxs("div", { className: "settings-content", children: [settingsSection === "About" ? (_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "About" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void refreshBuildInfo(), disabled: buildInfoLoading, children: "Refresh" })] }), buildInfoError ? _jsx("div", { className: "muted", children: buildInfoError }) : null, buildInfoLoading ? _jsx("div", { className: "muted", children: "loading..." }) : null, info?.portable_ui_leakage ? (_jsxs("div", { className: "warning-banner", children: [_jsx("div", { className: "warning-title", children: "Portable UI leakage detected" }), _jsx("div", { children: "This portable build resolved the UI from a repo/dev path. Packaging should fail if this persists." })] })) : null, info ? (_jsx("div", { className: "about-table", children: aboutRows.map((row) => (_jsxs("div", { className: "about-row", children: [_jsx("span", { className: "muted", children: row.label }), _jsx("span", { className: "mono about-value", children: row.value || "-" })] }, row.label))) })) : null, _jsxs("div", { className: "about-actions", children: [_jsx("button", { onClick: () => void copyBuildInfo(), disabled: !info, children: "Copy Info" }), buildInfoCopied ? _jsx("span", { className: "muted", children: buildInfoCopied }) : null] })] })) : null, settingsSection === "Support" ? (_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Support Bundle" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void exportSupportBundle(), disabled: supportExporting, children: supportExporting ? "Exporting..." : "Export Support Bundle" })] }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Safe by default. The database is excluded unless you opt in." }), _jsxs("div", { className: "support-options", children: [_jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: supportIncludeDb, onChange: (e) => setSupportIncludeDb(e.target.checked) }), _jsx("span", { children: "Include DB (may contain notes)" })] }), _jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: supportIncludeFullActions, onChange: (e) => setSupportIncludeFullActions(e.target.checked) }), _jsx("span", { children: "Include full actions.jsonl" })] }), _jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: supportIncludeSnapshots, onChange: (e) => setSupportIncludeSnapshots(e.target.checked) }), _jsx("span", { children: "Include snapshots" })] }), _jsxs("label", { className: "checkbox", children: [_jsx("input", { type: "checkbox", checked: supportRedactUrls, onChange: (e) => setSupportRedactUrls(e.target.checked) }), _jsx("span", { children: "Redact URLs" })] })] }), supportError ? _jsx("div", { className: "muted", children: supportError }) : null, supportPath ? (_jsxs("div", { className: "support-result", children: [_jsx("span", { className: "mono support-path", children: supportPath }), _jsx("button", { onClick: () => void openSupportFolder(), children: "Open Folder" })] })) : null] })) : null, settingsSection === "Share Defaults" ? (_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Share Defaults" }), _jsx("div", { className: "spacer" }), _jsx("button", { onClick: () => void exportShareTemplate(), disabled: shareExporting, children: shareExporting ? "Exporting..." : "Export Template (Safe)" })] }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Safe template export. URLs are sanitized. Runs, logs, snapshots, and sessions are excluded." }), _jsxs("div", { className: "share-form", children: [_jsxs("label", { className: "share-field", children: [_jsx("span", { className: "muted", children: "Template name" }), _jsx("input", { className: "share-input", value: shareName, onChange: (e) => setShareName(e.target.value), placeholder: "Template name" })] }), _jsxs("label", { className: "share-field", children: [_jsx("span", { className: "muted", children: "Description (optional)" }), _jsx("textarea", { className: "share-textarea", value: shareDescription, onChange: (e) => setShareDescription(e.target.value), placeholder: "Short description", rows: 3 })] })] }), _jsxs("div", { className: "share-actions", children: [_jsx("button", { onClick: () => void pickShareFolder(), children: "Choose Folder" }), shareOutDir ? (_jsx("span", { className: "mono share-path", children: shareOutDir })) : (_jsx("span", { className: "muted", children: "Using default output folder." }))] }), shareExportError ? _jsx("div", { className: "muted", children: shareExportError }) : null, shareZipPath ? (_jsxs("div", { className: "share-result", children: [_jsx("span", { className: "mono share-path", children: shareZipPath }), _jsx("button", { onClick: () => void openShareFolder(), children: "Open Folder" }), _jsx("button", { onClick: () => void copyShareMessage(), disabled: !shareCardText, children: "Copy Share Message" })] })) : null, _jsx("div", { className: "share-divider" }), _jsxs("div", { className: "share-import", children: [_jsx("div", { className: "share-section-title", children: "Import Template" }), _jsx("button", { onClick: () => void importShareTemplate(), disabled: shareImporting, children: shareImporting ? "Importing..." : "Import Template..." }), shareImportError ? _jsx("div", { className: "muted", children: shareImportError }) : null] })] })) : null, settingsSection === "Privacy" ? (_jsxs("div", { className: "card", children: [_jsx("div", { className: "workspace-header", children: _jsx("div", { children: "Privacy" }) }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Template exports default to privacy-safe settings. Configure sensitive defaults in Share Defaults when available." })] })) : null, settingsSection === "Developer" ? (_jsxs("div", { className: "settings-stack", children: [_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Developer mode" }), _jsx("div", { className: "spacer" }), developerModeForced ? (_jsx("span", { className: "muted", children: "--dev-ui" })) : null] }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Enable developer tools and diagnostics panels." }), _jsxs("label", { className: "checkbox", style: { marginTop: 12 }, children: [_jsx("input", { type: "checkbox", checked: effectiveDeveloperMode, onChange: (e) => void updateDeveloperMode(e.target.checked), disabled: developerModeForced }), _jsx("span", { children: "Developer Mode" })] }), developerModeForced ? (_jsxs("div", { className: "muted", style: { marginTop: 6 }, children: ["Forced via ", _jsx("span", { className: "mono", children: "--dev-ui" }), "."] })) : null] }), effectiveDeveloperMode ? (_jsxs(_Fragment, { children: [_jsxs("div", { className: "card", children: [_jsxs("div", { className: "workspace-header", children: [_jsx("div", { children: "Developer controls" }), _jsx("div", { className: "spacer" }), developerModeForced ? (_jsx("span", { className: "muted", children: "--dev-ui" })) : null] }), _jsxs("div", { className: "dev-actions", children: [_jsxs("label", { className: "field", children: [_jsx("span", { className: "muted", children: "Open URL" }), _jsxs("div", { className: "field-row", children: [_jsx("input", { value: url, onChange: (e) => setUrl(e.target.value), placeholder: "https://example.com" }), _jsx("button", { onClick: () => openUrl(url), disabled: !url.trim(), children: "Open URL" })] })] }), _jsxs("div", { className: "dev-buttons", children: [_jsx("button", { onClick: () => openUrl("http://localhost:5174/?v=v1"), children: "Demo v1" }), _jsx("button", { onClick: () => openUrl("http://localhost:5174/?v=v2"), children: "Demo v2" }), _jsx("button", { onClick: () => runAdapter("http://localhost:5174/?v=v1"), children: "Run Adapter v1" }), _jsx("button", { onClick: () => runAdapter("http://localhost:5174/?v=v2"), children: "Run Adapter v2" }), _jsxs("button", { onClick: async () => {
+                                                                                const next = !safeOverride;
+                                                                                await nativeCall("setSafeModeOverride", { enabled: next });
+                                                                                setSafeOverride(next);
+                                                                            }, children: ["SAFE override: ", safeOverride ? "ON" : "OFF"] })] })] })] }), _jsxs("div", { className: "card", children: [_jsx("div", { className: "workspace-header", children: _jsx("div", { children: "Adapter run" }) }), adapterRunJson ? (_jsx("pre", { className: "mono", style: { marginTop: 10, whiteSpace: "pre-wrap" }, children: adapterRunJson })) : (_jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Run an adapter to see output." }))] }), rebuild ? (_jsxs("div", { className: "card", children: [_jsxs("div", { style: { display: "flex", gap: 8, alignItems: "center" }, children: [_jsx("div", { children: "REBUILD wizard" }), _jsx("input", { style: { flex: 1 }, value: rebuildFilter, onChange: (e) => setRebuildFilter(e.target.value), placeholder: "filter candidates" })] }), _jsxs("div", { className: "muted", style: { marginTop: 6 }, children: ["element: ", _jsx("span", { className: "mono", children: rebuild.element_name }), " \u00B7 reason: ", _jsx("span", { className: "mono", children: rebuild.reason })] }), reasonDetail ? (_jsxs("div", { className: "muted", style: {
+                                                                marginTop: 6,
+                                                                display: "flex",
+                                                                flexDirection: "column",
+                                                                gap: 4
+                                                            }, children: [partsMismatched.length ? (_jsxs("div", { children: ["fingerprint mismatch:", " ", _jsx("span", { className: "mono", children: partsMismatched.join(", ") })] })) : null, partsMissing.length ? (_jsxs("div", { children: ["fingerprint parts missing:", " ", _jsx("span", { className: "mono", children: partsMissing.join(", ") })] })) : null, missingElements.length ? (_jsxs("div", { children: ["missing elements:", " ", _jsx("span", { className: "mono", children: missingElements.join(", ") })] })) : null, assertionsFailed.length ? (_jsxs("div", { children: ["assertions failed:", " ", _jsx("span", { className: "mono", children: assertionsFailed.join(", ") })] })) : null] })) : null, rebuildRecommendations.length ? (_jsxs("div", { style: {
+                                                                display: "flex",
+                                                                flexDirection: "column",
+                                                                gap: 6,
+                                                                marginTop: 10
+                                                            }, children: [_jsx("div", { className: "muted", children: "top recommendations" }), rebuildRecommendations.slice(0, 10).map((c, idx) => (_jsxs("button", { onClick: () => applyRebuildChoice(c), children: [c.role, " - ", c.name, " (score", " ", c.score_total?.toFixed?.(2) ?? c.score_total, ")"] }, `rec-${c.element_id ?? idx}`)))] })) : null, _jsx("div", { style: {
+                                                                display: "flex",
+                                                                flexDirection: "column",
+                                                                gap: 6,
+                                                                marginTop: 10
+                                                            }, children: rebuildCandidates
+                                                                .filter((c) => {
+                                                                const text = `${c.role ?? ""} ${c.name ?? ""}`.toLowerCase();
+                                                                return rebuildFilter
+                                                                    ? text.includes(rebuildFilter.toLowerCase())
+                                                                    : true;
+                                                            })
+                                                                .slice(0, 50)
+                                                                .map((c, idx) => (_jsxs("button", { onClick: () => applyRebuildChoice(c), children: [c.role, " - ", c.name] }, `${c.element_id ?? idx}`))) }), rebuildCandidates.length > 50 ? (_jsx("div", { className: "muted", style: { marginTop: 8 }, children: "showing first 50 candidates" })) : null] })) : null, _jsxs("div", { className: "card", children: [_jsxs("div", { style: { display: "flex", gap: 8, alignItems: "center" }, children: [_jsx("div", { children: "ActionLog tail" }), _jsx("input", { style: { flex: 1 }, value: logFilter, onChange: (e) => setLogFilter(e.target.value), placeholder: "filter substring (optional)" })] }), logsJson ? (_jsx("pre", { className: "mono", style: { marginTop: 10, whiteSpace: "pre-wrap" }, children: logsJson })) : (_jsx("div", { className: "muted", style: { marginTop: 6 }, children: "waiting..." }))] }), _jsxs("div", { className: "card", children: [_jsx("div", { className: "workspace-header", children: _jsx("div", { children: "WebPanel snapshot" }) }), _jsxs("div", { style: { display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }, children: [_jsx("button", { onClick: async () => {
+                                                                        const r = await nativeCall("getSnapshot");
+                                                                        setSnapshotJson(JSON.stringify(r, null, 2));
+                                                                    }, children: "getSnapshot" }), _jsx("button", { onClick: async () => {
+                                                                        const r = await nativeCall("listInteractables");
+                                                                        setInteractablesJson(JSON.stringify(r, null, 2));
+                                                                    }, children: "listInteractables" })] }), snapshotJson ? (_jsx("pre", { className: "mono", style: { marginTop: 10, whiteSpace: "pre-wrap" }, children: snapshotJson })) : null, interactablesJson ? (_jsx("pre", { className: "mono", style: { marginTop: 10, whiteSpace: "pre-wrap" }, children: interactablesJson })) : null] })] })) : null] })) : null] })] }));
             }
             default:
                 return null;
@@ -845,7 +1377,7 @@ export function App() {
         });
         const entry = resp.entry_page_id ?? resp.opened_entry_page_id ?? "";
         setShareImportBanner("Imported template. No account/session data included. URLs are sanitized.");
-        setActiveTab("Workspace");
+        setActiveSection("Workspace");
         setWorkspaceSchemaId("pages");
         setWorkspaceViewId("");
         setSelectedRowId(entry);
@@ -896,21 +1428,124 @@ export function App() {
     async function openUrl(nextUrl) {
         await nativeCall("openUrl", { url: nextUrl });
     }
+    function sleep(ms) {
+        return new Promise((resolve) => window.setTimeout(resolve, ms));
+    }
+    class OpCancelledError extends Error {
+        constructor() {
+            super("Operation cancelled");
+            this.name = "OpCancelledError";
+        }
+    }
+    class OpTimedOutError extends Error {
+        opId;
+        lastStatus;
+        constructor(opId, lastStatus, msg) {
+            super(msg || `Operation timed out (op_id=${opId})`);
+            this.name = "OpTimedOutError";
+            this.opId = opId;
+            this.lastStatus = lastStatus;
+        }
+    }
+    async function copyDiagnostics(kind, payload) {
+        // Best-effort diagnostics that work even when DevTools is gated.
+        let tail = null;
+        try {
+            tail = await nativeCall("tailLogs", {
+                max_lines: 250,
+                filter: kind === "freeze" ? "Freeze" : "Reindex"
+            });
+        }
+        catch {
+            // ignore
+        }
+        const diag = {
+            kind,
+            ts: new Date().toISOString(),
+            payload,
+            tailLogs: tail
+        };
+        await navigator.clipboard.writeText(JSON.stringify(diag, null, 2));
+    }
+    async function waitForOp(opId, onUpdate, opts) {
+        const timeoutMs = opts?.timeoutMs ?? 30_000;
+        const pollMs = opts?.pollMs ?? 250;
+        const shouldAbort = opts?.shouldAbort;
+        const deadline = Date.now() + timeoutMs;
+        let last = null;
+        while (Date.now() < deadline) {
+            if (shouldAbort && shouldAbort()) {
+                throw new OpCancelledError();
+            }
+            const st = await nativeCall("workspace.getOpStatus", { op_id: opId });
+            last = st;
+            onUpdate(st);
+            if (st.state === "success" || st.state === "failed") {
+                return st;
+            }
+            await sleep(pollMs);
+        }
+        throw new OpTimedOutError(opId, last);
+    }
+    const freezeRunRef = React.useRef(0);
+    const [freezeTimedOut, setFreezeTimedOut] = useState(false);
+    const [freezeLastOpId, setFreezeLastOpId] = useState("");
+    function cancelFreezeModal() {
+        // Never hard-lock the UI: allow closing at any time.
+        freezeRunRef.current++;
+        setSnapshotBusy(false);
+        setSnapshotModalOpen(false);
+        setSnapshotNote("");
+    }
     async function createSnapshot() {
+        const runToken = ++freezeRunRef.current;
         setSnapshotBusy(true);
         setSnapshotError("");
+        setFreezeOp(null);
+        setFreezeTimedOut(false);
+        setFreezeLastOpId("");
         try {
-            const resp = await nativeCall("workspace.createSnapshot", snapshotNote ? { note: snapshotNote } : {});
-            setSnapshotLastId(resp.snapshot_id ?? "");
+            const start = await nativeCall("workspace.freezeNow", snapshotNote ? { note: snapshotNote } : {});
+            setFreezeLastOpId(start.op_id);
+            const final = await waitForOp(start.op_id, (st) => {
+                if (freezeRunRef.current === runToken) {
+                    setFreezeOp(st);
+                }
+            }, {
+                timeoutMs: 30_000,
+                pollMs: 250,
+                shouldAbort: () => freezeRunRef.current !== runToken
+            });
+            if (final.state !== "success") {
+                const msg = final.error || final.message || "Freeze failed";
+                throw new Error(msg);
+            }
+            const snapId = final.details?.snapshot_id ?? "";
+            if (snapId) {
+                setSnapshotLastId(snapId);
+            }
             await refreshSnapshots();
-            setSnapshotModalOpen(false);
-            setSnapshotNote("");
+            if (freezeRunRef.current === runToken) {
+                setSnapshotModalOpen(false);
+                setSnapshotNote("");
+            }
         }
         catch (e) {
-            setSnapshotError(e.message);
+            if (e instanceof OpCancelledError) {
+                // user closed the modal; do not show as error
+            }
+            else if (e instanceof OpTimedOutError) {
+                setFreezeTimedOut(true);
+                setSnapshotError("Freeze is taking longer than expected. You can close this dialog, retry, or copy diagnostics.");
+            }
+            else {
+                setSnapshotError(e.message);
+            }
         }
         finally {
-            setSnapshotBusy(false);
+            if (freezeRunRef.current === runToken) {
+                setSnapshotBusy(false);
+            }
         }
     }
     async function restoreSnapshot(snapshotId) {
@@ -1050,12 +1685,47 @@ export function App() {
         }
     }
     async function requestReindex() {
+        const runToken = ++reindexRunRef.current;
         setWorkspaceError("");
+        setReindexOp(null);
+        setReindexTimedOut(false);
+        setReindexLastOpId("");
+        setReindexBusy(true);
         try {
-            await nativeCall("workspace.reindex", { from_beginning: reindexFromBeginning });
+            const start = await nativeCall("workspace.reindexLogs", {
+                from_beginning: reindexFromBeginning
+            });
+            setReindexLastOpId(start.op_id);
+            const final = await waitForOp(start.op_id, (st) => {
+                if (reindexRunRef.current === runToken) {
+                    setReindexOp(st);
+                }
+            }, {
+                timeoutMs: 30_000,
+                pollMs: 250,
+                shouldAbort: () => reindexRunRef.current !== runToken
+            });
+            if (final.state !== "success") {
+                const msg = final.error || final.message || "Reindex failed";
+                throw new Error(msg);
+            }
         }
         catch (e) {
-            setWorkspaceError(e.message);
+            if (e instanceof OpTimedOutError) {
+                setReindexTimedOut(true);
+                setWorkspaceError("Reindex is taking longer than expected. You can keep using the app, retry, or copy diagnostics.");
+            }
+            else if (e instanceof OpCancelledError) {
+                // ignore
+            }
+            else {
+                setWorkspaceError(e.message);
+            }
+        }
+        finally {
+            if (reindexRunRef.current === runToken) {
+                setReindexBusy(false);
+            }
         }
     }
     async function reloadPageChildren() {
@@ -1240,8 +1910,42 @@ export function App() {
             setEventPayloadLoading(false);
         }
     }
-    return (_jsxs("div", { className: "app", children: [_jsxs("div", { className: "app-header", children: [_jsxs("div", { className: "brand", children: [_jsx("div", { className: "brand-title", children: "Integritellent" }), _jsx("div", { className: "brand-subtitle", children: "Public v0" })] }), _jsx("div", { className: "main-nav", children: tabs.map((t) => (_jsx("button", { className: `nav-button ${t === activeTab ? "active" : ""}`, onClick: () => setActiveTab(t), children: t }, t))) }), _jsx("div", { className: "header-meta", children: effectiveDeveloperMode ? _jsx("span", { className: "dev-pill", children: "Developer" }) : null })] }), _jsx("div", { className: "content", children: tabContent }), snapshotModalOpen ? (_jsx("div", { className: "modal-backdrop", children: _jsxs("div", { className: "modal", children: [_jsx("div", { className: "modal-title", children: "Freeze Snapshot" }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Optional note to help identify this snapshot later." }), _jsx("textarea", { className: "modal-textarea", placeholder: "Note (optional)", value: snapshotNote, onChange: (e) => setSnapshotNote(e.target.value) }), _jsxs("div", { className: "modal-actions", children: [_jsx("button", { onClick: () => {
-                                        setSnapshotModalOpen(false);
-                                        setSnapshotNote("");
-                                    }, disabled: snapshotBusy, children: "Cancel" }), _jsx("button", { onClick: () => void createSnapshot(), disabled: snapshotBusy, children: snapshotBusy ? "Saving..." : "Save Snapshot" })] })] }) })) : null] }));
+    const contentClassName = activeSection === "Workbench" ? "content workbench-content" : "content";
+    return (_jsxs("div", { className: "app", children: [_jsxs("div", { className: "app-shell", children: [_jsxs("aside", { className: "sidebar", children: [_jsxs("div", { className: "sidebar-header", children: [_jsxs("div", { className: "brand", children: [_jsx("div", { className: "brand-title", children: "Integritellent" }), _jsx("div", { className: "brand-subtitle", children: "Public v0" })] }), effectiveDeveloperMode ? _jsx("span", { className: "dev-pill", children: "Developer" }) : null] }), _jsxs("div", { className: "sidebar-block workspace-switcher", children: [_jsxs("div", { className: "sidebar-block-header", children: [_jsx("div", { className: "sidebar-title", children: "Workspaces" }), _jsx("button", { className: "mini-button", onClick: () => void createWorkspace(), children: "New" })] }), _jsx("input", { value: workspaceSearch, onChange: (e) => setWorkspaceSearch(e.target.value), placeholder: "Search workspaces" }), _jsxs("div", { className: "workspace-list", children: [filteredWorkspaces.map((workspace) => {
+                                                const isActive = workspace.workspace_id === activeWorkspaceId;
+                                                const lastOpened = workspace.last_opened_at_ms
+                                                    ? formatTs(workspace.last_opened_at_ms)
+                                                    : "";
+                                                return (_jsxs("div", { className: `workspace-item ${isActive ? "active" : ""}`, children: [_jsxs("button", { className: "workspace-select", onClick: () => void switchWorkspace(workspace.workspace_id), children: [_jsx("span", { className: "workspace-name", children: workspace.name }), workspace.is_default ? (_jsx("span", { className: "workspace-badge", children: "Default" })) : null] }), _jsx("div", { className: "workspace-meta muted", children: lastOpened ? `Opened ${lastOpened}` : "Not opened yet" }), _jsxs("div", { className: "workspace-actions", children: [_jsx("button", { onClick: () => void renameWorkspace(workspace), children: "Rename" }), _jsx("button", { onClick: () => void copyWorkspace(workspace), children: "Copy" }), _jsx("button", { onClick: () => void setDefaultWorkspace(workspace.workspace_id), disabled: workspace.is_default, children: "Set default" }), _jsx("button", { onClick: () => void deleteWorkspace(workspace), children: "Delete" })] })] }, workspace.workspace_id));
+                                            }), !filteredWorkspaces.length ? (_jsx("div", { className: "muted", style: { marginTop: 8 }, children: "No workspaces yet." })) : null] }), workspaceActionError ? (_jsx("div", { className: "muted", style: { marginTop: 6 }, children: workspaceActionError })) : null] }), _jsxs("div", { className: "sidebar-section", children: [_jsxs("button", { className: "sidebar-section-header", onClick: () => toggleSidebarSection("workbench"), children: [_jsx("span", { children: "Workbench" }), _jsx("span", { className: `chevron ${sidebarSectionsOpen.workbench ? "open" : ""}`, children: ">" })] }), sidebarSectionsOpen.workbench ? (_jsx("div", { className: "sidebar-section-body", children: _jsx("button", { className: `sidebar-link ${activeSection === "Workbench" ? "active" : ""}`, onClick: () => setActiveSection("Workbench"), children: "Open Workbench" }) })) : null] }), _jsxs("div", { className: "sidebar-section", children: [_jsxs("button", { className: "sidebar-section-header", onClick: () => toggleSidebarSection("tabs"), children: [_jsx("span", { children: "Tabs" }), _jsx("span", { className: `chevron ${sidebarSectionsOpen.tabs ? "open" : ""}`, children: ">" })] }), sidebarSectionsOpen.tabs ? (_jsxs("div", { className: "sidebar-section-body", children: [_jsx("button", { className: "sidebar-link", onClick: () => void createWorkbenchTab(), disabled: !activeWorkspaceId, children: "New tab" }), _jsxs("div", { className: "tab-list", children: [sortedWorkbenchTabs.map((tab) => {
+                                                        const resumeState = tab.resume_state;
+                                                        const showUnloaded = resumeState === "unloaded";
+                                                        const showOfflineReady = resumeState === "offline_ready";
+                                                        return (_jsxs("div", { className: `tab-row ${activeTabId === tab.tab_id ? "active" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""}`, draggable: true, onDragStart: (event) => handleTabDragStart(tab.tab_id, event), onDragOver: (event) => handleTabDragOver(tab.tab_id, event), onDrop: (event) => void handleTabDrop(tab.tab_id, event), onDragEnd: handleTabDragEnd, onClick: () => void setActiveTab(tab.tab_id), children: [_jsx("span", { className: "tab-color", style: { background: tab.color || "#94a3b8" } }), _jsx("span", { className: "tab-title", children: tab.title_last || "Untitled tab" }), showUnloaded ? _jsx("span", { className: "status-dot unloaded" }) : null, !showUnloaded && showOfflineReady ? (_jsx("span", { className: "status-dot offline" })) : null, _jsx("button", { className: "tab-close", onClick: (event) => {
+                                                                        event.stopPropagation();
+                                                                        void deleteTab(tab.tab_id);
+                                                                    }, children: "x" })] }, tab.tab_id));
+                                                    }), !sortedWorkbenchTabs.length ? (_jsx("div", { className: "muted", style: { marginTop: 6 }, children: "No tabs yet." })) : null] })] })) : null] }), _jsxs("div", { className: "sidebar-section", children: [_jsxs("button", { className: "sidebar-section-header", onClick: () => toggleSidebarSection("timeline"), children: [_jsx("span", { children: "Snapshots / Timeline" }), _jsx("span", { className: `chevron ${sidebarSectionsOpen.timeline ? "open" : ""}`, children: ">" })] }), sidebarSectionsOpen.timeline ? (_jsxs("div", { className: "sidebar-section-body", children: [_jsx("button", { className: `sidebar-link ${activeSection === "Timeline" ? "active" : ""}`, onClick: () => setActiveSection("Timeline"), children: "Open timeline" }), snapshotLastId ? (_jsxs("div", { className: "muted sidebar-meta", children: ["Last snapshot: ", shortText(snapshotLastId, 12)] })) : null] })) : null] }), _jsxs("div", { className: "sidebar-section", children: [_jsxs("button", { className: "sidebar-section-header", onClick: () => toggleSidebarSection("templates"), children: [_jsx("span", { children: "Templates" }), _jsx("span", { className: `chevron ${sidebarSectionsOpen.templates ? "open" : ""}`, children: ">" })] }), sidebarSectionsOpen.templates ? (_jsx("div", { className: "sidebar-section-body", children: _jsx("button", { className: `sidebar-link ${activeSection === "Templates" ? "active" : ""}`, onClick: () => setActiveSection("Templates"), children: "Open templates" }) })) : null] }), effectiveDeveloperMode ? (_jsxs("div", { className: "sidebar-section", children: [_jsxs("button", { className: "sidebar-section-header", onClick: () => setActiveSection("Workspace"), children: [_jsx("span", { children: "Workspace Data" }), _jsx("span", { className: "chevron open", children: ">" })] }), _jsx("div", { className: "sidebar-section-body", children: _jsx("button", { className: `sidebar-link ${activeSection === "Workspace" ? "active" : ""}`, onClick: () => setActiveSection("Workspace"), children: "Open workspace data" }) })] })) : null, _jsxs("div", { className: "sidebar-footer", children: [_jsx("div", { className: "section-title", children: "Settings" }), settingsTabs.map((section) => (_jsx("button", { className: `sidebar-link ${activeSection === "Settings" && settingsSection === section
+                                            ? "active"
+                                            : ""}`, onClick: () => {
+                                            setActiveSection("Settings");
+                                            setSettingsSection(section);
+                                        }, children: settingsLabels[section] }, section)))] })] }), _jsxs("div", { className: "main", children: [_jsxs("div", { className: "topbar", children: [_jsxs("div", { className: "tabstrip", children: [_jsx("button", { className: "tabstrip-new", onClick: () => void createWorkbenchTab(), disabled: !activeWorkspaceId, children: "+" }), _jsxs("div", { className: "tabstrip-list", children: [sortedWorkbenchTabs.map((tab) => {
+                                                        const resumeState = tab.resume_state;
+                                                        const showUnloaded = resumeState === "unloaded";
+                                                        const showOfflineReady = resumeState === "offline_ready";
+                                                        return (_jsxs("div", { className: `tabstrip-item ${activeTabId === tab.tab_id ? "active" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""}`, draggable: true, onDragStart: (event) => handleTabDragStart(tab.tab_id, event), onDragOver: (event) => handleTabDragOver(tab.tab_id, event), onDrop: (event) => void handleTabDrop(tab.tab_id, event), onDragEnd: handleTabDragEnd, onClick: () => void setActiveTab(tab.tab_id), children: [_jsx("span", { className: "tab-color", style: { background: tab.color || "#94a3b8" } }), _jsx("span", { className: "tab-title", children: tab.title_last || "Untitled" }), showUnloaded ? _jsx("span", { className: "status-dot unloaded" }) : null, !showUnloaded && showOfflineReady ? (_jsx("span", { className: "status-dot offline" })) : null, _jsx("button", { className: "tab-close", onClick: (event) => {
+                                                                        event.stopPropagation();
+                                                                        void deleteTab(tab.tab_id);
+                                                                    }, children: "x" })] }, tab.tab_id));
+                                                    }), !sortedWorkbenchTabs.length ? (_jsx("div", { className: "tabstrip-empty", children: "No tabs" })) : null] })] }), _jsxs("div", { className: "address-bar", children: [_jsx("input", { value: addressValue, onChange: (event) => setAddressValue(event.target.value), onKeyDown: (event) => {
+                                                    if (event.key === "Enter") {
+                                                        void updateTabUrl(activeTabId, addressValue.trim());
+                                                    }
+                                                }, placeholder: "Search or enter URL", disabled: !activeTabId }), _jsx("button", { className: "button primary", onClick: () => void updateTabUrl(activeTabId, addressValue.trim()), disabled: !activeTabId, children: "Set" })] })] }), _jsx("div", { className: contentClassName, children: tabContent })] })] }), snapshotModalOpen ? (_jsx("div", { className: "modal-backdrop", children: _jsxs("div", { className: "modal", children: [_jsx("div", { className: "modal-title", children: "Freeze Snapshot" }), _jsx("div", { className: "muted", style: { marginTop: 6 }, children: "Optional note to help identify this snapshot later." }), freezeOp ? (_jsx("div", { className: "muted", style: { marginTop: 6 }, children: _jsxs("div", { children: ["Status: ", _jsx("span", { className: "mono", children: freezeOp.state }), freezeOp.message ? ` · ${freezeOp.message}` : ""] }) })) : null, _jsx("textarea", { className: "modal-textarea", placeholder: "Note (optional)", value: snapshotNote, onChange: (e) => setSnapshotNote(e.target.value) }), _jsxs("div", { className: "modal-actions", children: [_jsx("button", { onClick: cancelFreezeModal, children: "Cancel" }), _jsx("button", { onClick: () => void createSnapshot(), disabled: snapshotBusy, children: snapshotBusy ? "Freezing..." : "Freeze" })] }), snapshotError ? (_jsxs("div", { className: "muted", style: { marginTop: 8 }, children: [_jsx("div", { children: snapshotError }), _jsxs("div", { style: { marginTop: 6 }, children: [_jsx("button", { onClick: () => void copyDiagnostics("freeze", {
+                                                op_id: freezeLastOpId,
+                                                note_len: snapshotNote.length,
+                                                timed_out: freezeTimedOut,
+                                                status: freezeOp
+                                            }), children: "Copy diagnostics" }), freezeTimedOut ? (_jsx("button", { style: { marginLeft: 8 }, onClick: () => void createSnapshot(), children: "Retry" })) : null] })] })) : null] }) })) : null] }));
 }

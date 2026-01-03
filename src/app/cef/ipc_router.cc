@@ -15,6 +15,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 #include <commdlg.h>
@@ -1706,6 +1707,73 @@ namespace aw
       };
     }
 
+    nlohmann::json ParseJsonOrNull(const std::optional<std::string> &value)
+    {
+      if (!value || value->empty())
+      {
+        return nullptr;
+      }
+      try
+      {
+        return util::ParseJsonStrict(*value);
+      }
+      catch (...)
+      {
+        return nullptr;
+      }
+    }
+
+    nlohmann::json WorkspaceRowToJson(const aw::store::WorkspaceRow &row)
+    {
+      nlohmann::json out;
+      out["workspace_id"] = row.workspace_id;
+      out["name"] = row.name;
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      out["last_opened_at_ms"] = row.last_opened_at_ms;
+      out["is_default"] = row.is_default;
+      if (row.layout_version)
+      {
+        out["layout_version"] = *row.layout_version;
+      }
+      else
+      {
+        out["layout_version"] = nullptr;
+      }
+      out["ui_prefs"] = ParseJsonOrNull(row.ui_prefs_json);
+      return out;
+    }
+
+    nlohmann::json TabRowToJson(const aw::store::TabRow &row)
+    {
+      nlohmann::json out;
+      out["tab_id"] = row.tab_id;
+      out["workspace_id"] = row.workspace_id;
+      out["title_last"] = row.title_last;
+      out["url_last"] = row.url_last;
+      out["color"] = row.color;
+      out["resume_state"] = row.resume_state;
+      out["last_scroll"] = ParseJsonOrNull(row.last_scroll_json);
+      out["offline_artifacts"] = ParseJsonOrNull(row.offline_artifacts_json);
+      out["position"] = row.position;
+      return out;
+    }
+
+    nlohmann::json PaneRowToJson(const aw::store::PaneRow &row)
+    {
+      nlohmann::json out;
+      out["pane_id"] = row.pane_id;
+      out["workspace_id"] = row.workspace_id;
+      out["tab_id"] = row.tab_id;
+      out["x"] = row.x;
+      out["y"] = row.y;
+      out["w"] = row.w;
+      out["h"] = row.h;
+      out["z_index"] = row.z_index;
+      out["is_focused"] = row.is_focused;
+      return out;
+    }
+
     nlohmann::json SchemaRowToJson(const aw::store::SchemaRow &row)
     {
       nlohmann::json out;
@@ -2274,6 +2342,1154 @@ namespace aw
         }
 
         callback->Success(nlohmann::json({{"ok", true}, {"items", items}}).dump());
+        return true;
+      }
+
+      if (method == "state.getWorkbenchState")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        auto future = worker->Post([](aw::store::StoreApi &api)
+                                   {
+        std::vector<aw::store::WorkspaceRow> workspaces;
+        std::string err;
+        if (!api.ListWorkspaces(&workspaces, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListWorkspaces failed" : err);
+        }
+
+        std::string active_workspace_id;
+        const auto settings = LoadUiSettings();
+        if (settings.contains("last_workspace_id") &&
+            settings.at("last_workspace_id").is_string()) {
+          active_workspace_id = settings.at("last_workspace_id").get<std::string>();
+        }
+
+        auto find_workspace = [&](const std::string& id)
+            -> std::optional<aw::store::WorkspaceRow> {
+          for (const auto& row : workspaces) {
+            if (row.workspace_id == id) {
+              return row;
+            }
+          }
+          return std::nullopt;
+        };
+
+        std::optional<aw::store::WorkspaceRow> active_workspace;
+        if (!active_workspace_id.empty()) {
+          active_workspace = find_workspace(active_workspace_id);
+          if (!active_workspace) {
+            active_workspace_id.clear();
+          }
+        }
+        if (active_workspace_id.empty()) {
+          for (const auto& row : workspaces) {
+            if (row.is_default) {
+              active_workspace = row;
+              active_workspace_id = row.workspace_id;
+              break;
+            }
+          }
+        }
+        if (active_workspace_id.empty() && !workspaces.empty()) {
+          active_workspace = workspaces.front();
+          active_workspace_id = workspaces.front().workspace_id;
+        }
+
+        std::vector<aw::store::TabRow> tabs;
+        std::vector<aw::store::PaneRow> panes;
+        if (!active_workspace_id.empty()) {
+          if (!api.ListTabs(active_workspace_id, &tabs, &err)) {
+            return ErrorResponse(500, err.empty() ? "ListTabs failed" : err);
+          }
+          if (!api.ListPanes(active_workspace_id, &panes, &err)) {
+            return ErrorResponse(500, err.empty() ? "ListPanes failed" : err);
+          }
+        }
+
+        std::string active_tab_id;
+        if (active_workspace && active_workspace->ui_prefs_json) {
+          try {
+            const auto prefs = util::ParseJsonStrict(*active_workspace->ui_prefs_json);
+            if (prefs.is_object() && prefs.contains("active_tab_id") &&
+                prefs.at("active_tab_id").is_string()) {
+              active_tab_id = prefs.at("active_tab_id").get<std::string>();
+            }
+          } catch (...) {
+          }
+        }
+        if (!active_tab_id.empty()) {
+          const auto it = std::find_if(tabs.begin(), tabs.end(),
+                                       [&](const aw::store::TabRow& row) {
+                                         return row.tab_id == active_tab_id;
+                                       });
+          if (it == tabs.end()) {
+            active_tab_id.clear();
+          }
+        }
+        if (active_tab_id.empty() && !tabs.empty()) {
+          active_tab_id = tabs.front().tab_id;
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["workspaces"] = nlohmann::json::array();
+        for (const auto& row : workspaces) {
+          resp["workspaces"].push_back(WorkspaceRowToJson(row));
+        }
+        if (active_workspace) {
+          resp["workspace"] = WorkspaceRowToJson(*active_workspace);
+        } else {
+          resp["workspace"] = nullptr;
+        }
+        if (active_workspace_id.empty()) {
+          resp["active_workspace_id"] = nullptr;
+        } else {
+          resp["active_workspace_id"] = active_workspace_id;
+        }
+        resp["tabs"] = nlohmann::json::array();
+        for (const auto& row : tabs) {
+          resp["tabs"].push_back(TabRowToJson(row));
+        }
+        resp["panes"] = nlohmann::json::array();
+        for (const auto& row : panes) {
+          resp["panes"].push_back(PaneRowToJson(row));
+        }
+        if (active_tab_id.empty()) {
+          resp["active_tab_id"] = nullptr;
+        } else {
+          resp["active_tab_id"] = active_tab_id;
+        }
+        resp["live"] = nlohmann::json{{"state", "none"}};
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "workspace.list")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        auto future = worker->Post([](aw::store::StoreApi &api)
+                                   {
+        std::vector<aw::store::WorkspaceRow> rows;
+        std::string err;
+        if (!api.ListWorkspaces(&rows, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListWorkspaces failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["rows"] = nlohmann::json::array();
+        for (const auto& row : rows) {
+          resp["rows"].push_back(WorkspaceRowToJson(row));
+        }
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "workspace.get")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "workspace.get: missing workspace_id");
+          return true;
+        }
+        auto future = worker->Post([workspace_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        const auto row = api.GetWorkspace(workspace_id, &err);
+        if (!row) {
+          if (err.empty()) {
+            return ErrorResponse(404, "workspace not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["workspace"] = WorkspaceRowToJson(*row);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "workspace.create")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto name = params.value("name", "Workspace");
+        const auto layout_version_raw = params.value("layout_version", "");
+        const bool set_default = params.value("set_default", false);
+        std::optional<std::string> ui_prefs_json;
+        if (params.contains("ui_prefs"))
+        {
+          const auto& prefs = params.at("ui_prefs");
+          if (prefs.is_null())
+          {
+            ui_prefs_json = std::nullopt;
+          }
+          else if (!prefs.is_object())
+          {
+            callback->Failure(400, "workspace.create: ui_prefs must be an object");
+            return true;
+          }
+          else
+          {
+            try
+            {
+              ui_prefs_json = aw::util::DumpCanonical(prefs);
+            }
+            catch (const std::exception &e)
+            {
+              callback->Failure(400, e.what());
+              return true;
+            }
+          }
+        }
+        const std::optional<std::string> layout_version =
+            layout_version_raw.empty() ? std::nullopt
+                                       : std::optional<std::string>(layout_version_raw);
+        auto future = worker->Post([name, layout_version, ui_prefs_json, set_default](
+                                       aw::store::StoreApi &api)
+                                   {
+        aw::store::WorkspaceRow row;
+        std::string err;
+        if (!api.CreateWorkspace(name, layout_version, ui_prefs_json, set_default,
+                                 &row, &err)) {
+          return ErrorResponse(500, err.empty() ? "CreateWorkspace failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["workspace"] = WorkspaceRowToJson(row);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "workspace.update")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "workspace.update: missing workspace_id");
+          return true;
+        }
+
+        std::optional<std::string> name;
+        std::optional<std::string> layout_version;
+        std::optional<std::string> ui_prefs_json;
+
+        if (params.contains("name"))
+        {
+          if (!params.at("name").is_string())
+          {
+            callback->Failure(400, "workspace.update: name must be a string");
+            return true;
+          }
+          name = params.at("name").get<std::string>();
+        }
+
+        if (params.contains("layout_version"))
+        {
+          const auto& lv = params.at("layout_version");
+          if (lv.is_null())
+          {
+            layout_version = std::nullopt;
+          }
+          else if (!lv.is_string())
+          {
+            callback->Failure(400, "workspace.update: layout_version must be a string");
+            return true;
+          }
+          else
+          {
+            layout_version = lv.get<std::string>();
+          }
+        }
+
+        if (params.contains("ui_prefs"))
+        {
+          const auto& prefs = params.at("ui_prefs");
+          if (prefs.is_null())
+          {
+            ui_prefs_json = std::nullopt;
+          }
+          else if (!prefs.is_object())
+          {
+            callback->Failure(400, "workspace.update: ui_prefs must be an object");
+            return true;
+          }
+          else
+          {
+            try
+            {
+              ui_prefs_json = aw::util::DumpCanonical(prefs);
+            }
+            catch (const std::exception &e)
+            {
+              callback->Failure(400, e.what());
+              return true;
+            }
+          }
+        }
+
+        auto future = worker->Post([workspace_id, name, layout_version, ui_prefs_json](
+                                       aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        auto row = api.GetWorkspace(workspace_id, &err);
+        if (!row) {
+          if (err.empty()) {
+            return ErrorResponse(404, "workspace not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        if (name) {
+          row->name = *name;
+        }
+        if (layout_version.has_value()) {
+          row->layout_version = layout_version;
+        }
+        if (ui_prefs_json.has_value()) {
+          row->ui_prefs_json = ui_prefs_json;
+        }
+        row->updated_at_ms = NowUnixMs();
+        if (!api.UpsertWorkspaceRow(*row, &err)) {
+          return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["workspace"] = WorkspaceRowToJson(*row);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "workspace.delete")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "workspace.delete: missing workspace_id");
+          return true;
+        }
+        auto future = worker->Post([workspace_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.DeleteWorkspace(workspace_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "DeleteWorkspace failed" : err);
+        }
+        auto settings = LoadUiSettings();
+        if (settings.value("last_workspace_id", "") == workspace_id) {
+          settings.erase("last_workspace_id");
+          std::string write_err;
+          if (!WriteUiSettings(settings, &write_err)) {
+            return ErrorResponse(500, write_err.empty()
+                                        ? "failed to update ui settings"
+                                        : write_err);
+          }
+        }
+        return OkResponse(nlohmann::json({{"ok", true}})); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "workspace.setDefault")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "workspace.setDefault: missing workspace_id");
+          return true;
+        }
+        auto future = worker->Post([workspace_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.SetDefaultWorkspace(workspace_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "SetDefaultWorkspace failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}})); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "workspace.switch")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "workspace.switch: missing workspace_id");
+          return true;
+        }
+        auto future = worker->Post([workspace_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.UpdateWorkspaceLastOpened(workspace_id, NowUnixMs(), &err)) {
+          return ErrorResponse(500, err.empty() ? "UpdateWorkspaceLastOpened failed" : err);
+        }
+        auto settings = LoadUiSettings();
+        settings["last_workspace_id"] = workspace_id;
+        std::string write_err;
+        if (!WriteUiSettings(settings, &write_err)) {
+          return ErrorResponse(500, write_err.empty()
+                                      ? "failed to update ui settings"
+                                      : write_err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}})); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "workspace.copy")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "workspace.copy: missing workspace_id");
+          return true;
+        }
+        const auto name_override = params.value("name", "");
+        auto future = worker->Post([workspace_id, name_override](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        const auto src_workspace = api.GetWorkspace(workspace_id, &err);
+        if (!src_workspace) {
+          if (err.empty()) {
+            return ErrorResponse(404, "workspace not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        std::vector<aw::store::TabRow> src_tabs;
+        if (!api.ListTabs(workspace_id, &src_tabs, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListTabs failed" : err);
+        }
+        std::vector<aw::store::PaneRow> src_panes;
+        if (!api.ListPanes(workspace_id, &src_panes, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListPanes failed" : err);
+        }
+
+        const std::string new_name =
+            name_override.empty() ? (src_workspace->name + " Copy") : name_override;
+        aw::store::WorkspaceRow new_workspace;
+        if (!api.CreateWorkspace(new_name, src_workspace->layout_version, std::nullopt,
+                                 false, &new_workspace, &err)) {
+          return ErrorResponse(500, err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        std::unordered_map<std::string, std::string> tab_id_map;
+        for (const auto& tab : src_tabs) {
+          aw::store::TabRow new_tab;
+          if (!api.CreateTab(new_workspace.workspace_id, tab.title_last, tab.url_last,
+                             tab.color, tab.resume_state, tab.last_scroll_json,
+                             tab.offline_artifacts_json, &new_tab, &err)) {
+            return ErrorResponse(500, err.empty() ? "CreateTab failed" : err);
+          }
+          new_tab.position = tab.position;
+          if (!api.UpsertTabRow(new_tab, &err)) {
+            return ErrorResponse(500, err.empty() ? "UpsertTab failed" : err);
+          }
+          tab_id_map.emplace(tab.tab_id, new_tab.tab_id);
+        }
+
+        if (src_workspace->ui_prefs_json) {
+          try {
+            auto prefs = util::ParseJsonStrict(*src_workspace->ui_prefs_json);
+            if (prefs.is_object()) {
+              if (prefs.contains("active_tab_id") &&
+                  prefs.at("active_tab_id").is_string()) {
+                const auto old_id = prefs.at("active_tab_id").get<std::string>();
+                const auto it = tab_id_map.find(old_id);
+                if (it != tab_id_map.end()) {
+                  prefs["active_tab_id"] = it->second;
+                }
+              }
+              new_workspace.ui_prefs_json = aw::util::DumpCanonical(prefs);
+              new_workspace.updated_at_ms = NowUnixMs();
+              if (!api.UpsertWorkspaceRow(new_workspace, &err)) {
+                return ErrorResponse(500,
+                                     err.empty() ? "UpsertWorkspace failed" : err);
+              }
+            }
+          } catch (...) {
+          }
+        }
+
+        for (const auto& pane : src_panes) {
+          const auto it = tab_id_map.find(pane.tab_id);
+          if (it == tab_id_map.end()) {
+            continue;
+          }
+          aw::store::PaneRow new_pane;
+          if (!api.CreatePane(new_workspace.workspace_id, it->second, pane.x, pane.y,
+                              pane.w, pane.h, pane.z_index, pane.is_focused,
+                              &new_pane, &err)) {
+            return ErrorResponse(500, err.empty() ? "CreatePane failed" : err);
+          }
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["workspace"] = WorkspaceRowToJson(new_workspace);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "tab.list")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "tab.list: missing workspace_id");
+          return true;
+        }
+        auto future = worker->Post([workspace_id](aw::store::StoreApi &api)
+                                   {
+        std::vector<aw::store::TabRow> rows;
+        std::string err;
+        if (!api.ListTabs(workspace_id, &rows, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListTabs failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["rows"] = nlohmann::json::array();
+        for (const auto& row : rows) {
+          resp["rows"].push_back(TabRowToJson(row));
+        }
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "tab.create")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "tab.create: missing workspace_id");
+          return true;
+        }
+        const auto title_last = params.value("title_last", "");
+        const auto url_last = params.value("url_last", "");
+        const auto color = params.value("color", "");
+        const auto resume_state = params.value("resume_state", "unloaded");
+
+        std::optional<std::string> last_scroll_json;
+        if (params.contains("last_scroll"))
+        {
+          const auto& scroll = params.at("last_scroll");
+          if (scroll.is_null())
+          {
+            last_scroll_json = std::nullopt;
+          }
+          else if (!scroll.is_object())
+          {
+            callback->Failure(400, "tab.create: last_scroll must be an object");
+            return true;
+          }
+          else
+          {
+            try
+            {
+              last_scroll_json = aw::util::DumpCanonical(scroll);
+            }
+            catch (const std::exception &e)
+            {
+              callback->Failure(400, e.what());
+              return true;
+            }
+          }
+        }
+
+        std::optional<std::string> offline_artifacts_json;
+        if (params.contains("offline_artifacts"))
+        {
+          const auto& artifacts = params.at("offline_artifacts");
+          if (artifacts.is_null())
+          {
+            offline_artifacts_json = std::nullopt;
+          }
+          else if (!artifacts.is_object())
+          {
+            callback->Failure(400, "tab.create: offline_artifacts must be an object");
+            return true;
+          }
+          else
+          {
+            try
+            {
+              offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+            }
+            catch (const std::exception &e)
+            {
+              callback->Failure(400, e.what());
+              return true;
+            }
+          }
+        }
+
+        auto future = worker->Post([workspace_id, title_last, url_last, color,
+                                    resume_state, last_scroll_json,
+                                    offline_artifacts_json](aw::store::StoreApi &api)
+                                   {
+        aw::store::TabRow row;
+        std::string err;
+        if (!api.CreateTab(workspace_id, title_last, url_last, color, resume_state,
+                           last_scroll_json, offline_artifacts_json, &row, &err)) {
+          return ErrorResponse(500, err.empty() ? "CreateTab failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["tab"] = TabRowToJson(row);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "tab.update")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto tab_id = params.value("tab_id", "");
+        if (tab_id.empty())
+        {
+          callback->Failure(400, "tab.update: missing tab_id");
+          return true;
+        }
+
+        std::optional<std::string> title_last;
+        std::optional<std::string> url_last;
+        std::optional<std::string> color;
+        std::optional<std::string> resume_state;
+        std::optional<std::string> last_scroll_json;
+        std::optional<std::string> offline_artifacts_json;
+
+        if (params.contains("title_last"))
+        {
+          if (!params.at("title_last").is_string())
+          {
+            callback->Failure(400, "tab.update: title_last must be a string");
+            return true;
+          }
+          title_last = params.at("title_last").get<std::string>();
+        }
+        if (params.contains("url_last"))
+        {
+          if (!params.at("url_last").is_string())
+          {
+            callback->Failure(400, "tab.update: url_last must be a string");
+            return true;
+          }
+          url_last = params.at("url_last").get<std::string>();
+        }
+        if (params.contains("color"))
+        {
+          if (!params.at("color").is_string())
+          {
+            callback->Failure(400, "tab.update: color must be a string");
+            return true;
+          }
+          color = params.at("color").get<std::string>();
+        }
+        if (params.contains("resume_state"))
+        {
+          if (!params.at("resume_state").is_string())
+          {
+            callback->Failure(400, "tab.update: resume_state must be a string");
+            return true;
+          }
+          resume_state = params.at("resume_state").get<std::string>();
+        }
+        if (params.contains("last_scroll"))
+        {
+          const auto& scroll = params.at("last_scroll");
+          if (scroll.is_null())
+          {
+            last_scroll_json = std::nullopt;
+          }
+          else if (!scroll.is_object())
+          {
+            callback->Failure(400, "tab.update: last_scroll must be an object");
+            return true;
+          }
+          else
+          {
+            try
+            {
+              last_scroll_json = aw::util::DumpCanonical(scroll);
+            }
+            catch (const std::exception &e)
+            {
+              callback->Failure(400, e.what());
+              return true;
+            }
+          }
+        }
+        if (params.contains("offline_artifacts"))
+        {
+          const auto& artifacts = params.at("offline_artifacts");
+          if (artifacts.is_null())
+          {
+            offline_artifacts_json = std::nullopt;
+          }
+          else if (!artifacts.is_object())
+          {
+            callback->Failure(400, "tab.update: offline_artifacts must be an object");
+            return true;
+          }
+          else
+          {
+            try
+            {
+              offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+            }
+            catch (const std::exception &e)
+            {
+              callback->Failure(400, e.what());
+              return true;
+            }
+          }
+        }
+
+        auto future = worker->Post([tab_id, title_last, url_last, color, resume_state,
+                                    last_scroll_json, offline_artifacts_json](
+                                       aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        auto row = api.GetTab(tab_id, &err);
+        if (!row) {
+          if (err.empty()) {
+            return ErrorResponse(404, "tab not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        if (title_last) row->title_last = *title_last;
+        if (url_last) row->url_last = *url_last;
+        if (color) row->color = *color;
+        if (resume_state) row->resume_state = *resume_state;
+        if (last_scroll_json.has_value()) row->last_scroll_json = last_scroll_json;
+        if (offline_artifacts_json.has_value())
+          row->offline_artifacts_json = offline_artifacts_json;
+        if (!api.UpsertTabRow(*row, &err)) {
+          return ErrorResponse(500, err.empty() ? "UpsertTab failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["tab"] = TabRowToJson(*row);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "tab.delete")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto tab_id = params.value("tab_id", "");
+        if (tab_id.empty())
+        {
+          callback->Failure(400, "tab.delete: missing tab_id");
+          return true;
+        }
+        auto future = worker->Post([tab_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.DeleteTab(tab_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "DeleteTab failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}})); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "tab.reorder")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "tab.reorder: missing workspace_id");
+          return true;
+        }
+        std::vector<std::string> ordered_ids;
+        if (params.contains("tab_ids") && params.at("tab_ids").is_array())
+        {
+          for (const auto& entry : params.at("tab_ids"))
+          {
+            if (entry.is_string())
+            {
+              ordered_ids.push_back(entry.get<std::string>());
+            }
+          }
+        }
+        auto future = worker->Post([workspace_id, ordered_ids](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.ReorderTabs(workspace_id, ordered_ids, &err)) {
+          return ErrorResponse(500, err.empty() ? "ReorderTabs failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}})); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "tab.setActive")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        const auto tab_id = params.value("tab_id", "");
+        if (workspace_id.empty() || tab_id.empty())
+        {
+          callback->Failure(400, "tab.setActive: missing workspace_id or tab_id");
+          return true;
+        }
+        auto future = worker->Post([workspace_id, tab_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        const auto tab = api.GetTab(tab_id, &err);
+        if (!tab) {
+          if (err.empty()) {
+            return ErrorResponse(404, "tab not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        if (tab->workspace_id != workspace_id) {
+          return ErrorResponse(400, "tab does not belong to workspace");
+        }
+        auto workspace = api.GetWorkspace(workspace_id, &err);
+        if (!workspace) {
+          if (err.empty()) {
+            return ErrorResponse(404, "workspace not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        nlohmann::json prefs = nlohmann::json::object();
+        if (workspace->ui_prefs_json) {
+          try {
+            const auto parsed = util::ParseJsonStrict(*workspace->ui_prefs_json);
+            if (parsed.is_object()) {
+              prefs = parsed;
+            }
+          } catch (...) {
+          }
+        }
+        prefs["active_tab_id"] = tab_id;
+        workspace->ui_prefs_json = aw::util::DumpCanonical(prefs);
+        workspace->updated_at_ms = NowUnixMs();
+        if (!api.UpsertWorkspaceRow(*workspace, &err)) {
+          return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}, {"active_tab_id", tab_id}})); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "pane.list")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "pane.list: missing workspace_id");
+          return true;
+        }
+        auto future = worker->Post([workspace_id](aw::store::StoreApi &api)
+                                   {
+        std::vector<aw::store::PaneRow> rows;
+        std::string err;
+        if (!api.ListPanes(workspace_id, &rows, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListPanes failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["rows"] = nlohmann::json::array();
+        for (const auto& row : rows) {
+          resp["rows"].push_back(PaneRowToJson(row));
+        }
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "pane.create")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        const auto tab_id = params.value("tab_id", "");
+        if (workspace_id.empty() || tab_id.empty())
+        {
+          callback->Failure(400, "pane.create: missing workspace_id or tab_id");
+          return true;
+        }
+        const double x = params.value("x", 0.0);
+        const double y = params.value("y", 0.0);
+        const double w = params.value("w", 320.0);
+        const double h = params.value("h", 240.0);
+        std::optional<int64_t> z_index;
+        if (params.contains("z_index") && params.at("z_index").is_number_integer())
+        {
+          z_index = params.at("z_index").get<int64_t>();
+        }
+        const bool is_focused = params.value("is_focused", false);
+
+        auto future = worker->Post([workspace_id, tab_id, x, y, w, h, z_index,
+                                    is_focused](aw::store::StoreApi &api)
+                                   {
+        aw::store::PaneRow row;
+        std::string err;
+        if (!api.CreatePane(workspace_id, tab_id, x, y, w, h, z_index, is_focused,
+                            &row, &err)) {
+          return ErrorResponse(500, err.empty() ? "CreatePane failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["pane"] = PaneRowToJson(row);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "pane.update")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "pane.update: missing pane_id");
+          return true;
+        }
+        std::optional<double> x;
+        std::optional<double> y;
+        std::optional<double> w;
+        std::optional<double> h;
+        std::optional<int64_t> z_index;
+        std::optional<bool> is_focused;
+        std::optional<std::string> tab_id;
+
+        if (params.contains("x") && params.at("x").is_number()) x = params.at("x").get<double>();
+        if (params.contains("y") && params.at("y").is_number()) y = params.at("y").get<double>();
+        if (params.contains("w") && params.at("w").is_number()) w = params.at("w").get<double>();
+        if (params.contains("h") && params.at("h").is_number()) h = params.at("h").get<double>();
+        if (params.contains("z_index") && params.at("z_index").is_number_integer())
+          z_index = params.at("z_index").get<int64_t>();
+        if (params.contains("is_focused") && params.at("is_focused").is_boolean())
+          is_focused = params.at("is_focused").get<bool>();
+        if (params.contains("tab_id"))
+        {
+          if (!params.at("tab_id").is_string())
+          {
+            callback->Failure(400, "pane.update: tab_id must be a string");
+            return true;
+          }
+          tab_id = params.at("tab_id").get<std::string>();
+        }
+
+        auto future = worker->Post([pane_id, x, y, w, h, z_index, is_focused, tab_id](
+                                       aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        auto row = api.GetPane(pane_id, &err);
+        if (!row) {
+          if (err.empty()) {
+            return ErrorResponse(404, "pane not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        if (x) row->x = *x;
+        if (y) row->y = *y;
+        if (w) row->w = *w;
+        if (h) row->h = *h;
+        if (z_index) row->z_index = *z_index;
+        if (is_focused) row->is_focused = *is_focused;
+        if (tab_id) row->tab_id = *tab_id;
+        if (!api.UpsertPaneRow(*row, &err)) {
+          return ErrorResponse(500, err.empty() ? "UpsertPane failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["pane"] = PaneRowToJson(*row);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "pane.delete")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "pane.delete: missing pane_id");
+          return true;
+        }
+        auto future = worker->Post([pane_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.DeletePane(pane_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "DeletePane failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}})); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "pane.reorderZ")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "pane.reorderZ: missing workspace_id");
+          return true;
+        }
+        std::vector<std::string> ordered_ids;
+        if (params.contains("pane_ids") && params.at("pane_ids").is_array())
+        {
+          for (const auto& entry : params.at("pane_ids"))
+          {
+            if (entry.is_string())
+            {
+              ordered_ids.push_back(entry.get<std::string>());
+            }
+          }
+        }
+        auto future = worker->Post([workspace_id, ordered_ids](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.ReorderPanes(workspace_id, ordered_ids, &err)) {
+          return ErrorResponse(500, err.empty() ? "ReorderPanes failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}})); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "pane.focus")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        const auto pane_id = params.value("pane_id", "");
+        if (workspace_id.empty() || pane_id.empty())
+        {
+          callback->Failure(400, "pane.focus: missing workspace_id or pane_id");
+          return true;
+        }
+        auto future = worker->Post([workspace_id, pane_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.FocusPane(workspace_id, pane_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "FocusPane failed" : err);
+        }
+        return OkResponse(nlohmann::json({{"ok", true}})); });
+        StartAsyncResponse(callback, std::move(future));
         return true;
       }
 

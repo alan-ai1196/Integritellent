@@ -8,6 +8,11 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <unordered_map>
+#include <unordered_set>
+
+#include <windows.h>
+#include <bcrypt.h>
 
 #include "nlohmann/json.hpp"
 #include "sqlite3.h"
@@ -297,10 +302,37 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       return static_cast<int64_t>(sqlite3_column_int64(stmt, col));
     }
 
+    double ColumnDouble(sqlite3_stmt *stmt, int col)
+    {
+      if (sqlite3_column_type(stmt, col) == SQLITE_NULL)
+      {
+        return 0.0;
+      }
+      return sqlite3_column_double(stmt, col);
+    }
+
     int64_t NowUnixMs()
     {
       using namespace std::chrono;
       return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    }
+
+    std::string BytesToUuid(const unsigned char *bytes)
+    {
+      static constexpr char kHex[] = "0123456789abcdef";
+      std::string out;
+      out.reserve(36);
+      for (int i = 0; i < 16; i++)
+      {
+        if (i == 4 || i == 6 || i == 8 || i == 10)
+        {
+          out.push_back('-');
+        }
+        const unsigned char byte = bytes[i];
+        out.push_back(kHex[(byte >> 4) & 0xF]);
+        out.push_back(kHex[byte & 0xF]);
+      }
+      return out;
     }
 
     std::string NewBlockId()
@@ -309,6 +341,23 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       const auto now_ms = static_cast<uint64_t>(NowUnixMs());
       const auto seq = counter.fetch_add(1);
       return "blk_" + std::to_string(now_ms) + "_" + std::to_string(seq);
+    }
+
+    std::string NewUuidV4()
+    {
+      unsigned char bytes[16] = {};
+      const NTSTATUS status =
+          BCryptGenRandom(nullptr, bytes, static_cast<ULONG>(sizeof(bytes)),
+                          BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+      if (status != 0)
+      {
+        static std::atomic<uint64_t> counter{1};
+        return "uuid_" + std::to_string(NowUnixMs()) + "_" +
+               std::to_string(counter.fetch_add(1));
+      }
+      bytes[6] = static_cast<unsigned char>((bytes[6] & 0x0F) | 0x40);
+      bytes[8] = static_cast<unsigned char>((bytes[8] & 0x3F) | 0x80);
+      return BytesToUuid(bytes);
     }
 
     bool CanonicalizeJsonString(const std::string &input, std::string *output,
@@ -365,6 +414,148 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       {
         *error = sqlite3_errmsg(db);
       }
+      return false;
+    }
+
+    bool WorkspaceExists(sqlite3 *db, const std::string &workspace_id,
+                         std::string *error)
+    {
+      const char *sql = "SELECT 1 FROM workspaces WHERE workspace_id=? LIMIT 1";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        return true;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        return false;
+      }
+      if (error)
+      {
+        *error = sqlite3_errmsg(db);
+      }
+      return false;
+    }
+
+    bool TabExists(sqlite3 *db, const std::string &tab_id, std::string *error)
+    {
+      const char *sql = "SELECT 1 FROM tabs WHERE tab_id=? LIMIT 1";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        return true;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        return false;
+      }
+      if (error)
+      {
+        *error = sqlite3_errmsg(db);
+      }
+      return false;
+    }
+
+    bool PaneExists(sqlite3 *db, const std::string &pane_id, std::string *error)
+    {
+      const char *sql = "SELECT 1 FROM panes WHERE pane_id=? LIMIT 1";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, pane_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        return true;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        return false;
+      }
+      if (error)
+      {
+        *error = sqlite3_errmsg(db);
+      }
+      return false;
+    }
+
+    bool NextTabPosition(sqlite3 *db, const std::string &workspace_id,
+                         int64_t *out, std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+          *error = "out is null";
+        return false;
+      }
+      const char *sql =
+          "SELECT COALESCE(MAX(position), -1) + 1 FROM tabs WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        *out = ColumnInt64(stmt.stmt, 0);
+        return true;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        *out = 0;
+        return true;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+
+    bool NextPaneZIndex(sqlite3 *db, const std::string &workspace_id,
+                        int64_t *out, std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+          *error = "out is null";
+        return false;
+      }
+      const char *sql =
+          "SELECT COALESCE(MAX(z_index), -1) + 1 FROM panes WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        *out = ColumnInt64(stmt.stmt, 0);
+        return true;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        *out = 0;
+        return true;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
       return false;
     }
 
@@ -2475,6 +2666,1001 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
     row.view_type = ColumnText(stmt.stmt, 3);
     row.view_json = ColumnText(stmt.stmt, 4);
     return row;
+  }
+
+  bool StoreApi::CreateWorkspace(const std::string &name,
+                                 const std::optional<std::string> &layout_version,
+                                 const std::optional<std::string> &ui_prefs_json,
+                                 bool set_default,
+                                 WorkspaceRow *out,
+                                 std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+
+    bool make_default = set_default;
+    if (!make_default)
+    {
+      const char *sql = "SELECT 1 FROM workspaces WHERE is_default=1 LIMIT 1";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        make_default = false;
+      }
+      else if (rc == SQLITE_DONE)
+      {
+        make_default = true;
+      }
+      else
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+    }
+
+    const int64_t now_ms = NowUnixMs();
+    WorkspaceRow row;
+    row.workspace_id = NewUuidV4();
+    row.name = name.empty() ? "Workspace" : name;
+    row.created_at_ms = now_ms;
+    row.updated_at_ms = now_ms;
+    row.last_opened_at_ms = now_ms;
+    row.is_default = make_default;
+    row.layout_version = layout_version;
+    row.ui_prefs_json = ui_prefs_json;
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    if (make_default)
+    {
+      const char *clear_sql = "UPDATE workspaces SET is_default=0";
+      ScopedStmt stmt;
+      if (!Prepare(db, clear_sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    if (!UpsertWorkspaceRow(row, error))
+    {
+      return false;
+    }
+    if (!txn.Commit(error))
+    {
+      return false;
+    }
+    *out = row;
+    return true;
+  }
+
+  bool StoreApi::UpsertWorkspaceRow(const WorkspaceRow &row, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (row.workspace_id.empty())
+    {
+      if (error)
+        *error = "workspace_id is required";
+      return false;
+    }
+    const char *sql =
+        "INSERT INTO workspaces (workspace_id, name, created_at_ms, updated_at_ms, "
+        "last_opened_at_ms, is_default, layout_version, ui_prefs) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(workspace_id) DO UPDATE SET "
+        "name=excluded.name, updated_at_ms=excluded.updated_at_ms, "
+        "last_opened_at_ms=excluded.last_opened_at_ms, "
+        "is_default=excluded.is_default, layout_version=excluded.layout_version, "
+        "ui_prefs=excluded.ui_prefs";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, row.workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, row.name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(row.created_at_ms));
+    sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(row.updated_at_ms));
+    sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(row.last_opened_at_ms));
+    sqlite3_bind_int(stmt.stmt, 6, row.is_default ? 1 : 0);
+    if (!BindOptionalText(stmt.stmt, 7, row.layout_version))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    if (!BindOptionalText(stmt.stmt, 8, row.ui_prefs_json))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  std::optional<WorkspaceRow> StoreApi::GetWorkspace(const std::string &workspace_id,
+                                                     std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+    const char *sql =
+        "SELECT workspace_id, name, created_at_ms, updated_at_ms, "
+        "last_opened_at_ms, is_default, layout_version, ui_prefs "
+        "FROM workspaces WHERE workspace_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_DONE)
+      return std::nullopt;
+    if (rc != SQLITE_ROW)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return std::nullopt;
+    }
+    WorkspaceRow row;
+    row.workspace_id = ColumnText(stmt.stmt, 0);
+    row.name = ColumnText(stmt.stmt, 1);
+    row.created_at_ms = ColumnInt64(stmt.stmt, 2);
+    row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
+    row.last_opened_at_ms = ColumnInt64(stmt.stmt, 4);
+    row.is_default = sqlite3_column_int(stmt.stmt, 5) != 0;
+    row.layout_version = ColumnTextOptional(stmt.stmt, 6);
+    row.ui_prefs_json = ColumnTextOptional(stmt.stmt, 7);
+    return row;
+  }
+
+  bool StoreApi::ListWorkspaces(std::vector<WorkspaceRow> *out, std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+    const char *sql =
+        "SELECT workspace_id, name, created_at_ms, updated_at_ms, "
+        "last_opened_at_ms, is_default, layout_version, ui_prefs "
+        "FROM workspaces ORDER BY last_opened_at_ms DESC, updated_at_ms DESC, "
+        "workspace_id DESC";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        WorkspaceRow row;
+        row.workspace_id = ColumnText(stmt.stmt, 0);
+        row.name = ColumnText(stmt.stmt, 1);
+        row.created_at_ms = ColumnInt64(stmt.stmt, 2);
+        row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
+        row.last_opened_at_ms = ColumnInt64(stmt.stmt, 4);
+        row.is_default = sqlite3_column_int(stmt.stmt, 5) != 0;
+        row.layout_version = ColumnTextOptional(stmt.stmt, 6);
+        row.ui_prefs_json = ColumnTextOptional(stmt.stmt, 7);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::DeleteWorkspace(const std::string &workspace_id, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (workspace_id.empty())
+    {
+      if (error)
+        *error = "workspace_id is required";
+      return false;
+    }
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    {
+      const char *sql = "DELETE FROM panes WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql = "DELETE FROM tabs WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql = "DELETE FROM workspaces WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::SetDefaultWorkspace(const std::string &workspace_id, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (workspace_id.empty())
+    {
+      if (error)
+        *error = "workspace_id is required";
+      return false;
+    }
+    if (!WorkspaceExists(db, workspace_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "workspace not found";
+      }
+      return false;
+    }
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    {
+      const char *sql = "UPDATE workspaces SET is_default=0";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql =
+          "UPDATE workspaces SET is_default=1, updated_at_ms=? WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_text(stmt.stmt, 2, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::UpdateWorkspaceLastOpened(const std::string &workspace_id,
+                                           int64_t last_opened_at_ms,
+                                           std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (workspace_id.empty())
+    {
+      if (error)
+        *error = "workspace_id is required";
+      return false;
+    }
+    const char *sql =
+        "UPDATE workspaces SET last_opened_at_ms=?, updated_at_ms=? "
+        "WHERE workspace_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    const auto now_ms = (last_opened_at_ms > 0) ? last_opened_at_ms : NowUnixMs();
+    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(now_ms));
+    sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(NowUnixMs()));
+    sqlite3_bind_text(stmt.stmt, 3, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  bool StoreApi::CreateTab(const std::string &workspace_id, const std::string &title_last,
+                           const std::string &url_last, const std::string &color,
+                           const std::string &resume_state,
+                           const std::optional<std::string> &last_scroll_json,
+                           const std::optional<std::string> &offline_artifacts_json,
+                           TabRow *out, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    if (workspace_id.empty())
+    {
+      if (error)
+        *error = "workspace_id is required";
+      return false;
+    }
+    if (!WorkspaceExists(db, workspace_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "workspace not found";
+      }
+      return false;
+    }
+    int64_t next_pos = 0;
+    if (!NextTabPosition(db, workspace_id, &next_pos, error))
+    {
+      return false;
+    }
+    TabRow row;
+    row.tab_id = NewUuidV4();
+    row.workspace_id = workspace_id;
+    row.title_last = title_last;
+    row.url_last = url_last;
+    row.color = color;
+    row.resume_state = resume_state.empty() ? "unloaded" : resume_state;
+    row.last_scroll_json = last_scroll_json;
+    row.offline_artifacts_json = offline_artifacts_json;
+    row.position = next_pos;
+    if (!UpsertTabRow(row, error))
+    {
+      return false;
+    }
+    *out = row;
+    return true;
+  }
+
+  bool StoreApi::UpsertTabRow(const TabRow &row, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (row.tab_id.empty())
+    {
+      if (error)
+        *error = "tab_id is required";
+      return false;
+    }
+    const char *sql =
+        "INSERT INTO tabs (tab_id, workspace_id, title_last, url_last, color, "
+        "resume_state, last_scroll, offline_artifacts, position) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(tab_id) DO UPDATE SET "
+        "workspace_id=excluded.workspace_id, title_last=excluded.title_last, "
+        "url_last=excluded.url_last, color=excluded.color, "
+        "resume_state=excluded.resume_state, last_scroll=excluded.last_scroll, "
+        "offline_artifacts=excluded.offline_artifacts, position=excluded.position";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, row.tab_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, row.workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 3, row.title_last.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 4, row.url_last.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 5, row.color.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 6, row.resume_state.c_str(), -1, SQLITE_TRANSIENT);
+    if (!BindOptionalText(stmt.stmt, 7, row.last_scroll_json))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    if (!BindOptionalText(stmt.stmt, 8, row.offline_artifacts_json))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    sqlite3_bind_int64(stmt.stmt, 9, static_cast<sqlite3_int64>(row.position));
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  std::optional<TabRow> StoreApi::GetTab(const std::string &tab_id,
+                                         std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+    const char *sql =
+        "SELECT tab_id, workspace_id, title_last, url_last, color, "
+        "resume_state, last_scroll, offline_artifacts, position "
+        "FROM tabs WHERE tab_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_DONE)
+      return std::nullopt;
+    if (rc != SQLITE_ROW)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return std::nullopt;
+    }
+    TabRow row;
+    row.tab_id = ColumnText(stmt.stmt, 0);
+    row.workspace_id = ColumnText(stmt.stmt, 1);
+    row.title_last = ColumnText(stmt.stmt, 2);
+    row.url_last = ColumnText(stmt.stmt, 3);
+    row.color = ColumnText(stmt.stmt, 4);
+    row.resume_state = ColumnText(stmt.stmt, 5);
+    row.last_scroll_json = ColumnTextOptional(stmt.stmt, 6);
+    row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 7);
+    row.position = ColumnInt64(stmt.stmt, 8);
+    return row;
+  }
+
+  bool StoreApi::ListTabs(const std::string &workspace_id, std::vector<TabRow> *out,
+                          std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+    const char *sql =
+        "SELECT tab_id, workspace_id, title_last, url_last, color, "
+        "resume_state, last_scroll, offline_artifacts, position "
+        "FROM tabs WHERE workspace_id=? ORDER BY position ASC, tab_id ASC";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        TabRow row;
+        row.tab_id = ColumnText(stmt.stmt, 0);
+        row.workspace_id = ColumnText(stmt.stmt, 1);
+        row.title_last = ColumnText(stmt.stmt, 2);
+        row.url_last = ColumnText(stmt.stmt, 3);
+        row.color = ColumnText(stmt.stmt, 4);
+        row.resume_state = ColumnText(stmt.stmt, 5);
+        row.last_scroll_json = ColumnTextOptional(stmt.stmt, 6);
+        row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 7);
+        row.position = ColumnInt64(stmt.stmt, 8);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::DeleteTab(const std::string &tab_id, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (tab_id.empty())
+    {
+      if (error)
+        *error = "tab_id is required";
+      return false;
+    }
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    {
+      const char *sql = "DELETE FROM panes WHERE tab_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql = "DELETE FROM tabs WHERE tab_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::ReorderTabs(const std::string &workspace_id,
+                             const std::vector<std::string> &ordered_ids,
+                             std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (workspace_id.empty())
+    {
+      if (error)
+        *error = "workspace_id is required";
+      return false;
+    }
+    std::vector<TabRow> current;
+    if (!ListTabs(workspace_id, &current, error))
+    {
+      return false;
+    }
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> ordered;
+    ordered.reserve(current.size());
+    for (const auto &tab_id : ordered_ids)
+    {
+      if (tab_id.empty())
+        continue;
+      auto it = std::find_if(current.begin(), current.end(),
+                             [&](const TabRow &row)
+                             { return row.tab_id == tab_id; });
+      if (it == current.end())
+      {
+        continue;
+      }
+      if (seen.insert(tab_id).second)
+      {
+        ordered.push_back(tab_id);
+      }
+    }
+    for (const auto &row : current)
+    {
+      if (seen.insert(row.tab_id).second)
+      {
+        ordered.push_back(row.tab_id);
+      }
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    const char *sql = "UPDATE tabs SET position=? WHERE tab_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    int64_t pos = 0;
+    for (const auto &tab_id : ordered)
+    {
+      sqlite3_reset(stmt.stmt);
+      sqlite3_clear_bindings(stmt.stmt);
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(pos++));
+      sqlite3_bind_text(stmt.stmt, 2, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::CreatePane(const std::string &workspace_id, const std::string &tab_id,
+                            double x, double y, double w, double h,
+                            std::optional<int64_t> z_index, bool is_focused,
+                            PaneRow *out, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    if (workspace_id.empty() || tab_id.empty())
+    {
+      if (error)
+        *error = "workspace_id and tab_id are required";
+      return false;
+    }
+    if (!WorkspaceExists(db, workspace_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "workspace not found";
+      }
+      return false;
+    }
+    if (!TabExists(db, tab_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "tab not found";
+      }
+      return false;
+    }
+
+    int64_t next_z = 0;
+    if (z_index)
+    {
+      next_z = *z_index;
+    }
+    else if (!NextPaneZIndex(db, workspace_id, &next_z, error))
+    {
+      return false;
+    }
+
+    PaneRow row;
+    row.pane_id = NewUuidV4();
+    row.workspace_id = workspace_id;
+    row.tab_id = tab_id;
+    row.x = x;
+    row.y = y;
+    row.w = w;
+    row.h = h;
+    row.z_index = next_z;
+    row.is_focused = is_focused;
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    if (is_focused)
+    {
+      const char *sql = "UPDATE panes SET is_focused=0 WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    if (!UpsertPaneRow(row, error))
+    {
+      return false;
+    }
+    if (!txn.Commit(error))
+    {
+      return false;
+    }
+    *out = row;
+    return true;
+  }
+
+  bool StoreApi::UpsertPaneRow(const PaneRow &row, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (row.pane_id.empty())
+    {
+      if (error)
+        *error = "pane_id is required";
+      return false;
+    }
+    const char *sql =
+        "INSERT INTO panes (pane_id, workspace_id, tab_id, x, y, w, h, z_index, "
+        "is_focused) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(pane_id) DO UPDATE SET "
+        "workspace_id=excluded.workspace_id, tab_id=excluded.tab_id, "
+        "x=excluded.x, y=excluded.y, w=excluded.w, h=excluded.h, "
+        "z_index=excluded.z_index, is_focused=excluded.is_focused";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, row.pane_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, row.workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 3, row.tab_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_double(stmt.stmt, 4, row.x);
+    sqlite3_bind_double(stmt.stmt, 5, row.y);
+    sqlite3_bind_double(stmt.stmt, 6, row.w);
+    sqlite3_bind_double(stmt.stmt, 7, row.h);
+    sqlite3_bind_int64(stmt.stmt, 8, static_cast<sqlite3_int64>(row.z_index));
+    sqlite3_bind_int(stmt.stmt, 9, row.is_focused ? 1 : 0);
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  std::optional<PaneRow> StoreApi::GetPane(const std::string &pane_id,
+                                           std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+    const char *sql =
+        "SELECT pane_id, workspace_id, tab_id, x, y, w, h, z_index, is_focused "
+        "FROM panes WHERE pane_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, pane_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_DONE)
+      return std::nullopt;
+    if (rc != SQLITE_ROW)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return std::nullopt;
+    }
+    PaneRow row;
+    row.pane_id = ColumnText(stmt.stmt, 0);
+    row.workspace_id = ColumnText(stmt.stmt, 1);
+    row.tab_id = ColumnText(stmt.stmt, 2);
+    row.x = ColumnDouble(stmt.stmt, 3);
+    row.y = ColumnDouble(stmt.stmt, 4);
+    row.w = ColumnDouble(stmt.stmt, 5);
+    row.h = ColumnDouble(stmt.stmt, 6);
+    row.z_index = ColumnInt64(stmt.stmt, 7);
+    row.is_focused = sqlite3_column_int(stmt.stmt, 8) != 0;
+    return row;
+  }
+
+  bool StoreApi::ListPanes(const std::string &workspace_id, std::vector<PaneRow> *out,
+                           std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+    const char *sql =
+        "SELECT pane_id, workspace_id, tab_id, x, y, w, h, z_index, is_focused "
+        "FROM panes WHERE workspace_id=? ORDER BY z_index ASC, pane_id ASC";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        PaneRow row;
+        row.pane_id = ColumnText(stmt.stmt, 0);
+        row.workspace_id = ColumnText(stmt.stmt, 1);
+        row.tab_id = ColumnText(stmt.stmt, 2);
+        row.x = ColumnDouble(stmt.stmt, 3);
+        row.y = ColumnDouble(stmt.stmt, 4);
+        row.w = ColumnDouble(stmt.stmt, 5);
+        row.h = ColumnDouble(stmt.stmt, 6);
+        row.z_index = ColumnInt64(stmt.stmt, 7);
+        row.is_focused = sqlite3_column_int(stmt.stmt, 8) != 0;
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::DeletePane(const std::string &pane_id, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (pane_id.empty())
+    {
+      if (error)
+        *error = "pane_id is required";
+      return false;
+    }
+    const char *sql = "DELETE FROM panes WHERE pane_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, pane_id.c_str(), -1, SQLITE_TRANSIENT);
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  bool StoreApi::ReorderPanes(const std::string &workspace_id,
+                              const std::vector<std::string> &ordered_ids,
+                              std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (workspace_id.empty())
+    {
+      if (error)
+        *error = "workspace_id is required";
+      return false;
+    }
+    std::vector<PaneRow> current;
+    if (!ListPanes(workspace_id, &current, error))
+    {
+      return false;
+    }
+    std::unordered_set<std::string> seen;
+    std::vector<std::string> ordered;
+    ordered.reserve(current.size());
+    for (const auto &pane_id : ordered_ids)
+    {
+      if (pane_id.empty())
+        continue;
+      auto it = std::find_if(current.begin(), current.end(),
+                             [&](const PaneRow &row)
+                             { return row.pane_id == pane_id; });
+      if (it == current.end())
+      {
+        continue;
+      }
+      if (seen.insert(pane_id).second)
+      {
+        ordered.push_back(pane_id);
+      }
+    }
+    for (const auto &row : current)
+    {
+      if (seen.insert(row.pane_id).second)
+      {
+        ordered.push_back(row.pane_id);
+      }
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    const char *sql = "UPDATE panes SET z_index=? WHERE pane_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    int64_t z = 0;
+    for (const auto &pane_id : ordered)
+    {
+      sqlite3_reset(stmt.stmt);
+      sqlite3_clear_bindings(stmt.stmt);
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(z++));
+      sqlite3_bind_text(stmt.stmt, 2, pane_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::FocusPane(const std::string &workspace_id, const std::string &pane_id,
+                           std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (workspace_id.empty() || pane_id.empty())
+    {
+      if (error)
+        *error = "workspace_id and pane_id are required";
+      return false;
+    }
+    if (!PaneExists(db, pane_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "pane not found";
+      }
+      return false;
+    }
+    const char *sql =
+        "UPDATE panes SET is_focused=CASE WHEN pane_id=? THEN 1 ELSE 0 END "
+        "WHERE workspace_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, pane_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    return StepDone(db, stmt.stmt, error);
   }
 
   bool StoreApi::QueryView(const std::string &view_id, const ViewQueryParams &params,
