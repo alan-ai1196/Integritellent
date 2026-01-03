@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "app/workspace_layout.h"
+#include "app/operation_manager.h"
 #include "adapters/adapter_runtime.h"
 #include "adapters/adapter_store.h"
 #include "audit/action_log.h"
@@ -204,6 +205,7 @@ namespace aw::runner
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
     bool ui_ops_selfcheck = false;
+    bool ui_freeze_selfcheck = false;
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
     std::optional<std::filesystem::path> export_workspace;
@@ -313,6 +315,12 @@ namespace aw::runner
       if (a == L"--ui-ops-selfcheck")
       {
         out.ui_ops_selfcheck = true;
+        continue;
+      }
+
+      if (a == L"--ui-freeze-selfcheck")
+      {
+        out.ui_freeze_selfcheck = true;
         continue;
       }
       if (a == L"--workspace-repair")
@@ -623,6 +631,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
     printf("  IntegritellentRunner.exe --ui-ops-selfcheck\n");
+    printf("  IntegritellentRunner.exe --ui-freeze-selfcheck\n");
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
     printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
@@ -2034,6 +2043,175 @@ namespace aw::runner
     return true;
   }
 
+  bool RunUiFreezeSelfcheck(std::string *summary, std::string *error)
+  {
+    // Isolated APPDATA ensures we test the same runtime paths/gates as the app.
+    const auto run_id =
+        "ui_freeze_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto actions_path = aw::util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to create actions log" : err;
+        return false;
+      }
+    }
+
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+
+    // Ensure baseline schema exists.
+    try
+    {
+      auto f = worker->Post([&](aw::store::StoreApi &api)
+                            {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
+        }
+        return true; });
+      (void)f.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // Execute a "Freeze"-like operation with bounded timeouts and deterministic
+    // terminal status. This does not rely on a live WebPanel.
+    aw::app::OperationManager ops;
+    const std::string note = "ui_freeze_selfcheck";
+    const auto op_id = ops.Start("freeze", "Freeze started", {{"note", note}});
+    ops.UpdateMessage(op_id, "Writing snapshot...");
+
+    aw::integrations::SnapshotCreateParams params;
+    params.title = "Manual Snapshot";
+    params.kind = "manual";
+    params.reason = "manual_freeze";
+    params.note = note;
+    params.pinned = false;
+    params.payload = nlohmann::json{{"snapshot_version", "0.1"},
+                                    {"kind", "manual"},
+                                    {"reason", "manual_freeze"},
+                                    {"created_at_ms", NowUnixMs()},
+                                    {"workspace_id", aw::integrations::kWorkspaceRootBlockId},
+                                    {"layout", nlohmann::json::object()},
+                                    {"web_states",
+                                     nlohmann::json::array({{{"block_id", "webpanel"},
+                                                             {"url", ""},
+                                                             {"captured_at_ms", NowUnixMs()},
+                                                             {"scroll_ratio", 0.0},
+                                                             {"errors",
+                                                              nlohmann::json::array({"selfcheck_no_webpanel"})}}})}};
+
+    std::string snapshot_id;
+    auto future = worker->Post([params](aw::store::StoreApi &api)
+                               {
+      aw::integrations::SnapshotRecord record;
+      std::string err;
+      if (!aw::integrations::CreateSnapshotBlock(api, params, &record, &err))
+      {
+        throw std::runtime_error(err.empty() ? "CreateSnapshotBlock failed" : err);
+      }
+      return record; });
+
+    try
+    {
+      const auto status = future.wait_for(std::chrono::seconds(10));
+      if (status != std::future_status::ready)
+      {
+        ops.Fail(op_id, 504, "timeout writing snapshot", "Freeze timeout",
+                 {{"stage", "write_snapshot"}});
+      }
+      else
+      {
+        const auto record = future.get();
+        snapshot_id = record.snapshot_id;
+        ops.Succeed(op_id, "Freeze complete", {{"snapshot_id", snapshot_id}});
+      }
+    }
+    catch (const std::exception &e)
+    {
+      ops.Fail(op_id, 500, e.what(), "Freeze failed", {{"stage", "write_snapshot"}});
+    }
+
+    // Verify op reaches a terminal state within a bounded time.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+      const auto st = ops.Get(op_id);
+      if (st && (st->state == "success" || st->state == "failed"))
+      {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+
+    const auto st = ops.Get(op_id);
+    if (!st || (st->state != "success" && st->state != "failed"))
+    {
+      if (error)
+        *error = "freeze op did not reach terminal state";
+      worker->StopAndJoin();
+      return false;
+    }
+
+    if (st->state == "success")
+    {
+      // Validate the snapshot row exists.
+      try
+      {
+        auto check = worker->Post([snapshot_id](aw::store::StoreApi &api)
+                                  {
+          std::string err;
+          const auto row = api.GetBlock(snapshot_id, &err);
+          if (!row)
+          {
+            throw std::runtime_error(err.empty() ? "snapshot not found" : err);
+          }
+          return true; });
+        (void)check.get();
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = std::string("snapshot validation failed: ") + e.what();
+        worker->StopAndJoin();
+        return false;
+      }
+    }
+
+    worker->StopAndJoin();
+    if (summary)
+    {
+      *summary = "op_id=" + op_id + " state=" + st->state +
+                 (snapshot_id.empty() ? "" : (" snapshot_id=" + snapshot_id));
+    }
+    return true;
+  }
+
   bool VerifyOrphanRepairScenario(std::string *error)
   {
     const std::string run_id =
@@ -2791,6 +2969,68 @@ namespace aw::runner
                             std::string *report,
                             std::string *error)
   {
+    // Isolated APPDATA ensures this selfcheck is deterministic and does not depend
+    // on whatever may (or may not) exist in the developer's real AppData.
+    const auto run_id =
+        "snapshot_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto actions_path = aw::util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to create actions log" : err;
+        return false;
+      }
+
+      // Seed a minimal actions log if empty, with event types that map to
+      // auto-snapshot reasons (see MapEventTypeToReason).
+      std::error_code ec;
+      const auto size = std::filesystem::file_size(actions_path, ec);
+      if (!ec && size == 0)
+      {
+        std::ofstream out(actions_path,
+                          std::ios::out | std::ios::binary | std::ios::trunc);
+        if (!out.is_open())
+        {
+          if (error)
+            *error = "failed to write actions log";
+          return false;
+        }
+
+        const int64_t base_ts = 1000;
+        out << aw::util::DumpCanonical(nlohmann::json{{"kind", "run_start"},
+                                                      {"ts_ms", base_ts},
+                                                      {"run_id", run_id}})
+            << "\n";
+        out << aw::util::DumpCanonical(nlohmann::json{{"kind", "run_success"},
+                                                      {"ts_ms", base_ts + 1},
+                                                      {"run_id", run_id}})
+            << "\n";
+        out << aw::util::DumpCanonical(nlohmann::json{{"kind", "rebuild_enter"},
+                                                      {"ts_ms", base_ts + 2},
+                                                      {"run_id", run_id}})
+            << "\n";
+      }
+    }
+
     aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
     auto future = worker.Post([&](aw::store::StoreApi &api)
                               {
@@ -2830,8 +3070,7 @@ namespace aw::runner
         fail(err.empty() ? "snapshots_manual view missing" : err);
       }
 
-      const auto actions_path =
-          aw::util::GetActionsLogPath();
+      const auto actions_path = aw::util::GetActionsLogPath();
       if (!std::filesystem::exists(actions_path)) {
         fail("actions log missing: " + actions_path.string());
       }
@@ -6026,7 +6265,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6053,7 +6293,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6081,7 +6322,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
+        args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6109,7 +6351,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck)
+        args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6137,7 +6380,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck)
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_freeze_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6160,12 +6404,43 @@ int wmain(int argc, wchar_t *argv[])
     printf("UI OPS SELFCHECK OK\n");
     return 0;
   }
+
+  if (args.ui_freeze_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunUiFreezeSelfcheck(&report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("UI FREEZE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("UI FREEZE SELFCHECK OK\n");
+    return 0;
+  }
   if (args.workspace_repair)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6275,7 +6550,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
         args.export_workspace || args.import_workspace || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6297,7 +6573,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
       !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
-      !args.indexer_selfcheck && !args.ui_ops_selfcheck)
+      !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck)
   {
     aw::runner::PrintUsage();
     return 2;

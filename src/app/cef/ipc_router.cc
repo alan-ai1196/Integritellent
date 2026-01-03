@@ -394,7 +394,13 @@ namespace aw
                   {
     IpcResponse resp;
     try {
-      resp = future.get();
+      // Never wait indefinitely for a worker callback.
+      const auto status = future.wait_for(std::chrono::seconds(60));
+      if (status != std::future_status::ready) {
+        resp = ErrorResponse(504, "timeout waiting for async operation");
+      } else {
+        resp = future.get();
+      }
     } catch (const std::exception& e) {
       resp = ErrorResponse(500, e.what());
     }
@@ -609,8 +615,9 @@ namespace aw
       std::string op_id;
       std::string note;
 
-      int total_budget_ms = 2000;
-      int per_panel_budget_ms = 300;
+      int total_budget_ms = 10 * 1000;
+      int per_panel_budget_ms = 10 * 1000;
+      int write_budget_ms = 10 * 1000;
       bool finished = false;
       bool panel_pending = false;
 
@@ -648,9 +655,6 @@ namespace aw
             web ? web->GetMainFrame()->GetURL().ToString() : std::string();
         web_state["url"] = url;
 
-        PostDelayedToUi(total_budget_ms, [self]()
-                        { self->OnTotalTimeout(); });
-
         if (!web || !devtools)
         {
           web_state["scroll_ratio"] = 0.0;
@@ -670,6 +674,10 @@ namespace aw
 
         panel_pending = true;
         main_window->op_manager().UpdateMessage(op_id, "Capturing WebPanel scroll...");
+
+        // Only schedule watchdog timers when we're actually waiting on DevTools.
+        PostDelayedToUi(total_budget_ms, [self]()
+                        { self->OnTotalTimeout(); });
         PostDelayedToUi(per_panel_budget_ms, [self]()
                         { self->OnPanelTimeout(); });
 
@@ -810,7 +818,16 @@ namespace aw
           IpcResponse resp;
           try
           {
-            resp = future.get();
+            const auto status =
+                future.wait_for(std::chrono::milliseconds(self->write_budget_ms));
+            if (status != std::future_status::ready)
+            {
+              resp = ErrorResponse(504, "timeout writing snapshot");
+            }
+            else
+            {
+              resp = future.get();
+            }
           }
           catch (const std::exception &e)
           {
@@ -828,12 +845,20 @@ namespace aw
             {
               details = nlohmann::json::object();
             }
+            spdlog::info("FreezeSnapshot completed op_id={} snapshot_id={}",
+                         self->op_id,
+                         details.value("snapshot_id", std::string("")));
             self->main_window->op_manager().Succeed(self->op_id, "Freeze complete", details);
           }
           else
           {
+            spdlog::error("FreezeSnapshot failed op_id={} code={} error={}", self->op_id,
+                          resp.error_code, resp.error);
+            nlohmann::json d;
+            d["stage"] = "write_snapshot";
+            d["web_state"] = self->web_state;
             self->main_window->op_manager().Fail(self->op_id, resp.error_code,
-                                                 resp.error, "Freeze failed");
+                                                 resp.error, "Freeze failed", d);
           } })
             .detach();
       }
@@ -2289,6 +2314,14 @@ namespace aw
         details["note"] = note;
         const auto op_id = main_window_->op_manager().Start("freeze", "Freeze started", details);
 
+        // Diagnostics (Release-safe): log enough to debug without DevTools.
+        const auto appdata_root = PathToUtf8(util::GetAppDataDir());
+        const auto workspace_db = PathToUtf8(util::GetWorkspaceDbPath());
+        const auto actions_log = PathToUtf8(util::GetActionsLogPath());
+        spdlog::info(
+            "FreezeSnapshot request received op_id={} note_len={} appdata_root={} workspace_db={} actions_log={}",
+            op_id, static_cast<int>(note.size()), appdata_root, workspace_db, actions_log);
+
         spdlog::info("UI_OP_START kind=freeze op_id={} note_len={}", op_id,
                      static_cast<int>(note.size()));
         audit::GlobalActionLog().Append(nlohmann::json{
@@ -2308,6 +2341,7 @@ namespace aw
         }
         else
         {
+          spdlog::info("FreezeSnapshot started op_id={}", op_id);
           auto ctx = std::make_shared<FreezeNowContext>();
           ctx->main_window = main_window_;
           ctx->worker = worker;
@@ -2855,6 +2889,9 @@ namespace aw
         const auto op_id =
             main_window_->op_manager().Start("reindex", "Reindex requested", details);
 
+        spdlog::info("ReindexLogs request received op_id={} from_beginning={}", op_id,
+                     from_beginning ? "true" : "false");
+
         spdlog::info("UI_OP_START kind=reindex op_id={} from_beginning={}", op_id,
                      from_beginning ? "true" : "false");
         audit::GlobalActionLog().Append(nlohmann::json{
@@ -2874,6 +2911,7 @@ namespace aw
 
         std::thread([main_window = main_window_, op_id, have_before, before]()
                     {
+          spdlog::info("ReindexLogs started op_id={}", op_id);
           const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
           int64_t baseline = have_before ? before.last_index_time_ms : 0;
           while (std::chrono::steady_clock::now() < deadline)
@@ -2881,12 +2919,14 @@ namespace aw
             aw::integrations::LogIndexerStatus now;
             if (!main_window->GetLogIndexerStatus(&now))
             {
+              spdlog::error("ReindexLogs failed op_id={} error=log indexer not ready", op_id);
               main_window->op_manager().Fail(op_id, 409, "log indexer not ready",
                                              "Reindex failed");
               return;
             }
             if (!now.last_error.empty() && now.state == "error")
             {
+              spdlog::error("ReindexLogs failed op_id={} error={}", op_id, now.last_error);
               main_window->op_manager().Fail(op_id, 500, now.last_error,
                                              "Reindex failed",
                                              {{"indexer", {{"state", now.state},
@@ -2895,6 +2935,8 @@ namespace aw
             }
             if (baseline == 0 || now.last_index_time_ms > baseline)
             {
+              spdlog::info("ReindexLogs completed op_id={} state={} last_offset={}", op_id,
+                           now.state, now.last_offset);
               main_window->op_manager().Succeed(op_id, "Reindex accepted",
                                                 {{"indexer", {{"state", now.state},
                                                              {"last_index_time", now.last_index_time_ms},
@@ -2905,6 +2947,7 @@ namespace aw
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
           }
 
+          spdlog::error("ReindexLogs failed op_id={} error=timeout waiting for indexer tick", op_id);
           main_window->op_manager().Fail(op_id, 504, "timeout waiting for indexer tick",
                                          "Reindex timeout"); })
             .detach();

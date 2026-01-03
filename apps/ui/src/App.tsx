@@ -946,15 +946,27 @@ export function App() {
                           style={{ marginLeft: 8 }}
                           onClick={async () => {
                             try {
-                              await navigator.clipboard.writeText(
-                                JSON.stringify(reindexOp, null, 2)
-                              );
+                              await copyDiagnostics("reindex", {
+                                op_id: reindexLastOpId,
+                                from_beginning: reindexFromBeginning,
+                                timed_out: reindexTimedOut,
+                                status: reindexOp
+                              });
                             } catch {
                             }
                           }}
                         >
                           Copy diagnostics
                         </button>
+                        {reindexTimedOut ? (
+                          <button
+                            style={{ marginLeft: 8 }}
+                            onClick={() => void requestReindex()}
+                            disabled={workspaceLoading || reindexBusy}
+                          >
+                            Retry
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
                   </div>
@@ -2259,34 +2271,113 @@ export function App() {
     return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
   }
 
+  class OpCancelledError extends Error {
+    constructor() {
+      super("Operation cancelled");
+      this.name = "OpCancelledError";
+    }
+  }
+
+  class OpTimedOutError extends Error {
+    opId: string;
+    lastStatus: OpStatusResponse | null;
+    constructor(opId: string, lastStatus: OpStatusResponse | null, msg?: string) {
+      super(msg || `Operation timed out (op_id=${opId})`);
+      this.name = "OpTimedOutError";
+      this.opId = opId;
+      this.lastStatus = lastStatus;
+    }
+  }
+
+  async function copyDiagnostics(kind: "freeze" | "reindex", payload: any) {
+    // Best-effort diagnostics that work even when DevTools is gated.
+    let tail: any = null;
+    try {
+      tail = await nativeCall<any>("tailLogs", {
+        max_lines: 250,
+        filter: kind === "freeze" ? "Freeze" : "Reindex"
+      });
+    } catch {
+      // ignore
+    }
+
+    const diag = {
+      kind,
+      ts: new Date().toISOString(),
+      payload,
+      tailLogs: tail
+    };
+
+    await navigator.clipboard.writeText(JSON.stringify(diag, null, 2));
+  }
+
   async function waitForOp(
     opId: string,
     onUpdate: (st: OpStatusResponse) => void,
-    timeoutMs = 30_000,
-    pollMs = 250
+    opts?: {
+      timeoutMs?: number;
+      pollMs?: number;
+      shouldAbort?: () => boolean;
+    }
   ): Promise<OpStatusResponse> {
+    const timeoutMs = opts?.timeoutMs ?? 30_000;
+    const pollMs = opts?.pollMs ?? 250;
+    const shouldAbort = opts?.shouldAbort;
     const deadline = Date.now() + timeoutMs;
+    let last: OpStatusResponse | null = null;
     while (Date.now() < deadline) {
+      if (shouldAbort && shouldAbort()) {
+        throw new OpCancelledError();
+      }
       const st = await nativeCall<OpStatusResponse>("workspace.getOpStatus", { op_id: opId });
+      last = st;
       onUpdate(st);
       if (st.state === "success" || st.state === "failed") {
         return st;
       }
       await sleep(pollMs);
     }
-    throw new Error(`Operation timed out (op_id=${opId})`);
+    throw new OpTimedOutError(opId, last);
+  }
+
+  const freezeRunRef = React.useRef<number>(0);
+  const [freezeTimedOut, setFreezeTimedOut] = useState<boolean>(false);
+  const [freezeLastOpId, setFreezeLastOpId] = useState<string>("");
+
+  function cancelFreezeModal() {
+    // Never hard-lock the UI: allow closing at any time.
+    freezeRunRef.current++;
+    setSnapshotBusy(false);
+    setSnapshotModalOpen(false);
+    setSnapshotNote("");
   }
 
   async function createSnapshot() {
+    const runToken = ++freezeRunRef.current;
     setSnapshotBusy(true);
     setSnapshotError("");
     setFreezeOp(null);
+    setFreezeTimedOut(false);
+    setFreezeLastOpId("");
     try {
       const start = await nativeCall<{ ok: boolean; op_id: string }>(
         "workspace.freezeNow",
         snapshotNote ? { note: snapshotNote } : {}
       );
-      const final = await waitForOp(start.op_id, setFreezeOp, 45_000, 250);
+      setFreezeLastOpId(start.op_id);
+      const final = await waitForOp(
+        start.op_id,
+        (st) => {
+          if (freezeRunRef.current === runToken) {
+            setFreezeOp(st);
+          }
+        },
+        {
+          timeoutMs: 30_000,
+          pollMs: 250,
+          shouldAbort: () => freezeRunRef.current !== runToken
+        }
+      );
       if (final.state !== "success") {
         const msg = final.error || final.message || "Freeze failed";
         throw new Error(msg);
@@ -2296,12 +2387,25 @@ export function App() {
         setSnapshotLastId(snapId);
       }
       await refreshSnapshots();
-      setSnapshotModalOpen(false);
-      setSnapshotNote("");
+      if (freezeRunRef.current === runToken) {
+        setSnapshotModalOpen(false);
+        setSnapshotNote("");
+      }
     } catch (e) {
-      setSnapshotError((e as Error).message);
+      if (e instanceof OpCancelledError) {
+        // user closed the modal; do not show as error
+      } else if (e instanceof OpTimedOutError) {
+        setFreezeTimedOut(true);
+        setSnapshotError(
+          "Freeze is taking longer than expected. You can close this dialog, retry, or copy diagnostics."
+        );
+      } else {
+        setSnapshotError((e as Error).message);
+      }
     } finally {
-      setSnapshotBusy(false);
+      if (freezeRunRef.current === runToken) {
+        setSnapshotBusy(false);
+      }
     }
   }
 
@@ -2434,23 +2538,54 @@ export function App() {
     }
   }
 
+  const reindexRunRef = React.useRef<number>(0);
+  const [reindexTimedOut, setReindexTimedOut] = useState<boolean>(false);
+  const [reindexLastOpId, setReindexLastOpId] = useState<string>("");
+
   async function requestReindex() {
+    const runToken = ++reindexRunRef.current;
     setWorkspaceError("");
     setReindexOp(null);
+    setReindexTimedOut(false);
+    setReindexLastOpId("");
     setReindexBusy(true);
     try {
       const start = await nativeCall<{ ok: boolean; op_id: string }>("workspace.reindexLogs", {
         from_beginning: reindexFromBeginning
       });
-      const final = await waitForOp(start.op_id, setReindexOp, 15_000, 250);
+      setReindexLastOpId(start.op_id);
+      const final = await waitForOp(
+        start.op_id,
+        (st) => {
+          if (reindexRunRef.current === runToken) {
+            setReindexOp(st);
+          }
+        },
+        {
+          timeoutMs: 30_000,
+          pollMs: 250,
+          shouldAbort: () => reindexRunRef.current !== runToken
+        }
+      );
       if (final.state !== "success") {
         const msg = final.error || final.message || "Reindex failed";
         throw new Error(msg);
       }
     } catch (e) {
-      setWorkspaceError((e as Error).message);
+      if (e instanceof OpTimedOutError) {
+        setReindexTimedOut(true);
+        setWorkspaceError(
+          "Reindex is taking longer than expected. You can keep using the app, retry, or copy diagnostics."
+        );
+      } else if (e instanceof OpCancelledError) {
+        // ignore
+      } else {
+        setWorkspaceError((e as Error).message);
+      }
     } finally {
-      setReindexBusy(false);
+      if (reindexRunRef.current === runToken) {
+        setReindexBusy(false);
+      }
     }
   }
 
@@ -2683,19 +2818,35 @@ export function App() {
               onChange={(e) => setSnapshotNote(e.target.value)}
             />
             <div className="modal-actions">
-              <button
-                onClick={() => {
-                  setSnapshotModalOpen(false);
-                  setSnapshotNote("");
-                }}
-                disabled={snapshotBusy}
-              >
-                Cancel
-              </button>
+              <button onClick={cancelFreezeModal}>Cancel</button>
               <button onClick={() => void createSnapshot()} disabled={snapshotBusy}>
                 {snapshotBusy ? "Freezing..." : "Freeze"}
               </button>
             </div>
+            {snapshotError ? (
+              <div className="muted" style={{ marginTop: 8 }}>
+                <div>{snapshotError}</div>
+                <div style={{ marginTop: 6 }}>
+                  <button
+                    onClick={() =>
+                      void copyDiagnostics("freeze", {
+                        op_id: freezeLastOpId,
+                        note_len: snapshotNote.length,
+                        timed_out: freezeTimedOut,
+                        status: freezeOp
+                      })
+                    }
+                  >
+                    Copy diagnostics
+                  </button>
+                  {freezeTimedOut ? (
+                    <button style={{ marginLeft: 8 }} onClick={() => void createSnapshot()}>
+                      Retry
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}

@@ -172,6 +172,8 @@ add_executable(AgenticWorkspace WIN32
 
 add_executable(IntegritellentRunner
   src/runner/main.cc
+  src/app/operation_manager.cc
+  src/app/operation_manager.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
   src/bridge/devtools_client.cc
