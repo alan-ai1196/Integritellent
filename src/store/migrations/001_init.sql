@@ -1,9 +1,4 @@
 -- 001_init.sql
-CREATE TABLE IF NOT EXISTS schema_version (
-  version INTEGER PRIMARY KEY,
-  applied_at INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS blocks (
   id TEXT PRIMARY KEY,
   type TEXT NOT NULL,
