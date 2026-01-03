@@ -99,9 +99,4 @@ namespace aw::util
     return GetAppDataDir() / "logs";
   }
 
-  std::filesystem::path GetActionsLogPath()
-  {
-    return GetLogsDirPath() / "actions.jsonl";
-  }
-
 } // namespace aw::util

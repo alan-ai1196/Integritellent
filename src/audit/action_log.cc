@@ -3,7 +3,7 @@
 #include <fstream>
 
 #include "spdlog/spdlog.h"
-#include "util/build_info.h"
+#include "util/app_paths.h"
 #include "util/fs.h"
 
 namespace aw::audit
@@ -12,6 +12,13 @@ namespace aw::audit
   ActionLog::ActionLog(std::filesystem::path path) : path_(std::move(path))
   {
     util::EnsureDir(path_.parent_path());
+    // Touch the file so readers (LogIndexer) can stat/open it even before any
+    // events are appended.
+    std::string err;
+    if (!util::EnsureActionsLogExists(path_, &err))
+    {
+      spdlog::warn("ActionLog: failed to ensure actions log exists: {}", err);
+    }
   }
 
   void ActionLog::Append(const nlohmann::json &entry)
@@ -28,7 +35,6 @@ namespace aw::audit
 
   ActionLog &GlobalActionLog()
   {
-    // Use lazy initialization to ensure GetAppDataDir() respects --appdata-root
     static ActionLog log(util::GetActionsLogPath());
     return log;
   }

@@ -43,7 +43,12 @@ namespace aw::integrations
     {
       return;
     }
-    spdlog::info("LogIndexerService: actions log path = {}", actions_path_.string());
+    {
+      std::error_code ec;
+      const auto abs = std::filesystem::absolute(actions_path_, ec);
+      spdlog::info("LOG_INDEXER_SERVICE_START source={} actions_log={}",
+                   source_, (ec ? actions_path_ : abs).string());
+    }
     {
       std::lock_guard<std::mutex> lock(mu_);
       status_.state = "idle";
@@ -73,12 +78,13 @@ namespace aw::integrations
 
   void LogIndexerService::RequestReindex(bool from_beginning)
   {
-    spdlog::info("LogIndexerService: reindex requested (from_beginning={})", from_beginning);
     {
       std::lock_guard<std::mutex> lock(mu_);
       reindex_requested_ = true;
       reindex_from_beginning_ = from_beginning;
     }
+    spdlog::info("LOG_INDEXER_REINDEX_REQUESTED source={} from_beginning={}", source_,
+                 from_beginning ? "true" : "false");
     cv_.notify_one();
   }
 

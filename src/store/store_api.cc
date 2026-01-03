@@ -14,2472 +14,3224 @@
 #include "store/store_db.h"
 #include "util/json_canon.h"
 
-namespace aw::store {
-namespace {
+namespace aw::store
+{
+  namespace
+  {
 
-constexpr size_t kMaxValueJsonBytes = 64 * 1024;
-std::atomic<uint64_t> g_savepoint_id{1};
+    constexpr size_t kMaxValueJsonBytes = 64 * 1024;
+    std::atomic<uint64_t> g_savepoint_id{1};
 
-struct ScopedStmt {
-  sqlite3_stmt* stmt = nullptr;
-  ~ScopedStmt() {
-    if (stmt) {
-      sqlite3_finalize(stmt);
+    struct ScopedStmt
+    {
+      sqlite3_stmt *stmt = nullptr;
+      ~ScopedStmt()
+      {
+        if (stmt)
+        {
+          sqlite3_finalize(stmt);
+        }
+      }
+    };
+
+    bool Prepare(sqlite3 *db, const char *sql, sqlite3_stmt **stmt, std::string *error);
+
+    bool Exec(sqlite3 *db, const char *sql, std::string *error)
+    {
+      char *err_msg = nullptr;
+      const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &err_msg);
+      if (rc != SQLITE_OK)
+      {
+        if (error)
+        {
+          if (err_msg)
+          {
+            *error = err_msg;
+          }
+          else
+          {
+            *error = sqlite3_errmsg(db);
+          }
+        }
+        sqlite3_free(err_msg);
+        return false;
+      }
+      return true;
     }
-  }
-};
 
-bool Exec(sqlite3* db, const char* sql, std::string* error) {
-  char* err_msg = nullptr;
-  const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &err_msg);
-  if (rc != SQLITE_OK) {
-    if (error) {
-      if (err_msg) {
-        *error = err_msg;
-      } else {
+    bool HasTable(sqlite3 *db, const char *name, std::string *error)
+    {
+      if (!db || !name)
+      {
+        if (error)
+          *error = "db or name is null";
+        return false;
+      }
+      const char *sql =
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1 LIMIT 1";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, name, -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+        return true;
+      if (rc == SQLITE_DONE)
+        return false;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+
+    bool EnsureLogIndexerTables(sqlite3 *db, std::string *error)
+    {
+      // Keep in sync with migrations 003_log_indexer + 006_log_indexer_backfill.
+      // We intentionally do this lazily so template DBs can remain minimal until the
+      // indexer (or log event queries) are actually used.
+      if (!db)
+      {
+        if (error)
+          *error = "db is null";
+        return false;
+      }
+
+      std::string local_err;
+      const bool has_state = HasTable(db, "log_index_state", &local_err);
+      if (!local_err.empty())
+      {
+        if (error)
+          *error = local_err;
+        return false;
+      }
+      local_err.clear();
+      const bool has_index = HasTable(db, "log_event_index", &local_err);
+      if (!local_err.empty())
+      {
+        if (error)
+          *error = local_err;
+        return false;
+      }
+      if (has_state && has_index)
+      {
+        return true;
+      }
+
+      const char *sql = R"sql(
+CREATE TABLE IF NOT EXISTS log_index_state (
+  source TEXT PRIMARY KEY,
+  file_path TEXT NOT NULL,
+  last_offset INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS log_event_index (
+  event_id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  file_offset INTEGER NOT NULL,
+  byte_len INTEGER NOT NULL,
+  payload_hash TEXT NOT NULL,
+  ts_ms INTEGER NOT NULL,
+  event_type TEXT NOT NULL,
+  run_id TEXT NULL,
+  event_seq INTEGER NULL,
+  summary TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_log_event_index_run_ts ON log_event_index(run_id, ts_ms);
+CREATE INDEX IF NOT EXISTS idx_log_event_index_type_ts ON log_event_index(event_type, ts_ms);
+CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(file_path, file_offset);
+)sql";
+      return Exec(db, sql, error);
+    }
+
+    class Transaction
+    {
+    public:
+      Transaction(sqlite3 *db, std::string *error) : db_(db)
+      {
+        if (!db_)
+        {
+          if (error)
+            *error = "db is null";
+          return;
+        }
+        if (sqlite3_get_autocommit(db_) == 0)
+        {
+          nested_ = true;
+          savepoint_name_ = "sp_" + std::to_string(g_savepoint_id.fetch_add(1));
+          const std::string sql = "SAVEPOINT " + savepoint_name_;
+          ok_ = Exec(db_, sql.c_str(), error);
+        }
+        else
+        {
+          ok_ = Exec(db_, "BEGIN IMMEDIATE;", error);
+        }
+      }
+      ~Transaction()
+      {
+        if (ok_ && !committed_)
+        {
+          if (nested_)
+          {
+            const std::string rollback_sql = "ROLLBACK TO " + savepoint_name_;
+            Exec(db_, rollback_sql.c_str(), nullptr);
+            const std::string release_sql = "RELEASE " + savepoint_name_;
+            Exec(db_, release_sql.c_str(), nullptr);
+          }
+          else
+          {
+            Exec(db_, "ROLLBACK;", nullptr);
+          }
+        }
+      }
+      bool ok() const { return ok_; }
+      bool Commit(std::string *error)
+      {
+        if (!ok_)
+        {
+          return false;
+        }
+        if (nested_)
+        {
+          const std::string sql = "RELEASE " + savepoint_name_;
+          committed_ = Exec(db_, sql.c_str(), error);
+        }
+        else
+        {
+          committed_ = Exec(db_, "COMMIT;", error);
+        }
+        return committed_;
+      }
+
+    private:
+      sqlite3 *db_ = nullptr;
+      bool ok_ = false;
+      bool committed_ = false;
+      bool nested_ = false;
+      std::string savepoint_name_;
+    };
+
+    sqlite3 *DbOrError(StoreDb *db, std::string *error)
+    {
+      if (!db || !db->db())
+      {
+        if (error)
+        {
+          *error = "workspace db is not open";
+        }
+        return nullptr;
+      }
+      return db->db();
+    }
+
+    bool Prepare(sqlite3 *db, const char *sql, sqlite3_stmt **stmt, std::string *error)
+    {
+      const int rc = sqlite3_prepare_v2(db, sql, -1, stmt, nullptr);
+      if (rc != SQLITE_OK)
+      {
+        if (error)
+        {
+          *error = sqlite3_errmsg(db);
+        }
+        return false;
+      }
+      return true;
+    }
+
+    bool StepDone(sqlite3 *db, sqlite3_stmt *stmt, std::string *error)
+    {
+      const int rc = sqlite3_step(stmt);
+      if (rc != SQLITE_DONE)
+      {
+        if (error)
+        {
+          *error = sqlite3_errmsg(db);
+        }
+        return false;
+      }
+      return true;
+    }
+
+    std::optional<std::string> ColumnTextOptional(sqlite3_stmt *stmt, int col)
+    {
+      if (sqlite3_column_type(stmt, col) == SQLITE_NULL)
+      {
+        return std::nullopt;
+      }
+      const unsigned char *text = sqlite3_column_text(stmt, col);
+      if (!text)
+      {
+        return std::string();
+      }
+      return std::string(reinterpret_cast<const char *>(text));
+    }
+
+    std::optional<int64_t> ColumnInt64Optional(sqlite3_stmt *stmt, int col)
+    {
+      if (sqlite3_column_type(stmt, col) == SQLITE_NULL)
+      {
+        return std::nullopt;
+      }
+      return static_cast<int64_t>(sqlite3_column_int64(stmt, col));
+    }
+
+    std::string ColumnText(sqlite3_stmt *stmt, int col)
+    {
+      const unsigned char *text = sqlite3_column_text(stmt, col);
+      if (!text)
+      {
+        return std::string();
+      }
+      return std::string(reinterpret_cast<const char *>(text));
+    }
+
+    int64_t ColumnInt64(sqlite3_stmt *stmt, int col)
+    {
+      if (sqlite3_column_type(stmt, col) == SQLITE_NULL)
+      {
+        return 0;
+      }
+      return static_cast<int64_t>(sqlite3_column_int64(stmt, col));
+    }
+
+    int64_t NowUnixMs()
+    {
+      using namespace std::chrono;
+      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    }
+
+    std::string NewBlockId()
+    {
+      static std::atomic<uint64_t> counter{1};
+      const auto now_ms = static_cast<uint64_t>(NowUnixMs());
+      const auto seq = counter.fetch_add(1);
+      return "blk_" + std::to_string(now_ms) + "_" + std::to_string(seq);
+    }
+
+    bool CanonicalizeJsonString(const std::string &input, std::string *output,
+                                std::string *error)
+    {
+      try
+      {
+        const auto parsed = aw::util::ParseJsonStrict(input);
+        *output = aw::util::DumpCanonical(parsed);
+        return true;
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+        {
+          *error = e.what();
+        }
+        return false;
+      }
+    }
+
+    bool ValidateValueSize(const std::string &value_json, std::string *error)
+    {
+      if (value_json.size() > kMaxValueJsonBytes)
+      {
+        if (error)
+        {
+          *error = "value_json exceeds 64KB cap";
+        }
+        return false;
+      }
+      return true;
+    }
+
+    bool BlockExists(sqlite3 *db, const std::string &block_id, std::string *error)
+    {
+      const char *sql = "SELECT 1 FROM blocks WHERE id=? LIMIT 1";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        return true;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        return false;
+      }
+      if (error)
+      {
         *error = sqlite3_errmsg(db);
       }
-    }
-    sqlite3_free(err_msg);
-    return false;
-  }
-  return true;
-}
-
-class Transaction {
- public:
-  Transaction(sqlite3* db, std::string* error) : db_(db) {
-    if (!db_) {
-      if (error) *error = "db is null";
-      return;
-    }
-    if (sqlite3_get_autocommit(db_) == 0) {
-      nested_ = true;
-      savepoint_name_ = "sp_" + std::to_string(g_savepoint_id.fetch_add(1));
-      const std::string sql = "SAVEPOINT " + savepoint_name_;
-      ok_ = Exec(db_, sql.c_str(), error);
-    } else {
-      ok_ = Exec(db_, "BEGIN IMMEDIATE;", error);
-    }
-  }
-  ~Transaction() {
-    if (ok_ && !committed_) {
-      if (nested_) {
-        const std::string rollback_sql = "ROLLBACK TO " + savepoint_name_;
-        Exec(db_, rollback_sql.c_str(), nullptr);
-        const std::string release_sql = "RELEASE " + savepoint_name_;
-        Exec(db_, release_sql.c_str(), nullptr);
-      } else {
-        Exec(db_, "ROLLBACK;", nullptr);
-      }
-    }
-  }
-  bool ok() const { return ok_; }
-  bool Commit(std::string* error) {
-    if (!ok_) {
       return false;
     }
-    if (nested_) {
-      const std::string sql = "RELEASE " + savepoint_name_;
-      committed_ = Exec(db_, sql.c_str(), error);
-    } else {
-      committed_ = Exec(db_, "COMMIT;", error);
-    }
-    return committed_;
-  }
 
- private:
-  sqlite3* db_ = nullptr;
-  bool ok_ = false;
-  bool committed_ = false;
-  bool nested_ = false;
-  std::string savepoint_name_;
-};
-
-sqlite3* DbOrError(StoreDb* db, std::string* error) {
-  if (!db || !db->db()) {
-    if (error) {
-      *error = "workspace db is not open";
-    }
-    return nullptr;
-  }
-  return db->db();
-}
-
-bool Prepare(sqlite3* db, const char* sql, sqlite3_stmt** stmt, std::string* error) {
-  const int rc = sqlite3_prepare_v2(db, sql, -1, stmt, nullptr);
-  if (rc != SQLITE_OK) {
-    if (error) {
-      *error = sqlite3_errmsg(db);
-    }
-    return false;
-  }
-  return true;
-}
-
-bool StepDone(sqlite3* db, sqlite3_stmt* stmt, std::string* error) {
-  const int rc = sqlite3_step(stmt);
-  if (rc != SQLITE_DONE) {
-    if (error) {
-      *error = sqlite3_errmsg(db);
-    }
-    return false;
-  }
-  return true;
-}
-
-std::optional<std::string> ColumnTextOptional(sqlite3_stmt* stmt, int col) {
-  if (sqlite3_column_type(stmt, col) == SQLITE_NULL) {
-    return std::nullopt;
-  }
-  const unsigned char* text = sqlite3_column_text(stmt, col);
-  if (!text) {
-    return std::string();
-  }
-  return std::string(reinterpret_cast<const char*>(text));
-}
-
-std::optional<int64_t> ColumnInt64Optional(sqlite3_stmt* stmt, int col) {
-  if (sqlite3_column_type(stmt, col) == SQLITE_NULL) {
-    return std::nullopt;
-  }
-  return static_cast<int64_t>(sqlite3_column_int64(stmt, col));
-}
-
-std::string ColumnText(sqlite3_stmt* stmt, int col) {
-  const unsigned char* text = sqlite3_column_text(stmt, col);
-  if (!text) {
-    return std::string();
-  }
-  return std::string(reinterpret_cast<const char*>(text));
-}
-
-int64_t ColumnInt64(sqlite3_stmt* stmt, int col) {
-  if (sqlite3_column_type(stmt, col) == SQLITE_NULL) {
-    return 0;
-  }
-  return static_cast<int64_t>(sqlite3_column_int64(stmt, col));
-}
-
-int64_t NowUnixMs() {
-  using namespace std::chrono;
-  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-}
-
-std::string NewBlockId() {
-  static std::atomic<uint64_t> counter{1};
-  const auto now_ms = static_cast<uint64_t>(NowUnixMs());
-  const auto seq = counter.fetch_add(1);
-  return "blk_" + std::to_string(now_ms) + "_" + std::to_string(seq);
-}
-
-bool CanonicalizeJsonString(const std::string& input, std::string* output,
-                            std::string* error) {
-  try {
-    const auto parsed = aw::util::ParseJsonStrict(input);
-    *output = aw::util::DumpCanonical(parsed);
-    return true;
-  } catch (const std::exception& e) {
-    if (error) {
-      *error = e.what();
-    }
-    return false;
-  }
-}
-
-bool ValidateValueSize(const std::string& value_json, std::string* error) {
-  if (value_json.size() > kMaxValueJsonBytes) {
-    if (error) {
-      *error = "value_json exceeds 64KB cap";
-    }
-    return false;
-  }
-  return true;
-}
-
-bool BlockExists(sqlite3* db, const std::string& block_id, std::string* error) {
-  const char* sql = "SELECT 1 FROM blocks WHERE id=? LIMIT 1";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_ROW) {
-    return true;
-  }
-  if (rc == SQLITE_DONE) {
-    return false;
-  }
-  if (error) {
-    *error = sqlite3_errmsg(db);
-  }
-  return false;
-}
-
-bool BindOptionalText(sqlite3_stmt* stmt, int index,
-                      const std::optional<std::string>& value) {
-  if (!value) {
-    return sqlite3_bind_null(stmt, index) == SQLITE_OK;
-  }
-  return sqlite3_bind_text(stmt, index, value->c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK;
-}
-
-bool BindOptionalInt64(sqlite3_stmt* stmt, int index,
-                       const std::optional<int64_t>& value) {
-  if (!value) {
-    return sqlite3_bind_null(stmt, index) == SQLITE_OK;
-  }
-  return sqlite3_bind_int64(stmt, index,
-                            static_cast<sqlite3_int64>(*value)) == SQLITE_OK;
-}
-
-struct SchemaSpec {
-  std::string schema_id;
-  std::string block_type;
-  std::map<std::string, std::string> property_types;
-};
-
-struct ViewFilterSpec {
-  std::string op;
-  std::string key;
-  nlohmann::json value;
-};
-
-struct ViewSortSpec {
-  std::string key;
-  std::string dir;
-};
-
-struct ViewSpec {
-  std::string view_id;
-  std::string schema_id;
-  std::string type;
-  std::vector<std::string> columns;
-  std::vector<ViewFilterSpec> filters;
-  std::optional<ViewSortSpec> sort;
-  int page_size = 50;
-};
-
-bool ParseSchemaSpec(const std::string& schema_json, SchemaSpec* out, std::string* error) {
-  if (!out) {
-    if (error) *error = "schema spec output is null";
-    return false;
-  }
-  out->schema_id.clear();
-  out->block_type.clear();
-  out->property_types.clear();
-  nlohmann::json parsed;
-  try {
-    parsed = aw::util::ParseJsonStrict(schema_json);
-  } catch (const std::exception& e) {
-    if (error) *error = e.what();
-    return false;
-  }
-  if (!parsed.is_object()) {
-    if (error) *error = "schema_json must be an object";
-    return false;
-  }
-  if (parsed.contains("schema_id") && parsed.at("schema_id").is_string()) {
-    out->schema_id = parsed.at("schema_id").get<std::string>();
-  }
-  if (parsed.contains("block_type") && parsed.at("block_type").is_string()) {
-    out->block_type = parsed.at("block_type").get<std::string>();
-  }
-  if (out->block_type.empty()) {
-    if (error) *error = "schema_json missing block_type";
-    return false;
-  }
-  if (parsed.contains("properties") && parsed.at("properties").is_object()) {
-    for (const auto& item : parsed.at("properties").items()) {
-      if (!item.value().is_object()) {
-        continue;
+    bool BindOptionalText(sqlite3_stmt *stmt, int index,
+                          const std::optional<std::string> &value)
+    {
+      if (!value)
+      {
+        return sqlite3_bind_null(stmt, index) == SQLITE_OK;
       }
-      if (!item.value().contains("type") || !item.value().at("type").is_string()) {
-        continue;
-      }
-      out->property_types[item.key()] = item.value().at("type").get<std::string>();
+      return sqlite3_bind_text(stmt, index, value->c_str(), -1, SQLITE_TRANSIENT) == SQLITE_OK;
     }
-  }
-  return true;
-}
 
-bool ParseViewSpec(const std::string& view_json, ViewSpec* out, std::string* error) {
-  if (!out) {
-    if (error) *error = "view spec output is null";
-    return false;
-  }
-  out->view_id.clear();
-  out->schema_id.clear();
-  out->type.clear();
-  out->columns.clear();
-  out->filters.clear();
-  out->sort.reset();
-  out->page_size = 50;
-  nlohmann::json parsed;
-  try {
-    parsed = aw::util::ParseJsonStrict(view_json);
-  } catch (const std::exception& e) {
-    if (error) *error = e.what();
-    return false;
-  }
-  if (!parsed.is_object()) {
-    if (error) *error = "view_json must be an object";
-    return false;
-  }
-  if (parsed.contains("view_id") && parsed.at("view_id").is_string()) {
-    out->view_id = parsed.at("view_id").get<std::string>();
-  }
-  if (parsed.contains("schema_id") && parsed.at("schema_id").is_string()) {
-    out->schema_id = parsed.at("schema_id").get<std::string>();
-  }
-  if (parsed.contains("type") && parsed.at("type").is_string()) {
-    out->type = parsed.at("type").get<std::string>();
-  }
-  if (!out->type.empty() && out->type != "table") {
-    if (error) *error = "view_json type must be 'table'";
-    return false;
-  }
-  if (!parsed.contains("columns") || !parsed.at("columns").is_array()) {
-    if (error) *error = "view_json columns must be an array";
-    return false;
-  }
-  for (const auto& col : parsed.at("columns")) {
-    if (!col.is_string()) {
-      if (error) *error = "view_json columns must be strings";
-      return false;
+    bool BindOptionalInt64(sqlite3_stmt *stmt, int index,
+                           const std::optional<int64_t> &value)
+    {
+      if (!value)
+      {
+        return sqlite3_bind_null(stmt, index) == SQLITE_OK;
+      }
+      return sqlite3_bind_int64(stmt, index,
+                                static_cast<sqlite3_int64>(*value)) == SQLITE_OK;
     }
-    out->columns.push_back(col.get<std::string>());
-  }
-  if (parsed.contains("filters")) {
-    if (!parsed.at("filters").is_array()) {
-      if (error) *error = "view_json filters must be an array";
-      return false;
-    }
-    for (const auto& filter : parsed.at("filters")) {
-      if (!filter.is_object()) {
-        if (error) *error = "view_json filter must be an object";
+
+    struct SchemaSpec
+    {
+      std::string schema_id;
+      std::string block_type;
+      std::map<std::string, std::string> property_types;
+    };
+
+    struct ViewFilterSpec
+    {
+      std::string op;
+      std::string key;
+      nlohmann::json value;
+    };
+
+    struct ViewSortSpec
+    {
+      std::string key;
+      std::string dir;
+    };
+
+    struct ViewSpec
+    {
+      std::string view_id;
+      std::string schema_id;
+      std::string type;
+      std::vector<std::string> columns;
+      std::vector<ViewFilterSpec> filters;
+      std::optional<ViewSortSpec> sort;
+      int page_size = 50;
+    };
+
+    bool ParseSchemaSpec(const std::string &schema_json, SchemaSpec *out, std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+          *error = "schema spec output is null";
         return false;
       }
-      if (!filter.contains("op") || !filter.at("op").is_string()) {
-        if (error) *error = "view_json filter missing op";
+      out->schema_id.clear();
+      out->block_type.clear();
+      out->property_types.clear();
+      nlohmann::json parsed;
+      try
+      {
+        parsed = aw::util::ParseJsonStrict(schema_json);
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
         return false;
       }
-      if (!filter.contains("key") || !filter.at("key").is_string()) {
-        if (error) *error = "view_json filter missing key";
+      if (!parsed.is_object())
+      {
+        if (error)
+          *error = "schema_json must be an object";
         return false;
       }
-      ViewFilterSpec spec;
-      spec.op = filter.at("op").get<std::string>();
-      spec.key = filter.at("key").get<std::string>();
-      if (filter.contains("value")) {
-        spec.value = filter.at("value");
-      } else {
-        spec.value = nullptr;
+      if (parsed.contains("schema_id") && parsed.at("schema_id").is_string())
+      {
+        out->schema_id = parsed.at("schema_id").get<std::string>();
       }
-      out->filters.push_back(std::move(spec));
-    }
-  }
-  if (parsed.contains("sort") && !parsed.at("sort").is_null()) {
-    if (!parsed.at("sort").is_object()) {
-      if (error) *error = "view_json sort must be an object";
-      return false;
-    }
-    const auto& sort = parsed.at("sort");
-    if (!sort.contains("key") || !sort.at("key").is_string()) {
-      if (error) *error = "view_json sort missing key";
-      return false;
-    }
-    ViewSortSpec spec;
-    spec.key = sort.at("key").get<std::string>();
-    if (sort.contains("dir") && sort.at("dir").is_string()) {
-      spec.dir = sort.at("dir").get<std::string>();
-    } else {
-      spec.dir = "desc";
-    }
-    out->sort = std::move(spec);
-  }
-  if (parsed.contains("page_size")) {
-    const auto& page_size = parsed.at("page_size");
-    if (page_size.is_number_integer()) {
-      out->page_size = page_size.get<int>();
-    }
-  }
-  return true;
-}
-
-std::string EscapeLikePattern(const std::string& value) {
-  std::string out;
-  out.reserve(value.size());
-  for (const char c : value) {
-    if (c == '%' || c == '_' || c == '\\') {
-      out.push_back('\\');
-    }
-    out.push_back(c);
-  }
-  return out;
-}
-
-struct ChildEntry {
-  std::string id;
-  int64_t position = 0;
-  int64_t created_at_ms = 0;
-};
-
-bool LoadChildEntries(sqlite3* db, const std::string& parent_id,
-                      std::vector<ChildEntry>* out, std::string* error) {
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-  const char* sql =
-      "SELECT id, position, created_at FROM blocks WHERE parent_id=? "
-      "ORDER BY position ASC, created_at ASC, id ASC";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      ChildEntry entry;
-      entry.id = ColumnText(stmt.stmt, 0);
-      entry.position = ColumnInt64(stmt.stmt, 1);
-      entry.created_at_ms = ColumnInt64(stmt.stmt, 2);
-      out->push_back(std::move(entry));
-      continue;
-    }
-    if (rc == SQLITE_DONE) break;
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool NormalizeChildPositions(sqlite3* db, std::vector<ChildEntry>* entries,
-                             std::string* error) {
-  if (!entries) {
-    if (error) *error = "entries is null";
-    return false;
-  }
-  const char* sql = "UPDATE blocks SET position=? WHERE id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  int64_t next_pos = 1000;
-  for (auto& entry : *entries) {
-    if (entry.position != next_pos) {
-      sqlite3_reset(stmt.stmt);
-      sqlite3_clear_bindings(stmt.stmt);
-      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(next_pos));
-      sqlite3_bind_text(stmt.stmt, 2, entry.id.c_str(), -1, SQLITE_TRANSIENT);
-      if (!StepDone(db, stmt.stmt, error)) {
+      if (parsed.contains("block_type") && parsed.at("block_type").is_string())
+      {
+        out->block_type = parsed.at("block_type").get<std::string>();
+      }
+      if (out->block_type.empty())
+      {
+        if (error)
+          *error = "schema_json missing block_type";
         return false;
       }
-      entry.position = next_pos;
+      if (parsed.contains("properties") && parsed.at("properties").is_object())
+      {
+        for (const auto &item : parsed.at("properties").items())
+        {
+          if (!item.value().is_object())
+          {
+            continue;
+          }
+          if (!item.value().contains("type") || !item.value().at("type").is_string())
+          {
+            continue;
+          }
+          out->property_types[item.key()] = item.value().at("type").get<std::string>();
+        }
+      }
+      return true;
     }
-    next_pos += 1000;
-  }
-  return true;
-}
 
-int ClampIndex(int index, size_t size) {
-  if (index < 0) return 0;
-  if (static_cast<size_t>(index) > size) return static_cast<int>(size);
-  return index;
-}
-
-int64_t ComputeInsertPosition(const std::vector<ChildEntry>& entries, int index,
-                              bool* needs_normalize) {
-  if (needs_normalize) *needs_normalize = false;
-  if (entries.empty()) {
-    return 1000;
-  }
-  const int clamped = ClampIndex(index, entries.size());
-  if (clamped <= 0) {
-    if (entries.front().position > 1000) {
-      return entries.front().position - 1000;
-    }
-    if (needs_normalize) *needs_normalize = true;
-    return 0;
-  }
-  if (static_cast<size_t>(clamped) >= entries.size()) {
-    if (entries.back().position >= 1000) {
-      return entries.back().position + 1000;
-    }
-    if (needs_normalize) *needs_normalize = true;
-    return 0;
-  }
-  const int64_t prev = entries[static_cast<size_t>(clamped - 1)].position;
-  const int64_t next = entries[static_cast<size_t>(clamped)].position;
-  if (next - prev > 1) {
-    return prev + (next - prev) / 2;
-  }
-  if (needs_normalize) *needs_normalize = true;
-  return 0;
-}
-
-int64_t ComputeInsertPositionAfterNormalize(const std::vector<ChildEntry>& entries,
-                                            int index) {
-  if (entries.empty()) {
-    return 1000;
-  }
-  const int clamped = ClampIndex(index, entries.size());
-  if (clamped <= 0) {
-    return entries.front().position / 2;
-  }
-  if (static_cast<size_t>(clamped) >= entries.size()) {
-    return entries.back().position + 1000;
-  }
-  const int64_t prev = entries[static_cast<size_t>(clamped - 1)].position;
-  const int64_t next = entries[static_cast<size_t>(clamped)].position;
-  return prev + (next - prev) / 2;
-}
-
-}  // namespace
-
-StoreApi::StoreApi(StoreDb* db) : db_(db) {}
-
-bool StoreApi::CreateBlock(const std::string& type, const std::optional<std::string>& parent_id,
-                           const PropertyMap& props, std::string* out_block_id,
-                           std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out_block_id) {
-    if (error) *error = "out_block_id is null";
-    return false;
-  }
-
-  const auto now_ms = NowUnixMs();
-  const std::string block_id = NewBlockId();
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-
-  {
-    const char* sql =
-        "INSERT INTO blocks (id, type, parent_id, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?)";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 2, type.c_str(), -1, SQLITE_TRANSIENT);
-    if (!BindOptionalText(stmt.stmt, 3, parent_id)) {
-      if (error) *error = sqlite3_errmsg(db);
-      return false;
-    }
-    sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(now_ms));
-    sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(now_ms));
-    if (!StepDone(db, stmt.stmt, error)) {
-      return false;
-    }
-  }
-
-  if (!props.empty()) {
-    const char* sql =
-        "INSERT INTO properties (block_id, key, value_type, value_json) "
-        "VALUES (?, ?, ?, ?)";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    for (const auto& [key, value] : props) {
-      std::string canon_json;
-      if (!CanonicalizeJsonString(value.value_json, &canon_json, error)) {
+    bool ParseViewSpec(const std::string &view_json, ViewSpec *out, std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+          *error = "view spec output is null";
         return false;
       }
-      if (!ValidateValueSize(canon_json, error)) {
+      out->view_id.clear();
+      out->schema_id.clear();
+      out->type.clear();
+      out->columns.clear();
+      out->filters.clear();
+      out->sort.reset();
+      out->page_size = 50;
+      nlohmann::json parsed;
+      try
+      {
+        parsed = aw::util::ParseJsonStrict(view_json);
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
         return false;
       }
-      sqlite3_reset(stmt.stmt);
-      sqlite3_clear_bindings(stmt.stmt);
-      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 3, value.value_type.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
-      if (!StepDone(db, stmt.stmt, error)) {
+      if (!parsed.is_object())
+      {
+        if (error)
+          *error = "view_json must be an object";
         return false;
       }
-    }
-  }
-
-  if (!txn.Commit(error)) {
-    return false;
-  }
-  *out_block_id = block_id;
-  return true;
-}
-
-bool StoreApi::CreateChildBlock(const std::string& parent_id, const std::string& type,
-                                const PropertyMap& props, int insert_index,
-                                std::string* out_block_id, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (parent_id.empty()) {
-    if (error) *error = "parent_id is required";
-    return false;
-  }
-  if (type.empty()) {
-    if (error) *error = "type is required";
-    return false;
-  }
-  if (!out_block_id) {
-    if (error) *error = "out_block_id is null";
-    return false;
-  }
-  if (!BlockExists(db, parent_id, error)) {
-    if (error && error->empty()) {
-      *error = "parent block not found";
-    }
-    return false;
-  }
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-
-  std::vector<ChildEntry> siblings;
-  if (!LoadChildEntries(db, parent_id, &siblings, error)) {
-    return false;
-  }
-  bool needs_normalize = false;
-  int64_t position = ComputeInsertPosition(siblings, insert_index, &needs_normalize);
-  if (needs_normalize) {
-    if (!NormalizeChildPositions(db, &siblings, error)) {
-      return false;
-    }
-    position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
-  }
-
-  const auto now_ms = NowUnixMs();
-  const std::string block_id = NewBlockId();
-
-  {
-    const char* sql =
-        "INSERT INTO blocks (id, type, parent_id, position, created_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 2, type.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 3, parent_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(position));
-    sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(now_ms));
-    sqlite3_bind_int64(stmt.stmt, 6, static_cast<sqlite3_int64>(now_ms));
-    if (!StepDone(db, stmt.stmt, error)) {
-      return false;
-    }
-  }
-
-  if (!props.empty()) {
-    const char* sql =
-        "INSERT INTO properties (block_id, key, value_type, value_json) "
-        "VALUES (?, ?, ?, ?)";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    for (const auto& [key, value] : props) {
-      std::string canon_json;
-      if (!CanonicalizeJsonString(value.value_json, &canon_json, error)) {
+      if (parsed.contains("view_id") && parsed.at("view_id").is_string())
+      {
+        out->view_id = parsed.at("view_id").get<std::string>();
+      }
+      if (parsed.contains("schema_id") && parsed.at("schema_id").is_string())
+      {
+        out->schema_id = parsed.at("schema_id").get<std::string>();
+      }
+      if (parsed.contains("type") && parsed.at("type").is_string())
+      {
+        out->type = parsed.at("type").get<std::string>();
+      }
+      if (!out->type.empty() && out->type != "table")
+      {
+        if (error)
+          *error = "view_json type must be 'table'";
         return false;
       }
-      if (!ValidateValueSize(canon_json, error)) {
+      if (!parsed.contains("columns") || !parsed.at("columns").is_array())
+      {
+        if (error)
+          *error = "view_json columns must be an array";
         return false;
       }
-      sqlite3_reset(stmt.stmt);
-      sqlite3_clear_bindings(stmt.stmt);
-      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 3, value.value_type.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
-      if (!StepDone(db, stmt.stmt, error)) {
+      for (const auto &col : parsed.at("columns"))
+      {
+        if (!col.is_string())
+        {
+          if (error)
+            *error = "view_json columns must be strings";
+          return false;
+        }
+        out->columns.push_back(col.get<std::string>());
+      }
+      if (parsed.contains("filters"))
+      {
+        if (!parsed.at("filters").is_array())
+        {
+          if (error)
+            *error = "view_json filters must be an array";
+          return false;
+        }
+        for (const auto &filter : parsed.at("filters"))
+        {
+          if (!filter.is_object())
+          {
+            if (error)
+              *error = "view_json filter must be an object";
+            return false;
+          }
+          if (!filter.contains("op") || !filter.at("op").is_string())
+          {
+            if (error)
+              *error = "view_json filter missing op";
+            return false;
+          }
+          if (!filter.contains("key") || !filter.at("key").is_string())
+          {
+            if (error)
+              *error = "view_json filter missing key";
+            return false;
+          }
+          ViewFilterSpec spec;
+          spec.op = filter.at("op").get<std::string>();
+          spec.key = filter.at("key").get<std::string>();
+          if (filter.contains("value"))
+          {
+            spec.value = filter.at("value");
+          }
+          else
+          {
+            spec.value = nullptr;
+          }
+          out->filters.push_back(std::move(spec));
+        }
+      }
+      if (parsed.contains("sort") && !parsed.at("sort").is_null())
+      {
+        if (!parsed.at("sort").is_object())
+        {
+          if (error)
+            *error = "view_json sort must be an object";
+          return false;
+        }
+        const auto &sort = parsed.at("sort");
+        if (!sort.contains("key") || !sort.at("key").is_string())
+        {
+          if (error)
+            *error = "view_json sort missing key";
+          return false;
+        }
+        ViewSortSpec spec;
+        spec.key = sort.at("key").get<std::string>();
+        if (sort.contains("dir") && sort.at("dir").is_string())
+        {
+          spec.dir = sort.at("dir").get<std::string>();
+        }
+        else
+        {
+          spec.dir = "desc";
+        }
+        out->sort = std::move(spec);
+      }
+      if (parsed.contains("page_size"))
+      {
+        const auto &page_size = parsed.at("page_size");
+        if (page_size.is_number_integer())
+        {
+          out->page_size = page_size.get<int>();
+        }
+      }
+      return true;
+    }
+
+    std::string EscapeLikePattern(const std::string &value)
+    {
+      std::string out;
+      out.reserve(value.size());
+      for (const char c : value)
+      {
+        if (c == '%' || c == '_' || c == '\\')
+        {
+          out.push_back('\\');
+        }
+        out.push_back(c);
+      }
+      return out;
+    }
+
+    struct ChildEntry
+    {
+      std::string id;
+      int64_t position = 0;
+      int64_t created_at_ms = 0;
+    };
+
+    bool LoadChildEntries(sqlite3 *db, const std::string &parent_id,
+                          std::vector<ChildEntry> *out, std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+          *error = "out is null";
         return false;
       }
-    }
-  }
-
-  if (!txn.Commit(error)) {
-    return false;
-  }
-  *out_block_id = block_id;
-  return true;
-}
-
-bool StoreApi::UpsertBlockRow(const BlockRow& block, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  const auto created_at = block.created_at_ms > 0 ? block.created_at_ms : NowUnixMs();
-  const auto updated_at = block.updated_at_ms > 0 ? block.updated_at_ms : NowUnixMs();
-
-  const char* sql =
-      "INSERT INTO blocks (id, type, parent_id, created_at, updated_at) "
-      "VALUES (?, ?, ?, ?, ?) "
-      "ON CONFLICT(id) DO UPDATE SET "
-      "type=excluded.type, parent_id=excluded.parent_id, updated_at=excluded.updated_at";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, block.id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 2, block.type.c_str(), -1, SQLITE_TRANSIENT);
-  if (!BindOptionalText(stmt.stmt, 3, block.parent_id)) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(created_at));
-  sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(updated_at));
-  return StepDone(db, stmt.stmt, error);
-}
-
-std::optional<BlockWithProperties> StoreApi::GetBlock(const std::string& block_id,
-                                                      std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return std::nullopt;
-
-  const char* sql =
-      "SELECT id, type, parent_id, position, created_at, updated_at FROM blocks WHERE id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return std::nullopt;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_DONE) {
-    return std::nullopt;
-  }
-  if (rc != SQLITE_ROW) {
-    if (error) *error = sqlite3_errmsg(db);
-    return std::nullopt;
-  }
-
-  BlockWithProperties out;
-  out.block.id = ColumnText(stmt.stmt, 0);
-  out.block.type = ColumnText(stmt.stmt, 1);
-  out.block.parent_id = ColumnTextOptional(stmt.stmt, 2);
-  out.block.created_at_ms = ColumnInt64(stmt.stmt, 3);
-  out.block.updated_at_ms = ColumnInt64(stmt.stmt, 4);
-
-  PropertyMap props;
-  if (!GetProperties(block_id, &props, error)) {
-    return std::nullopt;
-  }
-  out.properties = std::move(props);
-  return out;
-}
-
-bool StoreApi::UpdateBlock(const std::string& block_id, const PropertyMap& patch_props,
-                           int64_t updated_at_ms, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  if (!BlockExists(db, block_id, error)) {
-    if (error && error->empty()) {
-      *error = "block not found";
-    }
-    return false;
-  }
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-
-  if (!patch_props.empty()) {
-    const char* sql =
-        "INSERT INTO properties (block_id, key, value_type, value_json) "
-        "VALUES (?, ?, ?, ?) "
-        "ON CONFLICT(block_id, key) DO UPDATE SET "
-        "value_type=excluded.value_type, value_json=excluded.value_json";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    for (const auto& [key, value] : patch_props) {
-      std::string canon_json;
-      if (!CanonicalizeJsonString(value.value_json, &canon_json, error)) {
+      out->clear();
+      const char *sql =
+          "SELECT id, position, created_at FROM blocks WHERE parent_id=? "
+          "ORDER BY position ASC, created_at ASC, id ASC";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
         return false;
       }
-      if (!ValidateValueSize(canon_json, error)) {
-        return false;
-      }
-      sqlite3_reset(stmt.stmt);
-      sqlite3_clear_bindings(stmt.stmt);
-      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 3, value.value_type.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
-      if (!StepDone(db, stmt.stmt, error)) {
-        return false;
-      }
-    }
-  }
-
-  const auto update_ms = (updated_at_ms > 0) ? updated_at_ms : NowUnixMs();
-  {
-    const char* sql = "UPDATE blocks SET updated_at=? WHERE id=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(update_ms));
-    sqlite3_bind_text(stmt.stmt, 2, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    if (!StepDone(db, stmt.stmt, error)) {
-      return false;
-    }
-  }
-
-  return txn.Commit(error);
-}
-
-bool StoreApi::UpdateBlockProps(const std::string& block_id,
-                                const PropertyMap& patch_props,
-                                std::string* error) {
-  const auto now_ms = NowUnixMs();
-  return UpdateBlock(block_id, patch_props, now_ms, error);
-}
-
-bool StoreApi::DeleteBlock(const std::string& block_id, bool cascade_children,
-                           std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  if (!BlockExists(db, block_id, error)) {
-    if (error && error->empty()) {
-      *error = "block not found";
-    }
-    return false;
-  }
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-
-  std::vector<std::string> to_delete;
-  to_delete.push_back(block_id);
-
-  if (cascade_children) {
-    const char* sql = "SELECT id FROM blocks WHERE parent_id=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    for (size_t i = 0; i < to_delete.size(); i++) {
-      const auto& parent = to_delete[i];
-      sqlite3_reset(stmt.stmt);
-      sqlite3_clear_bindings(stmt.stmt);
-      sqlite3_bind_text(stmt.stmt, 1, parent.c_str(), -1, SQLITE_TRANSIENT);
-      while (true) {
+      sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+      while (true)
+      {
         const int rc = sqlite3_step(stmt.stmt);
-        if (rc == SQLITE_ROW) {
-          to_delete.emplace_back(ColumnText(stmt.stmt, 0));
+        if (rc == SQLITE_ROW)
+        {
+          ChildEntry entry;
+          entry.id = ColumnText(stmt.stmt, 0);
+          entry.position = ColumnInt64(stmt.stmt, 1);
+          entry.created_at_ms = ColumnInt64(stmt.stmt, 2);
+          out->push_back(std::move(entry));
           continue;
         }
-        if (rc == SQLITE_DONE) {
+        if (rc == SQLITE_DONE)
           break;
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      return true;
+    }
+
+    bool NormalizeChildPositions(sqlite3 *db, std::vector<ChildEntry> *entries,
+                                 std::string *error)
+    {
+      if (!entries)
+      {
+        if (error)
+          *error = "entries is null";
+        return false;
+      }
+      const char *sql = "UPDATE blocks SET position=? WHERE id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      int64_t next_pos = 1000;
+      for (auto &entry : *entries)
+      {
+        if (entry.position != next_pos)
+        {
+          sqlite3_reset(stmt.stmt);
+          sqlite3_clear_bindings(stmt.stmt);
+          sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(next_pos));
+          sqlite3_bind_text(stmt.stmt, 2, entry.id.c_str(), -1, SQLITE_TRANSIENT);
+          if (!StepDone(db, stmt.stmt, error))
+          {
+            return false;
+          }
+          entry.position = next_pos;
         }
-        if (error) {
+        next_pos += 1000;
+      }
+      return true;
+    }
+
+    int ClampIndex(int index, size_t size)
+    {
+      if (index < 0)
+        return 0;
+      if (static_cast<size_t>(index) > size)
+        return static_cast<int>(size);
+      return index;
+    }
+
+    int64_t ComputeInsertPosition(const std::vector<ChildEntry> &entries, int index,
+                                  bool *needs_normalize)
+    {
+      if (needs_normalize)
+        *needs_normalize = false;
+      if (entries.empty())
+      {
+        return 1000;
+      }
+      const int clamped = ClampIndex(index, entries.size());
+      if (clamped <= 0)
+      {
+        if (entries.front().position > 1000)
+        {
+          return entries.front().position - 1000;
+        }
+        if (needs_normalize)
+          *needs_normalize = true;
+        return 0;
+      }
+      if (static_cast<size_t>(clamped) >= entries.size())
+      {
+        if (entries.back().position >= 1000)
+        {
+          return entries.back().position + 1000;
+        }
+        if (needs_normalize)
+          *needs_normalize = true;
+        return 0;
+      }
+      const int64_t prev = entries[static_cast<size_t>(clamped - 1)].position;
+      const int64_t next = entries[static_cast<size_t>(clamped)].position;
+      if (next - prev > 1)
+      {
+        return prev + (next - prev) / 2;
+      }
+      if (needs_normalize)
+        *needs_normalize = true;
+      return 0;
+    }
+
+    int64_t ComputeInsertPositionAfterNormalize(const std::vector<ChildEntry> &entries,
+                                                int index)
+    {
+      if (entries.empty())
+      {
+        return 1000;
+      }
+      const int clamped = ClampIndex(index, entries.size());
+      if (clamped <= 0)
+      {
+        return entries.front().position / 2;
+      }
+      if (static_cast<size_t>(clamped) >= entries.size())
+      {
+        return entries.back().position + 1000;
+      }
+      const int64_t prev = entries[static_cast<size_t>(clamped - 1)].position;
+      const int64_t next = entries[static_cast<size_t>(clamped)].position;
+      return prev + (next - prev) / 2;
+    }
+
+  } // namespace
+
+  StoreApi::StoreApi(StoreDb *db) : db_(db) {}
+
+  bool StoreApi::CreateBlock(const std::string &type, const std::optional<std::string> &parent_id,
+                             const PropertyMap &props, std::string *out_block_id,
+                             std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out_block_id)
+    {
+      if (error)
+        *error = "out_block_id is null";
+      return false;
+    }
+
+    const auto now_ms = NowUnixMs();
+    const std::string block_id = NewBlockId();
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    {
+      const char *sql =
+          "INSERT INTO blocks (id, type, parent_id, created_at, updated_at) "
+          "VALUES (?, ?, ?, ?, ?)";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, type.c_str(), -1, SQLITE_TRANSIENT);
+      if (!BindOptionalText(stmt.stmt, 3, parent_id))
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(now_ms));
+      sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(now_ms));
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+
+    if (!props.empty())
+    {
+      const char *sql =
+          "INSERT INTO properties (block_id, key, value_type, value_json) "
+          "VALUES (?, ?, ?, ?)";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      for (const auto &[key, value] : props)
+      {
+        std::string canon_json;
+        if (!CanonicalizeJsonString(value.value_json, &canon_json, error))
+        {
+          return false;
+        }
+        if (!ValidateValueSize(canon_json, error))
+        {
+          return false;
+        }
+        sqlite3_reset(stmt.stmt);
+        sqlite3_clear_bindings(stmt.stmt);
+        sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 3, value.value_type.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
+        if (!StepDone(db, stmt.stmt, error))
+        {
+          return false;
+        }
+      }
+    }
+
+    if (!txn.Commit(error))
+    {
+      return false;
+    }
+    *out_block_id = block_id;
+    return true;
+  }
+
+  bool StoreApi::CreateChildBlock(const std::string &parent_id, const std::string &type,
+                                  const PropertyMap &props, int insert_index,
+                                  std::string *out_block_id, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (parent_id.empty())
+    {
+      if (error)
+        *error = "parent_id is required";
+      return false;
+    }
+    if (type.empty())
+    {
+      if (error)
+        *error = "type is required";
+      return false;
+    }
+    if (!out_block_id)
+    {
+      if (error)
+        *error = "out_block_id is null";
+      return false;
+    }
+    if (!BlockExists(db, parent_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "parent block not found";
+      }
+      return false;
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    std::vector<ChildEntry> siblings;
+    if (!LoadChildEntries(db, parent_id, &siblings, error))
+    {
+      return false;
+    }
+    bool needs_normalize = false;
+    int64_t position = ComputeInsertPosition(siblings, insert_index, &needs_normalize);
+    if (needs_normalize)
+    {
+      if (!NormalizeChildPositions(db, &siblings, error))
+      {
+        return false;
+      }
+      position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
+    }
+
+    const auto now_ms = NowUnixMs();
+    const std::string block_id = NewBlockId();
+
+    {
+      const char *sql =
+          "INSERT INTO blocks (id, type, parent_id, position, created_at, updated_at) "
+          "VALUES (?, ?, ?, ?, ?, ?)";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, type.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 3, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(position));
+      sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(now_ms));
+      sqlite3_bind_int64(stmt.stmt, 6, static_cast<sqlite3_int64>(now_ms));
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+
+    if (!props.empty())
+    {
+      const char *sql =
+          "INSERT INTO properties (block_id, key, value_type, value_json) "
+          "VALUES (?, ?, ?, ?)";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      for (const auto &[key, value] : props)
+      {
+        std::string canon_json;
+        if (!CanonicalizeJsonString(value.value_json, &canon_json, error))
+        {
+          return false;
+        }
+        if (!ValidateValueSize(canon_json, error))
+        {
+          return false;
+        }
+        sqlite3_reset(stmt.stmt);
+        sqlite3_clear_bindings(stmt.stmt);
+        sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 3, value.value_type.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
+        if (!StepDone(db, stmt.stmt, error))
+        {
+          return false;
+        }
+      }
+    }
+
+    if (!txn.Commit(error))
+    {
+      return false;
+    }
+    *out_block_id = block_id;
+    return true;
+  }
+
+  bool StoreApi::UpsertBlockRow(const BlockRow &block, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    const auto created_at = block.created_at_ms > 0 ? block.created_at_ms : NowUnixMs();
+    const auto updated_at = block.updated_at_ms > 0 ? block.updated_at_ms : NowUnixMs();
+
+    const char *sql =
+        "INSERT INTO blocks (id, type, parent_id, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET "
+        "type=excluded.type, parent_id=excluded.parent_id, updated_at=excluded.updated_at";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, block.id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, block.type.c_str(), -1, SQLITE_TRANSIENT);
+    if (!BindOptionalText(stmt.stmt, 3, block.parent_id))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(created_at));
+    sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(updated_at));
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  std::optional<BlockWithProperties> StoreApi::GetBlock(const std::string &block_id,
+                                                        std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+
+    const char *sql =
+        "SELECT id, type, parent_id, position, created_at, updated_at FROM blocks WHERE id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_DONE)
+    {
+      return std::nullopt;
+    }
+    if (rc != SQLITE_ROW)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return std::nullopt;
+    }
+
+    BlockWithProperties out;
+    out.block.id = ColumnText(stmt.stmt, 0);
+    out.block.type = ColumnText(stmt.stmt, 1);
+    out.block.parent_id = ColumnTextOptional(stmt.stmt, 2);
+    out.block.created_at_ms = ColumnInt64(stmt.stmt, 3);
+    out.block.updated_at_ms = ColumnInt64(stmt.stmt, 4);
+
+    PropertyMap props;
+    if (!GetProperties(block_id, &props, error))
+    {
+      return std::nullopt;
+    }
+    out.properties = std::move(props);
+    return out;
+  }
+
+  bool StoreApi::UpdateBlock(const std::string &block_id, const PropertyMap &patch_props,
+                             int64_t updated_at_ms, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+
+    if (!BlockExists(db, block_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "block not found";
+      }
+      return false;
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    if (!patch_props.empty())
+    {
+      const char *sql =
+          "INSERT INTO properties (block_id, key, value_type, value_json) "
+          "VALUES (?, ?, ?, ?) "
+          "ON CONFLICT(block_id, key) DO UPDATE SET "
+          "value_type=excluded.value_type, value_json=excluded.value_json";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      for (const auto &[key, value] : patch_props)
+      {
+        std::string canon_json;
+        if (!CanonicalizeJsonString(value.value_json, &canon_json, error))
+        {
+          return false;
+        }
+        if (!ValidateValueSize(canon_json, error))
+        {
+          return false;
+        }
+        sqlite3_reset(stmt.stmt);
+        sqlite3_clear_bindings(stmt.stmt);
+        sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 3, value.value_type.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
+        if (!StepDone(db, stmt.stmt, error))
+        {
+          return false;
+        }
+      }
+    }
+
+    const auto update_ms = (updated_at_ms > 0) ? updated_at_ms : NowUnixMs();
+    {
+      const char *sql = "UPDATE blocks SET updated_at=? WHERE id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(update_ms));
+      sqlite3_bind_text(stmt.stmt, 2, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::UpdateBlockProps(const std::string &block_id,
+                                  const PropertyMap &patch_props,
+                                  std::string *error)
+  {
+    const auto now_ms = NowUnixMs();
+    return UpdateBlock(block_id, patch_props, now_ms, error);
+  }
+
+  bool StoreApi::DeleteBlock(const std::string &block_id, bool cascade_children,
+                             std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+
+    if (!BlockExists(db, block_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "block not found";
+      }
+      return false;
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    std::vector<std::string> to_delete;
+    to_delete.push_back(block_id);
+
+    if (cascade_children)
+    {
+      const char *sql = "SELECT id FROM blocks WHERE parent_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      for (size_t i = 0; i < to_delete.size(); i++)
+      {
+        const auto &parent = to_delete[i];
+        sqlite3_reset(stmt.stmt);
+        sqlite3_clear_bindings(stmt.stmt);
+        sqlite3_bind_text(stmt.stmt, 1, parent.c_str(), -1, SQLITE_TRANSIENT);
+        while (true)
+        {
+          const int rc = sqlite3_step(stmt.stmt);
+          if (rc == SQLITE_ROW)
+          {
+            to_delete.emplace_back(ColumnText(stmt.stmt, 0));
+            continue;
+          }
+          if (rc == SQLITE_DONE)
+          {
+            break;
+          }
+          if (error)
+          {
+            *error = sqlite3_errmsg(db);
+          }
+          return false;
+        }
+      }
+    }
+    else
+    {
+      const char *sql = "SELECT 1 FROM blocks WHERE parent_id=? LIMIT 1";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        if (error)
+        {
+          *error = "block has children";
+        }
+        return false;
+      }
+      if (rc != SQLITE_DONE)
+      {
+        if (error)
+        {
           *error = sqlite3_errmsg(db);
         }
         return false;
       }
     }
-  } else {
-    const char* sql = "SELECT 1 FROM blocks WHERE parent_id=? LIMIT 1";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      if (error) {
-        *error = "block has children";
-      }
-      return false;
-    }
-    if (rc != SQLITE_DONE) {
-      if (error) {
-        *error = sqlite3_errmsg(db);
-      }
-      return false;
-    }
-  }
 
-  {
-    const char* sql_props = "DELETE FROM properties WHERE block_id=?";
-    const char* sql_rels = "DELETE FROM relations WHERE from_block_id=? OR to_block_id=?";
-    const char* sql_blocks = "DELETE FROM blocks WHERE id=?";
-    ScopedStmt stmt_props;
-    ScopedStmt stmt_rels;
-    ScopedStmt stmt_blocks;
-    if (!Prepare(db, sql_props, &stmt_props.stmt, error)) return false;
-    if (!Prepare(db, sql_rels, &stmt_rels.stmt, error)) return false;
-    if (!Prepare(db, sql_blocks, &stmt_blocks.stmt, error)) return false;
-
-    for (const auto& id : to_delete) {
-      sqlite3_reset(stmt_props.stmt);
-      sqlite3_clear_bindings(stmt_props.stmt);
-      sqlite3_bind_text(stmt_props.stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
-      if (!StepDone(db, stmt_props.stmt, error)) return false;
-
-      sqlite3_reset(stmt_rels.stmt);
-      sqlite3_clear_bindings(stmt_rels.stmt);
-      sqlite3_bind_text(stmt_rels.stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt_rels.stmt, 2, id.c_str(), -1, SQLITE_TRANSIENT);
-      if (!StepDone(db, stmt_rels.stmt, error)) return false;
-
-      sqlite3_reset(stmt_blocks.stmt);
-      sqlite3_clear_bindings(stmt_blocks.stmt);
-      sqlite3_bind_text(stmt_blocks.stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
-      if (!StepDone(db, stmt_blocks.stmt, error)) return false;
-    }
-  }
-
-  return txn.Commit(error);
-}
-
-bool StoreApi::ListChildren(const std::string& parent_id, std::vector<BlockRow>* out,
-                            std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql =
-      "SELECT id, type, parent_id, position, created_at, updated_at "
-      "FROM blocks WHERE parent_id=? ORDER BY updated_at DESC, id DESC";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      BlockRow row;
-      row.id = ColumnText(stmt.stmt, 0);
-      row.type = ColumnText(stmt.stmt, 1);
-      row.parent_id = ColumnTextOptional(stmt.stmt, 2);
-      row.position = ColumnInt64(stmt.stmt, 3);
-      row.created_at_ms = ColumnInt64(stmt.stmt, 4);
-      row.updated_at_ms = ColumnInt64(stmt.stmt, 5);
-      out->push_back(std::move(row));
-      continue;
-    }
-    if (rc == SQLITE_DONE) {
-      break;
-    }
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::ListChildrenOrdered(const std::string& parent_id,
-                                   std::vector<BlockWithProperties>* out,
-                                   std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql =
-      "SELECT id, type, parent_id, position, created_at, updated_at "
-      "FROM blocks WHERE parent_id=? ORDER BY position ASC, created_at ASC, id ASC";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      BlockRow block;
-      block.id = ColumnText(stmt.stmt, 0);
-      block.type = ColumnText(stmt.stmt, 1);
-      block.parent_id = ColumnTextOptional(stmt.stmt, 2);
-      block.position = ColumnInt64(stmt.stmt, 3);
-      block.created_at_ms = ColumnInt64(stmt.stmt, 4);
-      block.updated_at_ms = ColumnInt64(stmt.stmt, 5);
-
-      PropertyMap props;
-      if (!GetProperties(block.id, &props, error)) {
+    {
+      const char *sql_props = "DELETE FROM properties WHERE block_id=?";
+      const char *sql_rels = "DELETE FROM relations WHERE from_block_id=? OR to_block_id=?";
+      const char *sql_blocks = "DELETE FROM blocks WHERE id=?";
+      ScopedStmt stmt_props;
+      ScopedStmt stmt_rels;
+      ScopedStmt stmt_blocks;
+      if (!Prepare(db, sql_props, &stmt_props.stmt, error))
         return false;
+      if (!Prepare(db, sql_rels, &stmt_rels.stmt, error))
+        return false;
+      if (!Prepare(db, sql_blocks, &stmt_blocks.stmt, error))
+        return false;
+
+      for (const auto &id : to_delete)
+      {
+        sqlite3_reset(stmt_props.stmt);
+        sqlite3_clear_bindings(stmt_props.stmt);
+        sqlite3_bind_text(stmt_props.stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+        if (!StepDone(db, stmt_props.stmt, error))
+          return false;
+
+        sqlite3_reset(stmt_rels.stmt);
+        sqlite3_clear_bindings(stmt_rels.stmt);
+        sqlite3_bind_text(stmt_rels.stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt_rels.stmt, 2, id.c_str(), -1, SQLITE_TRANSIENT);
+        if (!StepDone(db, stmt_rels.stmt, error))
+          return false;
+
+        sqlite3_reset(stmt_blocks.stmt);
+        sqlite3_clear_bindings(stmt_blocks.stmt);
+        sqlite3_bind_text(stmt_blocks.stmt, 1, id.c_str(), -1, SQLITE_TRANSIENT);
+        if (!StepDone(db, stmt_blocks.stmt, error))
+          return false;
       }
-      BlockWithProperties row;
-      row.block = std::move(block);
-      row.properties = std::move(props);
-      out->push_back(std::move(row));
-      continue;
     }
-    if (rc == SQLITE_DONE) {
-      break;
-    }
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
 
-bool StoreApi::MoveChildBlock(const std::string& parent_id, const std::string& block_id,
-                              int new_index, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (parent_id.empty()) {
-    if (error) *error = "parent_id is required";
-    return false;
-  }
-  if (block_id.empty()) {
-    if (error) *error = "block_id is required";
-    return false;
-  }
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-
-  std::vector<ChildEntry> siblings;
-  if (!LoadChildEntries(db, parent_id, &siblings, error)) {
-    return false;
-  }
-  auto it = std::find_if(siblings.begin(), siblings.end(),
-                         [&](const ChildEntry& entry) { return entry.id == block_id; });
-  if (it == siblings.end()) {
-    if (error) *error = "block not found for parent";
-    return false;
-  }
-  const int current_index = static_cast<int>(std::distance(siblings.begin(), it));
-  const int64_t current_position = it->position;
-  siblings.erase(it);
-
-  const int clamped_index = ClampIndex(new_index, siblings.size());
-  if (clamped_index == current_index) {
     return txn.Commit(error);
   }
 
-  bool needs_normalize = false;
-  int64_t new_position = ComputeInsertPosition(siblings, clamped_index, &needs_normalize);
-  if (needs_normalize) {
-    if (!NormalizeChildPositions(db, &siblings, error)) {
-      return false;
-    }
-    new_position = ComputeInsertPositionAfterNormalize(siblings, clamped_index);
-  }
-  if (new_position == current_position && !needs_normalize) {
-    return txn.Commit(error);
-  }
-
-  const int64_t now_ms = NowUnixMs();
-  const char* sql =
-      "UPDATE blocks SET position=?, updated_at=? WHERE id=? AND parent_id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(new_position));
-  sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(now_ms));
-  sqlite3_bind_text(stmt.stmt, 3, block_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 4, parent_id.c_str(), -1, SQLITE_TRANSIENT);
-  if (!StepDone(db, stmt.stmt, error)) {
-    return false;
-  }
-
-  return txn.Commit(error);
-}
-
-bool StoreApi::ReparentBlock(const std::string& block_id, const std::string& new_parent_id,
-                             int insert_index, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (block_id.empty()) {
-    if (error) *error = "block_id is required";
-    return false;
-  }
-  if (new_parent_id.empty()) {
-    if (error) *error = "new_parent_id is required";
-    return false;
-  }
-  if (!BlockExists(db, block_id, error)) {
-    if (error && error->empty()) {
-      *error = "block not found";
-    }
-    return false;
-  }
-  if (!BlockExists(db, new_parent_id, error)) {
-    if (error && error->empty()) {
-      *error = "parent block not found";
-    }
-    return false;
-  }
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-
-  std::vector<ChildEntry> siblings;
-  if (!LoadChildEntries(db, new_parent_id, &siblings, error)) {
-    return false;
-  }
-  siblings.erase(std::remove_if(siblings.begin(), siblings.end(),
-                                [&](const ChildEntry& entry) {
-                                  return entry.id == block_id;
-                                }),
-                 siblings.end());
-  bool needs_normalize = false;
-  int64_t position = ComputeInsertPosition(siblings, insert_index, &needs_normalize);
-  if (needs_normalize) {
-    if (!NormalizeChildPositions(db, &siblings, error)) {
-      return false;
-    }
-    position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
-  }
-
-  const int64_t now_ms = NowUnixMs();
-  const char* sql =
-      "UPDATE blocks SET parent_id=?, position=?, updated_at=? WHERE id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, new_parent_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(position));
-  sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(now_ms));
-  sqlite3_bind_text(stmt.stmt, 4, block_id.c_str(), -1, SQLITE_TRANSIENT);
-  if (!StepDone(db, stmt.stmt, error)) {
-    return false;
-  }
-
-  return txn.Commit(error);
-}
-
-bool StoreApi::UpsertProperty(const std::string& block_id, const std::string& key,
-                              const std::string& value_type,
-                              const std::string& value_json, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  if (!BlockExists(db, block_id, error)) {
-    if (error && error->empty()) {
-      *error = "block not found";
-    }
-    return false;
-  }
-
-  std::string canon_json;
-  if (!CanonicalizeJsonString(value_json, &canon_json, error)) {
-    return false;
-  }
-  if (!ValidateValueSize(canon_json, error)) {
-    return false;
-  }
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-
+  bool StoreApi::ListChildren(const std::string &parent_id, std::vector<BlockRow> *out,
+                              std::string *error) const
   {
-    const char* sql =
-        "INSERT INTO properties (block_id, key, value_type, value_json) "
-        "VALUES (?, ?, ?, ?) "
-        "ON CONFLICT(block_id, key) DO UPDATE SET "
-        "value_type=excluded.value_type, value_json=excluded.value_json";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
       return false;
     }
-    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 3, value_type.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
-    if (!StepDone(db, stmt.stmt, error)) {
+    out->clear();
+
+    const char *sql =
+        "SELECT id, type, parent_id, position, created_at, updated_at "
+        "FROM blocks WHERE parent_id=? ORDER BY updated_at DESC, id DESC";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
       return false;
     }
-  }
-
-  {
-    const char* sql = "UPDATE blocks SET updated_at=? WHERE id=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) return false;
-    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
-    sqlite3_bind_text(stmt.stmt, 2, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    if (!StepDone(db, stmt.stmt, error)) return false;
-  }
-
-  return txn.Commit(error);
-}
-
-bool StoreApi::DeleteProperty(const std::string& block_id, const std::string& key,
-                              std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  if (!BlockExists(db, block_id, error)) {
-    if (error && error->empty()) {
-      *error = "block not found";
-    }
-    return false;
-  }
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-
-  {
-    const char* sql = "DELETE FROM properties WHERE block_id=? AND key=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) return false;
-    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
-    if (!StepDone(db, stmt.stmt, error)) return false;
-  }
-
-  {
-    const char* sql = "UPDATE blocks SET updated_at=? WHERE id=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) return false;
-    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
-    sqlite3_bind_text(stmt.stmt, 2, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    if (!StepDone(db, stmt.stmt, error)) return false;
-  }
-
-  return txn.Commit(error);
-}
-
-bool StoreApi::GetProperties(const std::string& block_id, PropertyMap* out,
-                             std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql =
-      "SELECT key, value_type, value_json FROM properties WHERE block_id=? ORDER BY key";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      PropertyValue value;
-      const std::string key = ColumnText(stmt.stmt, 0);
-      value.value_type = ColumnText(stmt.stmt, 1);
-      value.value_json = ColumnText(stmt.stmt, 2);
-      (*out)[key] = std::move(value);
-      continue;
-    }
-    if (rc == SQLITE_DONE) {
-      break;
-    }
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::AddRelation(const std::string& from_id, const std::string& to_id,
-                           const std::string& rel_type, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  const char* sql =
-      "INSERT OR IGNORE INTO relations (from_block_id, to_block_id, rel_type) "
-      "VALUES (?, ?, ?)";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, from_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 2, to_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 3, rel_type.c_str(), -1, SQLITE_TRANSIENT);
-  return StepDone(db, stmt.stmt, error);
-}
-
-bool StoreApi::RemoveRelation(const std::string& from_id, const std::string& to_id,
-                              const std::string& rel_type, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  const char* sql =
-      "DELETE FROM relations WHERE from_block_id=? AND to_block_id=? AND rel_type=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, from_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 2, to_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 3, rel_type.c_str(), -1, SQLITE_TRANSIENT);
-  return StepDone(db, stmt.stmt, error);
-}
-
-bool StoreApi::ListRelationsFrom(const std::string& from_id, const std::string& rel_type,
-                                 std::vector<RelationRow>* out,
-                                 std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql =
-      "SELECT from_block_id, to_block_id, rel_type FROM relations "
-      "WHERE from_block_id=? AND rel_type=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, from_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 2, rel_type.c_str(), -1, SQLITE_TRANSIENT);
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      RelationRow row;
-      row.from_id = ColumnText(stmt.stmt, 0);
-      row.to_id = ColumnText(stmt.stmt, 1);
-      row.rel_type = ColumnText(stmt.stmt, 2);
-      out->push_back(std::move(row));
-      continue;
-    }
-    if (rc == SQLITE_DONE) break;
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::ListRelationsTo(const std::string& to_id, const std::string& rel_type,
-                               std::vector<RelationRow>* out,
-                               std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql =
-      "SELECT from_block_id, to_block_id, rel_type FROM relations "
-      "WHERE to_block_id=? AND rel_type=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, to_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 2, rel_type.c_str(), -1, SQLITE_TRANSIENT);
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      RelationRow row;
-      row.from_id = ColumnText(stmt.stmt, 0);
-      row.to_id = ColumnText(stmt.stmt, 1);
-      row.rel_type = ColumnText(stmt.stmt, 2);
-      out->push_back(std::move(row));
-      continue;
-    }
-    if (rc == SQLITE_DONE) break;
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::ListOrphanBlocks(int limit, std::vector<BlockRow>* out,
-                                std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  if (limit <= 0) {
-    limit = 50;
-  }
-
-  const char* sql =
-      "SELECT b.id, b.type, b.parent_id, b.position, b.created_at, b.updated_at "
-      "FROM blocks b "
-      "LEFT JOIN blocks p ON b.parent_id = p.id "
-      "WHERE b.parent_id IS NOT NULL AND p.id IS NULL "
-      "ORDER BY b.updated_at DESC, b.id DESC LIMIT ?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(limit));
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      BlockRow row;
-      row.id = ColumnText(stmt.stmt, 0);
-      row.type = ColumnText(stmt.stmt, 1);
-      row.parent_id = ColumnTextOptional(stmt.stmt, 2);
-      row.position = ColumnInt64(stmt.stmt, 3);
-      row.created_at_ms = ColumnInt64(stmt.stmt, 4);
-      row.updated_at_ms = ColumnInt64(stmt.stmt, 5);
-      out->push_back(std::move(row));
-      continue;
-    }
-    if (rc == SQLITE_DONE) break;
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::CountChildBlocks(const std::string& parent_id, int64_t* out,
-                                std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  *out = 0;
-
-  const char* sql = "SELECT COUNT(*) FROM blocks WHERE parent_id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_ROW) {
-    *out = ColumnInt64(stmt.stmt, 0);
-    return true;
-  }
-  if (rc != SQLITE_DONE) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::CountRelationsForBlock(const std::string& block_id, int64_t* out_from,
-                                      int64_t* out_to, std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out_from || !out_to) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  *out_from = 0;
-  *out_to = 0;
-
-  {
-    const char* sql = "SELECT COUNT(*) FROM relations WHERE from_block_id=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      *out_from = ColumnInt64(stmt.stmt, 0);
-    } else if (rc != SQLITE_DONE) {
-      if (error) *error = sqlite3_errmsg(db);
-      return false;
-    }
-  }
-
-  {
-    const char* sql = "SELECT COUNT(*) FROM relations WHERE to_block_id=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error)) {
-      return false;
-    }
-    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      *out_to = ColumnInt64(stmt.stmt, 0);
-    } else if (rc != SQLITE_DONE) {
-      if (error) *error = sqlite3_errmsg(db);
-      return false;
-    }
-  }
-
-  return true;
-}
-
-bool StoreApi::ListDanglingRelations(int limit,
-                                     std::vector<RelationIntegrityRow>* out,
-                                     std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  if (limit <= 0) {
-    limit = 50;
-  }
-
-  const char* sql =
-      "SELECT r.from_block_id, r.to_block_id, r.rel_type, "
-      "bfrom.id IS NULL, bto.id IS NULL "
-      "FROM relations r "
-      "LEFT JOIN blocks bfrom ON bfrom.id = r.from_block_id "
-      "LEFT JOIN blocks bto ON bto.id = r.to_block_id "
-      "WHERE bfrom.id IS NULL OR bto.id IS NULL "
-      "LIMIT ?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(limit));
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      RelationIntegrityRow row;
-      row.relation.from_id = ColumnText(stmt.stmt, 0);
-      row.relation.to_id = ColumnText(stmt.stmt, 1);
-      row.relation.rel_type = ColumnText(stmt.stmt, 2);
-      row.missing_from = sqlite3_column_int(stmt.stmt, 3) != 0;
-      row.missing_to = sqlite3_column_int(stmt.stmt, 4) != 0;
-      out->push_back(std::move(row));
-      continue;
-    }
-    if (rc == SQLITE_DONE) break;
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::CountDanglingRelations(int64_t* out, std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  *out = 0;
-
-  const char* sql =
-      "SELECT COUNT(*) "
-      "FROM relations r "
-      "LEFT JOIN blocks bfrom ON bfrom.id = r.from_block_id "
-      "LEFT JOIN blocks bto ON bto.id = r.to_block_id "
-      "WHERE bfrom.id IS NULL OR bto.id IS NULL";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_ROW) {
-    *out = ColumnInt64(stmt.stmt, 0);
-    return true;
-  }
-  if (rc != SQLITE_DONE) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::RemoveDanglingRelations(int64_t* out_removed, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out_removed) {
-    if (error) *error = "out_removed is null";
-    return false;
-  }
-  *out_removed = 0;
-
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-  const char* sql =
-      "DELETE FROM relations "
-      "WHERE from_block_id NOT IN (SELECT id FROM blocks) "
-      "   OR to_block_id NOT IN (SELECT id FROM blocks)";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  if (!StepDone(db, stmt.stmt, error)) {
-    return false;
-  }
-  *out_removed = static_cast<int64_t>(sqlite3_changes(db));
-  return txn.Commit(error);
-}
-
-bool StoreApi::RunInTransaction(const std::function<bool(StoreApi&)>& fn,
-                                std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!fn) {
-    if (error) *error = "transaction callback is empty";
-    return false;
-  }
-  Transaction txn(db, error);
-  if (!txn.ok()) {
-    return false;
-  }
-  if (!fn(*this)) {
-    if (error && error->empty()) {
-      *error = "transaction callback failed";
-    }
-    return false;
-  }
-  return txn.Commit(error);
-}
-
-bool StoreApi::UpsertSchema(const std::string& schema_id,
-                            const std::optional<std::string>& name,
-                            const std::string& schema_json, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  std::string canon_json;
-  if (!CanonicalizeJsonString(schema_json, &canon_json, error)) {
-    return false;
-  }
-
-  const char* sql =
-      "INSERT INTO schemas (schema_id, name, schema_json) VALUES (?, ?, ?) "
-      "ON CONFLICT(schema_id) DO UPDATE SET "
-      "name=excluded.name, schema_json=excluded.schema_json";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, schema_id.c_str(), -1, SQLITE_TRANSIENT);
-  if (!BindOptionalText(stmt.stmt, 2, name)) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 3, canon_json.c_str(), -1, SQLITE_TRANSIENT);
-  return StepDone(db, stmt.stmt, error);
-}
-
-std::optional<SchemaRow> StoreApi::GetSchema(const std::string& schema_id,
-                                             std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return std::nullopt;
-
-  const char* sql =
-      "SELECT schema_id, name, schema_json FROM schemas WHERE schema_id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return std::nullopt;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, schema_id.c_str(), -1, SQLITE_TRANSIENT);
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_DONE) {
-    return std::nullopt;
-  }
-  if (rc != SQLITE_ROW) {
-    if (error) *error = sqlite3_errmsg(db);
-    return std::nullopt;
-  }
-  SchemaRow row;
-  row.schema_id = ColumnText(stmt.stmt, 0);
-  row.name = ColumnTextOptional(stmt.stmt, 1);
-  row.schema_json = ColumnText(stmt.stmt, 2);
-  return row;
-}
-
-bool StoreApi::ListSchemas(std::vector<SchemaRow>* out, std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql = "SELECT schema_id, name, schema_json FROM schemas";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      SchemaRow row;
-      row.schema_id = ColumnText(stmt.stmt, 0);
-      row.name = ColumnTextOptional(stmt.stmt, 1);
-      row.schema_json = ColumnText(stmt.stmt, 2);
-      out->push_back(std::move(row));
-      continue;
-    }
-    if (rc == SQLITE_DONE) break;
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::GetSchemaVersion(int* version, std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!version) {
-    if (error) *error = "version output is null";
-    return false;
-  }
-  *version = 0;
-  const char* sql = "SELECT MAX(version) FROM schema_version";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_ROW) {
-    if (sqlite3_column_type(stmt.stmt, 0) != SQLITE_NULL) {
-      *version = sqlite3_column_int(stmt.stmt, 0);
-    }
-    return true;
-  }
-  if (rc == SQLITE_DONE) {
-    return true;
-  }
-  if (error) *error = sqlite3_errmsg(db);
-  return false;
-}
-
-bool StoreApi::ListSchemaVersions(std::vector<SchemaVersionRow>* out,
-                                  std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql = "SELECT version, applied_at FROM schema_version ORDER BY version";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      SchemaVersionRow row;
-      row.version = sqlite3_column_int(stmt.stmt, 0);
-      row.applied_at_ms = ColumnInt64(stmt.stmt, 1);
-      out->push_back(std::move(row));
-      continue;
-    }
-    if (rc == SQLITE_DONE) {
-      break;
-    }
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-bool StoreApi::UpsertView(const std::string& view_id, const std::string& schema_id,
-                          const std::optional<std::string>& name,
-                          const std::string& view_type, const std::string& view_json,
-                          std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  std::string canon_json;
-  if (!CanonicalizeJsonString(view_json, &canon_json, error)) {
-    return false;
-  }
-
-  const char* sql =
-      "INSERT INTO views (view_id, schema_id, name, view_type, view_json) "
-      "VALUES (?, ?, ?, ?, ?) "
-      "ON CONFLICT(view_id) DO UPDATE SET "
-      "schema_id=excluded.schema_id, name=excluded.name, "
-      "view_type=excluded.view_type, view_json=excluded.view_json";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, view_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 2, schema_id.c_str(), -1, SQLITE_TRANSIENT);
-  if (!BindOptionalText(stmt.stmt, 3, name)) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 4, view_type.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 5, canon_json.c_str(), -1, SQLITE_TRANSIENT);
-  return StepDone(db, stmt.stmt, error);
-}
-
-bool StoreApi::ListViews(const std::string& schema_id, std::vector<ViewRow>* out,
-                         std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql =
-      "SELECT view_id, schema_id, name, view_type, view_json "
-      "FROM views WHERE schema_id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, schema_id.c_str(), -1, SQLITE_TRANSIENT);
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      ViewRow row;
-      row.view_id = ColumnText(stmt.stmt, 0);
-      row.schema_id = ColumnText(stmt.stmt, 1);
-      row.name = ColumnTextOptional(stmt.stmt, 2);
-      row.view_type = ColumnText(stmt.stmt, 3);
-      row.view_json = ColumnText(stmt.stmt, 4);
-      out->push_back(std::move(row));
-      continue;
-    }
-    if (rc == SQLITE_DONE) break;
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
-
-std::optional<ViewRow> StoreApi::GetView(const std::string& view_id,
-                                         std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return std::nullopt;
-
-  const char* sql =
-      "SELECT view_id, schema_id, name, view_type, view_json FROM views WHERE view_id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return std::nullopt;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, view_id.c_str(), -1, SQLITE_TRANSIENT);
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_DONE) return std::nullopt;
-  if (rc != SQLITE_ROW) {
-    if (error) *error = sqlite3_errmsg(db);
-    return std::nullopt;
-  }
-  ViewRow row;
-  row.view_id = ColumnText(stmt.stmt, 0);
-  row.schema_id = ColumnText(stmt.stmt, 1);
-  row.name = ColumnTextOptional(stmt.stmt, 2);
-  row.view_type = ColumnText(stmt.stmt, 3);
-  row.view_json = ColumnText(stmt.stmt, 4);
-  return row;
-}
-
-bool StoreApi::QueryView(const std::string& view_id, const ViewQueryParams& params,
-                         ViewQueryResult* out, std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->schema_id.clear();
-  out->columns.clear();
-  out->rows.clear();
-  out->next_cursor.reset();
-  if (view_id.empty()) {
-    if (error) *error = "view_id is required";
-    return false;
-  }
-
-  std::string err;
-  const auto view = GetView(view_id, &err);
-  if (!view) {
-    if (error) *error = err.empty() ? "view not found" : err;
-    return false;
-  }
-  const auto schema = GetSchema(view->schema_id, &err);
-  if (!schema) {
-    if (error) *error = err.empty() ? "schema not found" : err;
-    return false;
-  }
-
-  SchemaSpec schema_spec;
-  if (!ParseSchemaSpec(schema->schema_json, &schema_spec, &err)) {
-    if (error) *error = err.empty() ? "invalid schema_json" : err;
-    return false;
-  }
-  ViewSpec view_spec;
-  if (!ParseViewSpec(view->view_json, &view_spec, &err)) {
-    if (error) *error = err.empty() ? "invalid view_json" : err;
-    return false;
-  }
-  if (!view_spec.schema_id.empty() && view_spec.schema_id != view->schema_id) {
-    if (error) *error = "view_json schema_id mismatch";
-    return false;
-  }
-  if (!view_spec.view_id.empty() && view_spec.view_id != view_id) {
-    if (error) *error = "view_json view_id mismatch";
-    return false;
-  }
-
-  out->schema_id = view->schema_id;
-  out->columns = view_spec.columns;
-
-  int limit = params.limit > 0 ? params.limit : view_spec.page_size;
-  if (limit <= 0) limit = 50;
-  if (limit > 200) limit = 200;
-
-  std::string sort_key = "b.updated_at";
-  bool sort_desc = true;
-  if (view_spec.sort) {
-    if (view_spec.sort->key == "created_at") {
-      sort_key = "b.created_at";
-    } else if (view_spec.sort->key == "updated_at") {
-      sort_key = "b.updated_at";
-    }
-    std::string dir = view_spec.sort->dir;
-    for (auto& c : dir) {
-      if (c >= 'A' && c <= 'Z') {
-        c = static_cast<char>(c - 'A' + 'a');
+    sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        BlockRow row;
+        row.id = ColumnText(stmt.stmt, 0);
+        row.type = ColumnText(stmt.stmt, 1);
+        row.parent_id = ColumnTextOptional(stmt.stmt, 2);
+        row.position = ColumnInt64(stmt.stmt, 3);
+        row.created_at_ms = ColumnInt64(stmt.stmt, 4);
+        row.updated_at_ms = ColumnInt64(stmt.stmt, 5);
+        out->push_back(std::move(row));
+        continue;
       }
-    }
-    if (dir == "asc") {
-      sort_desc = false;
-    }
-  }
-  const std::string sort_dir = sort_desc ? "DESC" : "ASC";
-  const std::string cursor_op = sort_desc ? "<" : ">";
-
-  enum class BindType { kText, kInt64, kNull };
-  struct BindParam {
-    BindType type = BindType::kNull;
-    std::string text;
-    int64_t int64_value = 0;
-  };
-  std::vector<BindParam> binds;
-  std::string sql = "SELECT b.id, " + sort_key + " FROM blocks b WHERE b.type = ?";
-  binds.push_back(BindParam{BindType::kText, schema_spec.block_type, 0});
-
-  bool no_results = false;
-  for (size_t i = 0; i < view_spec.filters.size(); ++i) {
-    const auto& filter = view_spec.filters[i];
-    const std::string alias = "p" + std::to_string(i);
-    if (filter.op == "eq") {
-      std::string value_json;
-      try {
-        value_json = aw::util::DumpCanonical(filter.value);
-      } catch (const std::exception& e) {
-        if (error) *error = e.what();
-        return false;
-      }
-      sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
-             " WHERE " + alias + ".block_id = b.id AND " + alias +
-             ".key = ? AND " + alias + ".value_json = ?)";
-      binds.push_back(BindParam{BindType::kText, filter.key, 0});
-      binds.push_back(BindParam{BindType::kText, value_json, 0});
-    } else if (filter.op == "contains") {
-      if (!filter.value.is_string()) {
-        if (error) *error = "contains filter value must be string";
-        return false;
-      }
-      const std::string pattern = "%" + EscapeLikePattern(filter.value.get<std::string>()) + "%";
-      sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
-             " WHERE " + alias + ".block_id = b.id AND " + alias +
-             ".key = ? AND " + alias + ".value_json LIKE ? ESCAPE '\\')";
-      binds.push_back(BindParam{BindType::kText, filter.key, 0});
-      binds.push_back(BindParam{BindType::kText, pattern, 0});
-    } else if (filter.op == "in") {
-      if (!filter.value.is_array()) {
-        if (error) *error = "in filter value must be array";
-        return false;
-      }
-      const auto& values = filter.value;
-      if (values.empty()) {
-        no_results = true;
+      if (rc == SQLITE_DONE)
+      {
         break;
       }
-      std::string placeholders;
-      for (size_t j = 0; j < values.size(); ++j) {
-        if (j > 0) placeholders += ",";
-        placeholders += "?";
-      }
-      sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
-             " WHERE " + alias + ".block_id = b.id AND " + alias +
-             ".key = ? AND " + alias + ".value_json IN (" + placeholders + "))";
-      binds.push_back(BindParam{BindType::kText, filter.key, 0});
-      for (const auto& value : values) {
-        std::string value_json;
-        try {
-          value_json = aw::util::DumpCanonical(value);
-        } catch (const std::exception& e) {
-          if (error) *error = e.what();
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::ListChildrenOrdered(const std::string &parent_id,
+                                     std::vector<BlockWithProperties> *out,
+                                     std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    const char *sql =
+        "SELECT id, type, parent_id, position, created_at, updated_at "
+        "FROM blocks WHERE parent_id=? ORDER BY position ASC, created_at ASC, id ASC";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        BlockRow block;
+        block.id = ColumnText(stmt.stmt, 0);
+        block.type = ColumnText(stmt.stmt, 1);
+        block.parent_id = ColumnTextOptional(stmt.stmt, 2);
+        block.position = ColumnInt64(stmt.stmt, 3);
+        block.created_at_ms = ColumnInt64(stmt.stmt, 4);
+        block.updated_at_ms = ColumnInt64(stmt.stmt, 5);
+
+        PropertyMap props;
+        if (!GetProperties(block.id, &props, error))
+        {
           return false;
         }
-        binds.push_back(BindParam{BindType::kText, value_json, 0});
+        BlockWithProperties row;
+        row.block = std::move(block);
+        row.properties = std::move(props);
+        out->push_back(std::move(row));
+        continue;
       }
-    } else {
-      if (error) *error = "unsupported filter op: " + filter.op;
+      if (rc == SQLITE_DONE)
+      {
+        break;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
       return false;
     }
-  }
-  if (no_results) {
     return true;
   }
-  if (params.workspace_id && !params.workspace_id->empty()) {
-    sql +=
-        " AND EXISTS (SELECT 1 FROM relations r WHERE r.from_block_id = ? "
-        "AND r.to_block_id = b.id AND r.rel_type = 'workspace->snapshot')";
-    binds.push_back(BindParam{BindType::kText, *params.workspace_id, 0});
-  }
-  if (params.cursor) {
-    sql += " AND (" + sort_key + " " + cursor_op + " ? OR (" + sort_key + " = ? AND b.id " +
-           cursor_op + " ?))";
-    binds.push_back(BindParam{BindType::kInt64, "", params.cursor->updated_at_ms});
-    binds.push_back(BindParam{BindType::kInt64, "", params.cursor->updated_at_ms});
-    binds.push_back(BindParam{BindType::kText, params.cursor->id, 0});
-  }
-  sql += " ORDER BY " + sort_key + " " + sort_dir + ", b.id " + sort_dir + " LIMIT ?";
-  binds.push_back(BindParam{BindType::kInt64, "", limit});
 
-  ScopedStmt stmt;
-  if (!Prepare(db, sql.c_str(), &stmt.stmt, error)) {
-    return false;
-  }
-  for (size_t i = 0; i < binds.size(); ++i) {
-    const int index = static_cast<int>(i + 1);
-    const auto& bind = binds[i];
-    int rc = SQLITE_OK;
-    if (bind.type == BindType::kText) {
-      rc = sqlite3_bind_text(stmt.stmt, index, bind.text.c_str(), -1, SQLITE_TRANSIENT);
-    } else if (bind.type == BindType::kInt64) {
-      rc = sqlite3_bind_int64(stmt.stmt, index,
-                              static_cast<sqlite3_int64>(bind.int64_value));
-    } else {
-      rc = sqlite3_bind_null(stmt.stmt, index);
-    }
-    if (rc != SQLITE_OK) {
-      if (error) *error = sqlite3_errmsg(db);
+  bool StoreApi::MoveChildBlock(const std::string &parent_id, const std::string &block_id,
+                                int new_index, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (parent_id.empty())
+    {
+      if (error)
+        *error = "parent_id is required";
       return false;
     }
-  }
+    if (block_id.empty())
+    {
+      if (error)
+        *error = "block_id is required";
+      return false;
+    }
 
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      const std::string block_id = ColumnText(stmt.stmt, 0);
-      const int64_t updated_at_ms = ColumnInt64(stmt.stmt, 1);
-      PropertyMap props;
-      if (!GetProperties(block_id, &props, error)) {
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    std::vector<ChildEntry> siblings;
+    if (!LoadChildEntries(db, parent_id, &siblings, error))
+    {
+      return false;
+    }
+    auto it = std::find_if(siblings.begin(), siblings.end(),
+                           [&](const ChildEntry &entry)
+                           { return entry.id == block_id; });
+    if (it == siblings.end())
+    {
+      if (error)
+        *error = "block not found for parent";
+      return false;
+    }
+    const int current_index = static_cast<int>(std::distance(siblings.begin(), it));
+    const int64_t current_position = it->position;
+    siblings.erase(it);
+
+    const int clamped_index = ClampIndex(new_index, siblings.size());
+    if (clamped_index == current_index)
+    {
+      return txn.Commit(error);
+    }
+
+    bool needs_normalize = false;
+    int64_t new_position = ComputeInsertPosition(siblings, clamped_index, &needs_normalize);
+    if (needs_normalize)
+    {
+      if (!NormalizeChildPositions(db, &siblings, error))
+      {
         return false;
       }
-      ViewQueryRow row;
-      row.block_id = block_id;
-      row.updated_at_ms = updated_at_ms;
-      row.values_json.resize(out->columns.size());
-      for (size_t i = 0; i < out->columns.size(); ++i) {
-        const auto it = props.find(out->columns[i]);
-        if (it != props.end()) {
-          row.values_json[i] = it->second.value_json;
+      new_position = ComputeInsertPositionAfterNormalize(siblings, clamped_index);
+    }
+    if (new_position == current_position && !needs_normalize)
+    {
+      return txn.Commit(error);
+    }
+
+    const int64_t now_ms = NowUnixMs();
+    const char *sql =
+        "UPDATE blocks SET position=?, updated_at=? WHERE id=? AND parent_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(new_position));
+    sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(now_ms));
+    sqlite3_bind_text(stmt.stmt, 3, block_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 4, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+    if (!StepDone(db, stmt.stmt, error))
+    {
+      return false;
+    }
+
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::ReparentBlock(const std::string &block_id, const std::string &new_parent_id,
+                               int insert_index, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (block_id.empty())
+    {
+      if (error)
+        *error = "block_id is required";
+      return false;
+    }
+    if (new_parent_id.empty())
+    {
+      if (error)
+        *error = "new_parent_id is required";
+      return false;
+    }
+    if (!BlockExists(db, block_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "block not found";
+      }
+      return false;
+    }
+    if (!BlockExists(db, new_parent_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "parent block not found";
+      }
+      return false;
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    std::vector<ChildEntry> siblings;
+    if (!LoadChildEntries(db, new_parent_id, &siblings, error))
+    {
+      return false;
+    }
+    siblings.erase(std::remove_if(siblings.begin(), siblings.end(),
+                                  [&](const ChildEntry &entry)
+                                  {
+                                    return entry.id == block_id;
+                                  }),
+                   siblings.end());
+    bool needs_normalize = false;
+    int64_t position = ComputeInsertPosition(siblings, insert_index, &needs_normalize);
+    if (needs_normalize)
+    {
+      if (!NormalizeChildPositions(db, &siblings, error))
+      {
+        return false;
+      }
+      position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
+    }
+
+    const int64_t now_ms = NowUnixMs();
+    const char *sql =
+        "UPDATE blocks SET parent_id=?, position=?, updated_at=? WHERE id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, new_parent_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(position));
+    sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(now_ms));
+    sqlite3_bind_text(stmt.stmt, 4, block_id.c_str(), -1, SQLITE_TRANSIENT);
+    if (!StepDone(db, stmt.stmt, error))
+    {
+      return false;
+    }
+
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::UpsertProperty(const std::string &block_id, const std::string &key,
+                                const std::string &value_type,
+                                const std::string &value_json, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+
+    if (!BlockExists(db, block_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "block not found";
+      }
+      return false;
+    }
+
+    std::string canon_json;
+    if (!CanonicalizeJsonString(value_json, &canon_json, error))
+    {
+      return false;
+    }
+    if (!ValidateValueSize(canon_json, error))
+    {
+      return false;
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    {
+      const char *sql =
+          "INSERT INTO properties (block_id, key, value_type, value_json) "
+          "VALUES (?, ?, ?, ?) "
+          "ON CONFLICT(block_id, key) DO UPDATE SET "
+          "value_type=excluded.value_type, value_json=excluded.value_json";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 3, value_type.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+
+    {
+      const char *sql = "UPDATE blocks SET updated_at=? WHERE id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+        return false;
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_text(stmt.stmt, 2, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+        return false;
+    }
+
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::DeleteProperty(const std::string &block_id, const std::string &key,
+                                std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+
+    if (!BlockExists(db, block_id, error))
+    {
+      if (error && error->empty())
+      {
+        *error = "block not found";
+      }
+      return false;
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    {
+      const char *sql = "DELETE FROM properties WHERE block_id=? AND key=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+        return false;
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+        return false;
+    }
+
+    {
+      const char *sql = "UPDATE blocks SET updated_at=? WHERE id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+        return false;
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_text(stmt.stmt, 2, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+        return false;
+    }
+
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::GetProperties(const std::string &block_id, PropertyMap *out,
+                               std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    const char *sql =
+        "SELECT key, value_type, value_json FROM properties WHERE block_id=? ORDER BY key";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        PropertyValue value;
+        const std::string key = ColumnText(stmt.stmt, 0);
+        value.value_type = ColumnText(stmt.stmt, 1);
+        value.value_json = ColumnText(stmt.stmt, 2);
+        (*out)[key] = std::move(value);
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        break;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::AddRelation(const std::string &from_id, const std::string &to_id,
+                             const std::string &rel_type, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+
+    const char *sql =
+        "INSERT OR IGNORE INTO relations (from_block_id, to_block_id, rel_type) "
+        "VALUES (?, ?, ?)";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, from_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, to_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 3, rel_type.c_str(), -1, SQLITE_TRANSIENT);
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  bool StoreApi::RemoveRelation(const std::string &from_id, const std::string &to_id,
+                                const std::string &rel_type, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+
+    const char *sql =
+        "DELETE FROM relations WHERE from_block_id=? AND to_block_id=? AND rel_type=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, from_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, to_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 3, rel_type.c_str(), -1, SQLITE_TRANSIENT);
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  bool StoreApi::ListRelationsFrom(const std::string &from_id, const std::string &rel_type,
+                                   std::vector<RelationRow> *out,
+                                   std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    const char *sql =
+        "SELECT from_block_id, to_block_id, rel_type FROM relations "
+        "WHERE from_block_id=? AND rel_type=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, from_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, rel_type.c_str(), -1, SQLITE_TRANSIENT);
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        RelationRow row;
+        row.from_id = ColumnText(stmt.stmt, 0);
+        row.to_id = ColumnText(stmt.stmt, 1);
+        row.rel_type = ColumnText(stmt.stmt, 2);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::ListRelationsTo(const std::string &to_id, const std::string &rel_type,
+                                 std::vector<RelationRow> *out,
+                                 std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    const char *sql =
+        "SELECT from_block_id, to_block_id, rel_type FROM relations "
+        "WHERE to_block_id=? AND rel_type=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, to_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, rel_type.c_str(), -1, SQLITE_TRANSIENT);
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        RelationRow row;
+        row.from_id = ColumnText(stmt.stmt, 0);
+        row.to_id = ColumnText(stmt.stmt, 1);
+        row.rel_type = ColumnText(stmt.stmt, 2);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::ListOrphanBlocks(int limit, std::vector<BlockRow> *out,
+                                  std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    if (limit <= 0)
+    {
+      limit = 50;
+    }
+
+    const char *sql =
+        "SELECT b.id, b.type, b.parent_id, b.position, b.created_at, b.updated_at "
+        "FROM blocks b "
+        "LEFT JOIN blocks p ON b.parent_id = p.id "
+        "WHERE b.parent_id IS NOT NULL AND p.id IS NULL "
+        "ORDER BY b.updated_at DESC, b.id DESC LIMIT ?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(limit));
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        BlockRow row;
+        row.id = ColumnText(stmt.stmt, 0);
+        row.type = ColumnText(stmt.stmt, 1);
+        row.parent_id = ColumnTextOptional(stmt.stmt, 2);
+        row.position = ColumnInt64(stmt.stmt, 3);
+        row.created_at_ms = ColumnInt64(stmt.stmt, 4);
+        row.updated_at_ms = ColumnInt64(stmt.stmt, 5);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::CountChildBlocks(const std::string &parent_id, int64_t *out,
+                                  std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    *out = 0;
+
+    const char *sql = "SELECT COUNT(*) FROM blocks WHERE parent_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, parent_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW)
+    {
+      *out = ColumnInt64(stmt.stmt, 0);
+      return true;
+    }
+    if (rc != SQLITE_DONE)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::CountRelationsForBlock(const std::string &block_id, int64_t *out_from,
+                                        int64_t *out_to, std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out_from || !out_to)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    *out_from = 0;
+    *out_to = 0;
+
+    {
+      const char *sql = "SELECT COUNT(*) FROM relations WHERE from_block_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        *out_from = ColumnInt64(stmt.stmt, 0);
+      }
+      else if (rc != SQLITE_DONE)
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+    }
+
+    {
+      const char *sql = "SELECT COUNT(*) FROM relations WHERE to_block_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        *out_to = ColumnInt64(stmt.stmt, 0);
+      }
+      else if (rc != SQLITE_DONE)
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  bool StoreApi::ListDanglingRelations(int limit,
+                                       std::vector<RelationIntegrityRow> *out,
+                                       std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    if (limit <= 0)
+    {
+      limit = 50;
+    }
+
+    const char *sql =
+        "SELECT r.from_block_id, r.to_block_id, r.rel_type, "
+        "bfrom.id IS NULL, bto.id IS NULL "
+        "FROM relations r "
+        "LEFT JOIN blocks bfrom ON bfrom.id = r.from_block_id "
+        "LEFT JOIN blocks bto ON bto.id = r.to_block_id "
+        "WHERE bfrom.id IS NULL OR bto.id IS NULL "
+        "LIMIT ?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(limit));
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        RelationIntegrityRow row;
+        row.relation.from_id = ColumnText(stmt.stmt, 0);
+        row.relation.to_id = ColumnText(stmt.stmt, 1);
+        row.relation.rel_type = ColumnText(stmt.stmt, 2);
+        row.missing_from = sqlite3_column_int(stmt.stmt, 3) != 0;
+        row.missing_to = sqlite3_column_int(stmt.stmt, 4) != 0;
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::CountDanglingRelations(int64_t *out, std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    *out = 0;
+
+    const char *sql =
+        "SELECT COUNT(*) "
+        "FROM relations r "
+        "LEFT JOIN blocks bfrom ON bfrom.id = r.from_block_id "
+        "LEFT JOIN blocks bto ON bto.id = r.to_block_id "
+        "WHERE bfrom.id IS NULL OR bto.id IS NULL";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW)
+    {
+      *out = ColumnInt64(stmt.stmt, 0);
+      return true;
+    }
+    if (rc != SQLITE_DONE)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::RemoveDanglingRelations(int64_t *out_removed, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out_removed)
+    {
+      if (error)
+        *error = "out_removed is null";
+      return false;
+    }
+    *out_removed = 0;
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    const char *sql =
+        "DELETE FROM relations "
+        "WHERE from_block_id NOT IN (SELECT id FROM blocks) "
+        "   OR to_block_id NOT IN (SELECT id FROM blocks)";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    if (!StepDone(db, stmt.stmt, error))
+    {
+      return false;
+    }
+    *out_removed = static_cast<int64_t>(sqlite3_changes(db));
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::RunInTransaction(const std::function<bool(StoreApi &)> &fn,
+                                  std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!fn)
+    {
+      if (error)
+        *error = "transaction callback is empty";
+      return false;
+    }
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    if (!fn(*this))
+    {
+      if (error && error->empty())
+      {
+        *error = "transaction callback failed";
+      }
+      return false;
+    }
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::UpsertSchema(const std::string &schema_id,
+                              const std::optional<std::string> &name,
+                              const std::string &schema_json, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+
+    std::string canon_json;
+    if (!CanonicalizeJsonString(schema_json, &canon_json, error))
+    {
+      return false;
+    }
+
+    const char *sql =
+        "INSERT INTO schemas (schema_id, name, schema_json) VALUES (?, ?, ?) "
+        "ON CONFLICT(schema_id) DO UPDATE SET "
+        "name=excluded.name, schema_json=excluded.schema_json";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, schema_id.c_str(), -1, SQLITE_TRANSIENT);
+    if (!BindOptionalText(stmt.stmt, 2, name))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 3, canon_json.c_str(), -1, SQLITE_TRANSIENT);
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  std::optional<SchemaRow> StoreApi::GetSchema(const std::string &schema_id,
+                                               std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+
+    const char *sql =
+        "SELECT schema_id, name, schema_json FROM schemas WHERE schema_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, schema_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_DONE)
+    {
+      return std::nullopt;
+    }
+    if (rc != SQLITE_ROW)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return std::nullopt;
+    }
+    SchemaRow row;
+    row.schema_id = ColumnText(stmt.stmt, 0);
+    row.name = ColumnTextOptional(stmt.stmt, 1);
+    row.schema_json = ColumnText(stmt.stmt, 2);
+    return row;
+  }
+
+  bool StoreApi::ListSchemas(std::vector<SchemaRow> *out, std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    const char *sql = "SELECT schema_id, name, schema_json FROM schemas";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        SchemaRow row;
+        row.schema_id = ColumnText(stmt.stmt, 0);
+        row.name = ColumnTextOptional(stmt.stmt, 1);
+        row.schema_json = ColumnText(stmt.stmt, 2);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::GetSchemaVersion(int *version, std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!version)
+    {
+      if (error)
+        *error = "version output is null";
+      return false;
+    }
+    *version = 0;
+    const char *sql = "SELECT MAX(version) FROM schema_version";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW)
+    {
+      if (sqlite3_column_type(stmt.stmt, 0) != SQLITE_NULL)
+      {
+        *version = sqlite3_column_int(stmt.stmt, 0);
+      }
+      return true;
+    }
+    if (rc == SQLITE_DONE)
+    {
+      return true;
+    }
+    if (error)
+      *error = sqlite3_errmsg(db);
+    return false;
+  }
+
+  bool StoreApi::ListSchemaVersions(std::vector<SchemaVersionRow> *out,
+                                    std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    const char *sql = "SELECT version, applied_at FROM schema_version ORDER BY version";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        SchemaVersionRow row;
+        row.version = sqlite3_column_int(stmt.stmt, 0);
+        row.applied_at_ms = ColumnInt64(stmt.stmt, 1);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        break;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::UpsertView(const std::string &view_id, const std::string &schema_id,
+                            const std::optional<std::string> &name,
+                            const std::string &view_type, const std::string &view_json,
+                            std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+
+    std::string canon_json;
+    if (!CanonicalizeJsonString(view_json, &canon_json, error))
+    {
+      return false;
+    }
+
+    const char *sql =
+        "INSERT INTO views (view_id, schema_id, name, view_type, view_json) "
+        "VALUES (?, ?, ?, ?, ?) "
+        "ON CONFLICT(view_id) DO UPDATE SET "
+        "schema_id=excluded.schema_id, name=excluded.name, "
+        "view_type=excluded.view_type, view_json=excluded.view_json";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, view_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, schema_id.c_str(), -1, SQLITE_TRANSIENT);
+    if (!BindOptionalText(stmt.stmt, 3, name))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 4, view_type.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 5, canon_json.c_str(), -1, SQLITE_TRANSIENT);
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  bool StoreApi::ListViews(const std::string &schema_id, std::vector<ViewRow> *out,
+                           std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    const char *sql =
+        "SELECT view_id, schema_id, name, view_type, view_json "
+        "FROM views WHERE schema_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, schema_id.c_str(), -1, SQLITE_TRANSIENT);
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        ViewRow row;
+        row.view_id = ColumnText(stmt.stmt, 0);
+        row.schema_id = ColumnText(stmt.stmt, 1);
+        row.name = ColumnTextOptional(stmt.stmt, 2);
+        row.view_type = ColumnText(stmt.stmt, 3);
+        row.view_json = ColumnText(stmt.stmt, 4);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  std::optional<ViewRow> StoreApi::GetView(const std::string &view_id,
+                                           std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+
+    const char *sql =
+        "SELECT view_id, schema_id, name, view_type, view_json FROM views WHERE view_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, view_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_DONE)
+      return std::nullopt;
+    if (rc != SQLITE_ROW)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return std::nullopt;
+    }
+    ViewRow row;
+    row.view_id = ColumnText(stmt.stmt, 0);
+    row.schema_id = ColumnText(stmt.stmt, 1);
+    row.name = ColumnTextOptional(stmt.stmt, 2);
+    row.view_type = ColumnText(stmt.stmt, 3);
+    row.view_json = ColumnText(stmt.stmt, 4);
+    return row;
+  }
+
+  bool StoreApi::QueryView(const std::string &view_id, const ViewQueryParams &params,
+                           ViewQueryResult *out, std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->schema_id.clear();
+    out->columns.clear();
+    out->rows.clear();
+    out->next_cursor.reset();
+    if (view_id.empty())
+    {
+      if (error)
+        *error = "view_id is required";
+      return false;
+    }
+
+    std::string err;
+    const auto view = GetView(view_id, &err);
+    if (!view)
+    {
+      if (error)
+        *error = err.empty() ? "view not found" : err;
+      return false;
+    }
+    const auto schema = GetSchema(view->schema_id, &err);
+    if (!schema)
+    {
+      if (error)
+        *error = err.empty() ? "schema not found" : err;
+      return false;
+    }
+
+    SchemaSpec schema_spec;
+    if (!ParseSchemaSpec(schema->schema_json, &schema_spec, &err))
+    {
+      if (error)
+        *error = err.empty() ? "invalid schema_json" : err;
+      return false;
+    }
+    ViewSpec view_spec;
+    if (!ParseViewSpec(view->view_json, &view_spec, &err))
+    {
+      if (error)
+        *error = err.empty() ? "invalid view_json" : err;
+      return false;
+    }
+    if (!view_spec.schema_id.empty() && view_spec.schema_id != view->schema_id)
+    {
+      if (error)
+        *error = "view_json schema_id mismatch";
+      return false;
+    }
+    if (!view_spec.view_id.empty() && view_spec.view_id != view_id)
+    {
+      if (error)
+        *error = "view_json view_id mismatch";
+      return false;
+    }
+
+    out->schema_id = view->schema_id;
+    out->columns = view_spec.columns;
+
+    int limit = params.limit > 0 ? params.limit : view_spec.page_size;
+    if (limit <= 0)
+      limit = 50;
+    if (limit > 200)
+      limit = 200;
+
+    std::string sort_key = "b.updated_at";
+    bool sort_desc = true;
+    if (view_spec.sort)
+    {
+      if (view_spec.sort->key == "created_at")
+      {
+        sort_key = "b.created_at";
+      }
+      else if (view_spec.sort->key == "updated_at")
+      {
+        sort_key = "b.updated_at";
+      }
+      std::string dir = view_spec.sort->dir;
+      for (auto &c : dir)
+      {
+        if (c >= 'A' && c <= 'Z')
+        {
+          c = static_cast<char>(c - 'A' + 'a');
         }
       }
-      out->rows.push_back(std::move(row));
-      continue;
+      if (dir == "asc")
+      {
+        sort_desc = false;
+      }
     }
-    if (rc == SQLITE_DONE) {
-      break;
-    }
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
+    const std::string sort_dir = sort_desc ? "DESC" : "ASC";
+    const std::string cursor_op = sort_desc ? "<" : ">";
 
-  if (!out->rows.empty() && static_cast<int>(out->rows.size()) == limit) {
-    const auto& last = out->rows.back();
-    out->next_cursor = QueryCursor{last.updated_at_ms, last.block_id};
-  }
+    enum class BindType
+    {
+      kText,
+      kInt64,
+      kNull
+    };
+    struct BindParam
+    {
+      BindType type = BindType::kNull;
+      std::string text;
+      int64_t int64_value = 0;
+    };
+    std::vector<BindParam> binds;
+    std::string sql = "SELECT b.id, " + sort_key + " FROM blocks b WHERE b.type = ?";
+    binds.push_back(BindParam{BindType::kText, schema_spec.block_type, 0});
 
-  return true;
-}
-
-bool StoreApi::QueryRuns(const RunQueryParams& params, RunQueryResult* out,
-                         std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->rows.clear();
-  out->next_cursor.reset();
-
-  int limit = params.limit > 0 ? params.limit : 50;
-
-  std::optional<std::string> status_json;
-  if (params.status) {
-    try {
-      status_json = aw::util::DumpCanonical(nlohmann::json(*params.status));
-    } catch (const std::exception& e) {
-      if (error) *error = e.what();
-      return false;
-    }
-  }
-  std::optional<std::string> origin_json;
-  if (params.origin) {
-    try {
-      origin_json = aw::util::DumpCanonical(nlohmann::json(*params.origin));
-    } catch (const std::exception& e) {
-      if (error) *error = e.what();
-      return false;
-    }
-  }
-
-  const char* sql =
-      "SELECT b.id, b.type, b.parent_id, b.position, b.created_at, b.updated_at "
-      "FROM blocks b "
-      "LEFT JOIN properties ps ON ps.block_id = b.id AND ps.key = '_status' "
-      "LEFT JOIN properties po ON po.block_id = b.id AND po.key = '_origin' "
-      "WHERE b.type = 'run' "
-      "AND (?1 IS NULL OR ps.value_json = ?1) "
-      "AND (?2 IS NULL OR po.value_json = ?2) "
-      "AND (?3 IS NULL OR (b.updated_at < ?3 OR (b.updated_at = ?3 AND b.id < ?4))) "
-      "ORDER BY b.updated_at DESC, b.id DESC "
-      "LIMIT ?5";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  if (!BindOptionalText(stmt.stmt, 1, status_json)) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  if (!BindOptionalText(stmt.stmt, 2, origin_json)) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  if (params.cursor) {
-    sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(params.cursor->updated_at_ms));
-    sqlite3_bind_text(stmt.stmt, 4, params.cursor->id.c_str(), -1, SQLITE_TRANSIENT);
-  } else {
-    sqlite3_bind_null(stmt.stmt, 3);
-    sqlite3_bind_null(stmt.stmt, 4);
-  }
-  sqlite3_bind_int(stmt.stmt, 5, limit);
-
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-  BlockRow block;
-  block.id = ColumnText(stmt.stmt, 0);
-  block.type = ColumnText(stmt.stmt, 1);
-  block.parent_id = ColumnTextOptional(stmt.stmt, 2);
-  block.position = ColumnInt64(stmt.stmt, 3);
-  block.created_at_ms = ColumnInt64(stmt.stmt, 4);
-  block.updated_at_ms = ColumnInt64(stmt.stmt, 5);
-
-      PropertyMap props;
-      if (!GetProperties(block.id, &props, error)) {
+    bool no_results = false;
+    for (size_t i = 0; i < view_spec.filters.size(); ++i)
+    {
+      const auto &filter = view_spec.filters[i];
+      const std::string alias = "p" + std::to_string(i);
+      if (filter.op == "eq")
+      {
+        std::string value_json;
+        try
+        {
+          value_json = aw::util::DumpCanonical(filter.value);
+        }
+        catch (const std::exception &e)
+        {
+          if (error)
+            *error = e.what();
+          return false;
+        }
+        sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
+               " WHERE " + alias + ".block_id = b.id AND " + alias +
+               ".key = ? AND " + alias + ".value_json = ?)";
+        binds.push_back(BindParam{BindType::kText, filter.key, 0});
+        binds.push_back(BindParam{BindType::kText, value_json, 0});
+      }
+      else if (filter.op == "contains")
+      {
+        if (!filter.value.is_string())
+        {
+          if (error)
+            *error = "contains filter value must be string";
+          return false;
+        }
+        const std::string pattern = "%" + EscapeLikePattern(filter.value.get<std::string>()) + "%";
+        sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
+               " WHERE " + alias + ".block_id = b.id AND " + alias +
+               ".key = ? AND " + alias + ".value_json LIKE ? ESCAPE '\\')";
+        binds.push_back(BindParam{BindType::kText, filter.key, 0});
+        binds.push_back(BindParam{BindType::kText, pattern, 0});
+      }
+      else if (filter.op == "in")
+      {
+        if (!filter.value.is_array())
+        {
+          if (error)
+            *error = "in filter value must be array";
+          return false;
+        }
+        const auto &values = filter.value;
+        if (values.empty())
+        {
+          no_results = true;
+          break;
+        }
+        std::string placeholders;
+        for (size_t j = 0; j < values.size(); ++j)
+        {
+          if (j > 0)
+            placeholders += ",";
+          placeholders += "?";
+        }
+        sql += " AND EXISTS (SELECT 1 FROM properties " + alias +
+               " WHERE " + alias + ".block_id = b.id AND " + alias +
+               ".key = ? AND " + alias + ".value_json IN (" + placeholders + "))";
+        binds.push_back(BindParam{BindType::kText, filter.key, 0});
+        for (const auto &value : values)
+        {
+          std::string value_json;
+          try
+          {
+            value_json = aw::util::DumpCanonical(value);
+          }
+          catch (const std::exception &e)
+          {
+            if (error)
+              *error = e.what();
+            return false;
+          }
+          binds.push_back(BindParam{BindType::kText, value_json, 0});
+        }
+      }
+      else
+      {
+        if (error)
+          *error = "unsupported filter op: " + filter.op;
         return false;
       }
-      BlockWithProperties row;
-      row.block = std::move(block);
-      row.properties = std::move(props);
-      out->rows.push_back(std::move(row));
-      continue;
     }
-    if (rc == SQLITE_DONE) {
-      break;
+    if (no_results)
+    {
+      return true;
     }
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-
-  if (!out->rows.empty() && static_cast<int>(out->rows.size()) == limit) {
-    const auto& last = out->rows.back().block;
-    out->next_cursor = QueryCursor{last.updated_at_ms, last.id};
-  }
-
-  return true;
-}
-
-bool StoreApi::QueryLogEventsByRun(const LogEventQueryParams& params,
-                                   LogEventQueryResult* out,
-                                   std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->rows.clear();
-  out->next_cursor.reset();
-  if (params.run_id.empty()) {
-    if (error) *error = "run_id is required";
-    return false;
-  }
-
-  const int limit = params.limit > 0 ? params.limit : 100;
-
-  const char* sql =
-      "SELECT event_id, source, file_path, file_offset, byte_len, payload_hash, "
-      "ts_ms, event_type, run_id, event_seq, summary "
-      "FROM log_event_index "
-      "WHERE run_id = ?1 "
-      "AND (?2 IS NULL OR (ts_ms < ?2 OR (ts_ms = ?2 AND event_id < ?3))) "
-      "ORDER BY ts_ms DESC, event_id DESC "
-      "LIMIT ?4";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, params.run_id.c_str(), -1, SQLITE_TRANSIENT);
-  if (params.cursor) {
-    sqlite3_bind_int64(stmt.stmt, 2,
-                       static_cast<sqlite3_int64>(params.cursor->ts_ms));
-    sqlite3_bind_text(stmt.stmt, 3, params.cursor->event_id.c_str(), -1,
-                      SQLITE_TRANSIENT);
-  } else {
-    sqlite3_bind_null(stmt.stmt, 2);
-    sqlite3_bind_null(stmt.stmt, 3);
-  }
-  sqlite3_bind_int(stmt.stmt, 4, limit);
-
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      LogEventIndexRow row;
-      row.event_id = ColumnText(stmt.stmt, 0);
-      row.source = ColumnText(stmt.stmt, 1);
-      row.file_path = ColumnText(stmt.stmt, 2);
-      row.file_offset = ColumnInt64(stmt.stmt, 3);
-      row.byte_len = ColumnInt64(stmt.stmt, 4);
-      row.payload_hash = ColumnText(stmt.stmt, 5);
-      row.ts_ms = ColumnInt64(stmt.stmt, 6);
-      row.event_type = ColumnText(stmt.stmt, 7);
-      row.run_id = ColumnTextOptional(stmt.stmt, 8);
-      row.event_seq = ColumnInt64Optional(stmt.stmt, 9);
-      row.summary = ColumnTextOptional(stmt.stmt, 10);
-      out->rows.push_back(std::move(row));
-      continue;
+    if (params.workspace_id && !params.workspace_id->empty())
+    {
+      sql +=
+          " AND EXISTS (SELECT 1 FROM relations r WHERE r.from_block_id = ? "
+          "AND r.to_block_id = b.id AND r.rel_type = 'workspace->snapshot')";
+      binds.push_back(BindParam{BindType::kText, *params.workspace_id, 0});
     }
-    if (rc == SQLITE_DONE) {
-      break;
+    if (params.cursor)
+    {
+      sql += " AND (" + sort_key + " " + cursor_op + " ? OR (" + sort_key + " = ? AND b.id " +
+             cursor_op + " ?))";
+      binds.push_back(BindParam{BindType::kInt64, "", params.cursor->updated_at_ms});
+      binds.push_back(BindParam{BindType::kInt64, "", params.cursor->updated_at_ms});
+      binds.push_back(BindParam{BindType::kText, params.cursor->id, 0});
     }
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
+    sql += " ORDER BY " + sort_key + " " + sort_dir + ", b.id " + sort_dir + " LIMIT ?";
+    binds.push_back(BindParam{BindType::kInt64, "", limit});
 
-  if (!out->rows.empty() && static_cast<int>(out->rows.size()) == limit) {
-    const auto& last = out->rows.back();
-    out->next_cursor = LogEventQueryCursor{last.ts_ms, last.event_id};
-  }
-
-  return true;
-}
-
-std::optional<LogIndexStateRow> StoreApi::GetLogIndexState(const std::string& source,
-                                                          std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return std::nullopt;
-
-  const char* sql =
-      "SELECT source, file_path, last_offset, updated_at "
-      "FROM log_index_state WHERE source=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return std::nullopt;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, source.c_str(), -1, SQLITE_TRANSIENT);
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_DONE) return std::nullopt;
-  if (rc != SQLITE_ROW) {
-    if (error) *error = sqlite3_errmsg(db);
-    return std::nullopt;
-  }
-  LogIndexStateRow row;
-  row.source = ColumnText(stmt.stmt, 0);
-  row.file_path = ColumnText(stmt.stmt, 1);
-  row.last_offset = ColumnInt64(stmt.stmt, 2);
-  row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
-  return row;
-}
-
-bool StoreApi::ListLogIndexStates(std::vector<LogIndexStateRow>* out,
-                                  std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  out->clear();
-
-  const char* sql = "SELECT source, file_path, last_offset, updated_at FROM log_index_state";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  while (true) {
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_ROW) {
-      LogIndexStateRow row;
-      row.source = ColumnText(stmt.stmt, 0);
-      row.file_path = ColumnText(stmt.stmt, 1);
-      row.last_offset = ColumnInt64(stmt.stmt, 2);
-      row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
-      out->push_back(std::move(row));
-      continue;
+    ScopedStmt stmt;
+    if (!Prepare(db, sql.c_str(), &stmt.stmt, error))
+    {
+      return false;
     }
-    if (rc == SQLITE_DONE) break;
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
+    for (size_t i = 0; i < binds.size(); ++i)
+    {
+      const int index = static_cast<int>(i + 1);
+      const auto &bind = binds[i];
+      int rc = SQLITE_OK;
+      if (bind.type == BindType::kText)
+      {
+        rc = sqlite3_bind_text(stmt.stmt, index, bind.text.c_str(), -1, SQLITE_TRANSIENT);
+      }
+      else if (bind.type == BindType::kInt64)
+      {
+        rc = sqlite3_bind_int64(stmt.stmt, index,
+                                static_cast<sqlite3_int64>(bind.int64_value));
+      }
+      else
+      {
+        rc = sqlite3_bind_null(stmt.stmt, index);
+      }
+      if (rc != SQLITE_OK)
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+    }
 
-bool StoreApi::UpsertLogIndexState(const LogIndexStateRow& state, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        const std::string block_id = ColumnText(stmt.stmt, 0);
+        const int64_t updated_at_ms = ColumnInt64(stmt.stmt, 1);
+        PropertyMap props;
+        if (!GetProperties(block_id, &props, error))
+        {
+          return false;
+        }
+        ViewQueryRow row;
+        row.block_id = block_id;
+        row.updated_at_ms = updated_at_ms;
+        row.values_json.resize(out->columns.size());
+        for (size_t i = 0; i < out->columns.size(); ++i)
+        {
+          const auto it = props.find(out->columns[i]);
+          if (it != props.end())
+          {
+            row.values_json[i] = it->second.value_json;
+          }
+        }
+        out->rows.push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        break;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
 
-  const char* sql =
-      "INSERT INTO log_index_state (source, file_path, last_offset, updated_at) "
-      "VALUES (?, ?, ?, ?) "
-      "ON CONFLICT(source) DO UPDATE SET "
-      "file_path=excluded.file_path, last_offset=excluded.last_offset, "
-      "updated_at=excluded.updated_at";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, state.source.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 2, state.file_path.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(state.last_offset));
-  sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(state.updated_at_ms));
-  return StepDone(db, stmt.stmt, error);
-}
+    if (!out->rows.empty() && static_cast<int>(out->rows.size()) == limit)
+    {
+      const auto &last = out->rows.back();
+      out->next_cursor = QueryCursor{last.updated_at_ms, last.block_id};
+    }
 
-bool StoreApi::InsertLogEventIndex(const LogEventIndexRow& row, std::string* error) {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-
-  const char* sql =
-      "INSERT OR IGNORE INTO log_event_index "
-      "(event_id, source, file_path, file_offset, byte_len, payload_hash, "
-      "ts_ms, event_type, run_id, event_seq, summary) "
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, row.event_id.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 2, row.source.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_text(stmt.stmt, 3, row.file_path.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(row.file_offset));
-  sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(row.byte_len));
-  sqlite3_bind_text(stmt.stmt, 6, row.payload_hash.c_str(), -1, SQLITE_TRANSIENT);
-  sqlite3_bind_int64(stmt.stmt, 7, static_cast<sqlite3_int64>(row.ts_ms));
-  sqlite3_bind_text(stmt.stmt, 8, row.event_type.c_str(), -1, SQLITE_TRANSIENT);
-  if (!BindOptionalText(stmt.stmt, 9, row.run_id)) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  if (!BindOptionalInt64(stmt.stmt, 10, row.event_seq)) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  if (!BindOptionalText(stmt.stmt, 11, row.summary)) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return StepDone(db, stmt.stmt, error);
-}
-
-std::optional<LogEventIndexRow> StoreApi::GetLogEventIndex(const std::string& event_id,
-                                                           std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return std::nullopt;
-
-  const char* sql =
-      "SELECT event_id, source, file_path, file_offset, byte_len, payload_hash, "
-      "ts_ms, event_type, run_id, event_seq, summary "
-      "FROM log_event_index WHERE event_id=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return std::nullopt;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, event_id.c_str(), -1, SQLITE_TRANSIENT);
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_DONE) return std::nullopt;
-  if (rc != SQLITE_ROW) {
-    if (error) *error = sqlite3_errmsg(db);
-    return std::nullopt;
-  }
-  LogEventIndexRow row;
-  row.event_id = ColumnText(stmt.stmt, 0);
-  row.source = ColumnText(stmt.stmt, 1);
-  row.file_path = ColumnText(stmt.stmt, 2);
-  row.file_offset = ColumnInt64(stmt.stmt, 3);
-  row.byte_len = ColumnInt64(stmt.stmt, 4);
-  row.payload_hash = ColumnText(stmt.stmt, 5);
-  row.ts_ms = ColumnInt64(stmt.stmt, 6);
-  row.event_type = ColumnText(stmt.stmt, 7);
-  row.run_id = ColumnTextOptional(stmt.stmt, 8);
-  row.event_seq = ColumnInt64Optional(stmt.stmt, 9);
-  row.summary = ColumnTextOptional(stmt.stmt, 10);
-  return row;
-}
-
-bool StoreApi::CountLogEventIndexBySource(const std::string& source, int64_t* out,
-                                          std::string* error) const {
-  sqlite3* db = DbOrError(db_, error);
-  if (!db) return false;
-  if (!out) {
-    if (error) *error = "out is null";
-    return false;
-  }
-  *out = 0;
-
-  const char* sql = "SELECT COUNT(*) FROM log_event_index WHERE source=?";
-  ScopedStmt stmt;
-  if (!Prepare(db, sql, &stmt.stmt, error)) {
-    return false;
-  }
-  sqlite3_bind_text(stmt.stmt, 1, source.c_str(), -1, SQLITE_TRANSIENT);
-  const int rc = sqlite3_step(stmt.stmt);
-  if (rc == SQLITE_ROW) {
-    *out = ColumnInt64(stmt.stmt, 0);
     return true;
   }
-  if (rc != SQLITE_DONE) {
-    if (error) *error = sqlite3_errmsg(db);
-    return false;
-  }
-  return true;
-}
 
-}  // namespace aw::store
+  bool StoreApi::QueryRuns(const RunQueryParams &params, RunQueryResult *out,
+                           std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->rows.clear();
+    out->next_cursor.reset();
+
+    int limit = params.limit > 0 ? params.limit : 50;
+
+    std::optional<std::string> status_json;
+    if (params.status)
+    {
+      try
+      {
+        status_json = aw::util::DumpCanonical(nlohmann::json(*params.status));
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
+        return false;
+      }
+    }
+    std::optional<std::string> origin_json;
+    if (params.origin)
+    {
+      try
+      {
+        origin_json = aw::util::DumpCanonical(nlohmann::json(*params.origin));
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
+        return false;
+      }
+    }
+
+    const char *sql =
+        "SELECT b.id, b.type, b.parent_id, b.position, b.created_at, b.updated_at "
+        "FROM blocks b "
+        "LEFT JOIN properties ps ON ps.block_id = b.id AND ps.key = '_status' "
+        "LEFT JOIN properties po ON po.block_id = b.id AND po.key = '_origin' "
+        "WHERE b.type = 'run' "
+        "AND (?1 IS NULL OR ps.value_json = ?1) "
+        "AND (?2 IS NULL OR po.value_json = ?2) "
+        "AND (?3 IS NULL OR (b.updated_at < ?3 OR (b.updated_at = ?3 AND b.id < ?4))) "
+        "ORDER BY b.updated_at DESC, b.id DESC "
+        "LIMIT ?5";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    if (!BindOptionalText(stmt.stmt, 1, status_json))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    if (!BindOptionalText(stmt.stmt, 2, origin_json))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    if (params.cursor)
+    {
+      sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(params.cursor->updated_at_ms));
+      sqlite3_bind_text(stmt.stmt, 4, params.cursor->id.c_str(), -1, SQLITE_TRANSIENT);
+    }
+    else
+    {
+      sqlite3_bind_null(stmt.stmt, 3);
+      sqlite3_bind_null(stmt.stmt, 4);
+    }
+    sqlite3_bind_int(stmt.stmt, 5, limit);
+
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        BlockRow block;
+        block.id = ColumnText(stmt.stmt, 0);
+        block.type = ColumnText(stmt.stmt, 1);
+        block.parent_id = ColumnTextOptional(stmt.stmt, 2);
+        block.position = ColumnInt64(stmt.stmt, 3);
+        block.created_at_ms = ColumnInt64(stmt.stmt, 4);
+        block.updated_at_ms = ColumnInt64(stmt.stmt, 5);
+
+        PropertyMap props;
+        if (!GetProperties(block.id, &props, error))
+        {
+          return false;
+        }
+        BlockWithProperties row;
+        row.block = std::move(block);
+        row.properties = std::move(props);
+        out->rows.push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        break;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+
+    if (!out->rows.empty() && static_cast<int>(out->rows.size()) == limit)
+    {
+      const auto &last = out->rows.back().block;
+      out->next_cursor = QueryCursor{last.updated_at_ms, last.id};
+    }
+
+    return true;
+  }
+
+  bool StoreApi::QueryLogEventsByRun(const LogEventQueryParams &params,
+                                     LogEventQueryResult *out,
+                                     std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!EnsureLogIndexerTables(db, error))
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->rows.clear();
+    out->next_cursor.reset();
+    if (params.run_id.empty())
+    {
+      if (error)
+        *error = "run_id is required";
+      return false;
+    }
+
+    const int limit = params.limit > 0 ? params.limit : 100;
+
+    const char *sql =
+        "SELECT event_id, source, file_path, file_offset, byte_len, payload_hash, "
+        "ts_ms, event_type, run_id, event_seq, summary "
+        "FROM log_event_index "
+        "WHERE run_id = ?1 "
+        "AND (?2 IS NULL OR (ts_ms < ?2 OR (ts_ms = ?2 AND event_id < ?3))) "
+        "ORDER BY ts_ms DESC, event_id DESC "
+        "LIMIT ?4";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, params.run_id.c_str(), -1, SQLITE_TRANSIENT);
+    if (params.cursor)
+    {
+      sqlite3_bind_int64(stmt.stmt, 2,
+                         static_cast<sqlite3_int64>(params.cursor->ts_ms));
+      sqlite3_bind_text(stmt.stmt, 3, params.cursor->event_id.c_str(), -1,
+                        SQLITE_TRANSIENT);
+    }
+    else
+    {
+      sqlite3_bind_null(stmt.stmt, 2);
+      sqlite3_bind_null(stmt.stmt, 3);
+    }
+    sqlite3_bind_int(stmt.stmt, 4, limit);
+
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        LogEventIndexRow row;
+        row.event_id = ColumnText(stmt.stmt, 0);
+        row.source = ColumnText(stmt.stmt, 1);
+        row.file_path = ColumnText(stmt.stmt, 2);
+        row.file_offset = ColumnInt64(stmt.stmt, 3);
+        row.byte_len = ColumnInt64(stmt.stmt, 4);
+        row.payload_hash = ColumnText(stmt.stmt, 5);
+        row.ts_ms = ColumnInt64(stmt.stmt, 6);
+        row.event_type = ColumnText(stmt.stmt, 7);
+        row.run_id = ColumnTextOptional(stmt.stmt, 8);
+        row.event_seq = ColumnInt64Optional(stmt.stmt, 9);
+        row.summary = ColumnTextOptional(stmt.stmt, 10);
+        out->rows.push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        break;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+
+    if (!out->rows.empty() && static_cast<int>(out->rows.size()) == limit)
+    {
+      const auto &last = out->rows.back();
+      out->next_cursor = LogEventQueryCursor{last.ts_ms, last.event_id};
+    }
+
+    return true;
+  }
+
+  std::optional<LogIndexStateRow> StoreApi::GetLogIndexState(const std::string &source,
+                                                             std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+    if (!EnsureLogIndexerTables(db, error))
+      return std::nullopt;
+
+    const char *sql =
+        "SELECT source, file_path, last_offset, updated_at "
+        "FROM log_index_state WHERE source=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, source.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_DONE)
+      return std::nullopt;
+    if (rc != SQLITE_ROW)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return std::nullopt;
+    }
+    LogIndexStateRow row;
+    row.source = ColumnText(stmt.stmt, 0);
+    row.file_path = ColumnText(stmt.stmt, 1);
+    row.last_offset = ColumnInt64(stmt.stmt, 2);
+    row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
+    return row;
+  }
+
+  bool StoreApi::ListLogIndexStates(std::vector<LogIndexStateRow> *out,
+                                    std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!EnsureLogIndexerTables(db, error))
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+
+    const char *sql = "SELECT source, file_path, last_offset, updated_at FROM log_index_state";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        LogIndexStateRow row;
+        row.source = ColumnText(stmt.stmt, 0);
+        row.file_path = ColumnText(stmt.stmt, 1);
+        row.last_offset = ColumnInt64(stmt.stmt, 2);
+        row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+        break;
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::UpsertLogIndexState(const LogIndexStateRow &state, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!EnsureLogIndexerTables(db, error))
+      return false;
+
+    const char *sql =
+        "INSERT INTO log_index_state (source, file_path, last_offset, updated_at) "
+        "VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(source) DO UPDATE SET "
+        "file_path=excluded.file_path, last_offset=excluded.last_offset, "
+        "updated_at=excluded.updated_at";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, state.source.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, state.file_path.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(state.last_offset));
+    sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(state.updated_at_ms));
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  bool StoreApi::InsertLogEventIndex(const LogEventIndexRow &row, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!EnsureLogIndexerTables(db, error))
+      return false;
+
+    const char *sql =
+        "INSERT OR IGNORE INTO log_event_index "
+        "(event_id, source, file_path, file_offset, byte_len, payload_hash, "
+        "ts_ms, event_type, run_id, event_seq, summary) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, row.event_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, row.source.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 3, row.file_path.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(row.file_offset));
+    sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(row.byte_len));
+    sqlite3_bind_text(stmt.stmt, 6, row.payload_hash.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.stmt, 7, static_cast<sqlite3_int64>(row.ts_ms));
+    sqlite3_bind_text(stmt.stmt, 8, row.event_type.c_str(), -1, SQLITE_TRANSIENT);
+    if (!BindOptionalText(stmt.stmt, 9, row.run_id))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    if (!BindOptionalInt64(stmt.stmt, 10, row.event_seq))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    if (!BindOptionalText(stmt.stmt, 11, row.summary))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  std::optional<LogEventIndexRow> StoreApi::GetLogEventIndex(const std::string &event_id,
+                                                             std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+    if (!EnsureLogIndexerTables(db, error))
+      return std::nullopt;
+
+    const char *sql =
+        "SELECT event_id, source, file_path, file_offset, byte_len, payload_hash, "
+        "ts_ms, event_type, run_id, event_seq, summary "
+        "FROM log_event_index WHERE event_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, event_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_DONE)
+      return std::nullopt;
+    if (rc != SQLITE_ROW)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return std::nullopt;
+    }
+    LogEventIndexRow row;
+    row.event_id = ColumnText(stmt.stmt, 0);
+    row.source = ColumnText(stmt.stmt, 1);
+    row.file_path = ColumnText(stmt.stmt, 2);
+    row.file_offset = ColumnInt64(stmt.stmt, 3);
+    row.byte_len = ColumnInt64(stmt.stmt, 4);
+    row.payload_hash = ColumnText(stmt.stmt, 5);
+    row.ts_ms = ColumnInt64(stmt.stmt, 6);
+    row.event_type = ColumnText(stmt.stmt, 7);
+    row.run_id = ColumnTextOptional(stmt.stmt, 8);
+    row.event_seq = ColumnInt64Optional(stmt.stmt, 9);
+    row.summary = ColumnTextOptional(stmt.stmt, 10);
+    return row;
+  }
+
+  bool StoreApi::CountLogEventIndexBySource(const std::string &source, int64_t *out,
+                                            std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!EnsureLogIndexerTables(db, error))
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    *out = 0;
+
+    const char *sql = "SELECT COUNT(*) FROM log_event_index WHERE source=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, source.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW)
+    {
+      *out = ColumnInt64(stmt.stmt, 0);
+      return true;
+    }
+    if (rc != SQLITE_DONE)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+} // namespace aw::store

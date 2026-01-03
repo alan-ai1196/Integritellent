@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "spdlog/spdlog.h"
+#include "util/app_paths.h"
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json_canon.h"
@@ -192,26 +193,6 @@ namespace aw::integrations
     const auto normalized = ec ? actions_path : abs_path;
     const std::string path_utf8 = PathToUtf8(normalized);
 
-    // Ensure actions log exists (touch empty file if missing)
-    if (!std::filesystem::exists(normalized, ec) || ec)
-    {
-      spdlog::info("LogIndexer: actions log missing ({}), creating empty file", path_utf8);
-      ec.clear();
-      std::filesystem::create_directories(normalized.parent_path(), ec);
-      if (ec)
-      {
-        result.error = "failed to create logs directory: " + ec.message();
-        return result;
-      }
-      std::ofstream touch(normalized, std::ios::out | std::ios::app | std::ios::binary);
-      if (!touch.is_open())
-      {
-        result.error = "failed to create actions log file";
-        return result;
-      }
-      touch.close();
-    }
-
     int64_t last_offset = 0;
     if (!from_beginning)
     {
@@ -220,8 +201,9 @@ namespace aw::integrations
         last_offset = state->last_offset;
         if (state->file_path != path_utf8)
         {
-          spdlog::info("LogIndexer: file path changed for {} ({} -> {}), resetting offset",
-                       source, state->file_path, path_utf8);
+          spdlog::info(
+              "LOG_INDEXER_FILE_PATH_CHANGED source={} old_path={} new_path={} action=reset_offset_to_0",
+              source, state->file_path, path_utf8);
           last_offset = 0;
         }
       }
@@ -232,8 +214,24 @@ namespace aw::integrations
     }
     else
     {
-      spdlog::info("LogIndexer: reindex requested for {}, resetting offset to 0", source);
+      spdlog::info("LOG_INDEXER_REINDEX_REQUESTED source={} action=reset_offset_to_0", source);
       last_offset = 0;
+    }
+
+    // First-run / isolated AppData: actions log may not exist yet.
+    // Treat missing log as empty and self-heal by touching an empty file.
+    {
+      std::error_code exists_ec;
+      const bool exists = std::filesystem::exists(normalized, exists_ec) && !exists_ec;
+      if (!exists)
+      {
+        std::string touch_err;
+        if (!aw::util::EnsureActionsLogExists(normalized, &touch_err))
+        {
+          result.error = touch_err.empty() ? "failed to create actions log" : touch_err;
+          return result;
+        }
+      }
     }
 
     const auto file_size = std::filesystem::file_size(normalized, ec);
@@ -244,7 +242,7 @@ namespace aw::integrations
     }
     if (static_cast<uint64_t>(last_offset) > file_size)
     {
-      spdlog::info("LogIndexer: file truncated, resetting offset to 0");
+      spdlog::info("LOG_INDEXER_FILE_TRUNCATED source={} action=reset_offset_to_0", source);
       last_offset = 0;
     }
 

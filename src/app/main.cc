@@ -12,6 +12,7 @@
 #include "spdlog/sinks/basic_file_sink.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
+#include "util/app_paths.h"
 #include "util/build_info.h"
 #include "util/fs.h"
 #include "util/runtime_paths.h"
@@ -34,7 +35,7 @@ namespace
     std::vector<spdlog::sink_ptr> sinks;
     sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
 
-    const auto log_dir = aw::util::GetAppDataDir() / "logs";
+    const auto log_dir = aw::util::GetLogsDirPath();
     aw::util::EnsureDir(log_dir);
     const auto log_path = log_dir / "Integritellent.log";
     sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(
@@ -45,6 +46,27 @@ namespace
     spdlog::set_level(spdlog::level::info);
     spdlog::flush_on(spdlog::level::info);
     aw::util::LogAppDataMigrationStatus();
+
+    // Required observability: print all key runtime paths (absolute) once at startup.
+    aw::util::LogStartupPaths();
+
+    // First-run friendliness: ensure the actions log exists so LogIndexer doesn't
+    // enter an ERROR loop before any actions are written.
+    const auto actions_log = aw::util::GetActionsLogPath();
+    std::error_code ec;
+    const bool existed = std::filesystem::exists(actions_log, ec) && !ec;
+    if (!existed)
+    {
+      std::string err;
+      if (aw::util::EnsureActionsLogExists(actions_log, &err))
+      {
+        spdlog::warn("ACTIONS_LOG_MISSING_CREATED path={}", actions_log.string());
+      }
+      else
+      {
+        spdlog::warn("ACTIONS_LOG_BOOTSTRAP_FAILED path={} error={}", actions_log.string(), err);
+      }
+    }
   }
 
 } // namespace
@@ -114,11 +136,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
                aw::util::UiRootPriorityLabel(ui_resolution.priority),
                ui_resolution.portable_ui ? "true" : "false");
   spdlog::info("Web URL:   {}", initial_url);
-  spdlog::info("AppData root: {}", aw::util::GetAppDataDir().string());
-  spdlog::info("Workspace root: {}", aw::util::GetWorkspaceRootPath().string());
-  spdlog::info("Workspace DB: {}", aw::util::GetWorkspaceDbPath().string());
-  spdlog::info("Logs dir: {}", aw::util::GetLogsDirPath().string());
-  spdlog::info("Actions log: {}", aw::util::GetActionsLogPath().string());
+  // AppData root (and other paths) are logged in InitLogging() via LogStartupPaths().
 
   const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
   std::error_code version_ec;

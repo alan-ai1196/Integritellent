@@ -13,7 +13,7 @@
 #include "spdlog/spdlog.h"
 #include "store/dtos.h"
 #include "store/store_worker.h"
-#include "util/build_info.h"
+#include "util/app_paths.h"
 #include "util/fs.h"
 
 namespace aw
@@ -61,6 +61,14 @@ namespace aw
   {
     store_worker_ = std::make_shared<store::StoreWorker>(store::StoreDbConfig{});
     const auto log_path = util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!util::EnsureActionsLogExists(log_path, &err))
+      {
+        spdlog::warn("ACTIONS_LOG_BOOTSTRAP_FAILED path={} error={}",
+                     log_path.string(), err);
+      }
+    }
     snapshotter_ = std::make_unique<integrations::Snapshotter>(store_worker_, this);
     log_indexer_ = std::make_unique<integrations::LogIndexerService>(
         store_worker_, log_path, "ui", snapshotter_.get());
@@ -114,7 +122,7 @@ namespace aw
     {
       return;
     }
-    const auto log_path = util::GetAppDataDir() / "logs" / "actions.jsonl";
+    const auto log_path = util::GetActionsLogPath();
     std::error_code ec;
     int64_t last_offset = 0;
     if (std::filesystem::exists(log_path, ec))

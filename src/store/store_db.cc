@@ -104,12 +104,46 @@ CREATE INDEX IF NOT EXISTS idx_properties_block_key ON properties(block_id, key)
 CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(file_path, file_offset);
 )sql";
 
+    // NOTE: Some older builds used the same migration version numbers with
+    // different contents. In the wild this can leave a workspace DB that has a
+    // high schema_version but is missing the log indexer tables.
+    //
+    // This migration is a safe, idempotent backfill to ensure the tables and
+    // indexes required by LogIndexer exist.
+    const char kMigration006[] = R"sql(-- 006_log_indexer_backfill.sql
+CREATE TABLE IF NOT EXISTS log_index_state (
+  source TEXT PRIMARY KEY,
+  file_path TEXT NOT NULL,
+  last_offset INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS log_event_index (
+  event_id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  file_path TEXT NOT NULL,
+  file_offset INTEGER NOT NULL,
+  byte_len INTEGER NOT NULL,
+  payload_hash TEXT NOT NULL,
+  ts_ms INTEGER NOT NULL,
+  event_type TEXT NOT NULL,
+  run_id TEXT NULL,
+  event_seq INTEGER NULL,
+  summary TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_log_event_index_run_ts ON log_event_index(run_id, ts_ms);
+CREATE INDEX IF NOT EXISTS idx_log_event_index_type_ts ON log_event_index(event_type, ts_ms);
+CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(file_path, file_offset);
+)sql";
+
     const MigrationDef kMigrations[] = {
         {1, "001_init", kMigration001},
         {2, "002_indexes", kMigration002},
         {3, "003_log_indexer", kMigration003},
         {4, "004_blocks_position", kMigration004},
         {5, "005_guardrails", kMigration005},
+        {6, "006_log_indexer_backfill", kMigration006},
     };
 
     bool ExecSql(sqlite3 *db, const std::string &sql, std::string *error)

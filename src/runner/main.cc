@@ -58,6 +58,7 @@
 #include "store/store_seed.h"
 #include "store/store_worker.h"
 #include "util/build_info.h"
+#include "util/app_paths.h"
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json.h"
@@ -201,6 +202,7 @@ namespace aw::runner
     bool workspace_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
+    bool indexer_selfcheck = false;
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
     std::optional<std::filesystem::path> export_workspace;
@@ -298,6 +300,12 @@ namespace aw::runner
       if (a == L"--share-selfcheck")
       {
         out.share_selfcheck = true;
+        continue;
+      }
+
+      if (a == L"--indexer-selfcheck")
+      {
+        out.indexer_selfcheck = true;
         continue;
       }
       if (a == L"--workspace-repair")
@@ -606,6 +614,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
+    printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
     printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
@@ -1572,6 +1581,213 @@ namespace aw::runner
     return true;
   }
 
+  struct ScopedEnvVar
+  {
+    std::wstring name;
+    std::wstring old_value;
+    bool had_old = false;
+
+    ScopedEnvVar(std::wstring n, std::wstring value) : name(std::move(n))
+    {
+      // NOTE: util::runtime_paths reads APPDATA via _wgetenv (CRT env). Setting only
+      // the Win32 environment block is not sufficient; we must update the CRT env.
+      const wchar_t *existing = _wgetenv(name.c_str());
+      if (existing && wcslen(existing) > 0)
+      {
+        had_old = true;
+        old_value = existing;
+      }
+
+      _wputenv_s(name.c_str(), value.c_str());
+      SetEnvironmentVariableW(name.c_str(), value.c_str());
+    }
+
+    ~ScopedEnvVar()
+    {
+      if (had_old)
+      {
+        _wputenv_s(name.c_str(), old_value.c_str());
+        SetEnvironmentVariableW(name.c_str(), old_value.c_str());
+      }
+      else
+      {
+        // Clear variable in both CRT and Win32 env blocks.
+        _wputenv_s(name.c_str(), L"");
+        SetEnvironmentVariableW(name.c_str(), nullptr);
+      }
+    }
+  };
+
+  bool RunIndexerSelfcheck(std::string *summary, std::string *error)
+  {
+    // Use an isolated APPDATA base to mimic portable/isolated appdata mode.
+    const auto run_id =
+        "indexer_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto appdata_root = aw::util::GetAppDataDir();
+    const auto actions_path = aw::util::GetActionsLogPath();
+    const auto workspace_db = aw::util::GetWorkspaceDbPath();
+
+    // Start indexer against a clean workspace DB and missing actions log.
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+    aw::integrations::LogIndexerService service(worker, actions_path, "indexer-selfcheck");
+    service.Start();
+
+    auto wait_for = [](const std::function<bool()> &predicate, int timeout_ms)
+    {
+      const auto deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(timeout_ms);
+      while (std::chrono::steady_clock::now() < deadline)
+      {
+        if (predicate())
+          return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      return predicate();
+    };
+
+    // 1) actions log should exist under appdata_root.
+    bool actions_ok = false;
+    if (wait_for([&]()
+                 {
+      std::error_code ec;
+      actions_ok = std::filesystem::exists(actions_path, ec) && !ec;
+      return actions_ok; },
+                 2000))
+    {
+      // ok
+    }
+    if (!actions_ok)
+    {
+      if (error)
+        *error = "actions log was not created: " + actions_path.string();
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+    if (!aw::util::IsPathWithinRoot(actions_path, appdata_root))
+    {
+      if (error)
+        *error = "actions log path escaped appdata root: actions=" + actions_path.string() +
+                 " appdata_root=" + appdata_root.string();
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // 2) log_index_state table must exist (queryable) after bootstrap.
+    bool state_table_ok = false;
+    std::string state_table_err;
+    if (!wait_for([&]()
+                  {
+      auto future = worker->Post([&](aw::store::StoreApi& api) {
+        std::vector<aw::store::LogIndexStateRow> states;
+        std::string err;
+        if (!api.ListLogIndexStates(&states, &err)) {
+          throw std::runtime_error(err.empty() ? "ListLogIndexStates failed" : err);
+        }
+        return static_cast<int>(states.size());
+      });
+      try {
+        (void)future.get();
+        state_table_ok = true;
+        return true;
+      } catch (const std::exception& e) {
+        state_table_err = e.what();
+        return false;
+      } },
+                  2000))
+    {
+      // ok
+    }
+    if (!state_table_ok)
+    {
+      if (error)
+        *error = "log_index_state not queryable: " + state_table_err;
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // 3) append one event and verify offset advances.
+    const std::string line = aw::util::DumpCanonical(nlohmann::json{
+        {"kind", "action_success"}, {"ts_ms", 1234}, {"run_id", "selfcheck"}});
+    {
+      std::ofstream out(actions_path, std::ios::out | std::ios::binary | std::ios::app);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to append to actions log";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+      out << line << "\n";
+    }
+
+    int64_t advanced_offset = 0;
+    std::string offset_err;
+    bool offset_ok = false;
+    if (!wait_for([&]()
+                  {
+      auto future = worker->Post([&](aw::store::StoreApi& api) {
+        std::string err;
+        const auto state = api.GetLogIndexState("indexer-selfcheck", &err);
+        if (!state) {
+          throw std::runtime_error(err.empty() ? "GetLogIndexState missing" : err);
+        }
+        return state->last_offset;
+      });
+      try {
+        advanced_offset = future.get();
+        offset_ok = (advanced_offset > 0);
+        return offset_ok;
+      } catch (const std::exception& e) {
+        offset_err = e.what();
+        return false;
+      } },
+                  2000))
+    {
+      // ok
+    }
+    if (!offset_ok)
+    {
+      if (error)
+        *error = offset_err.empty() ? "indexer offset did not advance" : offset_err;
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    service.Stop();
+    worker->StopAndJoin();
+
+    if (summary)
+    {
+      *summary = "appdata_root=" + appdata_root.string() +
+                 " workspace_db=" + workspace_db.string() +
+                 " actions_log=" + actions_path.string() +
+                 " last_offset=" + std::to_string(advanced_offset);
+    }
+    return true;
+  }
+
   bool VerifyOrphanRepairScenario(std::string *error)
   {
     const std::string run_id =
@@ -2368,7 +2584,8 @@ namespace aw::runner
         fail(err.empty() ? "snapshots_manual view missing" : err);
       }
 
-      const auto actions_path = aw::util::GetActionsLogPath();
+      const auto actions_path =
+          aw::util::GetActionsLogPath();
       if (!std::filesystem::exists(actions_path)) {
         fail("actions log missing: " + actions_path.string());
       }
@@ -5639,6 +5856,34 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("SHARE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.indexer_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunIndexerSelfcheck(&report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("INDEXER SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("INDEXER SELFCHECK OK\n");
     return 0;
   }
   if (args.workspace_repair)

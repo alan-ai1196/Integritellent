@@ -364,12 +364,6 @@ namespace aw::util
 
     std::filesystem::path ResolveAppDataBase()
     {
-      // Support --appdata-root for isolated testing and packaging
-      if (auto override_root = GetSwitchValue(L"--appdata-root"))
-      {
-        return std::filesystem::path(*override_root);
-      }
-
       const wchar_t *appdata = _wgetenv(L"APPDATA");
       if (!appdata || wcslen(appdata) == 0)
       {

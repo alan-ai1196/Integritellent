@@ -143,6 +143,8 @@ add_executable(AgenticWorkspace WIN32
   src/adapters/rebuild_wizard.h
   src/audit/action_log.cc
   src/audit/action_log.h
+  src/util/app_paths.cc
+  src/util/app_paths.h
   src/util/fs.cc
   src/util/fs.h
   src/util/runtime_paths.cc
@@ -200,6 +202,8 @@ add_executable(IntegritellentRunner
   src/adapters/rebuild_wizard.h
   src/audit/action_log.cc
   src/audit/action_log.h
+  src/util/app_paths.cc
+  src/util/app_paths.h
   src/util/fs.cc
   src/util/fs.h
   src/util/runtime_paths.cc

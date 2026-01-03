@@ -329,7 +329,12 @@ function Invoke-PortableSmoke {
   )
   $smokeRoot = Join-Path $env:TEMP ("integritellent_portable_smoke_" + [System.Guid]::NewGuid().ToString("N"))
   New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
-  $smokeLog = Join-Path $env:APPDATA "Integritellent\\logs\\Integritellent.log"
+  $oldAppData = $env:APPDATA
+  $isolatedBase = Join-Path $smokeRoot "appdata_isolated"
+  New-Item -ItemType Directory -Force -Path $isolatedBase | Out-Null
+  $env:APPDATA = $isolatedBase
+  $expectedAppDataRootRaw = Join-Path $isolatedBase "Integritellent"
+  $smokeLog = Join-Path $expectedAppDataRootRaw "logs\\Integritellent.log"
   try {
     Expand-Archive -Path $ZipPath -DestinationPath $smokeRoot -Force
     $smokeStage = Join-Path $smokeRoot $StageName
@@ -381,7 +386,7 @@ function Invoke-PortableSmoke {
       throw "Smoke verify: AppData root line malformed: $appDataLine"
     }
     $appDataRoot = Normalize-PathString $Matches[1]
-    $expectedAppData = Normalize-PathString (Join-Path $env:APPDATA "Integritellent")
+    $expectedAppData = Normalize-PathString $expectedAppDataRootRaw
     if ($appDataRoot -ne $expectedAppData) {
       throw "Smoke verify: AppData root mismatch. Expected $expectedAppData, got $appDataRoot"
     }
@@ -389,33 +394,36 @@ function Invoke-PortableSmoke {
       throw "Smoke verify: legacy appdata root detected: $appDataRoot"
     }
 
-    # Verify Actions log path is logged and valid
-    $actionsLogLine = $logLines | Where-Object { $_ -match "Actions log:" } | Select-Object -Last 1
-    if (-not $actionsLogLine) {
-      throw "Smoke verify: Actions log line missing in log (observability regression)"
+    $actionsLine = $logLines | Where-Object { $_ -match "Actions log path:" } | Select-Object -Last 1
+    if (-not $actionsLine) {
+      throw "Smoke verify: Actions log path line missing in log"
     }
-    if ($actionsLogLine -notmatch "Actions log: (.+)$") {
-      throw "Smoke verify: Actions log line malformed: $actionsLogLine"
+    if ($actionsLine -notmatch "Actions log path: (.+)$") {
+      throw "Smoke verify: Actions log path line malformed: $actionsLine"
     }
-    $actionsLogPath = $Matches[1].Trim()
-    $expectedActionsLog = Normalize-PathString (Join-Path $appDataRoot "logs\\actions.jsonl")
-    $actualActionsLog = Normalize-PathString $actionsLogPath
-    if ($actualActionsLog -ne $expectedActionsLog) {
-      throw "Smoke verify: Actions log path mismatch. Expected $expectedActionsLog, got $actualActionsLog"
+    $actionsPathRaw = $Matches[1]
+    $actionsPath = Normalize-PathString $actionsPathRaw
+    if (-not $actionsPath.StartsWith($appDataRoot)) {
+      throw "Smoke verify: Actions log path escaped appdata root. appdata=$appDataRoot actions=$actionsPath"
     }
-
-    # Verify Actions log file exists (even if empty)
-    if (-not (Test-Path $actionsLogPath)) {
-      throw "Smoke verify: Actions log file does not exist at $actionsLogPath"
+    if (-not (Test-Path $actionsPathRaw)) {
+      throw "Smoke verify: Actions log file missing at $actionsPathRaw"
     }
 
-    # Verify no persistent indexer errors in log (allow one startup info, but not repeated warns)
-    $indexerErrors = $logLines | Where-Object { $_ -match "LogIndexerService tick failed:" }
-    if ($indexerErrors -and $indexerErrors.Count -gt 1) {
-      throw "Smoke verify: LogIndexer error loop detected (${$indexerErrors.Count} errors)"
+    $statFailures = @($logLines | Where-Object { $_ -match "failed to stat actions log" })
+    if ($statFailures.Count -gt 0) {
+      $sample = ($statFailures | Select-Object -First 3) -join " | "
+      throw "Smoke verify: found 'failed to stat actions log' in log ($($statFailures.Count) hits). Sample: $sample"
+    }
+
+    $tickFailures = @($logLines | Where-Object { $_ -match "LogIndexerService tick failed" })
+    if ($tickFailures.Count -gt 0) {
+      $sample = ($tickFailures | Select-Object -First 3) -join " | "
+      throw "Smoke verify: LogIndexerService tick failed present in log ($($tickFailures.Count) hits). Sample: $sample"
     }
   }
   finally {
+    $env:APPDATA = $oldAppData
     Remove-Item -Recurse -Force -Path $smokeRoot -ErrorAction SilentlyContinue
   }
 }

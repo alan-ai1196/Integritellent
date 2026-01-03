@@ -22,6 +22,5 @@ namespace aw::util
     std::filesystem::path GetWorkspaceRootPath();
     std::filesystem::path GetWorkspaceDbPath();
     std::filesystem::path GetLogsDirPath();
-    std::filesystem::path GetActionsLogPath();
 
 } // namespace aw::util
