@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cctype>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdint>
@@ -36,6 +37,7 @@
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
 #include "integrations/snapshot_payload.h"
+#include "integrations/template_share.h"
 #include "integrations/workspace_snapshot.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
@@ -44,6 +46,7 @@
 #include "include/cef_frame.h"
 #include "include/cef_task.h"
 #include "include/cef_version.h"
+#include "include/cef_zip_reader.h"
 #include "nlohmann/json.hpp"
 #include "spdlog/sinks/basic_file_sink.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
@@ -53,6 +56,7 @@
 #include "store/store_db.h"
 #include "store/store_seed.h"
 #include "store/store_worker.h"
+#include "util/build_info.h"
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json.h"
@@ -167,6 +171,7 @@ struct Args {
   bool verify_indexer_daemon = false;
   bool workspace_selfcheck = false;
   bool snapshot_selfcheck = false;
+  bool share_selfcheck = false;
   bool workspace_repair = false;
   std::optional<std::wstring> repair_mode;
   std::optional<std::filesystem::path> export_workspace;
@@ -242,6 +247,10 @@ Args ParseArgs(int argc, wchar_t* argv[]) {
     }
     if (a == L"--snapshot-selfcheck") {
       out.snapshot_selfcheck = true;
+      continue;
+    }
+    if (a == L"--share-selfcheck") {
+      out.share_selfcheck = true;
       continue;
     }
     if (a == L"--workspace-repair") {
@@ -492,6 +501,7 @@ void PrintUsage() {
   printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
   printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
   printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
+  printf("  IntegritellentRunner.exe --share-selfcheck\n");
   printf("  IntegritellentRunner.exe --workspace-repair "
          "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
   printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
@@ -2156,6 +2166,509 @@ bool RunSnapshotSelfcheck(const std::optional<std::filesystem::path>& out_dir,
   return result.ok;
 }
 
+struct ShareSelfcheckOutput {
+  bool ok = false;
+  std::string report;
+  std::string error;
+};
+
+bool ShareIsUrlTerminator(char c) {
+  if (std::isspace(static_cast<unsigned char>(c))) return true;
+  switch (c) {
+    case '"':
+    case '\'':
+    case ')':
+    case ']':
+    case '}':
+    case '>':
+    case '<':
+      return true;
+    default:
+      return false;
+  }
+}
+
+size_t ShareFindNextUrlStart(const std::string& input, size_t from) {
+  const auto http = input.find("http://", from);
+  const auto https = input.find("https://", from);
+  if (http == std::string::npos) return https;
+  if (https == std::string::npos) return http;
+  return std::min(http, https);
+}
+
+bool ShareFindUrlWithQueryHash(const std::string& input, std::string* out_url) {
+  size_t pos = 0;
+  while (pos < input.size()) {
+    const auto start = ShareFindNextUrlStart(input, pos);
+    if (start == std::string::npos) {
+      break;
+    }
+    size_t end = start;
+    while (end < input.size() && !ShareIsUrlTerminator(input[end])) {
+      end++;
+    }
+    const std::string url = input.substr(start, end - start);
+    if (url.find('?') != std::string::npos || url.find('#') != std::string::npos) {
+      if (out_url) *out_url = url;
+      return true;
+    }
+    pos = end;
+  }
+  return false;
+}
+
+bool ShareScanJsonForUrlViolation(const nlohmann::json& value, std::string* out_url) {
+  if (value.is_string()) {
+    return ShareFindUrlWithQueryHash(value.get<std::string>(), out_url);
+  }
+  if (value.is_array()) {
+    for (const auto& item : value) {
+      if (ShareScanJsonForUrlViolation(item, out_url)) {
+        return true;
+      }
+    }
+  } else if (value.is_object()) {
+    for (const auto& item : value.items()) {
+      if (ShareScanJsonForUrlViolation(item.value(), out_url)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool ShareScanJsonTextForUrlViolation(const std::string& text,
+                                      std::string* out_url,
+                                      std::string* error) {
+  try {
+    const auto parsed = aw::util::ParseJsonStrict(text);
+    return ShareScanJsonForUrlViolation(parsed, out_url);
+  } catch (const std::exception& e) {
+    if (error) *error = e.what();
+    return false;
+  }
+}
+
+bool ShareReadFileToString(const std::filesystem::path& path,
+                           std::string* out,
+                           std::string* error) {
+  if (!out) {
+    if (error) *error = "output is null";
+    return false;
+  }
+  const auto bytes = aw::util::ReadFileBytes(path);
+  if (!bytes) {
+    if (error) *error = "failed to read file: " + path.string();
+    return false;
+  }
+  out->assign(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+  return true;
+}
+
+bool ShareWriteTextFile(const std::filesystem::path& path,
+                        const std::string& data,
+                        std::string* error) {
+  std::ofstream out(path, std::ios::out | std::ios::binary | std::ios::trunc);
+  if (!out.is_open()) {
+    if (error) *error = "failed to write: " + path.string();
+    return false;
+  }
+  out.write(data.data(), static_cast<std::streamsize>(data.size()));
+  if (!out) {
+    if (error) *error = "failed to write: " + path.string();
+    return false;
+  }
+  return true;
+}
+
+bool ShareZipContainsEntry(const std::filesystem::path& zip_path,
+                           const std::string& entry_name,
+                           std::string* error) {
+  CefRefPtr<CefZipReader> reader = CefZipReader::Create(zip_path.wstring());
+  if (!reader) {
+    if (error) *error = "failed to open zip";
+    return false;
+  }
+  if (!reader->MoveToFirstFile()) {
+    if (error) *error = "zip is empty";
+    return false;
+  }
+  do {
+    if (reader->GetFileName() == entry_name) {
+      return true;
+    }
+  } while (reader->MoveToNextFile());
+  if (error) *error = "zip missing entry: " + entry_name;
+  return false;
+}
+
+bool ShareValidateManifest(const nlohmann::json& manifest, std::string* error) {
+  if (!manifest.is_object()) {
+    if (error) *error = "manifest is not an object";
+    return false;
+  }
+  if (manifest.value("template_version", "") != "0.1") {
+    if (error) *error = "manifest template_version mismatch";
+    return false;
+  }
+  if (!manifest.contains("included") || !manifest.at("included").is_object()) {
+    if (error) *error = "manifest missing included";
+    return false;
+  }
+  const auto& included = manifest.at("included");
+  auto require_bool = [&](const char* key, bool expected) -> bool {
+    if (!included.contains(key) || !included.at(key).is_boolean()) {
+      if (error) *error = std::string("manifest missing included.") + key;
+      return false;
+    }
+    if (included.at(key).get<bool>() != expected) {
+      if (error) *error = std::string("manifest included.") + key + " mismatch";
+      return false;
+    }
+    return true;
+  };
+  if (!require_bool("schemas", true) || !require_bool("views", true) ||
+      !require_bool("pages", true) || !require_bool("runs", false) ||
+      !require_bool("rebuilds", false) || !require_bool("log_events", false) ||
+      !require_bool("snapshots", false) || !require_bool("payloads", false)) {
+    return false;
+  }
+  if (!manifest.contains("safety") || !manifest.at("safety").is_object()) {
+    if (error) *error = "manifest missing safety";
+    return false;
+  }
+  const auto& safety = manifest.at("safety");
+  if (!safety.value("url_sanitized", false) ||
+      !safety.value("query_hash_removed", false)) {
+    if (error) *error = "manifest safety flags invalid";
+    return false;
+  }
+  return true;
+}
+
+bool ShareValidateTemplateTables(const std::filesystem::path& db_path,
+                                 std::string* error) {
+  ScopedSqlite db;
+  if (!OpenSqlite(db_path, SQLITE_OPEN_READONLY, &db.db, error)) {
+    return false;
+  }
+  const std::unordered_set<std::string> allowed = {
+      "schema_version", "blocks", "properties", "relations", "schemas", "views"};
+  const char* sql = "SELECT name FROM sqlite_master WHERE type='table'";
+  sqlite3_stmt* stmt = nullptr;
+  if (sqlite3_prepare_v2(db.db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+    if (error) *error = sqlite3_errmsg(db.db);
+    return false;
+  }
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+    if (!name) continue;
+    const std::string table = name;
+    if (table.rfind("sqlite_", 0) == 0) {
+      continue;
+    }
+    if (allowed.find(table) == allowed.end()) {
+      sqlite3_finalize(stmt);
+      if (error) *error = "template db has unexpected table: " + table;
+      return false;
+    }
+  }
+  sqlite3_finalize(stmt);
+  return true;
+}
+
+bool ShareScanDbForUrlViolations(const std::filesystem::path& db_path,
+                                 std::string* error) {
+  ScopedSqlite db;
+  if (!OpenSqlite(db_path, SQLITE_OPEN_READONLY, &db.db, error)) {
+    return false;
+  }
+  struct ColumnScan {
+    const char* sql;
+    const char* label;
+  };
+  const ColumnScan scans[] = {
+      {"SELECT value_json FROM properties", "properties.value_json"},
+      {"SELECT schema_json FROM schemas", "schemas.schema_json"},
+      {"SELECT view_json FROM views", "views.view_json"},
+  };
+  for (const auto& scan : scans) {
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(db.db, scan.sql, -1, &stmt, nullptr) != SQLITE_OK) {
+      if (error) *error = sqlite3_errmsg(db.db);
+      return false;
+    }
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+      const char* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+      if (!text) continue;
+      std::string url;
+      std::string parse_err;
+      const bool found = ShareScanJsonTextForUrlViolation(text, &url, &parse_err);
+      if (!parse_err.empty()) {
+        sqlite3_finalize(stmt);
+        if (error) *error = "failed to parse JSON in " + std::string(scan.label);
+        return false;
+      }
+      if (found) {
+        sqlite3_finalize(stmt);
+        if (error) {
+          *error = "url contains query/hash in " + std::string(scan.label) + ": " + url;
+        }
+        return false;
+      }
+    }
+    sqlite3_finalize(stmt);
+  }
+  return true;
+}
+
+bool RunShareSelfcheck(const std::optional<std::filesystem::path>& out_dir,
+                       std::string* report,
+                       std::string* error) {
+  ShareSelfcheckOutput out;
+  std::vector<std::string> report_lines;
+  std::filesystem::path export_root;
+  auto fail = [&](const std::string& msg) { throw std::runtime_error(msg); };
+
+  try {
+    export_root = out_dir.value_or(aw::runner::MakeRunRoot(aw::runner::DefaultOutDir(),
+                                                           "share_selfcheck"));
+    aw::util::EnsureDir(export_root);
+    report_lines.push_back("export_dir=" + export_root.string());
+    const auto appdata_root = export_root / "appdata";
+    aw::util::EnsureDir(appdata_root);
+    if (!aw::runner::SetAppDataForRun(appdata_root)) {
+      fail("failed to set APPDATA");
+    }
+
+    const auto appdata_dir = aw::util::GetAppDataDir();
+    const auto workspace_dir = appdata_dir / "workspace";
+    const auto adapters_dir = appdata_dir / "adapters";
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto seed = worker.Post([&](aw::store::StoreApi& api) {
+      std::string err;
+      if (!aw::store::SeedWorkspace(api, &err)) {
+        throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
+      }
+      const auto title_json = aw::util::DumpCanonical(nlohmann::json("Start Here"));
+      if (!api.UpsertProperty("page_home", "_title", "text", title_json, &err)) {
+        throw std::runtime_error(err.empty() ? "UpsertProperty failed" : err);
+      }
+      const auto url_json = aw::util::DumpCanonical(
+          nlohmann::json("https://example.com/path?query=1#hash"));
+      if (!api.UpsertProperty("page_home", "_url", "text", url_json, &err)) {
+        throw std::runtime_error(err.empty() ? "UpsertProperty failed" : err);
+      }
+      aw::store::PropertyMap props;
+      props["text"] = aw::store::PropertyValue{
+          "text",
+          aw::util::DumpCanonical(nlohmann::json(
+              "Visit https://example.com/path?query=1#hash and avoid sharing "
+              "authorization bearer token cookie session apikey secret."))};
+      std::string child_id;
+      if (!api.CreateChildBlock("page_home", "paragraph", props, 0, &child_id, &err)) {
+        throw std::runtime_error(err.empty() ? "CreateChildBlock failed" : err);
+      }
+    });
+    try {
+      seed.get();
+    } catch (...) {
+      worker.StopAndJoin();
+      throw;
+    }
+    worker.StopAndJoin();
+
+    aw::util::EnsureDir(adapters_dir);
+    nlohmann::json adapter;
+    adapter["adapter_id"] = "share_selfcheck";
+    adapter["spec_version"] = "0.0";
+    adapter["version"] = 1;
+    adapter["match"] = nlohmann::json{
+        {"origin", "https://example.com"},
+        {"url_prefixes", nlohmann::json::array(
+                             {"https://example.com/path?query=1#hash"})}};
+    adapter["fingerprint"] = nlohmann::json{{"method", "ax_tree_hash"}, {"hash", "selfcheck"}};
+    adapter["entry_state"] = "s0";
+    adapter["states"] = nlohmann::json::array();
+    std::string adapter_text = aw::util::DumpCanonical(adapter);
+    std::string write_err;
+    if (!ShareWriteTextFile(adapters_dir / "share_selfcheck.json", adapter_text,
+                            &write_err)) {
+      fail(write_err);
+    }
+
+    aw::integrations::TemplateExportParams export_params;
+    export_params.workspace_dir = workspace_dir;
+    export_params.adapters_dir = adapters_dir;
+    export_params.out_dir = export_root;
+    export_params.name = "Selfcheck Template";
+    export_params.description = "Share selfcheck";
+
+    const auto export_result = aw::integrations::ExportTemplateSafe(export_params);
+    if (!export_result.ok) {
+      fail(export_result.error.empty() ? "template export failed" : export_result.error);
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::exists(export_result.zip_path, ec)) {
+      fail("template zip missing");
+    }
+    if (!std::filesystem::exists(export_result.readme_path, ec)) {
+      fail("README_share.md missing");
+    }
+    if (!std::filesystem::exists(export_result.share_card_path, ec)) {
+      fail("share_card.txt missing");
+    }
+
+    std::string zip_err;
+    if (!ShareZipContainsEntry(export_result.zip_path, "manifest.json", &zip_err)) {
+      fail(zip_err);
+    }
+    if (!ShareZipContainsEntry(export_result.zip_path, "template.db", &zip_err)) {
+      fail(zip_err);
+    }
+
+    std::string manifest_err;
+    if (!ShareValidateManifest(export_result.manifest, &manifest_err)) {
+      fail(manifest_err);
+    }
+
+    std::string url;
+    if (ShareScanJsonForUrlViolation(export_result.manifest, &url)) {
+      fail("manifest url contains query/hash: " + url);
+    }
+
+    std::string readme_text;
+    if (!ShareReadFileToString(export_result.readme_path, &readme_text, &write_err)) {
+      fail(write_err);
+    }
+    if (ShareFindUrlWithQueryHash(readme_text, &url)) {
+      fail("README url contains query/hash: " + url);
+    }
+
+    const auto staging_dir = export_result.output_dir / "template_staging";
+    const auto template_db = staging_dir / "template.db";
+    if (!std::filesystem::exists(template_db, ec)) {
+      fail("template.db missing from staging");
+    }
+    const auto adapters_export = staging_dir / "adapters";
+    if (std::filesystem::exists(adapters_export, ec)) {
+      for (const auto& entry :
+           std::filesystem::recursive_directory_iterator(adapters_export, ec)) {
+        if (ec) {
+          fail("failed to read adapters export");
+        }
+        if (!entry.is_regular_file(ec)) {
+          continue;
+        }
+        std::string adapter_payload;
+        if (!ShareReadFileToString(entry.path(), &adapter_payload, &write_err)) {
+          fail(write_err);
+        }
+        std::string parse_err;
+        if (ShareScanJsonTextForUrlViolation(adapter_payload, &url, &parse_err)) {
+          fail("adapter url contains query/hash: " + url);
+        }
+        if (!parse_err.empty()) {
+          fail(parse_err);
+        }
+      }
+    }
+
+    std::string table_err;
+    if (!ShareValidateTemplateTables(template_db, &table_err)) {
+      fail(table_err);
+    }
+
+    std::string scan_err;
+    if (!ShareScanDbForUrlViolations(template_db, &scan_err)) {
+      fail(scan_err);
+    }
+
+    const auto import_root = export_root / "import_appdata";
+    aw::integrations::TemplateImportParams import_params;
+    import_params.zip_path = export_result.zip_path;
+    import_params.appdata_dir = import_root;
+    import_params.activate = true;
+
+    const auto import_result = aw::integrations::ImportTemplateSafe(import_params);
+    if (!import_result.ok) {
+      fail(import_result.error.empty() ? "template import failed" : import_result.error);
+    }
+
+    const auto imported_db = import_result.active_workspace_dir / "integritellent.db";
+    aw::store::StoreDbConfig cfg;
+    cfg.db_path = imported_db;
+    aw::store::StoreDb db(cfg);
+    const auto open = db.Open();
+    if (!open.ok) {
+      fail(open.error.empty() ? "failed to open imported db" : open.error);
+    }
+    aw::store::StoreApi api(&db);
+    std::string err;
+    std::vector<aw::store::SchemaRow> schemas;
+    if (!api.ListSchemas(&schemas, &err) || schemas.empty()) {
+      fail(err.empty() ? "schemas missing in imported db" : err);
+    }
+    std::vector<aw::store::ViewRow> views;
+    if (!api.ListViews("pages", &views, &err) || views.empty()) {
+      fail(err.empty() ? "views missing in imported db" : err);
+    }
+    auto entry_block = api.GetBlock(import_result.entry_page_id, &err);
+    if (!entry_block) {
+      fail(err.empty() ? "entry page missing" : err);
+    }
+    if (entry_block->block.type != "page") {
+      fail("entry page type mismatch");
+    }
+
+    sqlite3* handle = db.db();
+    const char* sql =
+        "SELECT COUNT(*) FROM blocks WHERE type IN "
+        "('run', 'rebuild', 'log_event', 'snapshot')";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(handle, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+      fail(sqlite3_errmsg(handle));
+    }
+    int64_t disallowed = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+      disallowed = sqlite3_column_int64(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    if (disallowed > 0) {
+      fail("imported db contains disallowed block types");
+    }
+
+    report_lines.push_back("zip=" + export_result.zip_path.string());
+    report_lines.push_back("entry_page_id=" + import_result.entry_page_id);
+    out.ok = true;
+  } catch (const std::exception& e) {
+    out.ok = false;
+    out.error = e.what();
+  }
+
+  if (!report_lines.empty()) {
+    std::string combined;
+    for (size_t i = 0; i < report_lines.size(); ++i) {
+      if (i > 0) combined.append("\n");
+      combined.append(report_lines[i]);
+    }
+    out.report = combined;
+  }
+  if (report) {
+    *report = out.report;
+  }
+  if (!out.ok && error) {
+    *error = out.error;
+  }
+  if (!out.report.empty() && !export_root.empty()) {
+    std::string write_err;
+    ShareWriteTextFile(export_root / "share_selfcheck.txt", out.report, &write_err);
+  }
+  return out.ok;
+}
+
 bool RunWorkspaceSelfcheck(std::string* warning, std::string* error) {
   aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
   std::vector<std::string> warnings;
@@ -3147,81 +3660,16 @@ std::optional<std::string> GetEnvAscii(const wchar_t* name) {
 }
 
 std::string GetBuildConfigString() {
-#if defined(_DEBUG)
-  return "Debug";
-#else
-  return "Release";
-#endif
+  return aw::util::GetBuildConfig();
 }
 
 std::string GetExeVersionString() {
-  wchar_t path[MAX_PATH] = {};
-  const DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH) {
-    return "unknown";
-  }
-
-  DWORD handle = 0;
-  const DWORD size = GetFileVersionInfoSizeW(path, &handle);
-  if (size == 0) {
-    return "unknown";
-  }
-
-  std::vector<uint8_t> data(size);
-  if (!GetFileVersionInfoW(path, handle, size, data.data())) {
-    return "unknown";
-  }
-
-  VS_FIXEDFILEINFO* info = nullptr;
-  UINT info_len = 0;
-  if (!VerQueryValueW(data.data(), L"\\", reinterpret_cast<void**>(&info), &info_len) ||
-      info_len == 0) {
-    return "unknown";
-  }
-
-  const int major = HIWORD(info->dwFileVersionMS);
-  const int minor = LOWORD(info->dwFileVersionMS);
-  const int build = HIWORD(info->dwFileVersionLS);
-  const int revision = LOWORD(info->dwFileVersionLS);
-
-  char buf[64];
-  snprintf(buf, sizeof(buf), "%d.%d.%d.%d", major, minor, build, revision);
-  return buf;
+  return aw::util::GetAppVersion();
 }
 
 std::string ReadGitCommit(const std::filesystem::path& repo_root) {
-  if (auto env = GetEnvAscii(L"GITHUB_SHA")) {
-    return *env;
-  }
-  if (auto env = GetEnvAscii(L"GIT_COMMIT")) {
-    return *env;
-  }
-
-  const auto head_path = repo_root / ".git" / "HEAD";
-  std::ifstream head(head_path, std::ios::in | std::ios::binary);
-  if (!head.is_open()) {
-    return "";
-  }
-  std::string line;
-  std::getline(head, line);
-  if (!line.empty() && line.back() == '\r') {
-    line.pop_back();
-  }
-  if (line.rfind("ref:", 0) == 0) {
-    const auto ref = line.substr(5);
-    const auto ref_path = repo_root / ".git" / std::filesystem::path(ref);
-    std::ifstream ref_in(ref_path, std::ios::in | std::ios::binary);
-    if (!ref_in.is_open()) {
-      return "";
-    }
-    std::string hash;
-    std::getline(ref_in, hash);
-    if (!hash.empty() && hash.back() == '\r') {
-      hash.pop_back();
-    }
-    return hash;
-  }
-  return line;
+  (void)repo_root;
+  return aw::util::GetGitCommitShort();
 }
 
 bool IsCiMode() {
@@ -3730,7 +4178,8 @@ class E2EDemo final : public std::enable_shared_from_this<E2EDemo> {
         out << "url_v1: " << url_v1_ << "\n";
         out << "url_v2: " << url_v2_ << "\n";
         out << "build_config: " << GetBuildConfigString() << "\n";
-        out << "cef_version: " << CEF_VERSION << "\n";
+        out << "build_timestamp_utc: " << aw::util::GetBuildTimestampUtc() << "\n";
+        out << "cef_version: " << aw::util::GetCefVersion() << "\n";
         out << "exe_version: " << exe_version << "\n";
         out << "git_commit: " << (git_commit.empty() ? "unknown" : git_commit) << "\n";
         out << "diagnostics_zip: " << (diagnostics_zip_ ? "true" : "false") << "\n";
@@ -4056,7 +4505,8 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.workspace_selfcheck) {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.snapshot_selfcheck) {
+        args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
+        args.share_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -4076,7 +4526,8 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.snapshot_selfcheck) {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck) {
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.share_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -4095,10 +4546,34 @@ int wmain(int argc, wchar_t* argv[]) {
     printf("SNAPSHOT SELFCHECK OK\n");
     return 0;
   }
+  if (args.share_selfcheck) {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck) {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunShareSelfcheck(args.out_dir, &report, &err)) {
+      if (!report.empty()) {
+        printf("%s\n", report.c_str());
+      }
+      printf("SHARE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty()) {
+      printf("%s\n", report.c_str());
+    }
+    printf("SHARE SELFCHECK OK\n");
+    return 0;
+  }
   if (args.workspace_repair) {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck) {
+        args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
+        args.share_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -4123,7 +4598,8 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.verify_pages) {
     if (args.run_e2e || args.verify_actions || args.verify_indexer_daemon ||
         args.index_actions || args.export_workspace || args.import_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair) {
+        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
+        args.share_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -4139,7 +4615,7 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.verify_indexer_daemon) {
     if (args.run_e2e || args.verify_actions || args.verify_pages || args.index_actions ||
         args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.workspace_repair) {
+        args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -4155,7 +4631,8 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.export_workspace) {
     if (args.run_e2e || args.verify_actions || args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair) {
+        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
+        args.share_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -4171,7 +4648,8 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.import_workspace) {
     if (args.run_e2e || args.verify_actions || args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair) {
+        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
+        args.share_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -4187,7 +4665,8 @@ int wmain(int argc, wchar_t* argv[]) {
   if (args.index_actions) {
     if (args.run_e2e || args.verify_actions || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
-        args.export_workspace || args.import_workspace || args.workspace_repair) {
+        args.export_workspace || args.import_workspace || args.workspace_repair ||
+        args.share_selfcheck) {
       aw::runner::PrintUsage();
       return 2;
     }
@@ -4205,7 +4684,7 @@ int wmain(int argc, wchar_t* argv[]) {
     return 0;
   }
   if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
-      !args.verify_indexer_daemon && !args.snapshot_selfcheck) {
+      !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck) {
     aw::runner::PrintUsage();
     return 2;
   }
@@ -4256,7 +4735,7 @@ int wmain(int argc, wchar_t* argv[]) {
   spdlog::info("E2E demo start");
   spdlog::info("Repo root: {}", repo_root.string());
   spdlog::info("Run dir:   {}", run_root.string());
-  spdlog::info("CEF:       {}", CEF_VERSION);
+  spdlog::info("CEF:       {}", aw::util::GetCefVersion());
   const int overall_timeout_ms = args.timeout_ms.value_or(120000);
   const int step_timeout_ms = args.step_timeout_ms.value_or(15000);
   spdlog::info("Timeouts:  overall={}ms step={}ms", overall_timeout_ms, step_timeout_ms);

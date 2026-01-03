@@ -106,6 +106,45 @@ jobs:
             throw "snapshot selfcheck failed"
           }
 
+      - name: Run share selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $shareRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "share_selfcheck"
+          New-Item -ItemType Directory -Force -Path $shareRoot | Out-Null
+          $stdoutPath = Join-Path $shareRoot "share_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --share-selfcheck --out-dir="$shareRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_SHARE_ROOT=$shareRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "share selfcheck failed"
+          }
+
+      - name: Package portable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          ./scripts/package.ps1 -Config Release -OutDir out/packages
+          $zip = Get-ChildItem -Path out/packages -Filter "integritellent-v*-windows-x64-portable.zip" -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
+          if (-not $zip) {
+            throw "portable zip not found"
+          }
+          "PACKAGE_ZIP=$($zip.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload portable package
+        if: always() && env.PACKAGE_ZIP != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-portable
+          if-no-files-found: warn
+          path: |
+            ${{ env.PACKAGE_ZIP }}
+
       - name: Collect snapshot selfcheck artifacts (on failure)
         if: failure()
         shell: pwsh
@@ -130,6 +169,15 @@ jobs:
             ${{ env.INTEGRITELLENT_RUN_ROOT }}/Integritellent/workspace/integritellent.db
             ${{ env.INTEGRITELLENT_RUN_ROOT }}/Integritellent/workspace/snapshots
             ${{ env.INTEGRITELLENT_RUN_ROOT }}/actions_tail.jsonl
+
+      - name: Upload share selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_SHARE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-share-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_SHARE_ROOT }}
 
       - name: Check diagnostics zip (on failure)
         if: failure()

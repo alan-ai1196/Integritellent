@@ -2,9 +2,26 @@ import React, { useEffect, useState } from "react";
 import { nativeCall } from "./lib/nativeBridge";
 import "./styles/app.css";
 
-type TabKey = "Video" | "Doc" | "Web" | "Notes" | "Adapters" | "Workspace" | "Logs";
+type TabKey =
+  | "Video"
+  | "Doc"
+  | "Web"
+  | "Notes"
+  | "Adapters"
+  | "Workspace"
+  | "Logs"
+  | "Settings";
 
-const tabs: TabKey[] = ["Video", "Doc", "Web", "Notes", "Adapters", "Workspace", "Logs"];
+const tabs: TabKey[] = [
+  "Video",
+  "Doc",
+  "Web",
+  "Notes",
+  "Adapters",
+  "Workspace",
+  "Logs",
+  "Settings"
+];
 
 type ViewCursor = { updated_at: number; id: string };
 type EventCursor = { ts_ms: number; event_id: string };
@@ -97,6 +114,41 @@ type IndexerStatusResponse = {
   last_index_time: number;
   last_offset: number;
   last_error: string;
+};
+
+type PickPathResponse = { ok: boolean; path?: string; canceled?: boolean };
+
+type ShareExportResponse = {
+  ok: boolean;
+  output_dir?: string;
+  zip_path?: string;
+  readme_path?: string;
+  share_card_path?: string;
+  share_card_text?: string;
+  entry_page_id?: string;
+};
+
+type ShareImportResponse = {
+  ok: boolean;
+  workspace_dir?: string;
+  active_workspace_dir?: string;
+  entry_page_id?: string;
+};
+
+type BuildInfoResponse = {
+  ok: boolean;
+  app_version: string;
+  commit: string;
+  build_timestamp_utc: string;
+  build_config: string;
+  cef_version: string;
+  db_schema_version: number;
+  migrations_applied?: { version: number; applied_at_ms: number }[];
+  paths?: {
+    workspace_root?: string;
+    workspace_db?: string;
+    logs_dir?: string;
+  };
 };
 
 type SchemaJson = {
@@ -221,6 +273,26 @@ function makeTextProp(value: string): PropertyValue {
   return { value_type: "text", value_json: JSON.stringify(value ?? "") };
 }
 
+function buildAboutText(info?: BuildInfoResponse | null) {
+  if (!info) return "";
+  const migrations =
+    info.migrations_applied?.map((row) => row.version).join(", ") ?? "";
+  const paths = info.paths ?? {};
+  const lines = [
+    `app_version: ${info.app_version || ""}`,
+    `commit: ${info.commit || ""}`,
+    `build_timestamp_utc: ${info.build_timestamp_utc || ""}`,
+    `build_config: ${info.build_config || ""}`,
+    `cef_version: ${info.cef_version || ""}`,
+    `db_schema_version: ${info.db_schema_version ?? ""}`,
+    `migrations_applied: ${migrations || "-"}`,
+    `workspace_root: ${paths.workspace_root ?? ""}`,
+    `workspace_db: ${paths.workspace_db ?? ""}`,
+    `logs_dir: ${paths.logs_dir ?? ""}`
+  ];
+  return lines.join("\n");
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("Web");
   const [url, setUrl] = useState("http://localhost:5174/?v=v1");
@@ -280,6 +352,33 @@ export function App() {
   const [eventPayload, setEventPayload] = useState<LogEventPayloadResponse | null>(null);
   const [eventPayloadLoading, setEventPayloadLoading] = useState<boolean>(false);
   const [eventPayloadError, setEventPayloadError] = useState<string>("");
+  const [buildInfo, setBuildInfo] = useState<BuildInfoResponse | null>(null);
+  const [buildInfoLoading, setBuildInfoLoading] = useState<boolean>(false);
+  const [buildInfoError, setBuildInfoError] = useState<string>("");
+  const [buildInfoCopied, setBuildInfoCopied] = useState<string>("");
+  const [supportIncludeDb, setSupportIncludeDb] = useState<boolean>(false);
+  const [supportIncludeFullActions, setSupportIncludeFullActions] =
+    useState<boolean>(false);
+  const [supportIncludeSnapshots, setSupportIncludeSnapshots] =
+    useState<boolean>(false);
+  const [supportRedactUrls, setSupportRedactUrls] = useState<boolean>(true);
+  const [supportExporting, setSupportExporting] = useState<boolean>(false);
+  const [supportError, setSupportError] = useState<string>("");
+  const [supportPath, setSupportPath] = useState<string>("");
+  const [supportDir, setSupportDir] = useState<string>("");
+  const [shareName, setShareName] = useState<string>("Integritellent Template");
+  const [shareDescription, setShareDescription] = useState<string>("");
+  const [shareOutDir, setShareOutDir] = useState<string>("");
+  const [shareExportDir, setShareExportDir] = useState<string>("");
+  const [shareZipPath, setShareZipPath] = useState<string>("");
+  const [shareReadmePath, setShareReadmePath] = useState<string>("");
+  const [shareShareCardPath, setShareShareCardPath] = useState<string>("");
+  const [shareCardText, setShareCardText] = useState<string>("");
+  const [shareExporting, setShareExporting] = useState<boolean>(false);
+  const [shareExportError, setShareExportError] = useState<string>("");
+  const [shareImporting, setShareImporting] = useState<boolean>(false);
+  const [shareImportError, setShareImportError] = useState<string>("");
+  const [shareImportBanner, setShareImportBanner] = useState<string>("");
   const workspaceRootId = "page_home";
 
   useEffect(() => {
@@ -311,6 +410,11 @@ export function App() {
       window.clearInterval(id);
     };
   }, [activeTab, logFilter]);
+
+  useEffect(() => {
+    if (activeTab !== "Settings") return;
+    void refreshBuildInfo();
+  }, [activeTab]);
 
   useEffect(() => {
     if (activeTab !== "Workspace") return;
@@ -565,6 +669,12 @@ export function App() {
 
         return (
           <div className="workspace-grid">
+            {shareImportBanner ? (
+              <div className="workspace-banner">
+                <span>{shareImportBanner}</span>
+                <button onClick={() => setShareImportBanner("")}>Dismiss</button>
+              </div>
+            ) : null}
             <div className="workspace-column">
               <div className="card">
                 <div className="workspace-header">
@@ -1158,6 +1268,171 @@ export function App() {
             )}
           </div>
         );
+      case "Settings": {
+        const info = buildInfo;
+        const migrations = info?.migrations_applied?.map((row) => row.version) ?? [];
+        const migrationText = migrations.length ? migrations.join(", ") : "-";
+        const aboutRows = [
+          { label: "App version", value: info?.app_version },
+          { label: "Commit", value: info?.commit },
+          { label: "Build timestamp", value: info?.build_timestamp_utc },
+          { label: "Build config", value: info?.build_config },
+          { label: "CEF version", value: info?.cef_version },
+          {
+            label: "DB schema version",
+            value: info?.db_schema_version !== undefined ? String(info.db_schema_version) : ""
+          },
+          { label: "Migrations applied", value: migrationText },
+          { label: "Workspace root", value: info?.paths?.workspace_root },
+          { label: "Workspace DB", value: info?.paths?.workspace_db },
+          { label: "Logs dir", value: info?.paths?.logs_dir }
+        ];
+
+        return (
+          <div className="settings-grid">
+            <div className="card">
+              <div className="workspace-header">
+                <div>About</div>
+                <div className="spacer" />
+                <button onClick={() => void refreshBuildInfo()} disabled={buildInfoLoading}>
+                  Refresh
+                </button>
+              </div>
+              {buildInfoError ? <div className="muted">{buildInfoError}</div> : null}
+              {buildInfoLoading ? <div className="muted">loading...</div> : null}
+              {info ? (
+                <div className="about-table">
+                  {aboutRows.map((row) => (
+                    <div key={row.label} className="about-row">
+                      <span className="muted">{row.label}</span>
+                      <span className="mono about-value">{row.value || "-"}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+              <div className="about-actions">
+                <button onClick={() => void copyBuildInfo()} disabled={!info}>
+                  Copy Info
+                </button>
+                {buildInfoCopied ? <span className="muted">{buildInfoCopied}</span> : null}
+              </div>
+            </div>
+            <div className="card">
+              <div className="workspace-header">
+                <div>Support</div>
+                <div className="spacer" />
+                <button onClick={() => void exportSupportBundle()} disabled={supportExporting}>
+                  {supportExporting ? "Exporting..." : "Export Support Bundle"}
+                </button>
+              </div>
+              <div className="muted" style={{ marginTop: 6 }}>
+                Safe by default. The database is excluded unless you opt in.
+              </div>
+              <div className="support-options">
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={supportIncludeDb}
+                    onChange={(e) => setSupportIncludeDb(e.target.checked)}
+                  />
+                  <span>Include DB (may contain notes)</span>
+                </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={supportIncludeFullActions}
+                    onChange={(e) => setSupportIncludeFullActions(e.target.checked)}
+                  />
+                  <span>Include full actions.jsonl</span>
+                </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={supportIncludeSnapshots}
+                    onChange={(e) => setSupportIncludeSnapshots(e.target.checked)}
+                  />
+                  <span>Include snapshots</span>
+                </label>
+                <label className="checkbox">
+                  <input
+                    type="checkbox"
+                    checked={supportRedactUrls}
+                    onChange={(e) => setSupportRedactUrls(e.target.checked)}
+                  />
+                  <span>Redact URLs</span>
+                </label>
+              </div>
+              {supportError ? <div className="muted">{supportError}</div> : null}
+              {supportPath ? (
+                <div className="support-result">
+                  <span className="mono support-path">{supportPath}</span>
+                  <button onClick={() => void openSupportFolder()}>Open Folder</button>
+                </div>
+              ) : null}
+            </div>
+            <div className="card">
+              <div className="workspace-header">
+                <div>Share</div>
+                <div className="spacer" />
+                <button onClick={() => void exportShareTemplate()} disabled={shareExporting}>
+                  {shareExporting ? "Exporting..." : "Export Template (Safe)"}
+                </button>
+              </div>
+              <div className="muted" style={{ marginTop: 6 }}>
+                Safe template export. URLs are sanitized. Runs, logs, snapshots, and sessions
+                are excluded.
+              </div>
+              <div className="share-form">
+                <label className="share-field">
+                  <span className="muted">Template name</span>
+                  <input
+                    className="share-input"
+                    value={shareName}
+                    onChange={(e) => setShareName(e.target.value)}
+                    placeholder="Template name"
+                  />
+                </label>
+                <label className="share-field">
+                  <span className="muted">Description (optional)</span>
+                  <textarea
+                    className="share-textarea"
+                    value={shareDescription}
+                    onChange={(e) => setShareDescription(e.target.value)}
+                    placeholder="Short description"
+                    rows={3}
+                  />
+                </label>
+              </div>
+              <div className="share-actions">
+                <button onClick={() => void pickShareFolder()}>Choose Folder</button>
+                {shareOutDir ? (
+                  <span className="mono share-path">{shareOutDir}</span>
+                ) : (
+                  <span className="muted">Using default output folder.</span>
+                )}
+              </div>
+              {shareExportError ? <div className="muted">{shareExportError}</div> : null}
+              {shareZipPath ? (
+                <div className="share-result">
+                  <span className="mono share-path">{shareZipPath}</span>
+                  <button onClick={() => void openShareFolder()}>Open Folder</button>
+                  <button onClick={() => void copyShareMessage()} disabled={!shareCardText}>
+                    Copy Share Message
+                  </button>
+                </div>
+              ) : null}
+              <div className="share-divider" />
+              <div className="share-import">
+                <div className="share-section-title">Import Template</div>
+                <button onClick={() => void importShareTemplate()} disabled={shareImporting}>
+                  {shareImporting ? "Importing..." : "Import Template..."}
+                </button>
+                {shareImportError ? <div className="muted">{shareImportError}</div> : null}
+              </div>
+            </div>
+          </div>
+        );
+      }
       default:
         return (
           <div className="card">
@@ -1169,6 +1444,150 @@ export function App() {
         );
     }
   })();
+
+  async function refreshBuildInfo() {
+    setBuildInfoLoading(true);
+    setBuildInfoError("");
+    try {
+      const resp = await nativeCall<BuildInfoResponse>("app.getBuildInfo");
+      setBuildInfo(resp);
+    } catch (e) {
+      setBuildInfoError((e as Error).message);
+    } finally {
+      setBuildInfoLoading(false);
+    }
+  }
+
+  async function copyBuildInfo() {
+    const text = buildAboutText(buildInfo);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setBuildInfoCopied("Copied.");
+    } catch {
+      setBuildInfoCopied("Copy failed.");
+    }
+    window.setTimeout(() => setBuildInfoCopied(""), 1500);
+  }
+
+  async function exportSupportBundle() {
+    setSupportExporting(true);
+    setSupportError("");
+    try {
+      const resp = await nativeCall<{ ok: boolean; path?: string; dir?: string }>(
+        "diagnostics.exportSupportBundle",
+        {
+          include_db: supportIncludeDb,
+          include_full_actions: supportIncludeFullActions,
+          include_snapshots: supportIncludeSnapshots,
+          redact_urls: supportRedactUrls
+        }
+      );
+      setSupportPath(resp.path ?? "");
+      setSupportDir(resp.dir ?? "");
+    } catch (e) {
+      setSupportError((e as Error).message);
+    } finally {
+      setSupportExporting(false);
+    }
+  }
+
+  async function openSupportFolder() {
+    const target = supportDir || supportPath;
+    if (!target) return;
+    const lastSlash = Math.max(target.lastIndexOf("\\"), target.lastIndexOf("/"));
+    const folder = supportDir || (lastSlash > 0 ? target.slice(0, lastSlash) : target);
+    await nativeCall("shell.openFolder", { path: folder });
+  }
+
+  async function pickShareFolder() {
+    setShareExportError("");
+    try {
+      const resp = await nativeCall<PickPathResponse>("shell.pickFolder", {
+        title: "Select Template Export Folder"
+      });
+      if (resp.canceled || !resp.path) return;
+      setShareOutDir(resp.path);
+    } catch (e) {
+      setShareExportError((e as Error).message);
+    }
+  }
+
+  async function exportShareTemplate() {
+    setShareExporting(true);
+    setShareExportError("");
+    try {
+      const params: Record<string, any> = {
+        name: shareName,
+        description: shareDescription
+      };
+      if (shareOutDir) {
+        params.out_dir = shareOutDir;
+      }
+      const resp = await nativeCall<ShareExportResponse>("share.exportTemplate", params);
+      setShareExportDir(resp.output_dir ?? "");
+      setShareZipPath(resp.zip_path ?? "");
+      setShareReadmePath(resp.readme_path ?? "");
+      setShareShareCardPath(resp.share_card_path ?? "");
+      setShareCardText(resp.share_card_text ?? "");
+    } catch (e) {
+      setShareExportError((e as Error).message);
+    } finally {
+      setShareExporting(false);
+    }
+  }
+
+  async function openShareFolder() {
+    const target = shareExportDir || shareOutDir || shareZipPath;
+    if (!target) return;
+    const lastSlash = Math.max(target.lastIndexOf("\\"), target.lastIndexOf("/"));
+    const folder = lastSlash > 0 ? target.slice(0, lastSlash) : target;
+    try {
+      await nativeCall("shell.openFolder", { path: folder });
+    } catch (e) {
+      setShareExportError((e as Error).message);
+    }
+  }
+
+  async function copyShareMessage() {
+    if (!shareCardText) return;
+    try {
+      await navigator.clipboard.writeText(shareCardText);
+    } catch {
+    }
+  }
+
+  async function importShareTemplate() {
+    setShareImporting(true);
+    setShareImportError("");
+    try {
+      const pick = await nativeCall<PickPathResponse>("shell.pickFile", {
+        title: "Select Template Zip",
+        filter_name: "Integritellent Template",
+        filter_pattern: "*.integritellent-template.zip"
+      });
+      if (pick.canceled || !pick.path) {
+        return;
+      }
+      const resp = await nativeCall<ShareImportResponse>("share.importTemplate", {
+        zip_path: pick.path
+      });
+      const entry = resp.entry_page_id ?? "";
+      setShareImportBanner(
+        "Imported template. No account/session data included. URLs are sanitized."
+      );
+      setActiveTab("Workspace");
+      setSelectedRunId("");
+      setSelectedEventId("");
+      setRunDetail(null);
+      setEventPayload(null);
+      setSelectedPageId(entry);
+    } catch (e) {
+      setShareImportError((e as Error).message);
+    } finally {
+      setShareImporting(false);
+    }
+  }
 
   async function openUrl(nextUrl: string) {
     await nativeCall("openUrl", { url: nextUrl });

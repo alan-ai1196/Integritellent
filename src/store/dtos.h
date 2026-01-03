@@ -42,6 +42,11 @@ struct SchemaRow {
   std::string schema_json;
 };
 
+struct SchemaVersionRow {
+  int version = 0;
+  int64_t applied_at_ms = 0;
+};
+
 struct ViewRow {
   std::string view_id;
   std::string schema_id;

@@ -1771,6 +1771,39 @@ bool StoreApi::GetSchemaVersion(int* version, std::string* error) const {
   return false;
 }
 
+bool StoreApi::ListSchemaVersions(std::vector<SchemaVersionRow>* out,
+                                  std::string* error) const {
+  sqlite3* db = DbOrError(db_, error);
+  if (!db) return false;
+  if (!out) {
+    if (error) *error = "out is null";
+    return false;
+  }
+  out->clear();
+
+  const char* sql = "SELECT version, applied_at FROM schema_version ORDER BY version";
+  ScopedStmt stmt;
+  if (!Prepare(db, sql, &stmt.stmt, error)) {
+    return false;
+  }
+  while (true) {
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW) {
+      SchemaVersionRow row;
+      row.version = sqlite3_column_int(stmt.stmt, 0);
+      row.applied_at_ms = ColumnInt64(stmt.stmt, 1);
+      out->push_back(std::move(row));
+      continue;
+    }
+    if (rc == SQLITE_DONE) {
+      break;
+    }
+    if (error) *error = sqlite3_errmsg(db);
+    return false;
+  }
+  return true;
+}
+
 bool StoreApi::UpsertView(const std::string& view_id, const std::string& schema_id,
                           const std::optional<std::string>& name,
                           const std::string& view_type, const std::string& view_json,

@@ -1,0 +1,11 @@
+Integritellent Quickstart
+
+1) Unzip the portable package.
+2) Launch Integritellent.exe.
+3) Import a template:
+   Settings -> Share -> Import Template...
+   templates/getting-started/getting-started.integritellent-template.zip
+4) Use Timeline: Freeze before a context switch, Restore when resuming.
+5) Review Runs/Rebuilds for the evidence chain.
+
+More guidance is available in README.md and docs/.

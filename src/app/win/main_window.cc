@@ -1,5 +1,6 @@
 #include "app/win/main_window.h"
 
+#include <chrono>
 #include <utility>
 
 #include "app/cef/ipc_router.h"
@@ -10,6 +11,7 @@
 #include "integrations/snapshotter.h"
 #include "integrations/workspace_snapshot.h"
 #include "spdlog/spdlog.h"
+#include "store/dtos.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
 
@@ -19,6 +21,24 @@ namespace aw
   {
 
     const wchar_t kWindowClassName[] = L"IntegritellentMainWindow";
+
+    int64_t NowUnixMs()
+    {
+      using namespace std::chrono;
+      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    }
+
+    std::string PathToUtf8(const std::filesystem::path &path)
+    {
+      const auto u8 = path.u8string();
+      std::string out;
+      out.reserve(u8.size());
+      for (char8_t c : u8)
+      {
+        out.push_back(static_cast<char>(c));
+      }
+      return out;
+    }
 
   } // namespace
 
@@ -31,6 +51,13 @@ namespace aw
         "https://www.paypal.com",
         "https://checkout.stripe.com",
     };
+    InitWorkspaceServices();
+  }
+
+  MainWindow::~MainWindow() { StopStoreWorker(); }
+
+  void MainWindow::InitWorkspaceServices()
+  {
     store_worker_ = std::make_shared<store::StoreWorker>(store::StoreDbConfig{});
     const auto log_path = util::GetAppDataDir() / "logs" / "actions.jsonl";
     snapshotter_ = std::make_unique<integrations::Snapshotter>(store_worker_, this);
@@ -55,8 +82,6 @@ namespace aw
     });
   }
 
-  MainWindow::~MainWindow() { StopStoreWorker(); }
-
   void MainWindow::StopStoreWorker()
   {
     if (log_indexer_)
@@ -64,12 +89,54 @@ namespace aw
       log_indexer_->Stop();
       log_indexer_.reset();
     }
+    if (snapshotter_)
+    {
+      snapshotter_.reset();
+    }
     if (!store_worker_)
     {
       return;
     }
     store_worker_->StopAndJoin();
     store_worker_.reset();
+  }
+
+  void MainWindow::RestartStoreWorker()
+  {
+    StopStoreWorker();
+    InitWorkspaceServices();
+  }
+
+  void MainWindow::PrimeLogIndexStateToEnd()
+  {
+    if (!store_worker_)
+    {
+      return;
+    }
+    const auto log_path = util::GetAppDataDir() / "logs" / "actions.jsonl";
+    std::error_code ec;
+    int64_t last_offset = 0;
+    if (std::filesystem::exists(log_path, ec))
+    {
+      const auto size = std::filesystem::file_size(log_path, ec);
+      if (!ec)
+      {
+        last_offset = static_cast<int64_t>(size);
+      }
+    }
+    const std::string path_utf8 = PathToUtf8(log_path);
+    store_worker_->Post([path_utf8, last_offset](store::StoreApi& api) {
+      store::LogIndexStateRow state;
+      state.source = "ui";
+      state.file_path = path_utf8;
+      state.last_offset = last_offset;
+      state.updated_at_ms = NowUnixMs();
+      std::string err;
+      if (!api.UpsertLogIndexState(state, &err) && !err.empty())
+      {
+        spdlog::warn("Log index state prime failed: {}", err);
+      }
+    });
   }
 
   void MainWindow::RequestLogReindex(bool from_beginning)

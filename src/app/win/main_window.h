@@ -65,6 +65,8 @@ class MainWindow {
 
   const AppStartupConfig& config() const { return config_; }
   void StopStoreWorker();
+  void RestartStoreWorker();
+  void PrimeLogIndexStateToEnd();
   void RequestLogReindex(bool from_beginning);
   bool GetLogIndexerStatus(aw::integrations::LogIndexerStatus* out) const;
 
@@ -75,6 +77,7 @@ class MainWindow {
   void CreateBrowsers();
   void ResizeBrowsers();
   void CloseBrowsers();
+  void InitWorkspaceServices();
 
   AppStartupConfig config_;
   HWND hwnd_ = nullptr;

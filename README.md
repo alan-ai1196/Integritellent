@@ -1,6 +1,48 @@
-# Integritellent (Windows) — MVP v0
+# Integritellent (Windows) — Public Release v0
 
 Integritellent 是一个单窗口的 Windows 桌面端 Workspace：左侧 React UI，右侧 CEF WebPanel。通过 CEF DevTools/CDP Bridge 获取结构化快照、识别可交互元素，并用“站点适配器（Adapter）+ 半自动 REBUILD”实现改版自愈演示。
+
+## 30-second overview
+
+Integritellent is a single-window Windows workspace that combines a left-side UI and a CEF WebPanel to capture structured evidence, runs, and snapshots so you can freeze, restore, and rebuild workflows safely.
+
+What it does today:
+- View-driven workspace (schemas, views, pages)
+- Runs/Rebuilds evidence chain with action logs
+- Snapshots with timeline, freeze/restore, and auto-snapshotter
+- Safe-by-default Share Template export/import
+
+## 3-minute quickstart
+
+1. Download and unzip the portable package.
+2. Launch `Integritellent.exe`.
+3. Import a template: Settings -> Share -> Import Template..., then pick `templates/getting-started/getting-started.integritellent-template.zip`.
+4. Use Timeline: Freeze before a context switch, Restore when resuming.
+5. Open Runs/Rebuilds to review the evidence chain.
+
+## 10-minute habit
+
+- Freeze before a context switch
+- Restore when resuming
+- Pin important snapshots
+- Use Runs/Rebuilds as your evidence chain
+
+## Templates included
+
+- Getting Started (core workflow)
+- Research Reading (sources and claims)
+- Adapter Demo (adapter checklist)
+
+## Non-goals / Safety
+
+- No payment automation
+- Commit barrier: no irreversible commit-type actions without confirmation
+- Share Template is safe-by-default and does not include sessions or credentials
+
+## Troubleshooting
+
+- Logs: `%APPDATA%\Integritellent\logs`
+- Support bundle: Settings -> Support -> Export Support Bundle (URLs redacted by default)
 
 ## 目录结构
 
@@ -119,6 +161,10 @@ UI 中提供：
 
 - ActionLog JSONL：`docs/LOG_FORMAT.md`
 - CI / E2E：`docs/CI.md`
+- Share Template：`docs/SHARE_TEMPLATE.md`
+- Support bundles：`docs/SUPPORT.md`
+- Release packaging：`docs/RELEASE.md`
+- Plugin system (v0.1 plan)：`docs/PLUGIN_SYSTEM.md`
 - Adapter JSON Schema：`packages/adapters/schemas/adapter.schema.json`
 - 校验工具：`tools/validate_adapters.ts`
 

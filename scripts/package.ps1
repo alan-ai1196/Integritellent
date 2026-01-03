@@ -1,0 +1,256 @@
+param(
+  [ValidateSet("Debug","Release","RelWithDebInfo","MinSizeRel")]
+  [string]$Config = "Release",
+  [string]$Version = "",
+  [string]$OutDir = "out/packages"
+)
+
+$ErrorActionPreference = "Stop"
+
+function Resolve-RepoRoot {
+  $here = Split-Path -Parent $PSCommandPath
+  return (Resolve-Path (Join-Path $here "..")).Path
+}
+
+function Resolve-Pnpm {
+  $cmd = Get-Command pnpm -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  throw "pnpm not found. Install pnpm or ensure it is on PATH."
+}
+
+function Read-Version {
+  param([string]$Root)
+  $versionPath = Join-Path $Root "VERSION"
+  if (-not (Test-Path $versionPath)) { throw "VERSION not found at $versionPath" }
+  $value = (Get-Content -Path $versionPath -TotalCount 1).Trim()
+  if (-not $value) { throw "VERSION is empty" }
+  return $value
+}
+
+function Get-DefineValue {
+  param([string[]]$Lines, [string]$Name)
+  foreach ($line in $Lines) {
+    if ($line -match "^\s*#define\s+$Name\s+\"([^\"]*)\"") {
+      return $Matches[1]
+    }
+  }
+  return ""
+}
+
+function Get-LatestSchemaVersion {
+  param([string]$Root)
+  $migrationsDir = Join-Path $Root "src/store/migrations"
+  if (-not (Test-Path $migrationsDir)) { return 0 }
+  $versions = Get-ChildItem -Path $migrationsDir -Filter "*.sql" | ForEach-Object {
+    if ($_.BaseName -match "^(\d+)") { [int]$Matches[1] }
+  }
+  if (-not $versions) { return 0 }
+  return ($versions | Measure-Object -Maximum).Maximum
+}
+
+function Ensure-UiBuild {
+  param([string]$Root)
+  $uiDist = Join-Path $Root "apps/ui/dist"
+  $index = Join-Path $uiDist "index.html"
+  if (Test-Path $index) { return }
+  $pnpm = Resolve-Pnpm
+  & $pnpm -C (Join-Path $Root "apps/ui") install --frozen-lockfile
+  & $pnpm -C (Join-Path $Root "apps/ui") build
+}
+
+function Ensure-NativeBuild {
+  param([string]$Root, [string]$ConfigName)
+  $buildRoot = Join-Path $Root "out/build"
+  if (-not (Test-Path $buildRoot)) {
+    & (Join-Path $Root "scripts/configure.ps1") -BuildDir "out/build"
+  }
+  $binDir = Join-Path $buildRoot "bin/$ConfigName"
+  $appExe = Join-Path $binDir "AgenticWorkspace.exe"
+  $runnerExe = Join-Path $binDir "IntegritellentRunner.exe"
+  if ((-not (Test-Path $appExe)) -or (-not (Test-Path $runnerExe))) {
+    & (Join-Path $Root "scripts/build.ps1") -BuildDir "out/build" -Config $ConfigName
+  }
+}
+
+function Resolve-Python {
+  $cmd = Get-Command python -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  $cmd = Get-Command py -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  throw "python not found. Install Python 3 or ensure it is on PATH."
+}
+
+function Ensure-Templates {
+  param([string]$Root)
+  $templatesDir = Join-Path $Root "templates"
+  $templateZips = @()
+  if (Test-Path $templatesDir) {
+    $templateZips = Get-ChildItem -Path $templatesDir -Filter "*.integritellent-template.zip" -Recurse -ErrorAction SilentlyContinue
+  }
+  if ($templateZips -and $templateZips.Count -gt 0) { return }
+
+  $python = Resolve-Python
+  & $python (Join-Path $Root "scripts/build_templates.py")
+
+  $templateZips = Get-ChildItem -Path $templatesDir -Filter "*.integritellent-template.zip" -Recurse -ErrorAction SilentlyContinue
+  if (-not $templateZips) {
+    throw "Template zips missing under $templatesDir after build."
+  }
+}
+
+function Write-BuildInfo {
+  param(
+    [string]$Root,
+    [string]$ConfigName,
+    [string]$VersionValue,
+    [string]$OutPath
+  )
+  $generatedHeader = Join-Path $Root "out/build/generated/src/util/build_info_generated.h"
+  $headerLines = @()
+  if (Test-Path $generatedHeader) {
+    $headerLines = Get-Content -Path $generatedHeader
+  }
+  $version = Get-DefineValue -Lines $headerLines -Name "INTEGRITELLENT_VERSION_STR"
+  if (-not $version) { $version = $VersionValue }
+  $commit = Get-DefineValue -Lines $headerLines -Name "INTEGRITELLENT_GIT_SHA_SHORT"
+  if (-not $commit) { $commit = "unknown" }
+  $buildTs = Get-DefineValue -Lines $headerLines -Name "INTEGRITELLENT_BUILD_TIMESTAMP_UTC"
+  if (-not $buildTs) { $buildTs = "unknown" }
+
+  $cefHeader = Join-Path $Root "third_party/cef/include/cef_version.h"
+  $cefVersion = ""
+  if (Test-Path $cefHeader) {
+    $cefLine = Get-Content -Path $cefHeader | Where-Object { $_ -match "^\s*#define\s+CEF_VERSION" } |
+      Select-Object -First 1
+    if ($cefLine -match "^\s*#define\s+CEF_VERSION\s+\"([^\"]+)\"") {
+      $cefVersion = $Matches[1]
+    }
+  }
+  if (-not $cefVersion) { $cefVersion = "unknown" }
+
+  $schemaVersion = Get-LatestSchemaVersion -Root $Root
+  $workspaceRoot = "%APPDATA%\\Integritellent\\workspace"
+  $workspaceDb = "%APPDATA%\\Integritellent\\workspace\\integritellent.db"
+  $logsDir = "%APPDATA%\\Integritellent\\logs"
+
+  $lines = @(
+    "app_version: $version",
+    "commit: $commit",
+    "build_timestamp_utc: $buildTs",
+    "build_config: $ConfigName",
+    "cef_version: $cefVersion",
+    "db_schema_version: $schemaVersion",
+    "workspace_root: $workspaceRoot",
+    "workspace_db: $workspaceDb",
+    "logs_dir: $logsDir"
+  )
+  $lines | Set-Content -Path $OutPath -Encoding UTF8
+}
+
+$root = Resolve-RepoRoot
+if (-not $Version) { $Version = Read-Version -Root $root }
+
+$absOut = Join-Path $root $OutDir
+New-Item -ItemType Directory -Force -Path $absOut | Out-Null
+
+Ensure-UiBuild -Root $root
+Ensure-NativeBuild -Root $root -ConfigName $Config
+Ensure-Templates -Root $root
+
+$stageName = "Integritellent-v$Version-windows-x64"
+$stageRoot = Join-Path $absOut $stageName
+if (Test-Path $stageRoot) {
+  Remove-Item -Recurse -Force -Path $stageRoot
+}
+New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
+
+$buildBin = Join-Path $root "out/build/bin/$Config"
+$uiDist = Join-Path $root "apps/ui/dist"
+
+Copy-Item -Path (Join-Path $buildBin "AgenticWorkspace.exe") -Destination (Join-Path $stageRoot "Integritellent.exe") -Force
+Copy-Item -Path (Join-Path $buildBin "IntegritellentRunner.exe") -Destination (Join-Path $stageRoot "IntegritellentRunner.exe") -Force
+
+$cefFiles = @(
+  "libcef.dll",
+  "chrome_elf.dll",
+  "icudtl.dat",
+  "chrome_100_percent.pak",
+  "chrome_200_percent.pak",
+  "resources.pak",
+  "v8_context_snapshot.bin",
+  "libEGL.dll",
+  "libGLESv2.dll",
+  "d3dcompiler_47.dll",
+  "dxcompiler.dll",
+  "dxil.dll",
+  "vk_swiftshader_icd.json",
+  "vk_swiftshader.dll",
+  "vulkan-1.dll",
+  "fmt.dll",
+  "spdlog.dll",
+  "sqlite3.dll"
+)
+
+foreach ($file in $cefFiles) {
+  $src = Join-Path $buildBin $file
+  if (-not (Test-Path $src)) { throw "Required runtime file missing: $src" }
+  Copy-Item -Path $src -Destination (Join-Path $stageRoot $file) -Force
+}
+
+$localesDir = Join-Path $buildBin "locales"
+if (-not (Test-Path $localesDir)) { throw "CEF locales directory missing: $localesDir" }
+Copy-Item -Path $localesDir -Destination (Join-Path $stageRoot "locales") -Recurse -Force
+
+if (-not (Test-Path $uiDist)) { throw "UI dist not found: $uiDist" }
+Copy-Item -Path $uiDist -Destination (Join-Path $stageRoot "ui") -Recurse -Force
+
+$docsDir = Join-Path $root "docs"
+if (Test-Path $docsDir) {
+  Copy-Item -Path $docsDir -Destination (Join-Path $stageRoot "docs") -Recurse -Force
+}
+$templatesDir = Join-Path $root "templates"
+if (Test-Path $templatesDir) {
+  Copy-Item -Path $templatesDir -Destination (Join-Path $stageRoot "templates") -Recurse -Force
+}
+
+Copy-Item -Path (Join-Path $root "LICENSE") -Destination (Join-Path $stageRoot "LICENSE") -Force
+if (Test-Path (Join-Path $root "NOTICE")) {
+  Copy-Item -Path (Join-Path $root "NOTICE") -Destination (Join-Path $stageRoot "NOTICE") -Force
+}
+$readmeTxt = Join-Path $root "README.txt"
+if (-not (Test-Path $readmeTxt)) { throw "Missing README.txt at repo root." }
+Copy-Item -Path $readmeTxt -Destination (Join-Path $stageRoot "README.txt") -Force
+
+$quickstartTxt = Join-Path $root "QUICKSTART.txt"
+if (-not (Test-Path $quickstartTxt)) { throw "Missing QUICKSTART.txt at repo root." }
+Copy-Item -Path $quickstartTxt -Destination (Join-Path $stageRoot "QUICKSTART.txt") -Force
+Copy-Item -Path (Join-Path $root "VERSION") -Destination (Join-Path $stageRoot "VERSION") -Force
+
+$buildInfoPath = Join-Path $stageRoot "build_info.txt"
+Write-BuildInfo -Root $root -ConfigName $Config -VersionValue $Version -OutPath $buildInfoPath
+
+$requiredBins = @("Integritellent.exe", "IntegritellentRunner.exe")
+foreach ($bin in $requiredBins) {
+  $path = Join-Path $stageRoot $bin
+  if (-not (Test-Path $path)) { throw "Missing required binary: $path" }
+}
+foreach ($file in $cefFiles) {
+  $path = Join-Path $stageRoot $file
+  if (-not (Test-Path $path)) { throw "Missing required runtime file: $path" }
+}
+if (-not (Test-Path (Join-Path $stageRoot "locales"))) {
+  throw "Missing locales directory in staging"
+}
+if (-not (Test-Path (Join-Path $stageRoot "ui/index.html"))) {
+  throw "Missing UI dist in staging"
+}
+$templateZipCheck = Get-ChildItem -Path (Join-Path $stageRoot "templates") -Filter "*.integritellent-template.zip" -Recurse -ErrorAction SilentlyContinue
+if (-not $templateZipCheck) {
+  throw "Missing template zips in staging"
+}
+
+$zipPath = Join-Path $absOut "integritellent-v$Version-windows-x64-portable.zip"
+if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
+Compress-Archive -Path $stageRoot -DestinationPath $zipPath -Force
+
+Write-Host "Package created: $zipPath"

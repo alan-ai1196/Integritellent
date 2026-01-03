@@ -10,6 +10,47 @@ set(AW_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 option(AW_ENABLE_SANITIZERS "Enable sanitizers (clang only)" OFF)
 
+set(AW_VERSION_FILE "${AW_ROOT_DIR}/VERSION")
+if (EXISTS "${AW_VERSION_FILE}")
+  file(READ "${AW_VERSION_FILE}" INTEGRITELLENT_VERSION_STR)
+else()
+  set(INTEGRITELLENT_VERSION_STR "0.0.0")
+endif()
+string(STRIP "${INTEGRITELLENT_VERSION_STR}" INTEGRITELLENT_VERSION_STR)
+if (INTEGRITELLENT_VERSION_STR STREQUAL "")
+  set(INTEGRITELLENT_VERSION_STR "0.0.0")
+endif()
+
+find_package(Git QUIET)
+set(INTEGRITELLENT_GIT_SHA_SHORT "unknown")
+if (GIT_FOUND)
+  execute_process(
+    COMMAND "${GIT_EXECUTABLE}" -C "${AW_ROOT_DIR}" rev-parse --short HEAD
+    RESULT_VARIABLE AW_GIT_RESULT
+    OUTPUT_VARIABLE AW_GIT_OUTPUT
+    ERROR_QUIET
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if (AW_GIT_RESULT EQUAL 0 AND NOT AW_GIT_OUTPUT STREQUAL "")
+    set(INTEGRITELLENT_GIT_SHA_SHORT "${AW_GIT_OUTPUT}")
+  endif()
+endif()
+
+string(TIMESTAMP INTEGRITELLENT_BUILD_TIMESTAMP_UTC "%Y-%m-%dT%H:%M:%SZ" UTC)
+if (CMAKE_BUILD_TYPE)
+  set(INTEGRITELLENT_BUILD_CONFIG "${CMAKE_BUILD_TYPE}")
+else()
+  set(INTEGRITELLENT_BUILD_CONFIG "unknown")
+endif()
+
+set(AW_GENERATED_SRC_DIR "${CMAKE_BINARY_DIR}/generated/src")
+file(MAKE_DIRECTORY "${AW_GENERATED_SRC_DIR}/util")
+configure_file(
+  "${AW_ROOT_DIR}/src/util/build_info_generated.h.in"
+  "${AW_GENERATED_SRC_DIR}/util/build_info_generated.h"
+  @ONLY
+)
+
 set(AW_CEF_ROOT "" CACHE PATH "Path to extracted CEF binary distribution root (third_party/cef)")
 if (AW_CEF_ROOT STREQUAL "")
   message(STATUS "AW_CEF_ROOT not set; defaulting to third_party/cef")
@@ -84,6 +125,10 @@ add_executable(AgenticWorkspace WIN32
   src/integrations/log_indexer_service.h
   src/integrations/snapshotter.cc
   src/integrations/snapshotter.h
+  src/integrations/support_bundle.cc
+  src/integrations/support_bundle.h
+  src/integrations/template_share.cc
+  src/integrations/template_share.h
   src/integrations/snapshot_payload.cc
   src/integrations/snapshot_payload.h
   src/integrations/workspace_snapshot.cc
@@ -100,6 +145,8 @@ add_executable(AgenticWorkspace WIN32
   src/audit/action_log.h
   src/util/fs.cc
   src/util/fs.h
+  src/util/build_info.cc
+  src/util/build_info.h
   src/util/json.cc
   src/util/json.h
   src/util/json_canon.cc
@@ -137,6 +184,8 @@ add_executable(IntegritellentRunner
   src/integrations/snapshotter.h
   src/integrations/snapshot_payload.cc
   src/integrations/snapshot_payload.h
+  src/integrations/template_share.cc
+  src/integrations/template_share.h
   src/integrations/workspace_snapshot.cc
   src/integrations/workspace_snapshot.h
   src/adapters/adapter_spec.cc
@@ -151,6 +200,8 @@ add_executable(IntegritellentRunner
   src/audit/action_log.h
   src/util/fs.cc
   src/util/fs.h
+  src/util/build_info.cc
+  src/util/build_info.h
   src/util/json.cc
   src/util/json.h
   src/util/json_canon.cc
@@ -169,16 +220,19 @@ add_executable(IntegritellentRunner
 )
 
 target_include_directories(AgenticWorkspace PRIVATE
+  "${AW_GENERATED_SRC_DIR}"
   "${AW_ROOT_DIR}/src"
   "${AW_CEF_ROOT}"
 )
 
 target_include_directories(IntegritellentRunner PRIVATE
+  "${AW_GENERATED_SRC_DIR}"
   "${AW_ROOT_DIR}/src"
   "${AW_CEF_ROOT}"
 )
 
 target_compile_definitions(AgenticWorkspace PRIVATE
+  INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
   UNICODE
   _UNICODE
   NOMINMAX
@@ -186,6 +240,7 @@ target_compile_definitions(AgenticWorkspace PRIVATE
 )
 
 target_compile_definitions(IntegritellentRunner PRIVATE
+  INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
   UNICODE
   _UNICODE
   NOMINMAX
@@ -201,6 +256,8 @@ target_link_libraries(AgenticWorkspace PRIVATE
   nlohmann_json::nlohmann_json
   unofficial::sqlite3::sqlite3
   bcrypt
+  Comdlg32
+  Shell32
 )
 
 target_link_libraries(IntegritellentRunner PRIVATE

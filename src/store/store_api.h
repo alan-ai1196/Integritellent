@@ -74,6 +74,8 @@ class StoreApi {
                                      std::string* error) const;
   bool ListSchemas(std::vector<SchemaRow>* out, std::string* error) const;
   bool GetSchemaVersion(int* version, std::string* error) const;
+  bool ListSchemaVersions(std::vector<SchemaVersionRow>* out,
+                          std::string* error) const;
 
   bool UpsertView(const std::string& view_id, const std::string& schema_id,
                   const std::optional<std::string>& name, const std::string& view_type,

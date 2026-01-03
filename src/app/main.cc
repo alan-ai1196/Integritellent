@@ -141,7 +141,32 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   cmd->InitFromString(::GetCommandLineW());
 
   const auto repo_root = ResolveRepoRootFromArg(cmd);
-  const auto ui_dist_dir = repo_root / "apps" / "ui" / "dist";
+  auto ui_dist_dir = repo_root / "apps" / "ui" / "dist";
+  std::error_code ui_ec;
+  if (!std::filesystem::exists(ui_dist_dir, ui_ec) || ui_ec)
+  {
+    ui_ec.clear();
+    const auto packaged_ui = repo_root / "ui";
+    if (std::filesystem::exists(packaged_ui, ui_ec) && !ui_ec)
+    {
+      ui_dist_dir = packaged_ui;
+    }
+    else
+    {
+      try
+      {
+        const auto exe_dir = aw::util::GetExeDir();
+        const auto exe_ui = exe_dir / "ui";
+        if (std::filesystem::exists(exe_ui, ui_ec) && !ui_ec)
+        {
+          ui_dist_dir = exe_ui;
+        }
+      }
+      catch (...)
+      {
+      }
+    }
+  }
   const auto initial_url = ResolveInitialUrlFromArg(cmd);
 
   CefSettings settings;

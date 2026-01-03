@@ -1,19 +1,23 @@
 #include "app/cef/ipc_router.h"
 
 #include <algorithm>
-#include <functional>
-#include <fstream>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
+#include <fstream>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
+#include <shellapi.h>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include <commdlg.h>
+#include <shlobj.h>
 
 #include "app/win/main_window.h"
 #include "app/workspace_layout.h"
@@ -25,9 +29,12 @@
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
 #include "integrations/snapshot_payload.h"
+#include "integrations/support_bundle.h"
+#include "integrations/template_share.h"
 #include "integrations/workspace_snapshot.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
+#include "util/build_info.h"
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json.h"
@@ -117,6 +124,16 @@ std::string ExtractOriginFromUrl(const std::string& url) {
   const auto slash_pos = rest.find('/');
   const auto hostport = (slash_pos == std::string::npos) ? rest : rest.substr(0, slash_pos);
   return url.substr(0, scheme_pos + 3) + hostport;
+}
+
+std::string PathToUtf8(const std::filesystem::path& path) {
+  const auto u8 = path.u8string();
+  std::string out;
+  out.reserve(u8.size());
+  for (char8_t c : u8) {
+    out.push_back(static_cast<char>(c));
+  }
+  return out;
 }
 
 void LogSnapshotRestore(const std::string& level,
@@ -1145,8 +1162,144 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
     const auto params = req.value("params", nlohmann::json::object());
 
     if (method == "ping") {
-      nlohmann::json resp{{"ok", true}, {"version", "0.0.0"}, {"method", method}};
+      nlohmann::json resp{{"ok", true},
+                          {"version", util::GetAppVersion()},
+                          {"method", method}};
       callback->Success(resp.dump());
+      return true;
+    }
+
+    if (method == "app.getBuildInfo") {
+      auto worker = main_window_->store_worker();
+      if (!worker) {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
+      auto future = worker->Post([](store::StoreApi& api) {
+        int schema_version = 0;
+        std::string err;
+        if (!api.GetSchemaVersion(&schema_version, &err)) {
+          return ErrorResponse(500, err.empty() ? "GetSchemaVersion failed" : err);
+        }
+
+        std::vector<store::SchemaVersionRow> migrations;
+        if (!api.ListSchemaVersions(&migrations, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListSchemaVersions failed" : err);
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["app_version"] = util::GetAppVersion();
+        resp["commit"] = util::GetGitCommitShort();
+        resp["build_timestamp_utc"] = util::GetBuildTimestampUtc();
+        resp["build_config"] = util::GetBuildConfig();
+        resp["cef_version"] = util::GetCefVersion();
+        resp["db_schema_version"] = schema_version;
+        resp["migrations_applied"] = nlohmann::json::array();
+        for (const auto& row : migrations) {
+          resp["migrations_applied"].push_back(
+              nlohmann::json{{"version", row.version}, {"applied_at_ms", row.applied_at_ms}});
+        }
+        resp["paths"] = nlohmann::json{
+            {"workspace_root", util::GetWorkspaceRootPath().string()},
+            {"workspace_db", util::GetWorkspaceDbPath().string()},
+            {"logs_dir", util::GetLogsDirPath().string()},
+        };
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "diagnostics.exportSupportBundle") {
+      integrations::SupportBundleParams opts;
+      const auto out_dir = params.value("out_dir", "");
+      if (!out_dir.empty()) {
+        opts.out_dir = util::Utf8ToPath(out_dir);
+      }
+      opts.include_db = params.value("include_db", false);
+      opts.include_actions_tail = params.value("include_actions_tail", true);
+      opts.include_full_actions = params.value("include_full_actions", false);
+      opts.include_snapshots = params.value("include_snapshots", false);
+      opts.redact_urls = params.value("redact_urls", true);
+      opts.actions_tail_lines = params.value("actions_tail_lines", 2000);
+      if (opts.actions_tail_lines <= 0) {
+        opts.actions_tail_lines = 2000;
+      }
+
+      auto future = std::async(std::launch::async, [opts]() {
+        auto result = integrations::ExportSupportBundle(opts);
+        if (!result.ok) {
+          return ErrorResponse(500, result.error.empty() ? "export failed" : result.error);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["path"] = result.bundle_path.string();
+        resp["dir"] = result.bundle_dir.string();
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "share.exportTemplate") {
+      integrations::TemplateExportParams opts;
+      opts.workspace_dir = util::GetAppDataDir() / "workspace";
+      opts.adapters_dir = util::GetAppDataDir() / "adapters";
+      const auto out_dir = params.value("out_dir", "");
+      if (!out_dir.empty()) {
+        opts.out_dir = util::Utf8ToPath(out_dir);
+      }
+      opts.name = params.value("name", "");
+      opts.description = params.value("description", "");
+      auto future = std::async(std::launch::async, [opts]() {
+        auto result = integrations::ExportTemplateSafe(opts);
+        if (!result.ok) {
+          return ErrorResponse(500, result.error.empty() ? "export failed" : result.error);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["output_dir"] = result.output_dir.string();
+        resp["zip_path"] = result.zip_path.string();
+        resp["readme_path"] = result.readme_path.string();
+        resp["share_card_path"] = result.share_card_path.string();
+        resp["share_card_text"] = result.share_card_text;
+        resp["entry_page_id"] = result.entry_page_id;
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "share.importTemplate") {
+      const auto zip_path = params.value("zip_path", "");
+      if (zip_path.empty()) {
+        callback->Failure(400, "share.importTemplate: missing zip_path");
+        return true;
+      }
+      main_window_->StopStoreWorker();
+      integrations::TemplateImportParams opts;
+      opts.zip_path = util::Utf8ToPath(zip_path);
+      opts.appdata_dir = util::GetAppDataDir();
+      std::thread([callback, opts, main_window = main_window_]() mutable {
+        auto result = integrations::ImportTemplateSafe(opts);
+        PostToUi([callback, main_window, result = std::move(result)]() mutable {
+          if (main_window) {
+            main_window->RestartStoreWorker();
+            main_window->PrimeLogIndexStateToEnd();
+          }
+          if (!result.ok) {
+            callback->Failure(500, result.error.empty() ? "import failed" : result.error);
+            return;
+          }
+          nlohmann::json resp;
+          resp["ok"] = true;
+          resp["workspace_dir"] = result.workspace_dir.string();
+          resp["active_workspace_dir"] = result.active_workspace_dir.string();
+          resp["entry_page_id"] = result.entry_page_id;
+          callback->Success(resp.dump());
+        });
+      }).detach();
       return true;
     }
 
@@ -1157,6 +1310,94 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
         return true;
       }
       main_window_->LoadUrlInWebPanel(url);
+      callback->Success(nlohmann::json({{"ok", true}}).dump());
+      return true;
+    }
+
+    if (method == "shell.pickFolder") {
+      const auto title = params.value("title", "Select Folder");
+      std::wstring title_w = util::Utf8ToPath(title).wstring();
+      BROWSEINFOW bi{};
+      bi.lpszTitle = title_w.c_str();
+      bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+      PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
+      if (!pidl) {
+        callback->Success(nlohmann::json({{"ok", true}, {"canceled", true}}).dump());
+        return true;
+      }
+      wchar_t path_buf[MAX_PATH] = {};
+      if (!SHGetPathFromIDListW(pidl, path_buf)) {
+        CoTaskMemFree(pidl);
+        callback->Failure(500, "shell.pickFolder failed");
+        return true;
+      }
+      CoTaskMemFree(pidl);
+      const std::filesystem::path out_path(path_buf);
+      callback->Success(nlohmann::json({{"ok", true},
+                                        {"path", PathToUtf8(out_path)}})
+                            .dump());
+      return true;
+    }
+
+    if (method == "shell.pickFile") {
+      const auto title = params.value("title", "Select File");
+      const auto filter_name = params.value("filter_name", "");
+      const auto filter_pattern = params.value("filter_pattern", "");
+      const std::wstring title_w = util::Utf8ToPath(title).wstring();
+      std::wstring filter;
+      if (!filter_name.empty() && !filter_pattern.empty()) {
+        const auto name_w = util::Utf8ToPath(filter_name).wstring();
+        const auto pattern_w = util::Utf8ToPath(filter_pattern).wstring();
+        filter.append(name_w);
+        filter.push_back(L'\0');
+        filter.append(pattern_w);
+        filter.push_back(L'\0');
+      }
+      filter.append(L"All Files");
+      filter.push_back(L'\0');
+      filter.append(L"*.*");
+      filter.push_back(L'\0');
+
+      wchar_t path_buf[MAX_PATH] = {};
+      OPENFILENAMEW ofn{};
+      ofn.lStructSize = sizeof(ofn);
+      ofn.hwndOwner = nullptr;
+      ofn.lpstrFile = path_buf;
+      ofn.nMaxFile = MAX_PATH;
+      ofn.lpstrTitle = title_w.c_str();
+      ofn.lpstrFilter = filter.c_str();
+      ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER |
+                  OFN_NOCHANGEDIR;
+
+      if (!GetOpenFileNameW(&ofn)) {
+        const DWORD err = CommDlgExtendedError();
+        if (err == 0) {
+          callback->Success(nlohmann::json({{"ok", true}, {"canceled", true}}).dump());
+          return true;
+        }
+        callback->Failure(500, "shell.pickFile failed");
+        return true;
+      }
+      const std::filesystem::path out_path(path_buf);
+      callback->Success(nlohmann::json({{"ok", true},
+                                        {"path", PathToUtf8(out_path)}})
+                            .dump());
+      return true;
+    }
+
+    if (method == "shell.openFolder") {
+      const auto path = params.value("path", "");
+      if (path.empty()) {
+        callback->Failure(400, "shell.openFolder: missing path");
+        return true;
+      }
+      const auto target = util::Utf8ToPath(path);
+      const auto result = ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr,
+                                        SW_SHOWNORMAL);
+      if (reinterpret_cast<intptr_t>(result) <= 32) {
+        callback->Failure(500, "shell.openFolder failed");
+        return true;
+      }
       callback->Success(nlohmann::json({{"ok", true}}).dump());
       return true;
     }
