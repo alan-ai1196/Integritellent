@@ -413,6 +413,18 @@ export function App() {
     ? ["About", "Support", "Share", "Advanced", "Developer"]
     : ["About", "Support", "Share", "Advanced"];
 
+  // Derived data for the REBUILD wizard panel (referenced by render helpers below).
+  // Keep these above any closures/JSX that access them to avoid TS TDZ errors.
+  const rebuild =
+    adapterRunObj?.payload?.status === "REBUILD" ? adapterRunObj.payload.rebuild : null;
+  const rebuildCandidates: any[] = rebuild?.candidates ?? [];
+  const rebuildRecommendations: any[] = rebuild?.recommendations ?? [];
+  const reasonDetail = rebuild?.reason_detail ?? null;
+  const partsMismatched: string[] = reasonDetail?.parts_mismatched ?? [];
+  const partsMissing: string[] = reasonDetail?.parts_missing ?? [];
+  const missingElements: string[] = reasonDetail?.missing_elements ?? [];
+  const assertionsFailed: string[] = reasonDetail?.assertions_failed ?? [];
+
   useEffect(() => {
     (async () => {
       try {
@@ -825,9 +837,8 @@ export function App() {
                 {workspaceSchemas.map((schema) => (
                   <button
                     key={schema.schema_id}
-                    className={`sidebar-item ${
-                      workspaceSchemaId === schema.schema_id ? "active" : ""
-                    }`}
+                    className={`sidebar-item ${workspaceSchemaId === schema.schema_id ? "active" : ""
+                      }`}
                     onClick={() => setWorkspaceSchemaId(schema.schema_id)}
                   >
                     <div className="sidebar-title">{schema.name ?? schema.schema_id}</div>
@@ -844,9 +855,8 @@ export function App() {
                 {workspaceViews.map((view) => (
                   <button
                     key={view.view_id}
-                    className={`sidebar-item ${
-                      workspaceViewId === view.view_id ? "active" : ""
-                    }`}
+                    className={`sidebar-item ${workspaceViewId === view.view_id ? "active" : ""
+                      }`}
                     onClick={() => setWorkspaceViewId(view.view_id)}
                   >
                     <div className="sidebar-title">{view.name ?? view.view_id}</div>
@@ -1037,9 +1047,8 @@ export function App() {
                             {runDetail.events.map((event) => (
                               <div
                                 key={event.event_id}
-                                className={`events-row ${
-                                  selectedEventId === event.event_id ? "active" : ""
-                                }`}
+                                className={`events-row ${selectedEventId === event.event_id ? "active" : ""
+                                  }`}
                                 onClick={() => void loadEventPayload(event.event_id)}
                               >
                                 <div className="cell">{formatTs(event.ts_ms)}</div>
@@ -1178,10 +1187,10 @@ export function App() {
                                                 ? systemDetail.error
                                                 : systemDetail?.data
                                                   ? JSON.stringify(
-                                                      systemDetail.data.properties ?? {},
-                                                      null,
-                                                      2
-                                                    )
+                                                    systemDetail.data.properties ?? {},
+                                                    null,
+                                                    2
+                                                  )
                                                   : "(no data)"}
                                           </div>
                                         ) : null}
@@ -1306,8 +1315,8 @@ export function App() {
                   </>
                 ) : null}
                 {selectedRowId &&
-                workspaceSchemaId !== "runs" &&
-                workspaceSchemaId !== "pages" ? (
+                  workspaceSchemaId !== "runs" &&
+                  workspaceSchemaId !== "pages" ? (
                   <div className="detail-section">
                     <div className="section-title">Row detail</div>
                     {selectedRow?.values ? (
@@ -1563,9 +1572,8 @@ export function App() {
               {settingsTabs.map((section) => (
                 <button
                   key={section}
-                  className={`settings-link ${
-                    settingsSection === section ? "active" : ""
-                  }`}
+                  className={`settings-link ${settingsSection === section ? "active" : ""
+                    }`}
                   onClick={() => setSettingsSection(section)}
                 >
                   {section}
@@ -2272,15 +2280,6 @@ export function App() {
     setAdapterRunObj(r);
     setAdapterRunJson(JSON.stringify(r, null, 2));
   }
-
-  const rebuild = adapterRunObj?.payload?.status === "REBUILD" ? adapterRunObj.payload.rebuild : null;
-  const rebuildCandidates: any[] = rebuild?.candidates ?? [];
-  const rebuildRecommendations: any[] = rebuild?.recommendations ?? [];
-  const reasonDetail = rebuild?.reason_detail ?? null;
-  const partsMismatched: string[] = reasonDetail?.parts_mismatched ?? [];
-  const partsMissing: string[] = reasonDetail?.parts_missing ?? [];
-  const missingElements: string[] = reasonDetail?.missing_elements ?? [];
-  const assertionsFailed: string[] = reasonDetail?.assertions_failed ?? [];
 
   async function applyRebuildChoice(c: any) {
     const rr = await nativeCall("rebuildAdapter", {
