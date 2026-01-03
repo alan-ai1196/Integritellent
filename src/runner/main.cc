@@ -62,6 +62,7 @@
 #include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
+#include "util/runtime_paths.h"
 
 namespace aw::runner {
 
@@ -3609,6 +3610,7 @@ void InitLogging(const std::filesystem::path& log_path) {
   spdlog::set_default_logger(std::move(logger));
   spdlog::set_level(spdlog::level::info);
   spdlog::flush_on(spdlog::level::info);
+  aw::util::LogAppDataMigrationStatus();
 }
 
 std::wstring QuoteArg(const std::wstring& arg) {
@@ -4983,7 +4985,7 @@ int wmain(int argc, wchar_t* argv[]) {
   settings.multi_threaded_message_loop = 0;
 
   try {
-    const auto exe_dir = aw::util::GetExeDir();
+    const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
     CefString(&settings.resources_dir_path) = exe_dir.wstring();
     const auto locales_dir = exe_dir / "locales";
     if (std::filesystem::exists(locales_dir)) {

@@ -310,4 +310,86 @@ function Verify-ZipContents {
 }
 
 Verify-ZipContents -ZipPath $zipPath -StageName $stageName
+function Normalize-PathString {
+  param([string]$PathValue)
+  if (-not $PathValue) { return "" }
+  try {
+    return ([System.IO.Path]::GetFullPath($PathValue)).TrimEnd('\').ToLowerInvariant()
+  } catch {
+    return $PathValue.Trim().TrimEnd('\').ToLowerInvariant()
+  }
+}
+
+function Invoke-PortableSmoke {
+  param(
+    [string]$ZipPath,
+    [string]$StageName
+  )
+  $smokeRoot = Join-Path $env:TEMP ("integritellent_portable_smoke_" + [System.Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
+  $smokeLog = Join-Path $env:APPDATA "Integritellent\\logs\\Integritellent.log"
+  try {
+    Expand-Archive -Path $ZipPath -DestinationPath $smokeRoot -Force
+    $smokeStage = Join-Path $smokeRoot $StageName
+    if (-not (Test-Path $smokeStage)) {
+      throw "Smoke verify: missing root folder in zip: $StageName"
+    }
+    $exePath = Join-Path $smokeStage "Integritellent.exe"
+    if (-not (Test-Path $exePath)) {
+      throw "Smoke verify: missing Integritellent.exe"
+    }
+    if (Test-Path $smokeLog) {
+      Remove-Item -Force $smokeLog -ErrorAction SilentlyContinue
+    }
+    $proc = Start-Process -FilePath $exePath -WorkingDirectory $smokeStage -PassThru
+    Start-Sleep -Seconds 4
+    if (-not $proc.HasExited) {
+      Stop-Process -Id $proc.Id -Force
+    }
+    Start-Sleep -Milliseconds 500
+    if (-not (Test-Path $smokeLog)) {
+      throw "Smoke verify: log not created at $smokeLog"
+    }
+    $logLines = Get-Content -Path $smokeLog -ErrorAction Stop
+    $uiLine = $logLines | Where-Object { $_ -match "UI root:" } | Select-Object -Last 1
+    if (-not $uiLine) {
+      throw "Smoke verify: UI root line missing in log"
+    }
+    if ($uiLine -notmatch "UI root: path=(.+) priority=.* portable_ui=(true|false)") {
+      throw "Smoke verify: UI root line malformed: $uiLine"
+    }
+    $uiPath = $Matches[1]
+    $portableUi = $Matches[2]
+    if ($portableUi -ne "true") {
+      throw "Smoke verify: portable_ui not true: $uiLine"
+    }
+    $expectedUiRoot = Normalize-PathString (Join-Path $smokeStage "ui")
+    $actualUiRoot = Normalize-PathString $uiPath
+    if ($actualUiRoot -ne $expectedUiRoot) {
+      throw "Smoke verify: UI root mismatch. Expected $expectedUiRoot, got $actualUiRoot"
+    }
+    if ($actualUiRoot -notmatch "\\ui$") {
+      throw "Smoke verify: UI root does not end with \\ui: $actualUiRoot"
+    }
+    $appDataLine = $logLines | Where-Object { $_ -match "AppData root:" } | Select-Object -Last 1
+    if (-not $appDataLine) {
+      throw "Smoke verify: AppData root line missing in log"
+    }
+    if ($appDataLine -notmatch "AppData root: (.+)$") {
+      throw "Smoke verify: AppData root line malformed: $appDataLine"
+    }
+    $appDataRoot = Normalize-PathString $Matches[1]
+    $expectedAppData = Normalize-PathString (Join-Path $env:APPDATA "Integritellent")
+    if ($appDataRoot -ne $expectedAppData) {
+      throw "Smoke verify: AppData root mismatch. Expected $expectedAppData, got $appDataRoot"
+    }
+    if ($appDataRoot -match "AgenticWorkspace") {
+      throw "Smoke verify: legacy appdata root detected: $appDataRoot"
+    }
+  } finally {
+    Remove-Item -Recurse -Force -Path $smokeRoot -ErrorAction SilentlyContinue
+  }
+}
+
+Invoke-PortableSmoke -ZipPath $zipPath -StageName $stageName
 Write-Host "Package created: $zipPath"

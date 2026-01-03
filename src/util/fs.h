@@ -11,8 +11,7 @@ namespace aw::util {
 std::filesystem::path Utf8ToPath(std::string_view s);
 std::string ToLowerAscii(std::string s);
 
-std::filesystem::path GetExeDir();
-std::filesystem::path GetAppDataDir();  // %APPDATA%/Integritellent (fallback: AgenticWorkspace)
+std::filesystem::path GetAppDataDir();  // %APPDATA%/Integritellent (migrates from AgenticWorkspace)
 void EnsureDir(const std::filesystem::path& dir);
 
 std::optional<std::vector<uint8_t>> ReadFileBytes(const std::filesystem::path& path);

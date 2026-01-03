@@ -6,7 +6,7 @@
 
 namespace aw {
 
-// Serves app://ui/* from `apps/ui/dist` on disk.
+// Serves app://ui/* from a resolved UI root on disk.
 class UiSchemeHandlerFactory final : public CefSchemeHandlerFactory {
  public:
   explicit UiSchemeHandlerFactory(std::filesystem::path ui_dist_dir);
@@ -26,4 +26,3 @@ class UiSchemeHandlerFactory final : public CefSchemeHandlerFactory {
 };
 
 }  // namespace aw
-

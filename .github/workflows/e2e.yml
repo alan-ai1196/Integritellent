@@ -130,6 +130,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           ./scripts/package.ps1 -Config Release -OutDir out/packages
+          "PACKAGE_SMOKE_LOG=$env:APPDATA\\Integritellent\\logs\\Integritellent.log" | Out-File -FilePath $env:GITHUB_ENV -Append
           $zip = Get-ChildItem -Path out/packages -Filter "integritellent-v*-windows-x64-portable.zip" -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
@@ -146,6 +147,15 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.PACKAGE_ZIP }}
+
+      - name: Upload packaging smoke log (on failure)
+        if: failure() && env.PACKAGE_SMOKE_LOG != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-package-smoke
+          if-no-files-found: warn
+          path: |
+            ${{ env.PACKAGE_SMOKE_LOG }}
 
       - name: Collect snapshot selfcheck artifacts (on failure)
         if: failure()

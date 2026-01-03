@@ -145,6 +145,8 @@ add_executable(AgenticWorkspace WIN32
   src/audit/action_log.h
   src/util/fs.cc
   src/util/fs.h
+  src/util/runtime_paths.cc
+  src/util/runtime_paths.h
   src/util/build_info.cc
   src/util/build_info.h
   src/util/json.cc
@@ -200,6 +202,8 @@ add_executable(IntegritellentRunner
   src/audit/action_log.h
   src/util/fs.cc
   src/util/fs.h
+  src/util/runtime_paths.cc
+  src/util/runtime_paths.h
   src/util/build_info.cc
   src/util/build_info.h
   src/util/json.cc

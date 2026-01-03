@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <stdexcept>
 
+#include "util/runtime_paths.h"
+
 namespace aw::util {
 
 std::filesystem::path Utf8ToPath(std::string_view s) {
@@ -23,31 +25,8 @@ std::string ToLowerAscii(std::string s) {
   return s;
 }
 
-std::filesystem::path GetExeDir() {
-  wchar_t buffer[MAX_PATH] = {};
-  const DWORD len = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-  if (len == 0 || len >= MAX_PATH) {
-    throw std::runtime_error("GetModuleFileNameW failed");
-  }
-  return std::filesystem::path(buffer).parent_path();
-}
-
 std::filesystem::path GetAppDataDir() {
-  const wchar_t* appdata = _wgetenv(L"APPDATA");
-  if (!appdata || wcslen(appdata) == 0) {
-    return GetExeDir() / "appdata";
-  }
-  const auto base = std::filesystem::path(appdata);
-  const auto new_path = base / "Integritellent";
-  const auto legacy_path = base / "AgenticWorkspace";
-  std::error_code ec;
-  if (std::filesystem::exists(new_path, ec) && !ec) {
-    return new_path;
-  }
-  if (std::filesystem::exists(legacy_path, ec) && !ec) {
-    return legacy_path;
-  }
-  return new_path;
+  return std::filesystem::path(GetAppDataRoot());
 }
 
 void EnsureDir(const std::filesystem::path& dir) {

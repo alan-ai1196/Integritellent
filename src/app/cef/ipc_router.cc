@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -39,6 +40,7 @@
 #include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
+#include "util/runtime_paths.h"
 
 namespace aw {
 namespace {
@@ -132,6 +134,156 @@ std::string PathToUtf8(const std::filesystem::path& path) {
   out.reserve(u8.size());
   for (char8_t c : u8) {
     out.push_back(static_cast<char>(c));
+  }
+  return out;
+}
+
+std::string TrimWhitespace(std::string value) {
+  auto is_space = [](unsigned char c) { return std::isspace(c) != 0; };
+  size_t start = 0;
+  while (start < value.size() && is_space(static_cast<unsigned char>(value[start]))) {
+    start++;
+  }
+  size_t end = value.size();
+  while (end > start && is_space(static_cast<unsigned char>(value[end - 1]))) {
+    end--;
+  }
+  return value.substr(start, end - start);
+}
+
+std::optional<std::string> ReadTextFile(const std::filesystem::path& path) {
+  const auto bytes = util::ReadFileBytes(path);
+  if (!bytes) {
+    return std::nullopt;
+  }
+  return std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size());
+}
+
+std::string ReadVersionString(const std::filesystem::path& exe_dir) {
+  const auto version_path = exe_dir / "VERSION";
+  auto text = ReadTextFile(version_path);
+  if (!text) {
+    return "";
+  }
+  return TrimWhitespace(*text);
+}
+
+std::filesystem::path GetUiSettingsPath() {
+  return util::GetAppDataDir() / "ui_settings.json";
+}
+
+nlohmann::json LoadUiSettings() {
+  nlohmann::json out = nlohmann::json::object();
+  auto text = ReadTextFile(GetUiSettingsPath());
+  if (!text) {
+    return out;
+  }
+  try {
+    out = util::ParseJsonStrict(*text);
+  } catch (...) {
+    return nlohmann::json::object();
+  }
+  if (!out.is_object()) {
+    return nlohmann::json::object();
+  }
+  return out;
+}
+
+bool WriteUiSettings(const nlohmann::json& settings, std::string* error) {
+  const auto path = GetUiSettingsPath();
+  util::EnsureDir(path.parent_path());
+  std::ofstream out(path, std::ios::out | std::ios::binary | std::ios::trunc);
+  if (!out.is_open()) {
+    if (error) {
+      *error = "failed to open ui_settings.json";
+    }
+    return false;
+  }
+  out << util::DumpCanonical(settings);
+  return static_cast<bool>(out);
+}
+
+bool EndsWith(const std::string& value, const std::string& suffix) {
+  if (value.size() < suffix.size()) {
+    return false;
+  }
+  return std::equal(suffix.rbegin(), suffix.rend(), value.rbegin());
+}
+
+std::string TemplateIdFromZip(const std::filesystem::path& zip_path) {
+  std::string stem = zip_path.stem().string();
+  const std::string suffix = ".integritellent-template";
+  if (EndsWith(stem, suffix)) {
+    stem = stem.substr(0, stem.size() - suffix.size());
+  }
+  return stem.empty() ? zip_path.filename().string() : stem;
+}
+
+nlohmann::json BuildTemplateEntry(const std::filesystem::path& zip_path,
+                                 const std::string& source) {
+  const auto folder = zip_path.parent_path();
+  std::string name = TemplateIdFromZip(zip_path);
+  std::string description;
+  std::string entry_page_id;
+
+  const auto manifest_path = folder / "manifest.json";
+  if (auto manifest_text = ReadTextFile(manifest_path)) {
+    try {
+      auto manifest = util::ParseJsonStrict(*manifest_text);
+      if (manifest.is_object()) {
+        name = manifest.value("name", name);
+        description = manifest.value("description", "");
+        entry_page_id = manifest.value("entry_page_id", "");
+      }
+    } catch (...) {
+    }
+  }
+
+  nlohmann::json entry;
+  entry["id"] = TemplateIdFromZip(zip_path);
+  entry["name"] = name;
+  if (!description.empty()) {
+    entry["description"] = description;
+  }
+  if (!entry_page_id.empty()) {
+    entry["entry_page_id"] = entry_page_id;
+  }
+  entry["zip_path"] = PathToUtf8(zip_path);
+  entry["folder_path"] = PathToUtf8(folder);
+  const auto readme_path = folder / "README_share.md";
+  std::error_code ec;
+  if (std::filesystem::exists(readme_path, ec) && !ec) {
+    entry["readme_path"] = PathToUtf8(readme_path);
+  }
+  const auto share_card_path = folder / "share_card.txt";
+  if (std::filesystem::exists(share_card_path, ec) && !ec) {
+    entry["share_card_path"] = PathToUtf8(share_card_path);
+  }
+  entry["source"] = source;
+  return entry;
+}
+
+std::vector<nlohmann::json> CollectTemplates(const std::filesystem::path& root,
+                                             const std::string& source) {
+  std::vector<nlohmann::json> out;
+  std::error_code ec;
+  if (root.empty() || !std::filesystem::exists(root, ec) || ec) {
+    return out;
+  }
+  for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
+       it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+    if (ec) {
+      break;
+    }
+    if (!it->is_regular_file(ec)) {
+      continue;
+    }
+    const auto& path = it->path();
+    const std::string filename = path.filename().string();
+    if (!EndsWith(filename, ".integritellent-template.zip")) {
+      continue;
+    }
+    out.push_back(BuildTemplateEntry(path, source));
   }
   return out;
 }
@@ -1175,7 +1327,23 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
         callback->Failure(409, "store worker not ready");
         return true;
       }
-      auto future = worker->Post([](store::StoreApi& api) {
+      const auto exe_dir = std::filesystem::path(util::GetExeDir());
+      const auto version_value = ReadVersionString(exe_dir);
+      std::error_code version_ec;
+      const bool portable_marker =
+          std::filesystem::exists(exe_dir / "VERSION", version_ec) && !version_ec;
+      const auto ui_resolution = util::GetUiRootResolution();
+      const auto templates_resolution = util::GetTemplatesDirResolution();
+      const bool portable_leakage =
+          portable_marker && ui_resolution.priority == util::UiRootPriority::kP4;
+      const std::string appdata_root = PathToUtf8(std::filesystem::path(util::GetAppDataRoot()));
+      const std::string ui_root = PathToUtf8(ui_resolution.path);
+      const std::string templates_dir = PathToUtf8(templates_resolution.path);
+      const std::string version_label =
+          version_value.empty() ? util::GetAppVersion() : version_value;
+
+      auto future = worker->Post([appdata_root, ui_root, templates_dir, portable_leakage,
+                                  version_label](store::StoreApi& api) {
         int schema_version = 0;
         std::string err;
         if (!api.GetSchemaVersion(&schema_version, &err)) {
@@ -1189,12 +1357,17 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
 
         nlohmann::json resp;
         resp["ok"] = true;
+        resp["version"] = version_label;
         resp["app_version"] = util::GetAppVersion();
         resp["commit"] = util::GetGitCommitShort();
         resp["build_timestamp_utc"] = util::GetBuildTimestampUtc();
         resp["build_config"] = util::GetBuildConfig();
         resp["cef_version"] = util::GetCefVersion();
         resp["db_schema_version"] = schema_version;
+        resp["appdata_root"] = appdata_root;
+        resp["ui_root"] = ui_root;
+        resp["templates_dir"] = templates_dir;
+        resp["portable_ui_leakage"] = portable_leakage;
         resp["migrations_applied"] = nlohmann::json::array();
         for (const auto& row : migrations) {
           resp["migrations_applied"].push_back(
@@ -1208,6 +1381,34 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
         return OkResponse(resp);
       });
       StartAsyncResponse(callback, std::move(future));
+      return true;
+    }
+
+    if (method == "app.getUiSettings") {
+      const auto settings = LoadUiSettings();
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["developer_mode"] = settings.value("developer_mode", false);
+      resp["dev_ui_forced"] = util::IsDevUiForced();
+      callback->Success(resp.dump());
+      return true;
+    }
+
+    if (method == "app.setUiSettings") {
+      if (!params.contains("developer_mode")) {
+        callback->Failure(400, "app.setUiSettings: missing developer_mode");
+        return true;
+      }
+      const bool developer_mode = params.value("developer_mode", false);
+      auto settings = LoadUiSettings();
+      settings["developer_mode"] = developer_mode;
+      std::string err;
+      if (!WriteUiSettings(settings, &err)) {
+        callback->Failure(500, err.empty() ? "failed to write ui settings" : err);
+        return true;
+      }
+      callback->Success(nlohmann::json({{"ok", true}, {"developer_mode", developer_mode}})
+                            .dump());
       return true;
     }
 
@@ -1242,7 +1443,7 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
       return true;
     }
 
-    if (method == "share.exportTemplate") {
+    if (method == "share.exportTemplate" || method == "share.exportTemplateSafe") {
       integrations::TemplateExportParams opts;
       opts.workspace_dir = util::GetAppDataDir() / "workspace";
       opts.adapters_dir = util::GetAppDataDir() / "adapters";
@@ -1261,6 +1462,7 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
         resp["ok"] = true;
         resp["output_dir"] = result.output_dir.string();
         resp["zip_path"] = result.zip_path.string();
+        resp["path"] = result.zip_path.string();
         resp["readme_path"] = result.readme_path.string();
         resp["share_card_path"] = result.share_card_path.string();
         resp["share_card_text"] = result.share_card_text;
@@ -1271,7 +1473,7 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
       return true;
     }
 
-    if (method == "share.importTemplate") {
+    if (method == "share.importTemplate" || method == "share.importTemplateSafe") {
       const auto zip_path = params.value("zip_path", "");
       if (zip_path.empty()) {
         callback->Failure(400, "share.importTemplate: missing zip_path");
@@ -1297,9 +1499,37 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
           resp["workspace_dir"] = result.workspace_dir.string();
           resp["active_workspace_dir"] = result.active_workspace_dir.string();
           resp["entry_page_id"] = result.entry_page_id;
+          resp["opened_entry_page_id"] = result.entry_page_id;
           callback->Success(resp.dump());
         });
       }).detach();
+      return true;
+    }
+
+    if (method == "templates.list") {
+      auto future = std::async(std::launch::async, []() {
+        const auto exe_dir = std::filesystem::path(util::GetExeDir());
+        auto built_in_root = exe_dir / "templates";
+        const auto templates_resolution = util::GetTemplatesDirResolution();
+        if (templates_resolution.priority == util::UiRootPriority::kP1) {
+          built_in_root = templates_resolution.path;
+        }
+        const auto user_root = std::filesystem::path(util::GetAppDataRoot()) / "templates";
+
+        std::vector<nlohmann::json> built_in = CollectTemplates(built_in_root, "built_in");
+        std::vector<nlohmann::json> user;
+        std::error_code ec;
+        if (!std::filesystem::equivalent(built_in_root, user_root, ec)) {
+          user = CollectTemplates(user_root, "user");
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["built_in"] = built_in;
+        resp["user"] = user;
+        return OkResponse(resp);
+      });
+      StartAsyncResponse(callback, std::move(future));
       return true;
     }
 
@@ -1396,6 +1626,23 @@ bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
                                         SW_SHOWNORMAL);
       if (reinterpret_cast<intptr_t>(result) <= 32) {
         callback->Failure(500, "shell.openFolder failed");
+        return true;
+      }
+      callback->Success(nlohmann::json({{"ok", true}}).dump());
+      return true;
+    }
+
+    if (method == "filesystem.openPath") {
+      const auto path = params.value("path", "");
+      if (path.empty()) {
+        callback->Failure(400, "filesystem.openPath: missing path");
+        return true;
+      }
+      const auto target = util::Utf8ToPath(path);
+      const auto result = ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr,
+                                        SW_SHOWNORMAL);
+      if (reinterpret_cast<intptr_t>(result) <= 32) {
+        callback->Failure(500, "filesystem.openPath failed");
         return true;
       }
       callback->Success(nlohmann::json({{"ok", true}}).dump());

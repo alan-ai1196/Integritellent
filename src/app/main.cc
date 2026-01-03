@@ -13,111 +13,36 @@
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
 #include "util/fs.h"
+#include "util/runtime_paths.h"
 
-namespace
-{
+namespace {
 
-  bool LooksLikeRepoRoot(const std::filesystem::path &candidate)
-  {
-    std::error_code ec;
-    if (!std::filesystem::exists(candidate / "CMakeLists.txt", ec) || ec)
-    {
-      return false;
-    }
-    if (!std::filesystem::exists(candidate / "apps" / "ui" / "package.json", ec) || ec)
-    {
-      return false;
-    }
-    return true;
+std::string ResolveInitialUrlFromArg(const CefRefPtr<CefCommandLine>& cmd) {
+  const auto url = cmd->GetSwitchValue("url");
+  if (!url.empty()) {
+    return url.ToString();
   }
+  return "http://localhost:5174/?v=v1";
+}
 
-  std::optional<std::filesystem::path> TryFindRepoRootUpwards(std::filesystem::path start)
-  {
-    std::error_code ec;
-    start = std::filesystem::weakly_canonical(start, ec);
-    if (ec)
-    {
-      // Fall back to original if canonicalization fails.
-      ec.clear();
-    }
+void InitLogging() {
+  std::vector<spdlog::sink_ptr> sinks;
+  sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
 
-    // Walk upwards until we hit filesystem root.
-    for (auto cur = start; !cur.empty();)
-    {
-      if (LooksLikeRepoRoot(cur))
-      {
-        return cur;
-      }
-      const auto parent = cur.parent_path();
-      if (parent == cur)
-      {
-        break;
-      }
-      cur = parent;
-    }
-    return std::nullopt;
-  }
+  const auto log_dir = aw::util::GetAppDataDir() / "logs";
+  aw::util::EnsureDir(log_dir);
+  const auto log_path = log_dir / "Integritellent.log";
+  sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(
+      log_path.string(), /*truncate=*/false));
 
-  std::filesystem::path ResolveRepoRootFromArg(const CefRefPtr<CefCommandLine> &cmd)
-  {
-    const auto root = cmd->GetSwitchValue("root");
-    if (!root.empty())
-    {
-      return aw::util::Utf8ToPath(root.ToString());
-    }
+  auto logger = std::make_shared<spdlog::logger>("aw", sinks.begin(), sinks.end());
+  spdlog::set_default_logger(std::move(logger));
+  spdlog::set_level(spdlog::level::info);
+  spdlog::flush_on(spdlog::level::info);
+  aw::util::LogAppDataMigrationStatus();
+}
 
-    // Dev-friendly auto-detection:
-    // Users often launch the exe from out/build/bin/<Config>, which would otherwise
-    // make current_path() point inside the build tree and break apps/ui/dist lookup.
-    const auto cwd = std::filesystem::current_path();
-    if (auto found = TryFindRepoRootUpwards(cwd))
-    {
-      return *found;
-    }
-
-    try
-    {
-      const auto exe_dir = aw::util::GetExeDir();
-      if (auto found = TryFindRepoRootUpwards(exe_dir))
-      {
-        return *found;
-      }
-    }
-    catch (...)
-    {
-    }
-
-    return cwd;
-  }
-
-  std::string ResolveInitialUrlFromArg(const CefRefPtr<CefCommandLine> &cmd)
-  {
-    const auto url = cmd->GetSwitchValue("url");
-    if (!url.empty())
-    {
-      return url.ToString();
-    }
-    return "http://localhost:5174/?v=v1";
-  }
-
-  void InitLogging()
-  {
-    std::vector<spdlog::sink_ptr> sinks;
-    sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
-
-    const auto log_dir = aw::util::GetAppDataDir() / "logs";
-    aw::util::EnsureDir(log_dir);
-    const auto log_path = log_dir / "Integritellent.log";
-    sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(
-        log_path.string(), /*truncate=*/false));
-
-    auto logger = std::make_shared<spdlog::logger>("aw", sinks.begin(), sinks.end());
-    spdlog::set_default_logger(std::move(logger));
-    spdlog::set_level(spdlog::level::info);
-    spdlog::flush_on(spdlog::level::info);
-  }
-
-} // namespace
+}  // namespace
 
 int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
 {
@@ -140,33 +65,9 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   auto cmd = CefCommandLine::CreateCommandLine();
   cmd->InitFromString(::GetCommandLineW());
 
-  const auto repo_root = ResolveRepoRootFromArg(cmd);
-  auto ui_dist_dir = repo_root / "apps" / "ui" / "dist";
-  std::error_code ui_ec;
-  if (!std::filesystem::exists(ui_dist_dir, ui_ec) || ui_ec)
-  {
-    ui_ec.clear();
-    const auto packaged_ui = repo_root / "ui";
-    if (std::filesystem::exists(packaged_ui, ui_ec) && !ui_ec)
-    {
-      ui_dist_dir = packaged_ui;
-    }
-    else
-    {
-      try
-      {
-        const auto exe_dir = aw::util::GetExeDir();
-        const auto exe_ui = exe_dir / "ui";
-        if (std::filesystem::exists(exe_ui, ui_ec) && !ui_ec)
-        {
-          ui_dist_dir = exe_ui;
-        }
-      }
-      catch (...)
-      {
-      }
-    }
-  }
+  const auto repo_root = aw::util::GetRepoRootDir();
+  const auto ui_resolution = aw::util::GetUiRootResolution();
+  const auto ui_dist_dir = ui_resolution.path;
   const auto initial_url = ResolveInitialUrlFromArg(cmd);
 
   CefSettings settings;
@@ -176,11 +77,10 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
 
   try
   {
-    const auto exe_dir = aw::util::GetExeDir();
+    const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
     CefString(&settings.resources_dir_path) = exe_dir.wstring();
     const auto locales_dir = exe_dir / "locales";
-    if (std::filesystem::exists(locales_dir))
-    {
+    if (std::filesystem::exists(locales_dir)) {
       CefString(&settings.locales_dir_path) = locales_dir.wstring();
     }
   }
@@ -204,8 +104,19 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   cfg.initial_url = initial_url;
 
   spdlog::info("Repo root: {}", repo_root.string());
-  spdlog::info("UI dist:   {}", ui_dist_dir.string());
+  spdlog::info("UI root: path={} priority={} portable_ui={}", ui_dist_dir.string(),
+               aw::util::UiRootPriorityLabel(ui_resolution.priority),
+               ui_resolution.portable_ui ? "true" : "false");
   spdlog::info("Web URL:   {}", initial_url);
+  spdlog::info("AppData root: {}", aw::util::GetAppDataDir().string());
+
+  const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
+  std::error_code version_ec;
+  const bool portable_marker =
+      std::filesystem::exists(exe_dir / "VERSION", version_ec) && !version_ec;
+  if (portable_marker && ui_resolution.priority == aw::util::UiRootPriority::kP4) {
+    spdlog::warn("PORTABLE_UI_LEAKAGE_DETECTED");
+  }
 
   aw::MainWindow main_window(cfg);
   if (!main_window.CreateAndShow())
