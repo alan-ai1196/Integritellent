@@ -423,6 +423,10 @@ namespace aw
 
       void Start()
       {
+        // IMPORTANT: This context must stay alive until it calls Finish() and
+        // schedules the async DB work. Otherwise the UI promise never resolves
+        // and the UI appears "hung".
+        const auto self = shared_from_this();
         if (!main_window)
         {
           PostFailure(callback, 500, "snapshot: main_window missing");
@@ -449,11 +453,8 @@ namespace aw
             web ? web->GetMainFrame()->GetURL().ToString() : std::string();
         web_state["url"] = url;
 
-        PostDelayedToUi(total_budget_ms, [weak = weak_from_this()]()
-                        {
-      if (auto self = weak.lock()) {
-        self->OnTotalTimeout();
-      } });
+        PostDelayedToUi(total_budget_ms, [self]()
+                        { self->OnTotalTimeout(); });
 
         if (!web || !devtools)
         {
@@ -473,11 +474,8 @@ namespace aw
         }
 
         panel_pending = true;
-        PostDelayedToUi(per_panel_budget_ms, [weak = weak_from_this()]()
-                        {
-      if (auto self = weak.lock()) {
-        self->OnPanelTimeout();
-      } });
+        PostDelayedToUi(per_panel_budget_ms, [self]()
+                        { self->OnPanelTimeout(); });
 
         nlohmann::json p;
         p["expression"] =
@@ -487,14 +485,8 @@ namespace aw
 
         devtools->Execute(
             "Runtime.evaluate", p,
-            [weak = weak_from_this()](bool ok, const nlohmann::json &eval_payload,
-                                      const std::string &error)
-            {
-              if (auto self = weak.lock())
-              {
-                self->OnPanelResult(ok, eval_payload, error);
-              }
-            });
+            [self](bool ok, const nlohmann::json &eval_payload, const std::string &error)
+            { self->OnPanelResult(ok, eval_payload, error); });
       }
 
       void OnTotalTimeout()
@@ -607,6 +599,243 @@ namespace aw
       resp["snapshot_id"] = record.snapshot_id;
       return OkResponse(resp); });
         StartAsyncResponse(callback, std::move(future));
+      }
+    };
+
+    struct FreezeNowContext : public std::enable_shared_from_this<FreezeNowContext>
+    {
+      MainWindow *main_window = nullptr;
+      std::shared_ptr<store::StoreWorker> worker;
+      std::string op_id;
+      std::string note;
+
+      int total_budget_ms = 2000;
+      int per_panel_budget_ms = 300;
+      bool finished = false;
+      bool panel_pending = false;
+
+      nlohmann::json payload = nlohmann::json::object();
+      nlohmann::json web_state = nlohmann::json::object();
+
+      void Start()
+      {
+        const auto self = shared_from_this();
+        if (!main_window)
+        {
+          return;
+        }
+        if (!worker)
+        {
+          main_window->op_manager().Fail(op_id, 409, "store worker unavailable",
+                                         "Freeze failed");
+          return;
+        }
+
+        main_window->op_manager().UpdateMessage(op_id, "Capturing workspace state...");
+
+        payload["snapshot_version"] = "0.1";
+        payload["created_at_ms"] = NowUnixMs();
+        payload["kind"] = "manual";
+        payload["reason"] = "manual_freeze";
+        payload["workspace_id"] = integrations::kWorkspaceRootBlockId;
+        payload["layout"] = BuildWorkspaceLayoutState(*main_window);
+
+        web_state["block_id"] = kWorkspaceWebPanelId;
+
+        const auto web = main_window->web_browser();
+        const auto devtools = main_window->web_devtools();
+        const std::string url =
+            web ? web->GetMainFrame()->GetURL().ToString() : std::string();
+        web_state["url"] = url;
+
+        PostDelayedToUi(total_budget_ms, [self]()
+                        { self->OnTotalTimeout(); });
+
+        if (!web || !devtools)
+        {
+          web_state["scroll_ratio"] = 0.0;
+          web_state["captured_at_ms"] = NowUnixMs();
+          web_state["errors"] = nlohmann::json::array({"web_panel_unavailable"});
+          Finish();
+          return;
+        }
+        if (!IsHttpUrl(url))
+        {
+          web_state["scroll_ratio"] = 0.0;
+          web_state["captured_at_ms"] = NowUnixMs();
+          web_state["errors"] = nlohmann::json::array({"scheme_disallowed"});
+          Finish();
+          return;
+        }
+
+        panel_pending = true;
+        main_window->op_manager().UpdateMessage(op_id, "Capturing WebPanel scroll...");
+        PostDelayedToUi(per_panel_budget_ms, [self]()
+                        { self->OnPanelTimeout(); });
+
+        nlohmann::json p;
+        p["expression"] =
+            "({y: window.scrollY, h: document.documentElement.scrollHeight, vh: window.innerHeight, t: document.title})";
+        p["returnByValue"] = true;
+        p["awaitPromise"] = true;
+
+        devtools->Execute(
+            "Runtime.evaluate", p,
+            [self](bool ok, const nlohmann::json &eval_payload,
+                   const std::string &error)
+            {
+              self->OnPanelResult(ok, eval_payload, error);
+            });
+      }
+
+      void OnTotalTimeout()
+      {
+        if (finished || !panel_pending)
+        {
+          return;
+        }
+        panel_pending = false;
+        web_state["scroll_ratio"] = 0.0;
+        web_state["captured_at_ms"] = NowUnixMs();
+        web_state["errors"] = nlohmann::json::array({"capture_timeout"});
+        Finish();
+      }
+
+      void OnPanelTimeout()
+      {
+        if (finished || !panel_pending)
+        {
+          return;
+        }
+        panel_pending = false;
+        web_state["scroll_ratio"] = 0.0;
+        web_state["captured_at_ms"] = NowUnixMs();
+        web_state["errors"] = nlohmann::json::array({"evaluate_timeout"});
+        Finish();
+      }
+
+      void OnPanelResult(bool ok, const nlohmann::json &eval_payload,
+                         const std::string &error)
+      {
+        if (finished || !panel_pending)
+        {
+          return;
+        }
+        panel_pending = false;
+        web_state["captured_at_ms"] = NowUnixMs();
+        if (!ok)
+        {
+          web_state["scroll_ratio"] = 0.0;
+          web_state["errors"] = nlohmann::json::array({error});
+          Finish();
+          return;
+        }
+
+        const auto value =
+            eval_payload.value("result", nlohmann::json::object())
+                .value("value", nlohmann::json());
+        if (!value.is_object())
+        {
+          web_state["scroll_ratio"] = 0.0;
+          web_state["errors"] = nlohmann::json::array({"invalid_eval_result"});
+          Finish();
+          return;
+        }
+
+        const double y = value.value("y", 0.0);
+        const double h = value.value("h", 0.0);
+        const double vh = value.value("vh", 0.0);
+        const std::string title = value.value("t", "");
+        if (!title.empty())
+        {
+          web_state["title"] = title;
+        }
+        if (vh > 0.0)
+        {
+          web_state["viewport_h"] = vh;
+        }
+        if (h > 0.0)
+        {
+          web_state["content_h"] = h;
+        }
+
+        const double denom = std::max(1.0, h - vh);
+        const double ratio = std::clamp(y / denom, 0.0, 1.0);
+        web_state["scroll_ratio"] = ratio;
+        web_state["scroll_y"] = y;
+        Finish();
+      }
+
+      void Finish()
+      {
+        if (finished)
+        {
+          return;
+        }
+        finished = true;
+        payload["web_states"] = nlohmann::json::array({web_state});
+
+        integrations::SnapshotCreateParams params;
+        params.title = "Manual Snapshot";
+        params.kind = "manual";
+        params.reason = "manual_freeze";
+        if (!note.empty())
+        {
+          params.note = note;
+        }
+        params.pinned = false;
+        params.payload = payload;
+
+        main_window->op_manager().UpdateMessage(op_id, "Writing snapshot...");
+
+        auto future = worker->Post([params](store::StoreApi &api)
+                                   {
+          integrations::SnapshotRecord record;
+          std::string err;
+          if (!integrations::CreateSnapshotBlock(api, params, &record, &err))
+          {
+            return ErrorResponse(500, err.empty() ? "CreateSnapshotBlock failed" : err);
+          }
+          nlohmann::json resp;
+          resp["snapshot_id"] = record.snapshot_id;
+          resp["created_at_ms"] = record.created_at_ms;
+            resp["payload"] = {
+              {"payload_ref", record.payload_info.payload_ref},
+              {"payload_digest", record.payload_info.payload_digest},
+              {"payload_size", record.payload_info.payload_size}};
+          return OkResponse(resp); });
+
+        std::thread([self = shared_from_this(), future = std::move(future)]() mutable
+                    {
+          IpcResponse resp;
+          try
+          {
+            resp = future.get();
+          }
+          catch (const std::exception &e)
+          {
+            resp = ErrorResponse(500, e.what());
+          }
+
+          if (resp.ok)
+          {
+            nlohmann::json details;
+            try
+            {
+              details = util::ParseJsonStrict(resp.payload);
+            }
+            catch (...)
+            {
+              details = nlohmann::json::object();
+            }
+            self->main_window->op_manager().Succeed(self->op_id, "Freeze complete", details);
+          }
+          else
+          {
+            self->main_window->op_manager().Fail(self->op_id, resp.error_code,
+                                                 resp.error, "Freeze failed");
+          } })
+            .detach();
       }
     };
 
@@ -2050,6 +2279,50 @@ namespace aw
         return true;
       }
 
+      if (method == "workspace.freezeNow")
+      {
+        auto worker = main_window_->store_worker();
+        const auto note = params.value("note", "");
+
+        // Create op id and return immediately (non-blocking IPC).
+        nlohmann::json details;
+        details["note"] = note;
+        const auto op_id = main_window_->op_manager().Start("freeze", "Freeze started", details);
+
+        spdlog::info("UI_OP_START kind=freeze op_id={} note_len={}", op_id,
+                     static_cast<int>(note.size()));
+        audit::GlobalActionLog().Append(nlohmann::json{
+            {"ts", NowIsoUtc()},
+            {"level", "audit"},
+            {"kind", "ui_op_start"},
+            {"run_id", "ui"},
+            {"origin", ""},
+            {"url", ""},
+            {"adapter_id", ""},
+            {"state_id", ""},
+            {"payload", {{"op_id", op_id}, {"op_kind", "freeze"}}}});
+
+        if (!worker)
+        {
+          main_window_->op_manager().Fail(op_id, 409, "store worker not ready", "Freeze failed");
+        }
+        else
+        {
+          auto ctx = std::make_shared<FreezeNowContext>();
+          ctx->main_window = main_window_;
+          ctx->worker = worker;
+          ctx->op_id = op_id;
+          ctx->note = note;
+          ctx->Start();
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["op_id"] = op_id;
+        callback->Success(aw::util::DumpCanonical(resp));
+        return true;
+      }
+
       if (method == "workspace.restoreSnapshot")
       {
         auto worker = main_window_->store_worker();
@@ -2559,6 +2832,116 @@ namespace aw
         resp["ok"] = true;
         resp["requested"] = true;
         resp["from_beginning"] = from_beginning;
+        callback->Success(aw::util::DumpCanonical(resp));
+        return true;
+      }
+
+      if (method == "workspace.reindexLogs")
+      {
+        const bool from_beginning = params.value("from_beginning", false);
+
+        nlohmann::json details;
+        details["from_beginning"] = from_beginning;
+        aw::integrations::LogIndexerStatus before;
+        const bool have_before = main_window_->GetLogIndexerStatus(&before);
+        if (have_before)
+        {
+          details["before"] = {{"state", before.state},
+                               {"last_index_time", before.last_index_time_ms},
+                               {"last_offset", before.last_offset},
+                               {"last_error", before.last_error}};
+        }
+
+        const auto op_id =
+            main_window_->op_manager().Start("reindex", "Reindex requested", details);
+
+        spdlog::info("UI_OP_START kind=reindex op_id={} from_beginning={}", op_id,
+                     from_beginning ? "true" : "false");
+        audit::GlobalActionLog().Append(nlohmann::json{
+            {"ts", NowIsoUtc()},
+            {"level", "audit"},
+            {"kind", "log_reindex_requested"},
+            {"run_id", "ui"},
+            {"origin", ""},
+            {"url", ""},
+            {"adapter_id", ""},
+            {"state_id", ""},
+            {"payload", {{"op_id", op_id}, {"from_beginning", from_beginning}}}});
+
+        // Always attempt the kick; failures are reflected in op status.
+        main_window_->RequestLogReindex(from_beginning);
+        main_window_->op_manager().UpdateMessage(op_id, "Indexer kicked; waiting for tick...");
+
+        std::thread([main_window = main_window_, op_id, have_before, before]()
+                    {
+          const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+          int64_t baseline = have_before ? before.last_index_time_ms : 0;
+          while (std::chrono::steady_clock::now() < deadline)
+          {
+            aw::integrations::LogIndexerStatus now;
+            if (!main_window->GetLogIndexerStatus(&now))
+            {
+              main_window->op_manager().Fail(op_id, 409, "log indexer not ready",
+                                             "Reindex failed");
+              return;
+            }
+            if (!now.last_error.empty() && now.state == "error")
+            {
+              main_window->op_manager().Fail(op_id, 500, now.last_error,
+                                             "Reindex failed",
+                                             {{"indexer", {{"state", now.state},
+                                                          {"last_error", now.last_error}}}});
+              return;
+            }
+            if (baseline == 0 || now.last_index_time_ms > baseline)
+            {
+              main_window->op_manager().Succeed(op_id, "Reindex accepted",
+                                                {{"indexer", {{"state", now.state},
+                                                             {"last_index_time", now.last_index_time_ms},
+                                                             {"last_offset", now.last_offset},
+                                                             {"last_error", now.last_error}}}});
+              return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+          }
+
+          main_window->op_manager().Fail(op_id, 504, "timeout waiting for indexer tick",
+                                         "Reindex timeout"); })
+            .detach();
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["op_id"] = op_id;
+        callback->Success(aw::util::DumpCanonical(resp));
+        return true;
+      }
+
+      if (method == "workspace.getOpStatus")
+      {
+        const auto op_id = params.value("op_id", "");
+        if (op_id.empty())
+        {
+          callback->Failure(400, "workspace.getOpStatus: missing op_id");
+          return true;
+        }
+        const auto st = main_window_->op_manager().Get(op_id);
+        if (!st)
+        {
+          callback->Failure(404, "operation not found");
+          return true;
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["op_id"] = st->op_id;
+        resp["kind"] = st->kind;
+        resp["state"] = st->state;
+        resp["started_at_ms"] = st->started_at_ms;
+        resp["updated_at_ms"] = st->updated_at_ms;
+        resp["ended_at_ms"] = st->ended_at_ms;
+        resp["message"] = st->message;
+        resp["details"] = st->details;
+        resp["error_code"] = st->error_code;
+        resp["error"] = st->error;
         callback->Success(aw::util::DumpCanonical(resp));
         return true;
       }

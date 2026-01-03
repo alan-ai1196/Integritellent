@@ -99,6 +99,20 @@ type IndexerStatusResponse = {
   last_error: string;
 };
 
+type OpStatusResponse = {
+  ok: boolean;
+  op_id: string;
+  kind: string;
+  state: "pending" | "running" | "success" | "failed" | string;
+  started_at_ms: number;
+  updated_at_ms: number;
+  ended_at_ms: number;
+  message?: string;
+  details?: any;
+  error_code?: number;
+  error?: string;
+};
+
 type PickPathResponse = { ok: boolean; path?: string; canceled?: boolean };
 
 type ShareExportResponse = {
@@ -334,6 +348,7 @@ export function App() {
   const [snapshotModalOpen, setSnapshotModalOpen] = useState<boolean>(false);
   const [snapshotBusy, setSnapshotBusy] = useState<boolean>(false);
   const [snapshotError, setSnapshotError] = useState<string>("");
+  const [freezeOp, setFreezeOp] = useState<OpStatusResponse | null>(null);
   const [snapshotLastId, setSnapshotLastId] = useState<string>("");
   const [restoreBusy, setRestoreBusy] = useState<boolean>(false);
   const [restoreError, setRestoreError] = useState<string>("");
@@ -354,6 +369,8 @@ export function App() {
   const [workspaceSchemaId, setWorkspaceSchemaId] = useState<string>("");
   const [workspaceSchemaName, setWorkspaceSchemaName] = useState<string>("");
   const [reindexFromBeginning, setReindexFromBeginning] = useState<boolean>(false);
+  const [reindexBusy, setReindexBusy] = useState<boolean>(false);
+  const [reindexOp, setReindexOp] = useState<OpStatusResponse | null>(null);
   const [indexerStatus, setIndexerStatus] = useState<IndexerStatusResponse | null>(null);
   const [indexerStatusError, setIndexerStatusError] = useState<string>("");
   const [selectedPageId, setSelectedPageId] = useState<string>("");
@@ -890,8 +907,11 @@ export function App() {
                         />
                         <span>from beginning</span>
                       </label>
-                      <button onClick={() => void requestReindex()} disabled={workspaceLoading}>
-                        Reindex logs
+                      <button
+                        onClick={() => void requestReindex()}
+                        disabled={workspaceLoading || reindexBusy}
+                      >
+                        {reindexBusy ? "Reindexing..." : "Reindex logs"}
                       </button>
                     </>
                   ) : null}
@@ -909,6 +929,36 @@ export function App() {
                 </div>
                 {workspaceLoading ? <div className="muted">loading...</div> : null}
                 {workspaceError ? <div className="muted">{workspaceError}</div> : null}
+                {workspaceSchemaId === "runs" ? (
+                  <div className="muted" style={{ marginTop: 6 }}>
+                    <div>
+                      Indexer: <span className="mono">{indexerStatus?.state || "-"}</span>
+                      {typeof indexerStatus?.last_offset === "number"
+                        ? ` · offset ${indexerStatus.last_offset}`
+                        : ""}
+                      {indexerStatus?.last_error ? ` · ${indexerStatus.last_error}` : ""}
+                    </div>
+                    {reindexOp ? (
+                      <div>
+                        Reindex op: <span className="mono">{reindexOp.state}</span>
+                        {reindexOp.message ? ` · ${reindexOp.message}` : ""}
+                        <button
+                          style={{ marginLeft: 8 }}
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard.writeText(
+                                JSON.stringify(reindexOp, null, 2)
+                              );
+                            } catch {
+                            }
+                          }}
+                        >
+                          Copy diagnostics
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div className="runs-table">
                   <div className="runs-row runs-header" style={rowGridStyle}>
                     {rowColumns.map((column) => (
@@ -1371,6 +1421,26 @@ export function App() {
               <div className="muted">Capture layout + url + scroll for the WebPanel.</div>
             )}
             {snapshotError ? <div className="muted">{snapshotError}</div> : null}
+            {freezeOp ? (
+              <div className="muted" style={{ marginTop: 6 }}>
+                <div>
+                  Freeze: <span className="mono">{freezeOp.state}</span>
+                  {freezeOp.message ? ` · ${freezeOp.message}` : ""}
+                </div>
+                <button
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(
+                        JSON.stringify(freezeOp, null, 2)
+                      );
+                    } catch {
+                    }
+                  }}
+                >
+                  Copy diagnostics
+                </button>
+              </div>
+            ) : null}
             {restoreError ? <div className="muted">{restoreError}</div> : null}
             {restoreResult ? (
               <div className="muted" style={{ marginTop: 6 }}>
@@ -2185,15 +2255,46 @@ export function App() {
     await nativeCall("openUrl", { url: nextUrl });
   }
 
+  function sleep(ms: number) {
+    return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  async function waitForOp(
+    opId: string,
+    onUpdate: (st: OpStatusResponse) => void,
+    timeoutMs = 30_000,
+    pollMs = 250
+  ): Promise<OpStatusResponse> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const st = await nativeCall<OpStatusResponse>("workspace.getOpStatus", { op_id: opId });
+      onUpdate(st);
+      if (st.state === "success" || st.state === "failed") {
+        return st;
+      }
+      await sleep(pollMs);
+    }
+    throw new Error(`Operation timed out (op_id=${opId})`);
+  }
+
   async function createSnapshot() {
     setSnapshotBusy(true);
     setSnapshotError("");
+    setFreezeOp(null);
     try {
-      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>(
-        "workspace.createSnapshot",
+      const start = await nativeCall<{ ok: boolean; op_id: string }>(
+        "workspace.freezeNow",
         snapshotNote ? { note: snapshotNote } : {}
       );
-      setSnapshotLastId(resp.snapshot_id ?? "");
+      const final = await waitForOp(start.op_id, setFreezeOp, 45_000, 250);
+      if (final.state !== "success") {
+        const msg = final.error || final.message || "Freeze failed";
+        throw new Error(msg);
+      }
+      const snapId = final.details?.snapshot_id ?? "";
+      if (snapId) {
+        setSnapshotLastId(snapId);
+      }
       await refreshSnapshots();
       setSnapshotModalOpen(false);
       setSnapshotNote("");
@@ -2335,10 +2436,21 @@ export function App() {
 
   async function requestReindex() {
     setWorkspaceError("");
+    setReindexOp(null);
+    setReindexBusy(true);
     try {
-      await nativeCall("workspace.reindex", { from_beginning: reindexFromBeginning });
+      const start = await nativeCall<{ ok: boolean; op_id: string }>("workspace.reindexLogs", {
+        from_beginning: reindexFromBeginning
+      });
+      const final = await waitForOp(start.op_id, setReindexOp, 15_000, 250);
+      if (final.state !== "success") {
+        const msg = final.error || final.message || "Reindex failed";
+        throw new Error(msg);
+      }
     } catch (e) {
       setWorkspaceError((e as Error).message);
+    } finally {
+      setReindexBusy(false);
     }
   }
 
@@ -2556,6 +2668,14 @@ export function App() {
             <div className="muted" style={{ marginTop: 6 }}>
               Optional note to help identify this snapshot later.
             </div>
+            {freezeOp ? (
+              <div className="muted" style={{ marginTop: 6 }}>
+                <div>
+                  Status: <span className="mono">{freezeOp.state}</span>
+                  {freezeOp.message ? ` · ${freezeOp.message}` : ""}
+                </div>
+              </div>
+            ) : null}
             <textarea
               className="modal-textarea"
               placeholder="Note (optional)"
@@ -2573,7 +2693,7 @@ export function App() {
                 Cancel
               </button>
               <button onClick={() => void createSnapshot()} disabled={snapshotBusy}>
-                {snapshotBusy ? "Saving..." : "Save Snapshot"}
+                {snapshotBusy ? "Freezing..." : "Freeze"}
               </button>
             </div>
           </div>

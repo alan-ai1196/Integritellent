@@ -1,9 +1,26 @@
 # Workspace Maintenance
 
 ## Reindex logs
-- IPC: `workspace.reindex` with `{ from_beginning: boolean }`.
+- IPC (recommended): `workspace.reindexLogs` with `{ from_beginning: boolean }`.
+- IPC (legacy): `workspace.reindex` with `{ from_beginning: boolean }`.
 - UI: Workspace > Runs > Reindex logs.
 - Behavior: from_beginning resets `log_index_state.last_offset` to 0 and replays the log.
+- Progress/diagnostics: `workspace.reindexLogs` returns `{ op_id }` immediately; poll
+  `workspace.getOpStatus({ op_id })` for deterministic success/failed.
+
+## Freeze snapshot (manual)
+- IPC (recommended): `workspace.freezeNow` with optional `{ note: string }`.
+- IPC (legacy): `workspace.createSnapshot` with optional `{ note: string }`.
+- UI: Timeline > Freeze now.
+- Progress/diagnostics: `workspace.freezeNow` returns `{ op_id }` immediately; poll
+  `workspace.getOpStatus({ op_id })`. On success, the status `details` includes
+  `snapshot_id`.
+
+## Operation status
+- IPC: `workspace.getOpStatus` with `{ op_id: string }`.
+- Returns: `{ state, message, details, error_code, error, ... }`.
+- Terminal states: `success`, `failed`.
+- Logs: see `Integritellent.log` under the Logs dir printed at startup (AppData root).
 
 ## Indexer status
 - IPC: `workspace.getIndexerStatus`.

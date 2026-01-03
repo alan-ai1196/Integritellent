@@ -100,6 +100,8 @@ endif()
 
 add_executable(AgenticWorkspace WIN32
   src/app/main.cc
+  src/app/operation_manager.cc
+  src/app/operation_manager.h
   src/app/win/main_window.cc
   src/app/win/main_window.h
   src/app/win/layout.cc

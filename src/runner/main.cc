@@ -203,6 +203,7 @@ namespace aw::runner
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
+    bool ui_ops_selfcheck = false;
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
     std::optional<std::filesystem::path> export_workspace;
@@ -306,6 +307,12 @@ namespace aw::runner
       if (a == L"--indexer-selfcheck")
       {
         out.indexer_selfcheck = true;
+        continue;
+      }
+
+      if (a == L"--ui-ops-selfcheck")
+      {
+        out.ui_ops_selfcheck = true;
         continue;
       }
       if (a == L"--workspace-repair")
@@ -615,6 +622,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
+    printf("  IntegritellentRunner.exe --ui-ops-selfcheck\n");
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
     printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
@@ -1784,6 +1792,244 @@ namespace aw::runner
                  " workspace_db=" + workspace_db.string() +
                  " actions_log=" + actions_path.string() +
                  " last_offset=" + std::to_string(advanced_offset);
+    }
+    return true;
+  }
+
+  bool RunUiOpsSelfcheck(std::string *summary, std::string *error)
+  {
+    // Isolated APPDATA ensures we test the same runtime paths/gates as the app.
+    const auto run_id =
+        "ui_ops_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto actions_path = aw::util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to create actions log" : err;
+        return false;
+      }
+    }
+
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+
+    // Ensure baseline schema exists.
+    try
+    {
+      auto f = worker->Post([&](aw::store::StoreApi &api)
+                            {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
+        }
+        return true; });
+      (void)f.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // 1) "Freeze": create a manual snapshot record + payload.
+    std::string snapshot_id;
+    try
+    {
+      auto f = worker->Post([&](aw::store::StoreApi &api)
+                            {
+        aw::integrations::SnapshotCreateParams params;
+        params.title = "Manual Snapshot";
+        params.kind = "manual";
+        params.reason = "manual_freeze";
+        params.note = "ui_ops_selfcheck";
+        params.pinned = false;
+        params.payload = nlohmann::json{{"snapshot_version", "0.1"},
+                                        {"kind", "manual"},
+                                        {"reason", "manual_freeze"},
+                                        {"created_at_ms", NowUnixMs()}};
+
+        aw::integrations::SnapshotRecord record;
+        std::string err;
+        if (!aw::integrations::CreateSnapshotBlock(api, params, &record, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateSnapshotBlock failed" : err);
+        }
+        if (record.snapshot_id.empty() || record.payload_info.payload_ref.empty())
+        {
+          throw std::runtime_error("snapshot record missing id/payload_ref");
+        }
+        return record.snapshot_id; });
+      snapshot_id = f.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = std::string("freeze selfcheck failed: ") + e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // 2) "Reindex logs": start daemon, index, then request from_beginning reindex.
+    const std::string source = "ui-ops-selfcheck";
+    aw::integrations::LogIndexerService service(worker, actions_path, source);
+    service.Start();
+
+    auto wait_for = [](const std::function<bool()> &predicate, int timeout_ms)
+    {
+      const auto deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(timeout_ms);
+      while (std::chrono::steady_clock::now() < deadline)
+      {
+        if (predicate())
+          return true;
+        // Poll fairly frequently; this is a deterministic gate and we want to
+        // reliably observe transient states like an offset reset.
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      return predicate();
+    };
+
+    // Append enough log lines so that a from-beginning reindex isn't
+    // effectively instantaneous (otherwise we can miss the short window where
+    // last_offset < baseline_offset).
+    {
+      std::ofstream out(actions_path, std::ios::out | std::ios::binary | std::ios::app);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to append to actions log";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+
+      const int kLines = 5000;
+      const std::string payload(256, 'x');
+      for (int i = 0; i < kLines; i++)
+      {
+        out << aw::util::DumpCanonical(nlohmann::json{{"kind", "action_success"},
+                                                      {"ts_ms", 1000 + i},
+                                                      {"run_id", "ui_ops_selfcheck"},
+                                                      {"summary", payload}})
+            << "\n";
+      }
+    }
+
+    int64_t file_size = 0;
+    {
+      std::error_code ec;
+      file_size = static_cast<int64_t>(std::filesystem::file_size(actions_path, ec));
+      if (ec)
+      {
+        if (error)
+          *error = "failed to stat actions log";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+    }
+
+    auto get_offset = [&](int64_t *out_offset) -> bool
+    {
+      try
+      {
+        auto f = worker->Post([&](aw::store::StoreApi &api)
+                              {
+          std::string err;
+          const auto state = api.GetLogIndexState(source, &err);
+          if (!state)
+          {
+            throw std::runtime_error(err.empty() ? "GetLogIndexState missing" : err);
+          }
+          return state->last_offset; });
+        *out_offset = f.get();
+        return true;
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
+        return false;
+      }
+    };
+
+    int64_t baseline_offset = 0;
+    bool baseline_ok = false;
+    if (wait_for([&]()
+                 {
+          int64_t o = 0;
+          if (!get_offset(&o))
+            return false;
+          baseline_offset = o;
+          baseline_ok = (o >= file_size);
+          return baseline_ok; },
+                 15000))
+    {
+      // ok
+    }
+    if (!baseline_ok)
+    {
+      if (error)
+        *error = "indexer did not reach end before reindex";
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    service.RequestReindex(true);
+
+    bool saw_reset = false;
+    bool final_ok = false;
+    if (wait_for([&]()
+                 {
+          int64_t o = 0;
+          if (!get_offset(&o))
+            return true; // propagate error
+          if (o < baseline_offset)
+          {
+            saw_reset = true;
+          }
+          final_ok = saw_reset && (o >= file_size);
+          return final_ok; },
+                 20000))
+    {
+      // ok
+    }
+
+    service.Stop();
+    worker->StopAndJoin();
+
+    if (!final_ok)
+    {
+      if (error)
+        *error = "reindex did not reset and complete within timeout";
+      return false;
+    }
+
+    if (summary)
+    {
+      *summary = "snapshot_id=" + snapshot_id + " reindex_ok=true";
     }
     return true;
   }
@@ -5780,7 +6026,7 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
-        args.share_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -5807,7 +6053,7 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.share_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -5835,7 +6081,7 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck)
+        args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -5863,7 +6109,7 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck)
+        args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -5886,12 +6132,40 @@ int wmain(int argc, wchar_t *argv[])
     printf("INDEXER SELFCHECK OK\n");
     return 0;
   }
+  if (args.ui_ops_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunUiOpsSelfcheck(&report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("UI OPS SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("UI OPS SELFCHECK OK\n");
+    return 0;
+  }
   if (args.workspace_repair)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
-        args.share_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -5922,7 +6196,7 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_indexer_daemon ||
         args.index_actions || args.export_workspace || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -5961,7 +6235,7 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -5981,7 +6255,7 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6001,7 +6275,7 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
         args.export_workspace || args.import_workspace || args.workspace_repair ||
-        args.share_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6022,7 +6296,8 @@ int wmain(int argc, wchar_t *argv[])
     return 0;
   }
   if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
-      !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck)
+      !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
+      !args.indexer_selfcheck && !args.ui_ops_selfcheck)
   {
     aw::runner::PrintUsage();
     return 2;
