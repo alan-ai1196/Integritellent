@@ -13,6 +13,7 @@
 #include "spdlog/spdlog.h"
 #include "store/dtos.h"
 #include "store/store_worker.h"
+#include "util/build_info.h"
 #include "util/fs.h"
 
 namespace aw
@@ -59,13 +60,14 @@ namespace aw
   void MainWindow::InitWorkspaceServices()
   {
     store_worker_ = std::make_shared<store::StoreWorker>(store::StoreDbConfig{});
-    const auto log_path = util::GetAppDataDir() / "logs" / "actions.jsonl";
+    const auto log_path = util::GetActionsLogPath();
     snapshotter_ = std::make_unique<integrations::Snapshotter>(store_worker_, this);
     log_indexer_ = std::make_unique<integrations::LogIndexerService>(
         store_worker_, log_path, "ui", snapshotter_.get());
     log_indexer_->Start();
 
-    store_worker_->Post([](store::StoreApi& api) {
+    store_worker_->Post([](store::StoreApi &api)
+                        {
       int deleted = 0;
       std::string err;
       if (!integrations::EnforceAutoSnapshotRetention(
@@ -78,8 +80,7 @@ namespace aw
       }
       if (deleted > 0) {
         spdlog::info("Snapshot retention cleanup deleted {} auto snapshots", deleted);
-      }
-    });
+      } });
   }
 
   void MainWindow::StopStoreWorker()
@@ -125,7 +126,8 @@ namespace aw
       }
     }
     const std::string path_utf8 = PathToUtf8(log_path);
-    store_worker_->Post([path_utf8, last_offset](store::StoreApi& api) {
+    store_worker_->Post([path_utf8, last_offset](store::StoreApi &api)
+                        {
       store::LogIndexStateRow state;
       state.source = "ui";
       state.file_path = path_utf8;
@@ -135,8 +137,7 @@ namespace aw
       if (!api.UpsertLogIndexState(state, &err) && !err.empty())
       {
         spdlog::warn("Log index state prime failed: {}", err);
-      }
-    });
+      } });
   }
 
   void MainWindow::RequestLogReindex(bool from_beginning)

@@ -7,160 +7,187 @@
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 
-namespace aw::integrations {
-namespace {
-
-constexpr int64_t kMaxLinesPerTick = 500;
-constexpr int64_t kMaxBytesPerTick = 2 * 1024 * 1024;
-constexpr int kBackoffMinMs = 250;
-constexpr int kBackoffMaxMs = 2000;
-
-int64_t NowUnixMs() {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::system_clock::now().time_since_epoch())
-      .count();
-}
-
-}  // namespace
-
-LogIndexerService::LogIndexerService(std::shared_ptr<store::StoreWorker> worker,
-                                     std::filesystem::path actions_path,
-                                     std::string source,
-                                     Snapshotter* snapshotter)
-    : worker_(std::move(worker)),
-      actions_path_(std::move(actions_path)),
-      source_(std::move(source)),
-      snapshotter_(snapshotter) {}
-
-LogIndexerService::~LogIndexerService() { Stop(); }
-
-void LogIndexerService::Start() {
-  if (thread_.joinable()) {
-    return;
-  }
+namespace aw::integrations
+{
+  namespace
   {
-    std::lock_guard<std::mutex> lock(mu_);
-    status_.state = "idle";
-    status_.last_error.clear();
-  }
-  thread_ = std::thread([this]() { ThreadMain(); });
-}
 
-void LogIndexerService::Stop() {
+    constexpr int64_t kMaxLinesPerTick = 500;
+    constexpr int64_t kMaxBytesPerTick = 2 * 1024 * 1024;
+    constexpr int kBackoffMinMs = 250;
+    constexpr int kBackoffMaxMs = 2000;
+
+    int64_t NowUnixMs()
+    {
+      return std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::system_clock::now().time_since_epoch())
+          .count();
+    }
+
+  } // namespace
+
+  LogIndexerService::LogIndexerService(std::shared_ptr<store::StoreWorker> worker,
+                                       std::filesystem::path actions_path,
+                                       std::string source,
+                                       Snapshotter *snapshotter)
+      : worker_(std::move(worker)),
+        actions_path_(std::move(actions_path)),
+        source_(std::move(source)),
+        snapshotter_(snapshotter) {}
+
+  LogIndexerService::~LogIndexerService() { Stop(); }
+
+  void LogIndexerService::Start()
   {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (stopping_) {
+    if (thread_.joinable())
+    {
       return;
     }
-    stopping_ = true;
-    status_.state = "idle";
+    spdlog::info("LogIndexerService: actions log path = {}", actions_path_.string());
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      status_.state = "idle";
+      status_.last_error.clear();
+    }
+    thread_ = std::thread([this]()
+                          { ThreadMain(); });
   }
-  cv_.notify_one();
-  if (thread_.joinable()) {
-    thread_.join();
-  }
-}
 
-void LogIndexerService::RequestReindex(bool from_beginning) {
+  void LogIndexerService::Stop()
+  {
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      if (stopping_)
+      {
+        return;
+      }
+      stopping_ = true;
+      status_.state = "idle";
+    }
+    cv_.notify_one();
+    if (thread_.joinable())
+    {
+      thread_.join();
+    }
+  }
+
+  void LogIndexerService::RequestReindex(bool from_beginning)
+  {
+    spdlog::info("LogIndexerService: reindex requested (from_beginning={})", from_beginning);
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      reindex_requested_ = true;
+      reindex_from_beginning_ = from_beginning;
+    }
+    cv_.notify_one();
+  }
+
+  LogIndexerStatus LogIndexerService::GetStatus() const
   {
     std::lock_guard<std::mutex> lock(mu_);
-    reindex_requested_ = true;
-    reindex_from_beginning_ = from_beginning;
+    return status_;
   }
-  cv_.notify_one();
-}
 
-LogIndexerStatus LogIndexerService::GetStatus() const {
-  std::lock_guard<std::mutex> lock(mu_);
-  return status_;
-}
+  void LogIndexerService::ThreadMain()
+  {
+    spdlog::info("LogIndexerService thread start");
+    int backoff_ms = kBackoffMinMs;
 
-void LogIndexerService::ThreadMain() {
-  spdlog::info("LogIndexerService thread start");
-  int backoff_ms = kBackoffMinMs;
-
-  while (true) {
-    bool do_reindex = false;
-    bool from_beginning = false;
+    while (true)
     {
-      std::unique_lock<std::mutex> lock(mu_);
-      if (!stopping_ && !reindex_requested_) {
-        cv_.wait_for(lock, std::chrono::milliseconds(backoff_ms));
+      bool do_reindex = false;
+      bool from_beginning = false;
+      {
+        std::unique_lock<std::mutex> lock(mu_);
+        if (!stopping_ && !reindex_requested_)
+        {
+          cv_.wait_for(lock, std::chrono::milliseconds(backoff_ms));
+        }
+        if (stopping_)
+        {
+          break;
+        }
+        if (reindex_requested_)
+        {
+          do_reindex = true;
+          from_beginning = reindex_from_beginning_;
+          reindex_requested_ = false;
+        }
       }
-      if (stopping_) {
-        break;
-      }
-      if (reindex_requested_) {
-        do_reindex = true;
-        from_beginning = reindex_from_beginning_;
-        reindex_requested_ = false;
-      }
-    }
 
-    if (!worker_) {
+      if (!worker_)
+      {
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          status_.state = "error";
+          status_.last_error = "store worker unavailable";
+        }
+        backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
+        continue;
+      }
+
+      auto future = worker_->Post(
+          [path = actions_path_, source = source_, do_reindex, from_beginning,
+           snapshotter = snapshotter_](aw::store::StoreApi &api)
+          {
+            return IndexActionsLogIncremental(api, path, source, kMaxLinesPerTick,
+                                              kMaxBytesPerTick,
+                                              do_reindex && from_beginning,
+                                              snapshotter);
+          });
+
+      LogIndexResult result;
+      try
+      {
+        result = future.get();
+      }
+      catch (const std::exception &e)
+      {
+        spdlog::warn("LogIndexerService tick failed: {}", e.what());
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          status_.state = "error";
+          status_.last_error = e.what();
+        }
+        backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
+        continue;
+      }
+
+      if (!result.ok)
+      {
+        spdlog::warn("LogIndexerService tick failed: {}", result.error);
+        {
+          std::lock_guard<std::mutex> lock(mu_);
+          status_.state = "error";
+          status_.last_error = result.error;
+        }
+        backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
+        continue;
+      }
+
+      if (result.stats.lines_read > 0)
+      {
+        backoff_ms = kBackoffMinMs;
+      }
+      else
+      {
+        backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
+      }
+
       {
         std::lock_guard<std::mutex> lock(mu_);
-        status_.state = "error";
-        status_.last_error = "store worker unavailable";
+        status_.last_index_time_ms = NowUnixMs();
+        status_.last_offset = result.stats.last_offset;
+        status_.last_error.clear();
+        status_.state = (result.stats.lines_read > 0) ? "running" : "idle";
       }
-      backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
-      continue;
-    }
-
-    auto future = worker_->Post(
-        [path = actions_path_, source = source_, do_reindex, from_beginning,
-         snapshotter = snapshotter_](aw::store::StoreApi& api) {
-          return IndexActionsLogIncremental(api, path, source, kMaxLinesPerTick,
-                                            kMaxBytesPerTick,
-                                            do_reindex && from_beginning,
-                                            snapshotter);
-        });
-
-    LogIndexResult result;
-    try {
-      result = future.get();
-    } catch (const std::exception& e) {
-      spdlog::warn("LogIndexerService tick failed: {}", e.what());
-      {
-        std::lock_guard<std::mutex> lock(mu_);
-        status_.state = "error";
-        status_.last_error = e.what();
-      }
-      backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
-      continue;
-    }
-
-    if (!result.ok) {
-      spdlog::warn("LogIndexerService tick failed: {}", result.error);
-      {
-        std::lock_guard<std::mutex> lock(mu_);
-        status_.state = "error";
-        status_.last_error = result.error;
-      }
-      backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
-      continue;
-    }
-
-    if (result.stats.lines_read > 0) {
-      backoff_ms = kBackoffMinMs;
-    } else {
-      backoff_ms = std::min(backoff_ms * 2, kBackoffMaxMs);
     }
 
     {
       std::lock_guard<std::mutex> lock(mu_);
-      status_.last_index_time_ms = NowUnixMs();
-      status_.last_offset = result.stats.last_offset;
-      status_.last_error.clear();
-      status_.state = (result.stats.lines_read > 0) ? "running" : "idle";
+      status_.state = "idle";
     }
+    spdlog::info("LogIndexerService thread stop");
   }
 
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    status_.state = "idle";
-  }
-  spdlog::info("LogIndexerService thread stop");
-}
-
-}  // namespace aw::integrations
+} // namespace aw::integrations

@@ -12,37 +12,42 @@
 #include "spdlog/sinks/basic_file_sink.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
+#include "util/build_info.h"
 #include "util/fs.h"
 #include "util/runtime_paths.h"
 
-namespace {
+namespace
+{
 
-std::string ResolveInitialUrlFromArg(const CefRefPtr<CefCommandLine>& cmd) {
-  const auto url = cmd->GetSwitchValue("url");
-  if (!url.empty()) {
-    return url.ToString();
+  std::string ResolveInitialUrlFromArg(const CefRefPtr<CefCommandLine> &cmd)
+  {
+    const auto url = cmd->GetSwitchValue("url");
+    if (!url.empty())
+    {
+      return url.ToString();
+    }
+    return "http://localhost:5174/?v=v1";
   }
-  return "http://localhost:5174/?v=v1";
-}
 
-void InitLogging() {
-  std::vector<spdlog::sink_ptr> sinks;
-  sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
+  void InitLogging()
+  {
+    std::vector<spdlog::sink_ptr> sinks;
+    sinks.push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
 
-  const auto log_dir = aw::util::GetAppDataDir() / "logs";
-  aw::util::EnsureDir(log_dir);
-  const auto log_path = log_dir / "Integritellent.log";
-  sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(
-      log_path.string(), /*truncate=*/false));
+    const auto log_dir = aw::util::GetAppDataDir() / "logs";
+    aw::util::EnsureDir(log_dir);
+    const auto log_path = log_dir / "Integritellent.log";
+    sinks.push_back(std::make_shared<spdlog::sinks::basic_file_sink_mt>(
+        log_path.string(), /*truncate=*/false));
 
-  auto logger = std::make_shared<spdlog::logger>("aw", sinks.begin(), sinks.end());
-  spdlog::set_default_logger(std::move(logger));
-  spdlog::set_level(spdlog::level::info);
-  spdlog::flush_on(spdlog::level::info);
-  aw::util::LogAppDataMigrationStatus();
-}
+    auto logger = std::make_shared<spdlog::logger>("aw", sinks.begin(), sinks.end());
+    spdlog::set_default_logger(std::move(logger));
+    spdlog::set_level(spdlog::level::info);
+    spdlog::flush_on(spdlog::level::info);
+    aw::util::LogAppDataMigrationStatus();
+  }
 
-}  // namespace
+} // namespace
 
 int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
 {
@@ -80,7 +85,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
     const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
     CefString(&settings.resources_dir_path) = exe_dir.wstring();
     const auto locales_dir = exe_dir / "locales";
-    if (std::filesystem::exists(locales_dir)) {
+    if (std::filesystem::exists(locales_dir))
+    {
       CefString(&settings.locales_dir_path) = locales_dir.wstring();
     }
   }
@@ -109,12 +115,17 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
                ui_resolution.portable_ui ? "true" : "false");
   spdlog::info("Web URL:   {}", initial_url);
   spdlog::info("AppData root: {}", aw::util::GetAppDataDir().string());
+  spdlog::info("Workspace root: {}", aw::util::GetWorkspaceRootPath().string());
+  spdlog::info("Workspace DB: {}", aw::util::GetWorkspaceDbPath().string());
+  spdlog::info("Logs dir: {}", aw::util::GetLogsDirPath().string());
+  spdlog::info("Actions log: {}", aw::util::GetActionsLogPath().string());
 
   const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
   std::error_code version_ec;
   const bool portable_marker =
       std::filesystem::exists(exe_dir / "VERSION", version_ec) && !version_ec;
-  if (portable_marker && ui_resolution.priority == aw::util::UiRootPriority::kP4) {
+  if (portable_marker && ui_resolution.priority == aw::util::UiRootPriority::kP4)
+  {
     spdlog::warn("PORTABLE_UI_LEAKAGE_DETECTED");
   }
 

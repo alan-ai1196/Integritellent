@@ -1,5 +1,5 @@
 param(
-  [ValidateSet("Debug","Release","RelWithDebInfo","MinSizeRel")]
+  [ValidateSet("Debug", "Release", "RelWithDebInfo", "MinSizeRel")]
   [string]$Config = "Release",
   [string]$Version = "",
   [string]$OutDir = "out/packages"
@@ -122,7 +122,7 @@ function Write-BuildInfo {
   $cefVersion = ""
   if (Test-Path $cefHeader) {
     $cefLine = Get-Content -Path $cefHeader | Where-Object { $_ -match "^\s*#define\s+CEF_VERSION" } |
-      Select-Object -First 1
+    Select-Object -First 1
     $cefPattern = "^\s*#define\s+CEF_VERSION\s+`"([^`"]+)`""
     if ($cefLine -match $cefPattern) {
       $cefVersion = $Matches[1]
@@ -304,7 +304,8 @@ function Verify-ZipContents {
     if (-not (Test-Path $smokeTemplate)) {
       throw "Smoke verify: missing getting-started template zip"
     }
-  } finally {
+  }
+  finally {
     Remove-Item -Recurse -Force -Path $smokeRoot -ErrorAction SilentlyContinue
   }
 }
@@ -315,7 +316,8 @@ function Normalize-PathString {
   if (-not $PathValue) { return "" }
   try {
     return ([System.IO.Path]::GetFullPath($PathValue)).TrimEnd('\').ToLowerInvariant()
-  } catch {
+  }
+  catch {
     return $PathValue.Trim().TrimEnd('\').ToLowerInvariant()
   }
 }
@@ -386,7 +388,34 @@ function Invoke-PortableSmoke {
     if ($appDataRoot -match "AgenticWorkspace") {
       throw "Smoke verify: legacy appdata root detected: $appDataRoot"
     }
-  } finally {
+
+    # Verify Actions log path is logged and valid
+    $actionsLogLine = $logLines | Where-Object { $_ -match "Actions log:" } | Select-Object -Last 1
+    if (-not $actionsLogLine) {
+      throw "Smoke verify: Actions log line missing in log (observability regression)"
+    }
+    if ($actionsLogLine -notmatch "Actions log: (.+)$") {
+      throw "Smoke verify: Actions log line malformed: $actionsLogLine"
+    }
+    $actionsLogPath = $Matches[1].Trim()
+    $expectedActionsLog = Normalize-PathString (Join-Path $appDataRoot "logs\\actions.jsonl")
+    $actualActionsLog = Normalize-PathString $actionsLogPath
+    if ($actualActionsLog -ne $expectedActionsLog) {
+      throw "Smoke verify: Actions log path mismatch. Expected $expectedActionsLog, got $actualActionsLog"
+    }
+
+    # Verify Actions log file exists (even if empty)
+    if (-not (Test-Path $actionsLogPath)) {
+      throw "Smoke verify: Actions log file does not exist at $actionsLogPath"
+    }
+
+    # Verify no persistent indexer errors in log (allow one startup info, but not repeated warns)
+    $indexerErrors = $logLines | Where-Object { $_ -match "LogIndexerService tick failed:" }
+    if ($indexerErrors -and $indexerErrors.Count -gt 1) {
+      throw "Smoke verify: LogIndexer error loop detected (${$indexerErrors.Count} errors)"
+    }
+  }
+  finally {
     Remove-Item -Recurse -Force -Path $smokeRoot -ErrorAction SilentlyContinue
   }
 }
