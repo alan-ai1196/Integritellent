@@ -44,6 +44,7 @@
 #include "include/cef_command_line.h"
 #include "include/cef_file_util.h"
 #include "include/cef_frame.h"
+#include "include/cef_stream.h"
 #include "include/cef_task.h"
 #include "include/cef_version.h"
 #include "include/cef_zip_reader.h"
@@ -513,6 +514,42 @@ struct VerifyResult {
   bool ok = false;
   std::string error;
 };
+
+struct ScopedSqlite {
+  sqlite3* db = nullptr;
+  ~ScopedSqlite() {
+    if (db) {
+      sqlite3_close(db);
+    }
+  }
+};
+
+bool OpenSqlite(const std::filesystem::path& path, int flags, sqlite3** out,
+                std::string* error) {
+  if (!out) {
+    if (error) *error = "sqlite output is null";
+    return false;
+  }
+  *out = nullptr;
+  const int rc = sqlite3_open_v2(path.string().c_str(), out, flags, nullptr);
+  if (rc != SQLITE_OK) {
+    if (error) {
+      *error = *out ? sqlite3_errmsg(*out) : sqlite3_errstr(rc);
+    }
+    if (*out) {
+      sqlite3_close(*out);
+      *out = nullptr;
+    }
+    return false;
+  }
+  sqlite3_busy_timeout(*out, 2000);
+  return true;
+}
+
+std::filesystem::path DefaultOutDir();
+std::filesystem::path MakeRunRoot(const std::filesystem::path& out_dir,
+                                  const std::string& tag);
+bool SetAppDataForRun(const std::filesystem::path& run_root);
 
 enum class RepairMode {
   kReportOnly,
@@ -2284,7 +2321,13 @@ bool ShareWriteTextFile(const std::filesystem::path& path,
 bool ShareZipContainsEntry(const std::filesystem::path& zip_path,
                            const std::string& entry_name,
                            std::string* error) {
-  CefRefPtr<CefZipReader> reader = CefZipReader::Create(zip_path.wstring());
+  CefRefPtr<CefStreamReader> stream =
+      CefStreamReader::CreateForFile(zip_path.wstring());
+  if (!stream) {
+    if (error) *error = "failed to open zip stream";
+    return false;
+  }
+  CefRefPtr<CefZipReader> reader = CefZipReader::Create(stream);
   if (!reader) {
     if (error) *error = "failed to open zip";
     return false;
@@ -2302,7 +2345,38 @@ bool ShareZipContainsEntry(const std::filesystem::path& zip_path,
   return false;
 }
 
-bool ShareValidateManifest(const nlohmann::json& manifest, std::string* error) {
+bool ShareZipHasPrefix(const std::filesystem::path& zip_path,
+                       const std::string& prefix,
+                       bool* has_prefix,
+                       std::string* error) {
+  if (has_prefix) *has_prefix = false;
+  CefRefPtr<CefStreamReader> stream =
+      CefStreamReader::CreateForFile(zip_path.wstring());
+  if (!stream) {
+    if (error) *error = "failed to open zip stream";
+    return false;
+  }
+  CefRefPtr<CefZipReader> reader = CefZipReader::Create(stream);
+  if (!reader) {
+    if (error) *error = "failed to open zip";
+    return false;
+  }
+  if (!reader->MoveToFirstFile()) {
+    return true;
+  }
+  do {
+    const std::string name = reader->GetFileName();
+    if (!name.empty() && name.rfind(prefix, 0) == 0) {
+      if (has_prefix) *has_prefix = true;
+      return true;
+    }
+  } while (reader->MoveToNextFile());
+  return true;
+}
+
+bool ShareValidateManifest(const nlohmann::json& manifest,
+                           const std::optional<bool>& expected_adapters,
+                           std::string* error) {
   if (!manifest.is_object()) {
     if (error) *error = "manifest is not an object";
     return false;
@@ -2332,6 +2406,17 @@ bool ShareValidateManifest(const nlohmann::json& manifest, std::string* error) {
       !require_bool("rebuilds", false) || !require_bool("log_events", false) ||
       !require_bool("snapshots", false) || !require_bool("payloads", false)) {
     return false;
+  }
+  if (!included.contains("adapters") || !included.at("adapters").is_boolean()) {
+    if (error) *error = "manifest missing included.adapters";
+    return false;
+  }
+  if (expected_adapters) {
+    const bool adapters_value = included.at("adapters").get<bool>();
+    if (adapters_value != *expected_adapters) {
+      if (error) *error = "manifest included.adapters mismatch";
+      return false;
+    }
   }
   if (!manifest.contains("safety") || !manifest.at("safety").is_object()) {
     if (error) *error = "manifest missing safety";
@@ -2370,6 +2455,33 @@ bool ShareValidateTemplateTables(const std::filesystem::path& db_path,
     if (allowed.find(table) == allowed.end()) {
       sqlite3_finalize(stmt);
       if (error) *error = "template db has unexpected table: " + table;
+      return false;
+    }
+  }
+  sqlite3_finalize(stmt);
+  return true;
+}
+
+bool ShareValidateTemplateBlockTypes(const std::filesystem::path& db_path,
+                                     std::string* error) {
+  ScopedSqlite db;
+  if (!OpenSqlite(db_path, SQLITE_OPEN_READONLY, &db.db, error)) {
+    return false;
+  }
+  const std::unordered_set<std::string> allowed = {"page", "paragraph", "code"};
+  const char* sql = "SELECT DISTINCT type FROM blocks";
+  sqlite3_stmt* stmt = nullptr;
+  if (sqlite3_prepare_v2(db.db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+    if (error) *error = sqlite3_errmsg(db.db);
+    return false;
+  }
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    const char* type = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+    if (!type) continue;
+    const std::string value = type;
+    if (allowed.find(value) == allowed.end()) {
+      sqlite3_finalize(stmt);
+      if (error) *error = "template db has unexpected block type: " + value;
       return false;
     }
   }
@@ -2426,16 +2538,32 @@ bool RunShareSelfcheck(const std::optional<std::filesystem::path>& out_dir,
                        std::string* report,
                        std::string* error) {
   ShareSelfcheckOutput out;
+  struct CheckItem {
+    std::string name;
+    bool ok = false;
+    std::string detail;
+  };
+  std::vector<CheckItem> checks;
   std::vector<std::string> report_lines;
   std::filesystem::path export_root;
+  std::filesystem::path export_zip;
+  std::filesystem::path export_readme;
+  std::filesystem::path export_share_card;
+  std::string entry_page_id;
   auto fail = [&](const std::string& msg) { throw std::runtime_error(msg); };
+  auto record_check = [&](const std::string& name, bool ok,
+                          const std::string& detail) {
+    checks.push_back({name, ok, detail});
+    if (!ok) {
+      fail(name + ": " + detail);
+    }
+  };
 
   try {
-    export_root = out_dir.value_or(aw::runner::MakeRunRoot(aw::runner::DefaultOutDir(),
-                                                           "share_selfcheck"));
-    aw::util::EnsureDir(export_root);
-    report_lines.push_back("export_dir=" + export_root.string());
-    const auto appdata_root = export_root / "appdata";
+      export_root = out_dir.value_or(aw::runner::MakeRunRoot(aw::runner::DefaultOutDir(),
+                                                             "share_selfcheck"));
+      aw::util::EnsureDir(export_root);
+      const auto appdata_root = export_root / "appdata";
     aw::util::EnsureDir(appdata_root);
     if (!aw::runner::SetAppDataForRun(appdata_root)) {
       fail("failed to set APPDATA");
@@ -2505,99 +2633,131 @@ bool RunShareSelfcheck(const std::optional<std::filesystem::path>& out_dir,
     export_params.name = "Selfcheck Template";
     export_params.description = "Share selfcheck";
 
-    const auto export_result = aw::integrations::ExportTemplateSafe(export_params);
-    if (!export_result.ok) {
-      fail(export_result.error.empty() ? "template export failed" : export_result.error);
-    }
+      const auto export_result = aw::integrations::ExportTemplateSafe(export_params);
+      if (!export_result.ok) {
+        fail(export_result.error.empty() ? "template export failed" : export_result.error);
+      }
 
-    std::error_code ec;
-    if (!std::filesystem::exists(export_result.zip_path, ec)) {
-      fail("template zip missing");
-    }
-    if (!std::filesystem::exists(export_result.readme_path, ec)) {
-      fail("README_share.md missing");
-    }
-    if (!std::filesystem::exists(export_result.share_card_path, ec)) {
-      fail("share_card.txt missing");
-    }
+      std::error_code ec;
+      export_zip = export_result.zip_path;
+      export_readme = export_result.readme_path;
+      export_share_card = export_result.share_card_path;
+      record_check("export_zip_exists",
+                   std::filesystem::exists(export_zip, ec),
+                   export_zip.string());
+      record_check("export_readme_exists",
+                   std::filesystem::exists(export_readme, ec),
+                   export_readme.string());
+      record_check("export_share_card_exists",
+                   std::filesystem::exists(export_share_card, ec),
+                   export_share_card.string());
 
-    std::string zip_err;
-    if (!ShareZipContainsEntry(export_result.zip_path, "manifest.json", &zip_err)) {
-      fail(zip_err);
-    }
-    if (!ShareZipContainsEntry(export_result.zip_path, "template.db", &zip_err)) {
-      fail(zip_err);
-    }
+      std::string zip_err;
+      record_check("zip_contains_manifest",
+                   ShareZipContainsEntry(export_zip, "manifest.json", &zip_err),
+                   zip_err.empty() ? "manifest.json" : zip_err);
+      zip_err.clear();
+      record_check("zip_contains_template_db",
+                   ShareZipContainsEntry(export_zip, "template.db", &zip_err),
+                   zip_err.empty() ? "template.db" : zip_err);
 
-    std::string manifest_err;
-    if (!ShareValidateManifest(export_result.manifest, &manifest_err)) {
-      fail(manifest_err);
-    }
+      std::string url;
+      bool manifest_url_ok = !ShareScanJsonForUrlViolation(export_result.manifest, &url);
+      record_check("manifest_url_sanitized", manifest_url_ok,
+                   manifest_url_ok ? "" : url);
 
-    std::string url;
-    if (ShareScanJsonForUrlViolation(export_result.manifest, &url)) {
-      fail("manifest url contains query/hash: " + url);
-    }
+      std::string readme_text;
+      write_err.clear();
+      record_check("readme_read",
+                   ShareReadFileToString(export_readme, &readme_text, &write_err),
+                   write_err);
+      bool readme_url_ok = !ShareFindUrlWithQueryHash(readme_text, &url);
+      record_check("readme_url_sanitized", readme_url_ok,
+                   readme_url_ok ? "" : url);
 
-    std::string readme_text;
-    if (!ShareReadFileToString(export_result.readme_path, &readme_text, &write_err)) {
-      fail(write_err);
-    }
-    if (ShareFindUrlWithQueryHash(readme_text, &url)) {
-      fail("README url contains query/hash: " + url);
-    }
+      std::string share_card_text;
+      write_err.clear();
+      record_check("share_card_read",
+                   ShareReadFileToString(export_share_card, &share_card_text, &write_err),
+                   write_err);
+      bool share_card_url_ok = !ShareFindUrlWithQueryHash(share_card_text, &url);
+      record_check("share_card_url_sanitized", share_card_url_ok,
+                   share_card_url_ok ? "" : url);
 
-    const auto staging_dir = export_result.output_dir / "template_staging";
-    const auto template_db = staging_dir / "template.db";
-    if (!std::filesystem::exists(template_db, ec)) {
-      fail("template.db missing from staging");
-    }
-    const auto adapters_export = staging_dir / "adapters";
-    if (std::filesystem::exists(adapters_export, ec)) {
-      for (const auto& entry :
-           std::filesystem::recursive_directory_iterator(adapters_export, ec)) {
-        if (ec) {
-          fail("failed to read adapters export");
-        }
-        if (!entry.is_regular_file(ec)) {
-          continue;
-        }
-        std::string adapter_payload;
-        if (!ShareReadFileToString(entry.path(), &adapter_payload, &write_err)) {
-          fail(write_err);
-        }
-        std::string parse_err;
-        if (ShareScanJsonTextForUrlViolation(adapter_payload, &url, &parse_err)) {
-          fail("adapter url contains query/hash: " + url);
-        }
-        if (!parse_err.empty()) {
-          fail(parse_err);
+      const auto staging_dir = export_result.output_dir / "template_staging";
+      const auto template_db = staging_dir / "template.db";
+      record_check("staging_template_db_exists",
+                   std::filesystem::exists(template_db, ec),
+                   template_db.string());
+      const auto adapters_export = staging_dir / "adapters";
+      size_t adapter_files = 0;
+      if (std::filesystem::exists(adapters_export, ec)) {
+        for (const auto& entry :
+             std::filesystem::recursive_directory_iterator(adapters_export, ec)) {
+          if (ec) {
+            fail("failed to read adapters export");
+          }
+          if (!entry.is_regular_file(ec)) {
+            continue;
+          }
+          adapter_files++;
+          std::string adapter_payload;
+          if (!ShareReadFileToString(entry.path(), &adapter_payload, &write_err)) {
+            fail(write_err);
+          }
+          std::string parse_err;
+          if (ShareScanJsonTextForUrlViolation(adapter_payload, &url, &parse_err)) {
+            fail("adapter url contains query/hash: " + url);
+          }
+          if (!parse_err.empty()) {
+            fail(parse_err);
+          }
         }
       }
-    }
+      record_check("adapters_exported", adapter_files > 0,
+                   "count=" + std::to_string(adapter_files));
+      bool zip_has_adapters = false;
+      zip_err.clear();
+      record_check("zip_scan_adapters",
+                   ShareZipHasPrefix(export_zip, "adapters/", &zip_has_adapters, &zip_err),
+                   zip_err);
+      record_check("zip_adapters_presence",
+                   zip_has_adapters == (adapter_files > 0),
+                   zip_has_adapters ? "present" : "absent");
 
-    std::string table_err;
-    if (!ShareValidateTemplateTables(template_db, &table_err)) {
-      fail(table_err);
-    }
+      std::string manifest_err;
+      const bool adapters_expected = adapter_files > 0;
+      record_check("manifest_included_contract",
+                   ShareValidateManifest(export_result.manifest, adapters_expected,
+                                         &manifest_err),
+                   manifest_err);
 
-    std::string scan_err;
-    if (!ShareScanDbForUrlViolations(template_db, &scan_err)) {
-      fail(scan_err);
-    }
+      std::string table_err;
+      record_check("template_tables_whitelist",
+                   ShareValidateTemplateTables(template_db, &table_err),
+                   table_err);
+      std::string block_err;
+      record_check("template_block_types_allowed",
+                   ShareValidateTemplateBlockTypes(template_db, &block_err),
+                   block_err);
 
-    const auto import_root = export_root / "import_appdata";
-    aw::integrations::TemplateImportParams import_params;
-    import_params.zip_path = export_result.zip_path;
-    import_params.appdata_dir = import_root;
+      std::string scan_err;
+      record_check("template_db_url_sanitized",
+                   ShareScanDbForUrlViolations(template_db, &scan_err),
+                   scan_err);
+
+      const auto import_root = export_root / "import_appdata";
+      aw::integrations::TemplateImportParams import_params;
+      import_params.zip_path = export_result.zip_path;
+      import_params.appdata_dir = import_root;
     import_params.activate = true;
 
-    const auto import_result = aw::integrations::ImportTemplateSafe(import_params);
-    if (!import_result.ok) {
-      fail(import_result.error.empty() ? "template import failed" : import_result.error);
-    }
+      const auto import_result = aw::integrations::ImportTemplateSafe(import_params);
+      if (!import_result.ok) {
+        fail(import_result.error.empty() ? "template import failed" : import_result.error);
+      }
 
-    const auto imported_db = import_result.active_workspace_dir / "integritellent.db";
+      const auto imported_db = import_result.active_workspace_dir / "integritellent.db";
     aw::store::StoreDbConfig cfg;
     cfg.db_path = imported_db;
     aw::store::StoreDb db(cfg);
@@ -2615,15 +2775,16 @@ bool RunShareSelfcheck(const std::optional<std::filesystem::path>& out_dir,
     if (!api.ListViews("pages", &views, &err) || views.empty()) {
       fail(err.empty() ? "views missing in imported db" : err);
     }
-    auto entry_block = api.GetBlock(import_result.entry_page_id, &err);
-    if (!entry_block) {
-      fail(err.empty() ? "entry page missing" : err);
-    }
-    if (entry_block->block.type != "page") {
-      fail("entry page type mismatch");
-    }
+      auto entry_block = api.GetBlock(import_result.entry_page_id, &err);
+      if (!entry_block) {
+        fail(err.empty() ? "entry page missing" : err);
+      }
+      if (entry_block->block.type != "page") {
+        fail("entry page type mismatch");
+      }
+      entry_page_id = import_result.entry_page_id;
 
-    sqlite3* handle = db.db();
+      sqlite3* handle = db.db();
     const char* sql =
         "SELECT COUNT(*) FROM blocks WHERE type IN "
         "('run', 'rebuild', 'log_event', 'snapshot')";
@@ -2636,38 +2797,69 @@ bool RunShareSelfcheck(const std::optional<std::filesystem::path>& out_dir,
       disallowed = sqlite3_column_int64(stmt, 0);
     }
     sqlite3_finalize(stmt);
-    if (disallowed > 0) {
-      fail("imported db contains disallowed block types");
-    }
+      if (disallowed > 0) {
+        fail("imported db contains disallowed block types");
+      }
 
-    report_lines.push_back("zip=" + export_result.zip_path.string());
-    report_lines.push_back("entry_page_id=" + import_result.entry_page_id);
-    out.ok = true;
+      std::string import_table_err;
+      record_check("imported_tables_whitelist",
+                   ShareValidateTemplateTables(imported_db, &import_table_err),
+                   import_table_err);
+      std::string import_block_err;
+      record_check("imported_block_types_allowed",
+                   ShareValidateTemplateBlockTypes(imported_db, &import_block_err),
+                   import_block_err);
+
+      out.ok = true;
   } catch (const std::exception& e) {
     out.ok = false;
     out.error = e.what();
   }
 
-  if (!report_lines.empty()) {
-    std::string combined;
-    for (size_t i = 0; i < report_lines.size(); ++i) {
-      if (i > 0) combined.append("\n");
-      combined.append(report_lines[i]);
+    report_lines.clear();
+    report_lines.push_back(std::string("share_selfcheck=") +
+                           (out.ok ? "PASS" : "FAIL"));
+    if (!export_root.empty()) {
+      report_lines.push_back("export_dir=" + export_root.string());
     }
-    out.report = combined;
-  }
+    if (!export_zip.empty()) {
+      report_lines.push_back("zip=" + export_zip.string());
+    }
+    if (!entry_page_id.empty()) {
+      report_lines.push_back("entry_page_id=" + entry_page_id);
+    }
+    for (const auto& check : checks) {
+      std::string line = check.ok ? "PASS " : "FAIL ";
+      line.append(check.name);
+      if (!check.detail.empty()) {
+        line.append(" - ").append(check.detail);
+      }
+      report_lines.push_back(line);
+    }
+    if (!out.ok && !out.error.empty()) {
+      report_lines.push_back("error=" + out.error);
+    }
+    {
+      std::string combined;
+      for (size_t i = 0; i < report_lines.size(); ++i) {
+        if (i > 0) combined.append("\n");
+        combined.append(report_lines[i]);
+      }
+      out.report = combined;
+    }
   if (report) {
     *report = out.report;
   }
   if (!out.ok && error) {
     *error = out.error;
   }
-  if (!out.report.empty() && !export_root.empty()) {
-    std::string write_err;
-    ShareWriteTextFile(export_root / "share_selfcheck.txt", out.report, &write_err);
+    if (!out.report.empty() && !export_root.empty()) {
+      std::string write_err;
+      ShareWriteTextFile(export_root / "share_selfcheck_report.txt", out.report, &write_err);
+      ShareWriteTextFile(export_root / "share_selfcheck.txt", out.report, &write_err);
+    }
+    return out.ok;
   }
-  return out.ok;
-}
 
 bool RunWorkspaceSelfcheck(std::string* warning, std::string* error) {
   aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
@@ -3075,43 +3267,6 @@ std::string PathToUtf8(const std::filesystem::path& path) {
     out.push_back(static_cast<char>(c));
   }
   return out;
-}
-
-struct ScopedSqlite {
-  sqlite3* db = nullptr;
-  ~ScopedSqlite() {
-    if (db) {
-      sqlite3_close(db);
-    }
-  }
-};
-
-bool OpenSqlite(const std::filesystem::path& path, int flags, sqlite3** out,
-                std::string* error) {
-  if (!out) {
-    if (error) *error = "sqlite output is null";
-    return false;
-  }
-  *out = nullptr;
-  const std::string path_utf8 = PathToUtf8(path);
-  sqlite3* db = nullptr;
-  const int rc = sqlite3_open_v2(path_utf8.c_str(), &db, flags, nullptr);
-  if (rc != SQLITE_OK) {
-    if (error) {
-      if (db) {
-        *error = sqlite3_errmsg(db);
-      } else {
-        *error = "sqlite open failed";
-      }
-    }
-    if (db) {
-      sqlite3_close(db);
-    }
-    return false;
-  }
-  sqlite3_busy_timeout(db, 4000);
-  *out = db;
-  return true;
 }
 
 bool ReadSchemaVersionFromDb(sqlite3* db, int* version, std::string* error) {

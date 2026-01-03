@@ -30,7 +30,8 @@ function Read-Version {
 function Get-DefineValue {
   param([string[]]$Lines, [string]$Name)
   foreach ($line in $Lines) {
-    if ($line -match "^\s*#define\s+$Name\s+\"([^\"]*)\"") {
+    $pattern = "^\s*#define\s+" + [regex]::Escape($Name) + "\s+`"([^`"]*)`""
+    if ($line -match $pattern) {
       return $Matches[1]
     }
   }
@@ -122,7 +123,8 @@ function Write-BuildInfo {
   if (Test-Path $cefHeader) {
     $cefLine = Get-Content -Path $cefHeader | Where-Object { $_ -match "^\s*#define\s+CEF_VERSION" } |
       Select-Object -First 1
-    if ($cefLine -match "^\s*#define\s+CEF_VERSION\s+\"([^\"]+)\"") {
+    $cefPattern = "^\s*#define\s+CEF_VERSION\s+`"([^`"]+)`""
+    if ($cefLine -match $cefPattern) {
       $cefVersion = $Matches[1]
     }
   }
@@ -244,13 +246,68 @@ if (-not (Test-Path (Join-Path $stageRoot "locales"))) {
 if (-not (Test-Path (Join-Path $stageRoot "ui/index.html"))) {
   throw "Missing UI dist in staging"
 }
+$versionPath = Join-Path $stageRoot "VERSION"
+if (-not (Test-Path $versionPath)) {
+  throw "Missing VERSION in staging"
+}
+$buildInfoCheck = Join-Path $stageRoot "build_info.txt"
+if (-not (Test-Path $buildInfoCheck)) {
+  throw "Missing build_info.txt in staging"
+}
 $templateZipCheck = Get-ChildItem -Path (Join-Path $stageRoot "templates") -Filter "*.integritellent-template.zip" -Recurse -ErrorAction SilentlyContinue
 if (-not $templateZipCheck) {
   throw "Missing template zips in staging"
+}
+$gettingStartedZip = Join-Path $stageRoot "templates\\getting-started\\getting-started.integritellent-template.zip"
+if (-not (Test-Path $gettingStartedZip)) {
+  throw "Missing getting-started template zip in staging"
 }
 
 $zipPath = Join-Path $absOut "integritellent-v$Version-windows-x64-portable.zip"
 if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
 Compress-Archive -Path $stageRoot -DestinationPath $zipPath -Force
 
+function Verify-ZipContents {
+  param(
+    [string]$ZipPath,
+    [string]$StageName
+  )
+  $smokeRoot = Join-Path $env:TEMP ("integritellent_package_smoke_" + [System.Guid]::NewGuid().ToString("N"))
+  New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
+  try {
+    Expand-Archive -Path $ZipPath -DestinationPath $smokeRoot -Force
+    $smokeStage = Join-Path $smokeRoot $StageName
+    if (-not (Test-Path $smokeStage)) {
+      throw "Smoke verify: missing root folder in zip: $StageName"
+    }
+    foreach ($bin in $requiredBins) {
+      $path = Join-Path $smokeStage $bin
+      if (-not (Test-Path $path)) { throw "Smoke verify: missing binary $bin" }
+    }
+    foreach ($file in $cefFiles) {
+      $path = Join-Path $smokeStage $file
+      if (-not (Test-Path $path)) { throw "Smoke verify: missing runtime file $file" }
+    }
+    if (-not (Test-Path (Join-Path $smokeStage "locales"))) {
+      throw "Smoke verify: missing locales directory"
+    }
+    if (-not (Test-Path (Join-Path $smokeStage "ui\\index.html"))) {
+      throw "Smoke verify: missing UI dist"
+    }
+    if (-not (Test-Path (Join-Path $smokeStage "VERSION"))) {
+      throw "Smoke verify: missing VERSION"
+    }
+    if (-not (Test-Path (Join-Path $smokeStage "build_info.txt"))) {
+      throw "Smoke verify: missing build_info.txt"
+    }
+    $smokeTemplate = Join-Path $smokeStage "templates\\getting-started\\getting-started.integritellent-template.zip"
+    if (-not (Test-Path $smokeTemplate)) {
+      throw "Smoke verify: missing getting-started template zip"
+    }
+  } finally {
+    Remove-Item -Recurse -Force -Path $smokeRoot -ErrorAction SilentlyContinue
+  }
+}
+
+Verify-ZipContents -ZipPath $zipPath -StageName $stageName
 Write-Host "Package created: $zipPath"

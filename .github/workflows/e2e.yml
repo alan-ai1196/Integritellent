@@ -108,6 +108,8 @@ jobs:
 
       - name: Run share selfcheck
         shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
         run: |
           $ErrorActionPreference = "Stop"
           if (-not $env:INTEGRITELLENT_RUN_ROOT) {

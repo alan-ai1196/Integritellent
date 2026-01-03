@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "include/cef_file_util.h"
+#include "include/cef_stream.h"
 #include "include/cef_zip_reader.h"
 #include "nlohmann/json.hpp"
 #include "sqlite3.h"
@@ -270,7 +271,13 @@ bool IsSafeZipEntry(const std::filesystem::path& rel_path) {
 bool ExtractZip(const std::filesystem::path& zip_path,
                 const std::filesystem::path& out_dir,
                 std::string* error) {
-  CefRefPtr<CefZipReader> reader = CefZipReader::Create(zip_path.wstring());
+  CefRefPtr<CefStreamReader> stream =
+      CefStreamReader::CreateForFile(zip_path.wstring());
+  if (!stream) {
+    if (error) *error = "failed to open zip stream";
+    return false;
+  }
+  CefRefPtr<CefZipReader> reader = CefZipReader::Create(stream);
   if (!reader) {
     if (error) *error = "failed to open zip";
     return false;

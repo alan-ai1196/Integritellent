@@ -115,6 +115,8 @@ bool WriteTextFile(const std::filesystem::path& path, const std::string& data,
   return true;
 }
 
+std::string RedactUrlsInText(const std::string& input);
+
 bool CopyTextFileWithRedaction(const std::filesystem::path& src,
                                const std::filesystem::path& dst,
                                bool redact,
