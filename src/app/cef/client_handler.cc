@@ -67,6 +67,20 @@ namespace aw
     }
   }
 
+  void ClientHandler::OnAddressChange(CefRefPtr<CefBrowser> /*browser*/,
+                                      CefRefPtr<CefFrame> frame,
+                                      const CefString &url)
+  {
+    if (!frame || !frame->IsMain())
+    {
+      return;
+    }
+    if (main_window_)
+    {
+      main_window_->OnBrowserAddressChange(role_, url.ToString());
+    }
+  }
+
   bool ClientHandler::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                                      CefRefPtr<CefFrame> frame,
                                      CefRefPtr<CefRequest> /*request*/,
@@ -98,6 +112,17 @@ namespace aw
     spdlog::warn("Load error (role={}): {} url={}",
                  role_ == BrowserRole::kUi ? "ui" : "web", errorText.ToString(),
                  failedUrl.ToString());
+  }
+
+  void ClientHandler::OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
+                                           bool isLoading,
+                                           bool canGoBack,
+                                           bool canGoForward)
+  {
+    if (main_window_)
+    {
+      main_window_->OnBrowserLoadStateChange(role_, isLoading, canGoBack, canGoForward);
+    }
   }
 
 } // namespace aw

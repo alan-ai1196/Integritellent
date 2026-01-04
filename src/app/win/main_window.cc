@@ -1,5 +1,6 @@
 #include "app/win/main_window.h"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -53,6 +54,7 @@ namespace aw
         "https://checkout.stripe.com",
     };
     InitWorkspaceServices();
+    live_manager_ = std::make_unique<LiveBrowserManager>(this);
   }
 
   MainWindow::~MainWindow() { StopStoreWorker(); }
@@ -223,6 +225,7 @@ namespace aw
         web_browser_->GetMainFrame()->LoadURL(*pending_web_url_);
         pending_web_url_.reset();
       }
+      ApplyWebPanelBounds();
     }
     ResizeBrowsers();
   }
@@ -239,6 +242,10 @@ namespace aw
       web_browser_ = nullptr;
       web_devtools_ = nullptr;
       web_title_.clear();
+      if (live_manager_)
+      {
+        live_manager_->OnBrowserDestroyed();
+      }
     }
 
     browser_count_--;
@@ -258,7 +265,45 @@ namespace aw
     else
     {
       web_title_ = title;
+      if (live_manager_)
+      {
+        live_manager_->OnTitleChange(title);
+      }
     }
+  }
+
+  void MainWindow::OnBrowserAddressChange(BrowserRole role, const std::string &url)
+  {
+    if (role != BrowserRole::kWeb)
+    {
+      return;
+    }
+    if (live_manager_)
+    {
+      live_manager_->OnAddressChange(url);
+    }
+  }
+
+  void MainWindow::OnBrowserLoadStateChange(BrowserRole role,
+                                            bool is_loading,
+                                            bool can_go_back,
+                                            bool can_go_forward)
+  {
+    if (role != BrowserRole::kWeb)
+    {
+      return;
+    }
+    if (live_manager_)
+    {
+      live_manager_->OnLoadStateChange(is_loading, can_go_back, can_go_forward);
+    }
+  }
+
+  void MainWindow::SetLiveBrowserBounds(const CefRect &bounds, bool visible)
+  {
+    live_bounds_ = bounds;
+    live_visible_ = visible;
+    ApplyWebPanelBounds();
   }
 
   LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -295,9 +340,14 @@ namespace aw
     }
     case WM_SETFOCUS:
     {
-      if (web_browser_)
+      const bool live_attached = live_manager_ && live_manager_->attached();
+      if (live_attached && web_browser_)
       {
         ::SetFocus(web_browser_->GetHost()->GetWindowHandle());
+      }
+      else if (ui_browser_)
+      {
+        ::SetFocus(ui_browser_->GetHost()->GetWindowHandle());
       }
       return 0;
     }
@@ -337,7 +387,7 @@ namespace aw
     CefBrowserHost::CreateBrowser(ui_info, ui_handler_, "app://ui/index.html",
                                   ui_settings, nullptr, nullptr);
 
-    // Web browser (right).
+    // Web browser (live pane).
     CefWindowInfo web_info;
     web_info.SetAsChild(hwnd_, CefRect(layout.web.left, layout.web.top,
                                        layout.web.right - layout.web.left,
@@ -367,13 +417,32 @@ namespace aw
                      layout.ui.bottom - layout.ui.top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    if (web_browser_)
+    ApplyWebPanelBounds();
+  }
+
+  void MainWindow::ApplyWebPanelBounds()
+  {
+    if (!web_browser_)
     {
-      const auto hwnd = web_browser_->GetHost()->GetWindowHandle();
-      ::SetWindowPos(hwnd, nullptr, layout.web.left, layout.web.top,
-                     layout.web.right - layout.web.left,
-                     layout.web.bottom - layout.web.top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+      return;
+    }
+    const auto hwnd = web_browser_->GetHost()->GetWindowHandle();
+    if (!hwnd)
+    {
+      return;
+    }
+    const int width = std::max(1, live_bounds_.width);
+    const int height = std::max(1, live_bounds_.height);
+    if (live_visible_)
+    {
+      ::SetWindowPos(hwnd, HWND_TOP, live_bounds_.x, live_bounds_.y, width, height,
+                     SWP_NOACTIVATE);
+      ::ShowWindow(hwnd, SW_SHOWNA);
+    }
+    else
+    {
+      ::SetWindowPos(hwnd, nullptr, 0, 0, 1, 1, SWP_NOZORDER | SWP_NOACTIVATE);
+      ::ShowWindow(hwnd, SW_HIDE);
     }
   }
 

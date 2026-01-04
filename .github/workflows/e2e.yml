@@ -125,6 +125,20 @@ jobs:
             throw "share selfcheck failed"
           }
 
+      - name: Run livepane selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $stdoutPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "livepane_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --livepane-selfcheck 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          if ($LASTEXITCODE -ne 0) {
+            throw "livepane selfcheck failed"
+          }
+
       - name: Package portable
         shell: pwsh
         run: |

@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
 #include "app/operation_manager.h"
 #include "adapters/adapter_runtime.h"
@@ -194,6 +195,29 @@ namespace aw::runner
     return std::nullopt;
   }
 
+  std::string PathToUtf8(const std::filesystem::path &path)
+  {
+    const auto u8 = path.u8string();
+    std::string out;
+    out.reserve(u8.size());
+    for (char8_t c : u8)
+    {
+      out.push_back(static_cast<char>(c));
+    }
+    return out;
+  }
+
+  std::string PathToFileUrl(const std::filesystem::path &path)
+  {
+    std::string out = PathToUtf8(path);
+    for (auto &c : out)
+    {
+      if (c == '\\')
+        c = '/';
+    }
+    return std::string("file:///") + out;
+  }
+
   struct Args
   {
     std::optional<std::wstring> run_e2e;
@@ -206,6 +230,7 @@ namespace aw::runner
     bool indexer_selfcheck = false;
     bool ui_ops_selfcheck = false;
     bool ui_freeze_selfcheck = false;
+    bool livepane_selfcheck = false;
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
     std::optional<std::filesystem::path> export_workspace;
@@ -321,6 +346,11 @@ namespace aw::runner
       if (a == L"--ui-freeze-selfcheck")
       {
         out.ui_freeze_selfcheck = true;
+        continue;
+      }
+      if (a == L"--livepane-selfcheck")
+      {
+        out.livepane_selfcheck = true;
         continue;
       }
       if (a == L"--workspace-repair")
@@ -632,6 +662,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
     printf("  IntegritellentRunner.exe --ui-ops-selfcheck\n");
     printf("  IntegritellentRunner.exe --ui-freeze-selfcheck\n");
+    printf("  IntegritellentRunner.exe --livepane-selfcheck\n");
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
     printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
@@ -689,6 +720,7 @@ namespace aw::runner
   std::filesystem::path MakeRunRoot(const std::filesystem::path &out_dir,
                                     const std::string &tag);
   bool SetAppDataForRun(const std::filesystem::path &run_root);
+  void InitLogging(const std::filesystem::path &log_path);
 
   enum class RepairMode
   {
@@ -2208,6 +2240,223 @@ namespace aw::runner
     {
       *summary = "op_id=" + op_id + " state=" + st->state +
                  (snapshot_id.empty() ? "" : (" snapshot_id=" + snapshot_id));
+    }
+    return true;
+  }
+
+  bool RunLivePaneSelfcheck(const CefMainArgs &main_args,
+                            CefRefPtr<CefApp> app,
+                            std::string *summary,
+                            std::string *error)
+  {
+    const auto run_id =
+        "livepane_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto actions_path = aw::util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to create actions log" : err;
+        return false;
+      }
+    }
+
+    const auto log_dir = aw::util::GetAppDataDir() / "logs";
+    try
+    {
+      aw::util::EnsureDir(log_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    InitLogging(log_dir / "IntegritellentRunner.log");
+
+    const auto html_path = aw::util::GetAppDataDir() / "livepane_selfcheck.html";
+    {
+      std::ofstream out(html_path, std::ios::out | std::ios::binary | std::ios::trunc);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to write livepane selfcheck html";
+        return false;
+      }
+      out << "<!doctype html><html><head><title>Live Pane Selfcheck</title></head>"
+             "<body><h1>Live Pane Selfcheck</h1></body></html>";
+    }
+    const auto file_url = PathToFileUrl(html_path);
+
+    struct LivePaneIds
+    {
+      std::string workspace_id;
+      std::string tab_id;
+      std::string pane_id;
+      std::string tab2_id;
+      std::string pane2_id;
+    };
+
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+    LivePaneIds ids;
+    try
+    {
+      auto future = worker->Post([file_url](aw::store::StoreApi &api)
+                                 {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow workspace;
+        if (!api.CreateWorkspace("Live Pane Selfcheck", std::nullopt, std::nullopt,
+                                 true, &workspace, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        aw::store::TabRow tab1;
+        if (!api.CreateTab(workspace.workspace_id, "Live Tab 1", file_url,
+                           "#0f766e", "unloaded", std::nullopt, std::nullopt,
+                           &tab1, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateTab 1 failed" : err);
+        }
+
+        aw::store::TabRow tab2;
+        if (!api.CreateTab(workspace.workspace_id, "Live Tab 2", file_url,
+                           "#1d4ed8", "unloaded", std::nullopt, std::nullopt,
+                           &tab2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateTab 2 failed" : err);
+        }
+
+        aw::store::PaneRow pane1;
+        if (!api.CreatePane(workspace.workspace_id, tab1.tab_id, 24, 24, 900, 620,
+                            std::nullopt, true, &pane1, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreatePane 1 failed" : err);
+        }
+
+        aw::store::PaneRow pane2;
+        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 48, 900, 620,
+                            std::nullopt, false, &pane2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
+        }
+
+        LivePaneIds out;
+        out.workspace_id = workspace.workspace_id;
+        out.tab_id = tab1.tab_id;
+        out.pane_id = pane1.pane_id;
+        out.tab2_id = tab2.tab_id;
+        out.pane2_id = pane2.pane_id;
+        return out; });
+      ids = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+    worker->StopAndJoin();
+
+    CefSettings settings;
+    settings.no_sandbox = 1;
+    settings.windowless_rendering_enabled = 0;
+    settings.command_line_args_disabled = 0;
+    settings.multi_threaded_message_loop = 0;
+
+    try
+    {
+      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
+      CefString(&settings.resources_dir_path) = exe_dir.wstring();
+      const auto locales_dir = exe_dir / "locales";
+      if (std::filesystem::exists(locales_dir))
+      {
+        CefString(&settings.locales_dir_path) = locales_dir.wstring();
+      }
+    }
+    catch (...)
+    {
+    }
+
+    const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
+    try
+    {
+      aw::util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    CefString(&settings.cache_path) = cache_dir.wstring();
+
+    if (!CefInitialize(main_args, settings, app, nullptr))
+    {
+      if (error)
+        *error = "CefInitialize failed";
+      return false;
+    }
+
+    LivePaneSelfcheck::Params params;
+    params.workspace_id = ids.workspace_id;
+    params.tab_id = ids.tab_id;
+    params.pane_id = ids.pane_id;
+    params.tab2_id = ids.tab2_id;
+    params.pane2_id = ids.pane2_id;
+    params.url = file_url;
+    params.expected_title = "Live Pane Selfcheck";
+    params.bounds = CefRect(0, 0, 900, 620);
+
+    LivePaneSelfcheck::Result result;
+    auto selfcheck = std::make_shared<LivePaneSelfcheck>(
+        params, [&](const LivePaneSelfcheck::Result &r)
+        {
+          result = r;
+          CefQuitMessageLoop();
+        });
+
+    CefPostTask(TID_UI, new LambdaTask([selfcheck]()
+                                       { selfcheck->Start(); }));
+    CefPostDelayedTask(TID_UI, new LambdaTask([selfcheck]()
+                                              { selfcheck->Abort("livepane selfcheck timed out"); }),
+                       20000);
+    CefRunMessageLoop();
+    CefShutdown();
+
+    if (!result.ok)
+    {
+      if (error)
+        *error = result.error.empty() ? "livepane selfcheck failed" : result.error;
+      return false;
+    }
+    if (summary)
+    {
+      *summary = result.summary;
     }
     return true;
   }
@@ -5597,6 +5846,378 @@ namespace aw::runner
     return hwnd;
   }
 
+  class LivePaneSelfcheck;
+
+  class LivePaneSelfcheckClient final : public CefClient,
+                                        public CefLifeSpanHandler,
+                                        public CefDisplayHandler,
+                                        public CefLoadHandler
+  {
+  public:
+    explicit LivePaneSelfcheckClient(LivePaneSelfcheck *owner) : owner_(owner) {}
+
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+    CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+    CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+
+    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
+    void OnBeforeClose(CefRefPtr<CefBrowser> browser) override;
+    void OnTitleChange(CefRefPtr<CefBrowser> browser,
+                       const CefString &title) override;
+    void OnAddressChange(CefRefPtr<CefBrowser> browser,
+                         CefRefPtr<CefFrame> frame,
+                         const CefString &url) override;
+    void OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
+                              bool isLoading,
+                              bool canGoBack,
+                              bool canGoForward) override;
+
+  private:
+    LivePaneSelfcheck *owner_ = nullptr;
+
+    IMPLEMENT_REFCOUNTING(LivePaneSelfcheckClient);
+  };
+
+  class LivePaneSelfcheck final : public LiveBrowserHost,
+                                  public std::enable_shared_from_this<LivePaneSelfcheck>
+  {
+  public:
+    struct Params
+    {
+      std::string workspace_id;
+      std::string tab_id;
+      std::string pane_id;
+      std::string tab2_id;
+      std::string pane2_id;
+      std::string url;
+      std::string expected_title;
+      CefRect bounds;
+    };
+
+    struct Result
+    {
+      bool ok = false;
+      std::string summary;
+      std::string error;
+    };
+
+    using DoneFn = std::function<void(const Result &)>;
+
+    LivePaneSelfcheck(Params params, DoneFn done)
+        : params_(std::move(params)),
+          done_(std::move(done)),
+          live_manager_(this)
+    {
+    }
+
+    void Start()
+    {
+      constexpr int kWidth = 1200;
+      constexpr int kHeight = 800;
+      hwnd_ = CreateHiddenWindow(kWidth, kHeight);
+      if (!hwnd_)
+      {
+        Finish(false, "failed to create hidden window");
+        return;
+      }
+
+      client_ = new LivePaneSelfcheckClient(this);
+
+      CefWindowInfo win_info;
+      win_info.SetAsChild(hwnd_, CefRect(0, 0, kWidth, kHeight));
+
+      CefBrowserSettings browser_settings;
+      CefBrowserHost::CreateBrowser(win_info, client_, "about:blank",
+                                    browser_settings, nullptr, nullptr);
+    }
+
+    void Abort(const std::string &reason)
+    {
+      Finish(false, reason);
+    }
+
+    CefRefPtr<CefBrowser> GetLiveBrowser() const override { return browser_; }
+
+    void SetLiveBrowserBounds(const CefRect &bounds, bool visible) override
+    {
+      live_bounds_ = bounds;
+      live_visible_ = visible;
+      ApplyLiveBounds();
+    }
+
+    void OnBrowserCreated(CefRefPtr<CefBrowser> browser)
+    {
+      browser_ = std::move(browser);
+      ApplyLiveBounds();
+      BeginSteps();
+    }
+
+    void OnBrowserBeforeClose()
+    {
+      browser_closed_ = true;
+      browser_ = nullptr;
+      if (hwnd_ && IsWindow(hwnd_))
+      {
+        DestroyWindow(hwnd_);
+      }
+      hwnd_ = nullptr;
+      if (!finished_)
+      {
+        Finish(false, "live browser closed unexpectedly");
+        return;
+      }
+      MaybeNotifyDone();
+    }
+
+    void OnTitleChange(const std::string &title)
+    {
+      last_title_ = title;
+      live_manager_.OnTitleChange(title);
+    }
+
+    void OnAddressChange(const std::string &url)
+    {
+      last_url_ = url;
+      live_manager_.OnAddressChange(url);
+    }
+
+    void OnLoadStateChange(bool is_loading, bool can_go_back, bool can_go_forward)
+    {
+      if (is_loading)
+      {
+        saw_loading_ = true;
+      }
+      else if (saw_loading_)
+      {
+        saw_loaded_ = true;
+      }
+      live_manager_.OnLoadStateChange(is_loading, can_go_back, can_go_forward);
+    }
+
+  private:
+    void ApplyLiveBounds()
+    {
+      if (!browser_)
+      {
+        return;
+      }
+      const auto hwnd = browser_->GetHost()->GetWindowHandle();
+      if (!hwnd)
+      {
+        return;
+      }
+      const int width = std::max(1, live_bounds_.width);
+      const int height = std::max(1, live_bounds_.height);
+      if (live_visible_)
+      {
+        ::SetWindowPos(hwnd, HWND_TOP, live_bounds_.x, live_bounds_.y, width, height,
+                       SWP_NOACTIVATE);
+        ::ShowWindow(hwnd, SW_SHOWNA);
+      }
+      else
+      {
+        ::SetWindowPos(hwnd, nullptr, 0, 0, 1, 1, SWP_NOZORDER | SWP_NOACTIVATE);
+        ::ShowWindow(hwnd, SW_HIDE);
+      }
+    }
+
+    void BeginSteps()
+    {
+      std::string err;
+      if (!live_manager_.Attach(params_.pane_id, params_.tab_id, params_.bounds, &err))
+      {
+        Finish(false, err.empty() ? "attach failed" : err);
+        return;
+      }
+      auto state = live_manager_.GetState();
+      if (!state.attached || state.pane_id != params_.pane_id ||
+          state.tab_id != params_.tab_id)
+      {
+        Finish(false, "live attach state mismatch");
+        return;
+      }
+      first_attach_generation_ = state.attach_generation;
+      if (!live_manager_.Navigate(params_.url, &err))
+      {
+        Finish(false, err.empty() ? "navigate failed" : err);
+        return;
+      }
+      WaitForPrimaryLoad();
+    }
+
+    void WaitForPrimaryLoad()
+    {
+      const auto start = std::chrono::steady_clock::now();
+      auto self = shared_from_this();
+      auto poll = std::make_shared<std::function<void()>>();
+      *poll = [self, start, poll]()
+      {
+        if (self->finished_)
+        {
+          return;
+        }
+        const auto state = self->live_manager_.GetState();
+        const bool url_ok =
+            !state.url.empty() && state.url.find(self->params_.url) != std::string::npos;
+        const bool title_ok =
+            !state.title.empty() &&
+            state.title.find(self->params_.expected_title) != std::string::npos;
+        if (self->saw_loading_ && self->saw_loaded_ && !state.loading &&
+            state.attached && url_ok && title_ok)
+        {
+          self->AttachSecond();
+          return;
+        }
+        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - start)
+                                    .count();
+        if (elapsed_ms > 10000)
+        {
+          self->Finish(false, "timeout waiting for live navigation");
+          return;
+        }
+        PostDelayed(50, [poll]()
+                    { (*poll)(); });
+      };
+      (*poll)();
+    }
+
+    void AttachSecond()
+    {
+      std::string err;
+      if (!live_manager_.Attach(params_.pane2_id, params_.tab2_id, params_.bounds, &err))
+      {
+        Finish(false, err.empty() ? "attach second failed" : err);
+        return;
+      }
+      const auto state = live_manager_.GetState();
+      if (!state.attached || state.pane_id != params_.pane2_id ||
+          state.tab_id != params_.tab2_id)
+      {
+        Finish(false, "live switch state mismatch");
+        return;
+      }
+      if (state.attached_count != 1)
+      {
+        Finish(false, "live attached_count expected 1");
+        return;
+      }
+      if (state.attach_generation <= first_attach_generation_)
+      {
+        Finish(false, "attach generation did not advance");
+        return;
+      }
+
+      result_.summary = "workspace_id=" + params_.workspace_id +
+                        " pane1_id=" + params_.pane_id +
+                        " pane2_id=" + params_.pane2_id +
+                        " url=" + state.url +
+                        " title=" + state.title;
+      Finish(true, "");
+    }
+
+    void Finish(bool ok, const std::string &error)
+    {
+      if (finished_)
+      {
+        return;
+      }
+      finished_ = true;
+      result_.ok = ok;
+      result_.error = error;
+      if (browser_)
+      {
+        browser_->GetHost()->CloseBrowser(true);
+      }
+      else
+      {
+        browser_closed_ = true;
+        MaybeNotifyDone();
+      }
+    }
+
+    void MaybeNotifyDone()
+    {
+      if (notified_ || !finished_ || !browser_closed_)
+      {
+        return;
+      }
+      notified_ = true;
+      if (done_)
+      {
+        done_(result_);
+      }
+    }
+
+    Params params_;
+    DoneFn done_;
+    Result result_;
+    LiveBrowserManager live_manager_;
+    CefRefPtr<LivePaneSelfcheckClient> client_;
+    CefRefPtr<CefBrowser> browser_;
+    HWND hwnd_ = nullptr;
+    CefRect live_bounds_{0, 0, 1, 1};
+    bool live_visible_ = false;
+    bool finished_ = false;
+    bool notified_ = false;
+    bool browser_closed_ = false;
+    bool saw_loading_ = false;
+    bool saw_loaded_ = false;
+    int first_attach_generation_ = 0;
+    std::string last_title_;
+    std::string last_url_;
+  };
+
+  void LivePaneSelfcheckClient::OnAfterCreated(CefRefPtr<CefBrowser> browser)
+  {
+    if (owner_)
+    {
+      owner_->OnBrowserCreated(std::move(browser));
+    }
+  }
+
+  void LivePaneSelfcheckClient::OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/)
+  {
+    if (owner_)
+    {
+      owner_->OnBrowserBeforeClose();
+    }
+  }
+
+  void LivePaneSelfcheckClient::OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
+                                              const CefString &title)
+  {
+    if (owner_)
+    {
+      owner_->OnTitleChange(title.ToString());
+    }
+  }
+
+  void LivePaneSelfcheckClient::OnAddressChange(CefRefPtr<CefBrowser> /*browser*/,
+                                                CefRefPtr<CefFrame> frame,
+                                                const CefString &url)
+  {
+    if (!frame || !frame->IsMain())
+    {
+      return;
+    }
+    if (owner_)
+    {
+      owner_->OnAddressChange(url.ToString());
+    }
+  }
+
+  void LivePaneSelfcheckClient::OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
+                                                     bool isLoading,
+                                                     bool canGoBack,
+                                                     bool canGoForward)
+  {
+    if (owner_)
+    {
+      owner_->OnLoadStateChange(isLoading, canGoBack, canGoForward);
+    }
+  }
+
   class RunnerClient final : public CefClient, public CefLifeSpanHandler
   {
   public:
@@ -6266,7 +6887,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6294,7 +6915,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6323,7 +6944,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6352,7 +6973,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6381,7 +7002,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_freeze_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6411,7 +7032,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck)
+        args.ui_ops_selfcheck || args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6434,13 +7055,42 @@ int wmain(int argc, wchar_t *argv[])
     printf("UI FREEZE SELFCHECK OK\n");
     return 0;
   }
+  if (args.livepane_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunLivePaneSelfcheck(main_args, app, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("LIVEPANE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("LIVEPANE SELFCHECK OK\n");
+    return 0;
+  }
   if (args.workspace_repair)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6471,7 +7121,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_indexer_daemon ||
         args.index_actions || args.export_workspace || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6490,7 +7141,8 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages || args.index_actions ||
         args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck)
+        args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck ||
+        args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6510,7 +7162,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6530,7 +7183,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck)
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6551,7 +7205,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
         args.export_workspace || args.import_workspace || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -6573,7 +7227,8 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
       !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
-      !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck)
+      !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck &&
+      !args.livepane_selfcheck)
   {
     aw::runner::PrintUsage();
     return 2;

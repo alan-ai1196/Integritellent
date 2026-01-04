@@ -1774,6 +1774,72 @@ namespace aw
       return out;
     }
 
+    nlohmann::json LivePaneStateToJson(const aw::LivePaneState &state)
+    {
+      nlohmann::json out;
+      out["attached"] = state.attached;
+      out["pane_id"] = state.pane_id.empty() ? nullptr : nlohmann::json(state.pane_id);
+      out["tab_id"] = state.tab_id.empty() ? nullptr : nlohmann::json(state.tab_id);
+      out["url"] = state.url.empty() ? nullptr : nlohmann::json(state.url);
+      out["title"] = state.title.empty() ? nullptr : nlohmann::json(state.title);
+      out["can_back"] = state.can_back;
+      out["can_forward"] = state.can_forward;
+      out["loading"] = state.loading;
+      out["attached_count"] = state.attached_count;
+      out["attach_generation"] = state.attach_generation;
+      return out;
+    }
+
+    bool ParseLiveBounds(const nlohmann::json &params, CefRect *out, std::string *error)
+    {
+      const nlohmann::json *source = &params;
+      if (params.contains("bounds"))
+      {
+        if (!params.at("bounds").is_object())
+        {
+          if (error)
+            *error = "bounds must be an object";
+          return false;
+        }
+        source = &params.at("bounds");
+      }
+      auto read_number = [&](const char *key, bool required) -> std::optional<double>
+      {
+        if (!source->contains(key))
+        {
+          return required ? std::optional<double>() : std::optional<double>(0.0);
+        }
+        const auto &value = source->at(key);
+        if (!value.is_number())
+        {
+          return std::nullopt;
+        }
+        return value.get<double>();
+      };
+
+      const auto x = read_number("x", true);
+      const auto y = read_number("y", true);
+      auto w = read_number("w", true);
+      auto h = read_number("h", true);
+      if (!w)
+        w = read_number("width", true);
+      if (!h)
+        h = read_number("height", true);
+
+      if (!x || !y || !w || !h)
+      {
+        if (error)
+          *error = "bounds must include x, y, w, h";
+        return false;
+      }
+
+      *out = CefRect(static_cast<int>(std::round(*x)),
+                     static_cast<int>(std::round(*y)),
+                     static_cast<int>(std::round(*w)),
+                     static_cast<int>(std::round(*h)));
+      return true;
+    }
+
     nlohmann::json SchemaRowToJson(const aw::store::SchemaRow &row)
     {
       nlohmann::json out;
@@ -2128,6 +2194,180 @@ namespace aw
         return true;
       }
 
+      if (method == "live.getState")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.getState: live manager unavailable");
+          return true;
+        }
+        const auto state = main_window_->live_manager()->GetState();
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["state"] = LivePaneStateToJson(state);
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "live.attach")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.attach: live manager unavailable");
+          return true;
+        }
+        const auto pane_id = params.value("pane_id", "");
+        const auto tab_id = params.value("tab_id", "");
+        CefRect bounds;
+        std::string err;
+        if (!ParseLiveBounds(params, &bounds, &err))
+        {
+          callback->Failure(400, std::string("live.attach: ") + err);
+          return true;
+        }
+        if (!main_window_->live_manager()->Attach(pane_id, tab_id, bounds, &err))
+        {
+          callback->Failure(500, err.empty() ? "live.attach failed" : err);
+          return true;
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["state"] = LivePaneStateToJson(main_window_->live_manager()->GetState());
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "live.setBounds")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.setBounds: live manager unavailable");
+          return true;
+        }
+        CefRect bounds;
+        std::string err;
+        if (!ParseLiveBounds(params, &bounds, &err))
+        {
+          callback->Failure(400, std::string("live.setBounds: ") + err);
+          return true;
+        }
+        if (!main_window_->live_manager()->SetBounds(bounds, &err))
+        {
+          callback->Failure(500, err.empty() ? "live.setBounds failed" : err);
+          return true;
+        }
+        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        return true;
+      }
+
+      if (method == "live.detach")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.detach: live manager unavailable");
+          return true;
+        }
+        std::string err;
+        if (!main_window_->live_manager()->Detach(&err))
+        {
+          callback->Failure(500, err.empty() ? "live.detach failed" : err);
+          return true;
+        }
+        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        return true;
+      }
+
+      if (method == "live.navigate")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.navigate: live manager unavailable");
+          return true;
+        }
+        const auto url = params.value("url", "");
+        if (url.empty())
+        {
+          callback->Failure(400, "live.navigate: missing url");
+          return true;
+        }
+        std::string err;
+        if (!main_window_->live_manager()->Navigate(url, &err))
+        {
+          callback->Failure(500, err.empty() ? "live.navigate failed" : err);
+          return true;
+        }
+        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        return true;
+      }
+
+      if (method == "live.back")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.back: live manager unavailable");
+          return true;
+        }
+        std::string err;
+        if (!main_window_->live_manager()->Back(&err))
+        {
+          callback->Failure(500, err.empty() ? "live.back failed" : err);
+          return true;
+        }
+        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        return true;
+      }
+
+      if (method == "live.forward")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.forward: live manager unavailable");
+          return true;
+        }
+        std::string err;
+        if (!main_window_->live_manager()->Forward(&err))
+        {
+          callback->Failure(500, err.empty() ? "live.forward failed" : err);
+          return true;
+        }
+        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        return true;
+      }
+
+      if (method == "live.reload")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.reload: live manager unavailable");
+          return true;
+        }
+        std::string err;
+        if (!main_window_->live_manager()->Reload(&err))
+        {
+          callback->Failure(500, err.empty() ? "live.reload failed" : err);
+          return true;
+        }
+        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        return true;
+      }
+
+      if (method == "live.stop")
+      {
+        if (!main_window_->live_manager())
+        {
+          callback->Failure(500, "live.stop: live manager unavailable");
+          return true;
+        }
+        std::string err;
+        if (!main_window_->live_manager()->Stop(&err))
+        {
+          callback->Failure(500, err.empty() ? "live.stop failed" : err);
+          return true;
+        }
+        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        return true;
+      }
+
       if (method == "shell.pickFolder")
       {
         const auto title = params.value("title", "Select Folder");
@@ -2353,7 +2593,12 @@ namespace aw
           callback->Failure(409, "store worker not ready");
           return true;
         }
-        auto future = worker->Post([](aw::store::StoreApi &api)
+        std::optional<aw::LivePaneState> live_state;
+        if (main_window_->live_manager())
+        {
+          live_state = main_window_->live_manager()->GetState();
+        }
+        auto future = worker->Post([live_state](aw::store::StoreApi &api)
                                    {
         std::vector<aw::store::WorkspaceRow> workspaces;
         std::string err;
@@ -2463,7 +2708,20 @@ namespace aw
         } else {
           resp["active_tab_id"] = active_tab_id;
         }
-        resp["live"] = nlohmann::json{{"state", "none"}};
+        if (live_state) {
+          resp["live"] = LivePaneStateToJson(*live_state);
+        } else {
+          resp["live"] = nlohmann::json{{"attached", false},
+                                        {"pane_id", nullptr},
+                                        {"tab_id", nullptr},
+                                        {"url", nullptr},
+                                        {"title", nullptr},
+                                        {"can_back", false},
+                                        {"can_forward", false},
+                                        {"loading", false},
+                                        {"attached_count", 0},
+                                        {"attach_generation", 0}};
+        }
         return OkResponse(resp); });
         StartAsyncResponse(callback, std::move(future));
         return true;

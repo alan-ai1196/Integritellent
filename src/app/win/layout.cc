@@ -7,13 +7,13 @@ SplitLayout ComputeSplitLayout(RECT client_rect, double left_ratio) {
   const int width = client_rect.right - client_rect.left;
   const int height = client_rect.bottom - client_rect.top;
 
-  const int left_width = static_cast<int>(width * left_ratio);
-  const int right_width = width - left_width;
+  (void)left_ratio;
+  const int safe_width = width > 0 ? width : 1;
+  const int safe_height = height > 0 ? height : 1;
 
-  layout.ui = {0, 0, left_width, height};
-  layout.web = {left_width, 0, left_width + right_width, height};
+  layout.ui = {0, 0, safe_width, safe_height};
+  layout.web = {0, 0, 1, 1};
   return layout;
 }
 
 }  // namespace aw
-

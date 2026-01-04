@@ -49,6 +49,9 @@ namespace aw
 
     // CefDisplayHandler
     void OnTitleChange(CefRefPtr<CefBrowser> browser, const CefString &title) override;
+    void OnAddressChange(CefRefPtr<CefBrowser> browser,
+                         CefRefPtr<CefFrame> frame,
+                         const CefString &url) override;
 
     // CefRequestHandler
     bool OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
@@ -63,6 +66,10 @@ namespace aw
                      ErrorCode errorCode,
                      const CefString &errorText,
                      const CefString &failedUrl) override;
+    void OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
+                              bool isLoading,
+                              bool canGoBack,
+                              bool canGoForward) override;
 
   private:
     BrowserRole role_;

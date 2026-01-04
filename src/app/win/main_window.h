@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include "app/cef/client_handler.h"
+#include "app/live_browser_manager.h"
 #include "app/operation_manager.h"
 #include "bridge/devtools_client.h"
 #include "bridge/risk_policy.h"
@@ -43,9 +44,9 @@ namespace aw
   };
 
   // Owns the Win32 top-level window and two child CEF browsers:
-  // - Left: UI (app://ui/index.html)
-  // - Right: WebPanel (arbitrary URL)
-  class MainWindow
+  // - UI (app://ui/index.html), full window
+  // - Live WebPanel (arbitrary URL), positioned over UI when attached
+  class MainWindow : public LiveBrowserHost
   {
   public:
     explicit MainWindow(AppStartupConfig config);
@@ -62,6 +63,17 @@ namespace aw
     void OnBrowserCreated(BrowserRole role, CefRefPtr<CefBrowser> browser);
     void OnBrowserBeforeClose(BrowserRole role, CefRefPtr<CefBrowser> browser);
     void OnBrowserTitleChange(BrowserRole role, const std::string &title);
+    void OnBrowserAddressChange(BrowserRole role, const std::string &url);
+    void OnBrowserLoadStateChange(BrowserRole role,
+                                  bool is_loading,
+                                  bool can_go_back,
+                                  bool can_go_forward);
+
+    LiveBrowserManager *live_manager() const { return live_manager_.get(); }
+
+    // LiveBrowserHost
+    CefRefPtr<CefBrowser> GetLiveBrowser() const override { return web_browser_; }
+    void SetLiveBrowserBounds(const CefRect &bounds, bool visible) override;
 
     CefRefPtr<CefBrowser> ui_browser() const { return ui_browser_; }
     CefRefPtr<CefBrowser> web_browser() const { return web_browser_; }
@@ -87,6 +99,7 @@ namespace aw
     void ResizeBrowsers();
     void CloseBrowsers();
     void InitWorkspaceServices();
+    void ApplyWebPanelBounds();
 
     AppStartupConfig config_;
     HWND hwnd_ = nullptr;
@@ -102,6 +115,9 @@ namespace aw
     std::string ui_title_;
     std::string web_title_;
     std::optional<std::string> pending_web_url_;
+    std::unique_ptr<LiveBrowserManager> live_manager_;
+    CefRect live_bounds_{0, 0, 1, 1};
+    bool live_visible_ = false;
     std::shared_ptr<store::StoreWorker> store_worker_;
     std::unique_ptr<integrations::LogIndexerService> log_indexer_;
     std::unique_ptr<integrations::Snapshotter> snapshotter_;

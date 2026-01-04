@@ -330,6 +330,12 @@ textarea {
   background: rgba(15, 118, 110, 0.12);
 }
 
+.tabstrip-item.live,
+.tab-row.live {
+  border-color: rgba(15, 118, 110, 0.7);
+  background: rgba(15, 118, 110, 0.2);
+}
+
 .tabstrip-item.drop-target,
 .tab-row.drop-target {
   border-color: rgba(15, 118, 110, 0.7);
@@ -378,6 +384,18 @@ textarea {
   gap: 8px;
   flex: 0 0 40%;
   min-width: 240px;
+}
+
+.nav-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-controls button {
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 11px;
 }
 
 .content {
@@ -459,6 +477,11 @@ textarea {
   box-shadow: 0 16px 36px rgba(15, 118, 110, 0.2);
 }
 
+.pane.live {
+  border-color: rgba(15, 118, 110, 0.8);
+  box-shadow: 0 18px 40px rgba(15, 118, 110, 0.24);
+}
+
 .pane-header {
   display: flex;
   align-items: center;
@@ -485,6 +508,16 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.pane-live-label {
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  background: rgba(15, 118, 110, 0.18);
+  color: var(--accent-strong);
 }
 
 .pane-dot {
