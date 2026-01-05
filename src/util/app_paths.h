@@ -18,4 +18,9 @@ namespace aw::util
     // Logs a standard startup path banner (info level).
     void LogStartupPaths();
 
+    // Workbench offline artifacts root: %APPDATA%/Integritellent/workspaces
+    std::filesystem::path GetWorkspacesRootPath();
+    std::filesystem::path GetWorkspaceRootPath(const std::string &workspace_id);
+    std::filesystem::path GetWorkspaceOfflineDir(const std::string &workspace_id);
+
 } // namespace aw::util

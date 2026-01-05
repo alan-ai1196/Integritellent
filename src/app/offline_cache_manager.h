@@ -1,0 +1,62 @@
+#pragma once
+
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+
+namespace aw
+{
+  class MainWindow;
+  namespace store
+  {
+    class StoreWorker;
+  }
+
+  namespace app
+  {
+
+    struct OfflineCacheRequest
+    {
+      std::string workspace_id;
+      std::string tab_id;
+      std::string url;
+      std::string reason;
+      bool capture_scroll = true;
+      bool capture_mhtml = true;
+      bool capture_screenshot = true;
+      int max_mhtml_mb = 50;
+    };
+
+    class OfflineCacheManager
+    {
+    public:
+      OfflineCacheManager(MainWindow *main_window,
+                          std::shared_ptr<store::StoreWorker> worker);
+      ~OfflineCacheManager();
+
+      OfflineCacheManager(const OfflineCacheManager &) = delete;
+      OfflineCacheManager &operator=(const OfflineCacheManager &) = delete;
+
+      std::string Enqueue(const OfflineCacheRequest &req);
+      bool Cancel(const std::string &op_id);
+      void Shutdown();
+
+    private:
+      struct Task;
+      void StartNextLocked();
+      void FinishTask(const std::string &op_id);
+
+      MainWindow *main_window_ = nullptr;
+      std::shared_ptr<store::StoreWorker> worker_;
+      std::mutex mu_;
+      std::deque<std::shared_ptr<Task>> queue_;
+      std::unordered_map<std::string, std::weak_ptr<Task>> tasks_;
+      std::shared_ptr<Task> active_;
+      bool shutting_down_ = false;
+    };
+
+  } // namespace app
+
+} // namespace aw

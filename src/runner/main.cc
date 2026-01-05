@@ -195,29 +195,6 @@ namespace aw::runner
     return std::nullopt;
   }
 
-  std::string PathToUtf8(const std::filesystem::path &path)
-  {
-    const auto u8 = path.u8string();
-    std::string out;
-    out.reserve(u8.size());
-    for (char8_t c : u8)
-    {
-      out.push_back(static_cast<char>(c));
-    }
-    return out;
-  }
-
-  std::string PathToFileUrl(const std::filesystem::path &path)
-  {
-    std::string out = PathToUtf8(path);
-    for (auto &c : out)
-    {
-      if (c == '\\')
-        c = '/';
-    }
-    return std::string("file:///") + out;
-  }
-
   struct Args
   {
     std::optional<std::wstring> run_e2e;
@@ -2244,223 +2221,6 @@ namespace aw::runner
     return true;
   }
 
-  bool RunLivePaneSelfcheck(const CefMainArgs &main_args,
-                            CefRefPtr<CefApp> app,
-                            std::string *summary,
-                            std::string *error)
-  {
-    const auto run_id =
-        "livepane_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
-        std::to_string(NowUnixMs());
-    const auto base = std::filesystem::temp_directory_path() / run_id;
-    const auto base_w = base.wstring();
-
-    try
-    {
-      aw::util::EnsureDir(base);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
-      return false;
-    }
-
-    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
-
-    const auto actions_path = aw::util::GetActionsLogPath();
-    {
-      std::string err;
-      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
-      {
-        if (error)
-          *error = err.empty() ? "failed to create actions log" : err;
-        return false;
-      }
-    }
-
-    const auto log_dir = aw::util::GetAppDataDir() / "logs";
-    try
-    {
-      aw::util::EnsureDir(log_dir);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
-      return false;
-    }
-    InitLogging(log_dir / "IntegritellentRunner.log");
-
-    const auto html_path = aw::util::GetAppDataDir() / "livepane_selfcheck.html";
-    {
-      std::ofstream out(html_path, std::ios::out | std::ios::binary | std::ios::trunc);
-      if (!out.is_open())
-      {
-        if (error)
-          *error = "failed to write livepane selfcheck html";
-        return false;
-      }
-      out << "<!doctype html><html><head><title>Live Pane Selfcheck</title></head>"
-             "<body><h1>Live Pane Selfcheck</h1></body></html>";
-    }
-    const auto file_url = PathToFileUrl(html_path);
-
-    struct LivePaneIds
-    {
-      std::string workspace_id;
-      std::string tab_id;
-      std::string pane_id;
-      std::string tab2_id;
-      std::string pane2_id;
-    };
-
-    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
-    LivePaneIds ids;
-    try
-    {
-      auto future = worker->Post([file_url](aw::store::StoreApi &api)
-                                 {
-        std::string err;
-        if (!aw::store::SeedWorkspace(api, &err))
-        {
-          throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
-        }
-
-        aw::store::WorkspaceRow workspace;
-        if (!api.CreateWorkspace("Live Pane Selfcheck", std::nullopt, std::nullopt,
-                                 true, &workspace, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreateWorkspace failed" : err);
-        }
-
-        aw::store::TabRow tab1;
-        if (!api.CreateTab(workspace.workspace_id, "Live Tab 1", file_url,
-                           "#0f766e", "unloaded", std::nullopt, std::nullopt,
-                           &tab1, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreateTab 1 failed" : err);
-        }
-
-        aw::store::TabRow tab2;
-        if (!api.CreateTab(workspace.workspace_id, "Live Tab 2", file_url,
-                           "#1d4ed8", "unloaded", std::nullopt, std::nullopt,
-                           &tab2, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreateTab 2 failed" : err);
-        }
-
-        aw::store::PaneRow pane1;
-        if (!api.CreatePane(workspace.workspace_id, tab1.tab_id, 24, 24, 900, 620,
-                            std::nullopt, true, &pane1, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane 1 failed" : err);
-        }
-
-        aw::store::PaneRow pane2;
-        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 48, 900, 620,
-                            std::nullopt, false, &pane2, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
-        }
-
-        LivePaneIds out;
-        out.workspace_id = workspace.workspace_id;
-        out.tab_id = tab1.tab_id;
-        out.pane_id = pane1.pane_id;
-        out.tab2_id = tab2.tab_id;
-        out.pane2_id = pane2.pane_id;
-        return out; });
-      ids = future.get();
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
-      worker->StopAndJoin();
-      return false;
-    }
-    worker->StopAndJoin();
-
-    CefSettings settings;
-    settings.no_sandbox = 1;
-    settings.windowless_rendering_enabled = 0;
-    settings.command_line_args_disabled = 0;
-    settings.multi_threaded_message_loop = 0;
-
-    try
-    {
-      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
-      CefString(&settings.resources_dir_path) = exe_dir.wstring();
-      const auto locales_dir = exe_dir / "locales";
-      if (std::filesystem::exists(locales_dir))
-      {
-        CefString(&settings.locales_dir_path) = locales_dir.wstring();
-      }
-    }
-    catch (...)
-    {
-    }
-
-    const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
-    try
-    {
-      aw::util::EnsureDir(cache_dir);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
-      return false;
-    }
-    CefString(&settings.cache_path) = cache_dir.wstring();
-
-    if (!CefInitialize(main_args, settings, app, nullptr))
-    {
-      if (error)
-        *error = "CefInitialize failed";
-      return false;
-    }
-
-    LivePaneSelfcheck::Params params;
-    params.workspace_id = ids.workspace_id;
-    params.tab_id = ids.tab_id;
-    params.pane_id = ids.pane_id;
-    params.tab2_id = ids.tab2_id;
-    params.pane2_id = ids.pane2_id;
-    params.url = file_url;
-    params.expected_title = "Live Pane Selfcheck";
-    params.bounds = CefRect(0, 0, 900, 620);
-
-    LivePaneSelfcheck::Result result;
-    auto selfcheck = std::make_shared<LivePaneSelfcheck>(
-        params, [&](const LivePaneSelfcheck::Result &r)
-        {
-          result = r;
-          CefQuitMessageLoop();
-        });
-
-    CefPostTask(TID_UI, new LambdaTask([selfcheck]()
-                                       { selfcheck->Start(); }));
-    CefPostDelayedTask(TID_UI, new LambdaTask([selfcheck]()
-                                              { selfcheck->Abort("livepane selfcheck timed out"); }),
-                       20000);
-    CefRunMessageLoop();
-    CefShutdown();
-
-    if (!result.ok)
-    {
-      if (error)
-        *error = result.error.empty() ? "livepane selfcheck failed" : result.error;
-      return false;
-    }
-    if (summary)
-    {
-      *summary = result.summary;
-    }
-    return true;
-  }
-
   bool VerifyOrphanRepairScenario(std::string *error)
   {
     const std::string run_id =
@@ -3809,8 +3569,16 @@ namespace aw::runner
     return true;
   }
 
+  struct ShareManifestIncludes
+  {
+    bool urls = false;
+    bool scroll = false;
+    bool screenshot = false;
+    bool mhtml = false;
+  };
+
   bool ShareValidateManifest(const nlohmann::json &manifest,
-                             const std::optional<bool> &expected_adapters,
+                             const ShareManifestIncludes &expected,
                              std::string *error)
   {
     if (!manifest.is_object())
@@ -3819,7 +3587,7 @@ namespace aw::runner
         *error = "manifest is not an object";
       return false;
     }
-    if (manifest.value("template_version", "") != "0.1")
+    if (manifest.value("template_version", "") != "0.2")
     {
       if (error)
         *error = "manifest template_version mismatch";
@@ -3832,7 +3600,7 @@ namespace aw::runner
       return false;
     }
     const auto &included = manifest.at("included");
-    auto require_bool = [&](const char *key, bool expected) -> bool
+    auto require_bool = [&](const char *key, bool expected_value) -> bool
     {
       if (!included.contains(key) || !included.at(key).is_boolean())
       {
@@ -3840,7 +3608,7 @@ namespace aw::runner
           *error = std::string("manifest missing included.") + key;
         return false;
       }
-      if (included.at(key).get<bool>() != expected)
+      if (included.at(key).get<bool>() != expected_value)
       {
         if (error)
           *error = std::string("manifest included.") + key + " mismatch";
@@ -3848,28 +3616,11 @@ namespace aw::runner
       }
       return true;
     };
-    if (!require_bool("schemas", true) || !require_bool("views", true) ||
-        !require_bool("pages", true) || !require_bool("runs", false) ||
-        !require_bool("rebuilds", false) || !require_bool("log_events", false) ||
-        !require_bool("snapshots", false) || !require_bool("payloads", false))
+    if (!require_bool("urls", expected.urls) || !require_bool("scroll", expected.scroll) ||
+        !require_bool("screenshot", expected.screenshot) ||
+        !require_bool("mhtml", expected.mhtml))
     {
       return false;
-    }
-    if (!included.contains("adapters") || !included.at("adapters").is_boolean())
-    {
-      if (error)
-        *error = "manifest missing included.adapters";
-      return false;
-    }
-    if (expected_adapters)
-    {
-      const bool adapters_value = included.at("adapters").get<bool>();
-      if (adapters_value != *expected_adapters)
-      {
-        if (error)
-          *error = "manifest included.adapters mismatch";
-        return false;
-      }
     }
     if (!manifest.contains("safety") || !manifest.at("safety").is_object())
     {
@@ -3878,8 +3629,8 @@ namespace aw::runner
       return false;
     }
     const auto &safety = manifest.at("safety");
-    if (!safety.value("url_sanitized", false) ||
-        !safety.value("query_hash_removed", false))
+    if (safety.value("url_sanitized", false) != expected.urls ||
+        safety.value("query_hash_removed", false) != expected.urls)
     {
       if (error)
         *error = "manifest safety flags invalid";
@@ -4020,7 +3771,7 @@ namespace aw::runner
     return true;
   }
 
-  bool RunShareSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+    bool RunShareSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                          std::string *report,
                          std::string *error)
   {
@@ -4037,7 +3788,10 @@ namespace aw::runner
     std::filesystem::path export_zip;
     std::filesystem::path export_readme;
     std::filesystem::path export_share_card;
-    std::string entry_page_id;
+    std::string imported_workspace_id;
+    size_t expected_tabs = 0;
+    size_t expected_panes = 0;
+
     auto fail = [&](const std::string &msg)
     { throw std::runtime_error(msg); };
     auto record_check = [&](const std::string &name, bool ok,
@@ -4048,6 +3802,66 @@ namespace aw::runner
       {
         fail(name + ": " + detail);
       }
+    };
+
+    auto read_layout = [&](const std::filesystem::path &root,
+                           nlohmann::json *out_json,
+                           std::string *out_err) -> bool
+    {
+      const auto layout_path = root / "template_staging" / "layout.json";
+      std::string text;
+      if (!ShareReadFileToString(layout_path, &text, out_err))
+      {
+        return false;
+      }
+      try
+      {
+        *out_json = aw::util::ParseJsonStrict(text);
+      }
+      catch (const std::exception &e)
+      {
+        if (out_err)
+          *out_err = e.what();
+        return false;
+      }
+      return true;
+    };
+
+    auto layout_has_field = [&](const nlohmann::json &layout,
+                                const char *field) -> bool
+    {
+      if (!layout.is_object())
+        return false;
+      if (!layout.contains("tabs") || !layout.at("tabs").is_array())
+        return false;
+      for (const auto &tab : layout.at("tabs"))
+      {
+        if (tab.is_object() && tab.contains(field))
+        {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    auto layout_urls_sanitized = [&](const nlohmann::json &layout,
+                                     std::string *bad_url) -> bool
+    {
+      if (!layout.is_object())
+        return true;
+      if (!layout.contains("tabs") || !layout.at("tabs").is_array())
+        return true;
+      for (const auto &tab : layout.at("tabs"))
+      {
+        if (!tab.is_object())
+          continue;
+        const auto url = tab.value("url_last", "");
+        if (!url.empty() && ShareFindUrlWithQueryHash(url, bad_url))
+        {
+          return false;
+        }
+      }
+      return true;
     };
 
     try
@@ -4063,83 +3877,124 @@ namespace aw::runner
       }
 
       const auto appdata_dir = aw::util::GetAppDataDir();
-      const auto workspace_dir = appdata_dir / "workspace";
-      const auto adapters_dir = appdata_dir / "adapters";
 
-      aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
-      auto seed = worker.Post([&](aw::store::StoreApi &api)
-                              {
+      aw::store::StoreDb db(aw::store::StoreDbConfig{});
+      const auto open = db.Open();
+      if (!open.ok)
+      {
+        fail(open.error.empty() ? "failed to open workspace db" : open.error);
+      }
+      aw::store::StoreApi api(&db);
+
       std::string err;
-      if (!aw::store::SeedWorkspace(api, &err)) {
-        throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
-      }
-      const auto title_json = aw::util::DumpCanonical(nlohmann::json("Start Here"));
-      if (!api.UpsertProperty("page_home", "_title", "text", title_json, &err)) {
-        throw std::runtime_error(err.empty() ? "UpsertProperty failed" : err);
-      }
-      const auto url_json = aw::util::DumpCanonical(
-          nlohmann::json("https://example.com/path?query=1#hash"));
-      if (!api.UpsertProperty("page_home", "_url", "text", url_json, &err)) {
-        throw std::runtime_error(err.empty() ? "UpsertProperty failed" : err);
-      }
-      aw::store::PropertyMap props;
-      props["text"] = aw::store::PropertyValue{
-          "text",
-          aw::util::DumpCanonical(nlohmann::json(
-              "Visit https://example.com/path?query=1#hash and avoid sharing "
-              "authorization bearer token cookie session apikey secret."))};
-      std::string child_id;
-      if (!api.CreateChildBlock("page_home", "paragraph", props, 0, &child_id, &err)) {
-        throw std::runtime_error(err.empty() ? "CreateChildBlock failed" : err);
-      } });
-      try
+      aw::store::WorkspaceRow workspace;
+      if (!api.CreateWorkspace("Share selfcheck", std::nullopt, std::nullopt, true,
+                               &workspace, &err))
       {
-        seed.get();
+        fail(err.empty() ? "CreateWorkspace failed" : err);
       }
-      catch (...)
-      {
-        worker.StopAndJoin();
-        throw;
-      }
-      worker.StopAndJoin();
 
-      aw::util::EnsureDir(adapters_dir);
-      nlohmann::json adapter;
-      adapter["adapter_id"] = "share_selfcheck";
-      adapter["spec_version"] = "0.0";
-      adapter["version"] = 1;
-      adapter["match"] = nlohmann::json{
-          {"origin", "https://example.com"},
-          {"url_prefixes", nlohmann::json::array(
-                               {"https://example.com/path?query=1#hash"})}};
-      adapter["fingerprint"] = nlohmann::json{{"method", "ax_tree_hash"}, {"hash", "selfcheck"}};
-      adapter["entry_state"] = "s0";
-      adapter["states"] = nlohmann::json::array();
-      std::string adapter_text = aw::util::DumpCanonical(adapter);
+      nlohmann::json scroll;
+      scroll["x"] = 0.0;
+      scroll["y"] = 120.0;
+      scroll["ratio"] = 0.2;
+      scroll["ts_utc"] = NowIsoUtcForLog();
+      const std::string scroll_json = aw::util::DumpCanonical(scroll);
+
+      aw::store::TabRow tab1;
+      if (!api.CreateTab(workspace.workspace_id, "Selfcheck A",
+                         "https://example.com/path?query=1#hash",
+                         "#f97316", "offline_ready",
+                         scroll_json, std::nullopt, &tab1, &err))
+      {
+        fail(err.empty() ? "CreateTab A failed" : err);
+      }
+      aw::store::TabRow tab2;
+      if (!api.CreateTab(workspace.workspace_id, "Selfcheck B",
+                         "https://example.org/second?x=1#y",
+                         "#38bdf8", "unloaded",
+                         std::nullopt, std::nullopt, &tab2, &err))
+      {
+        fail(err.empty() ? "CreateTab B failed" : err);
+      }
+
+      aw::store::PaneRow pane1;
+      if (!api.CreatePane(workspace.workspace_id, tab1.tab_id,
+                          40, 40, 420, 280, 1, true, &pane1, &err))
+      {
+        fail(err.empty() ? "CreatePane A failed" : err);
+      }
+      aw::store::PaneRow pane2;
+      if (!api.CreatePane(workspace.workspace_id, tab2.tab_id,
+                          520, 120, 420, 280, 2, false, &pane2, &err))
+      {
+        fail(err.empty() ? "CreatePane B failed" : err);
+      }
+
+      expected_tabs = 2;
+      expected_panes = 2;
+
+      const auto offline_dir = aw::util::GetWorkspaceOfflineDir(workspace.workspace_id);
+      aw::util::EnsureDir(offline_dir);
+      const auto mhtml_path = offline_dir / (tab1.tab_id + ".mhtml");
+      const auto png_path = offline_dir / (tab1.tab_id + ".png");
       std::string write_err;
-      if (!ShareWriteTextFile(adapters_dir / "share_selfcheck.json", adapter_text,
-                              &write_err))
+      if (!ShareWriteTextFile(mhtml_path, "<html><body>Selfcheck</body></html>", &write_err))
       {
         fail(write_err);
       }
+      {
+        std::ofstream out(png_path, std::ios::binary | std::ios::trunc);
+        const unsigned char header[] = {0x89, 'P', 'N', 'G', '', '
+', 0x1A, '
+'};
+        out.write(reinterpret_cast<const char *>(header), sizeof(header));
+        if (!out)
+        {
+          fail("failed to write screenshot file");
+        }
+      }
+      std::error_code size_ec;
+      const auto mhtml_size = std::filesystem::file_size(mhtml_path, size_ec);
+      const int64_t size_bytes = size_ec ? 0 : static_cast<int64_t>(mhtml_size);
 
+      nlohmann::json artifacts = nlohmann::json::object();
+      artifacts["mhtml_relpath"] = std::string("offline/") + tab1.tab_id + ".mhtml";
+      artifacts["screenshot_relpath"] = std::string("offline/") + tab1.tab_id + ".png";
+      artifacts["artifact_ts_utc"] = NowIsoUtcForLog();
+      artifacts["size_bytes"] = size_bytes;
+      artifacts["digest"] = "";
+
+      auto tab1_row = api.GetTab(tab1.tab_id, &err);
+      if (!tab1_row)
+      {
+        fail(err.empty() ? "GetTab failed" : err);
+      }
+      tab1_row->resume_state = "offline_ready";
+      tab1_row->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+      if (!api.UpsertTabRow(*tab1_row, &err))
+      {
+        fail(err.empty() ? "UpsertTabRow failed" : err);
+      }
+
+      const auto export_default_root = export_root / "export_default";
+      aw::util::EnsureDir(export_default_root);
       aw::integrations::TemplateExportParams export_params;
-      export_params.workspace_dir = workspace_dir;
-      export_params.adapters_dir = adapters_dir;
-      export_params.out_dir = export_root;
+      export_params.workspace_id = workspace.workspace_id;
+      export_params.out_dir = export_default_root;
       export_params.name = "Selfcheck Template";
       export_params.description = "Share selfcheck";
 
-      const auto export_result = aw::integrations::ExportTemplateSafe(export_params);
-      if (!export_result.ok)
+      const auto export_default = aw::integrations::ExportTemplateSafe(export_params);
+      if (!export_default.ok)
       {
-        fail(export_result.error.empty() ? "template export failed" : export_result.error);
+        fail(export_default.error.empty() ? "template export failed" : export_default.error);
       }
 
       std::error_code ec;
-      export_zip = export_result.zip_path;
-      export_readme = export_result.readme_path;
-      export_share_card = export_result.share_card_path;
+      export_zip = export_default.zip_path;
+      export_readme = export_default.readme_path;
+      export_share_card = export_default.share_card_path;
       record_check("export_zip_exists",
                    std::filesystem::exists(export_zip, ec),
                    export_zip.string());
@@ -4155,20 +4010,45 @@ namespace aw::runner
                    ShareZipContainsEntry(export_zip, "manifest.json", &zip_err),
                    zip_err.empty() ? "manifest.json" : zip_err);
       zip_err.clear();
-      record_check("zip_contains_template_db",
-                   ShareZipContainsEntry(export_zip, "template.db", &zip_err),
+      record_check("zip_contains_layout",
+                   ShareZipContainsEntry(export_zip, "layout.json", &zip_err),
+                   zip_err.empty() ? "layout.json" : zip_err);
+      zip_err.clear();
+      record_check("zip_excludes_template_db",
+                   !ShareZipContainsEntry(export_zip, "template.db", &zip_err),
                    zip_err.empty() ? "template.db" : zip_err);
 
-      std::string url;
-      bool manifest_url_ok = !ShareScanJsonForUrlViolation(export_result.manifest, &url);
-      record_check("manifest_url_sanitized", manifest_url_ok,
-                   manifest_url_ok ? "" : url);
+      ShareManifestIncludes expected_defaults;
+      std::string manifest_err;
+      record_check("manifest_defaults_off",
+                   ShareValidateManifest(export_default.manifest, expected_defaults,
+                                         &manifest_err),
+                   manifest_err);
+
+      nlohmann::json layout_default;
+      write_err.clear();
+      record_check("default_layout_read",
+                   read_layout(export_default.output_dir, &layout_default, &write_err),
+                   write_err);
+      const bool redacted_ok = !layout_has_field(layout_default, "url_last") &&
+                               !layout_has_field(layout_default, "last_scroll") &&
+                               !layout_has_field(layout_default, "offline_artifacts");
+      record_check("default_layout_redacted", redacted_ok,
+                   redacted_ok ? "" : "found sensitive fields");
+
+      bool zip_has_offline = false;
+      zip_err.clear();
+      record_check("default_zip_offline_absent",
+                   ShareZipHasPrefix(export_zip, "offline/", &zip_has_offline, &zip_err) &&
+                       !zip_has_offline,
+                   zip_err);
 
       std::string readme_text;
       write_err.clear();
       record_check("readme_read",
                    ShareReadFileToString(export_readme, &readme_text, &write_err),
                    write_err);
+      std::string url;
       bool readme_url_ok = !ShareFindUrlWithQueryHash(readme_text, &url);
       record_check("readme_url_sanitized", readme_url_ok,
                    readme_url_ok ? "" : url);
@@ -4182,147 +4062,168 @@ namespace aw::runner
       record_check("share_card_url_sanitized", share_card_url_ok,
                    share_card_url_ok ? "" : url);
 
-      const auto staging_dir = export_result.output_dir / "template_staging";
-      const auto template_db = staging_dir / "template.db";
-      record_check("staging_template_db_exists",
-                   std::filesystem::exists(template_db, ec),
-                   template_db.string());
-      const auto adapters_export = staging_dir / "adapters";
-      size_t adapter_files = 0;
-      if (std::filesystem::exists(adapters_export, ec))
-      {
-        for (const auto &entry :
-             std::filesystem::recursive_directory_iterator(adapters_export, ec))
-        {
-          if (ec)
-          {
-            fail("failed to read adapters export");
-          }
-          if (!entry.is_regular_file(ec))
-          {
-            continue;
-          }
-          adapter_files++;
-          std::string adapter_payload;
-          if (!ShareReadFileToString(entry.path(), &adapter_payload, &write_err))
-          {
-            fail(write_err);
-          }
-          std::string parse_err;
-          if (ShareScanJsonTextForUrlViolation(adapter_payload, &url, &parse_err))
-          {
-            fail("adapter url contains query/hash: " + url);
-          }
-          if (!parse_err.empty())
-          {
-            fail(parse_err);
-          }
-        }
-      }
-      record_check("adapters_exported", adapter_files > 0,
-                   "count=" + std::to_string(adapter_files));
-      bool zip_has_adapters = false;
-      zip_err.clear();
-      record_check("zip_scan_adapters",
-                   ShareZipHasPrefix(export_zip, "adapters/", &zip_has_adapters, &zip_err),
-                   zip_err);
-      record_check("zip_adapters_presence",
-                   zip_has_adapters == (adapter_files > 0),
-                   zip_has_adapters ? "present" : "absent");
+      const auto export_full_root = export_root / "export_full";
+      aw::util::EnsureDir(export_full_root);
+      aw::integrations::TemplateExportParams export_full_params = export_params;
+      export_full_params.out_dir = export_full_root;
+      export_full_params.include_urls = true;
+      export_full_params.include_scroll = true;
+      export_full_params.include_screenshot = true;
+      export_full_params.include_mhtml = true;
 
-      std::string manifest_err;
-      const bool adapters_expected = adapter_files > 0;
-      record_check("manifest_included_contract",
-                   ShareValidateManifest(export_result.manifest, adapters_expected,
-                                         &manifest_err),
+      const auto export_full = aw::integrations::ExportTemplateSafe(export_full_params);
+      if (!export_full.ok)
+      {
+        fail(export_full.error.empty() ? "template export full failed" : export_full.error);
+      }
+
+      ShareManifestIncludes expected_full;
+      expected_full.urls = true;
+      expected_full.scroll = true;
+      expected_full.screenshot = true;
+      expected_full.mhtml = true;
+      manifest_err.clear();
+      record_check("manifest_full_includes",
+                   ShareValidateManifest(export_full.manifest, expected_full, &manifest_err),
                    manifest_err);
 
-      std::string table_err;
-      record_check("template_tables_whitelist",
-                   ShareValidateTemplateTables(template_db, &table_err),
-                   table_err);
-      std::string block_err;
-      record_check("template_block_types_allowed",
-                   ShareValidateTemplateBlockTypes(template_db, &block_err),
-                   block_err);
+      nlohmann::json layout_full;
+      write_err.clear();
+      record_check("full_layout_read",
+                   read_layout(export_full.output_dir, &layout_full, &write_err),
+                   write_err);
+      std::string bad_url;
+      bool urls_ok = layout_urls_sanitized(layout_full, &bad_url);
+      record_check("full_layout_urls_sanitized", urls_ok, urls_ok ? "" : bad_url);
 
-      std::string scan_err;
-      record_check("template_db_url_sanitized",
-                   ShareScanDbForUrlViolations(template_db, &scan_err),
-                   scan_err);
+      bool full_zip_has_offline = false;
+      zip_err.clear();
+      record_check("full_zip_offline_present",
+                   ShareZipHasPrefix(export_full.zip_path, "offline/", &full_zip_has_offline,
+                                     &zip_err) &&
+                       full_zip_has_offline,
+                   zip_err);
+
+      std::string first_tab_id;
+      if (layout_full.contains("tabs") && layout_full.at("tabs").is_array() &&
+          !layout_full.at("tabs").empty())
+      {
+        const auto &tab0 = layout_full.at("tabs").front();
+        if (tab0.is_object())
+        {
+          first_tab_id = tab0.value("tab_id", "");
+        }
+      }
+      if (!first_tab_id.empty())
+      {
+        zip_err.clear();
+        record_check("full_zip_has_mhtml",
+                     ShareZipContainsEntry(export_full.zip_path,
+                                           "offline/" + first_tab_id + ".mhtml", &zip_err),
+                     zip_err);
+        zip_err.clear();
+        record_check("full_zip_has_png",
+                     ShareZipContainsEntry(export_full.zip_path,
+                                           "offline/" + first_tab_id + ".png", &zip_err),
+                     zip_err);
+      }
 
       const auto import_root = export_root / "import_appdata";
+      const auto import_appdata_dir = import_root / "Integritellent";
+      aw::util::EnsureDir(import_appdata_dir);
       aw::integrations::TemplateImportParams import_params;
-      import_params.zip_path = export_result.zip_path;
-      import_params.appdata_dir = import_root;
-      import_params.activate = true;
+      import_params.zip_path = export_full.zip_path;
+      import_params.appdata_dir = import_appdata_dir;
 
       const auto import_result = aw::integrations::ImportTemplateSafe(import_params);
       if (!import_result.ok)
       {
         fail(import_result.error.empty() ? "template import failed" : import_result.error);
       }
+      imported_workspace_id = import_result.workspace_id;
 
-      const auto imported_db = import_result.active_workspace_dir / "integritellent.db";
-      aw::store::StoreDbConfig cfg;
-      cfg.db_path = imported_db;
-      aw::store::StoreDb db(cfg);
-      const auto open = db.Open();
-      if (!open.ok)
+      aw::store::StoreDbConfig import_cfg;
+      import_cfg.db_path = import_appdata_dir / "workspace" / "integritellent.db";
+      aw::store::StoreDb import_db(import_cfg);
+      const auto import_open = import_db.Open();
+      if (!import_open.ok)
       {
-        fail(open.error.empty() ? "failed to open imported db" : open.error);
+        fail(import_open.error.empty() ? "failed to open imported db" : import_open.error);
       }
-      aw::store::StoreApi api(&db);
-      std::string err;
-      std::vector<aw::store::SchemaRow> schemas;
-      if (!api.ListSchemas(&schemas, &err) || schemas.empty())
-      {
-        fail(err.empty() ? "schemas missing in imported db" : err);
-      }
-      std::vector<aw::store::ViewRow> views;
-      if (!api.ListViews("pages", &views, &err) || views.empty())
-      {
-        fail(err.empty() ? "views missing in imported db" : err);
-      }
-      auto entry_block = api.GetBlock(import_result.entry_page_id, &err);
-      if (!entry_block)
-      {
-        fail(err.empty() ? "entry page missing" : err);
-      }
-      if (entry_block->block.type != "page")
-      {
-        fail("entry page type mismatch");
-      }
-      entry_page_id = import_result.entry_page_id;
+      aw::store::StoreApi import_api(&import_db);
 
-      sqlite3 *handle = db.db();
-      const char *sql =
-          "SELECT COUNT(*) FROM blocks WHERE type IN "
-          "('run', 'rebuild', 'log_event', 'snapshot')";
-      sqlite3_stmt *stmt = nullptr;
-      if (sqlite3_prepare_v2(handle, sql, -1, &stmt, nullptr) != SQLITE_OK)
-      {
-        fail(sqlite3_errmsg(handle));
-      }
-      int64_t disallowed = 0;
-      if (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        disallowed = sqlite3_column_int64(stmt, 0);
-      }
-      sqlite3_finalize(stmt);
-      if (disallowed > 0)
-      {
-        fail("imported db contains disallowed block types");
-      }
+      auto imported_ws = import_api.GetWorkspace(imported_workspace_id, &err);
+      record_check("import_workspace_exists", imported_ws.has_value(),
+                   imported_ws ? "" : err);
 
-      std::string import_table_err;
-      record_check("imported_tables_whitelist",
-                   ShareValidateTemplateTables(imported_db, &import_table_err),
-                   import_table_err);
-      std::string import_block_err;
-      record_check("imported_block_types_allowed",
-                   ShareValidateTemplateBlockTypes(imported_db, &import_block_err),
-                   import_block_err);
+      std::vector<aw::store::TabRow> import_tabs;
+      if (!import_api.ListTabs(imported_workspace_id, &import_tabs, &err))
+      {
+        fail(err.empty() ? "ListTabs failed" : err);
+      }
+      record_check("import_tab_count", import_tabs.size() == expected_tabs,
+                   "count=" + std::to_string(import_tabs.size()));
+
+      std::vector<aw::store::PaneRow> import_panes;
+      if (!import_api.ListPanes(imported_workspace_id, &import_panes, &err))
+      {
+        fail(err.empty() ? "ListPanes failed" : err);
+      }
+      record_check("import_pane_count", import_panes.size() == expected_panes,
+                   "count=" + std::to_string(import_panes.size()));
+
+      bool import_urls_ok = true;
+      std::string import_bad_url;
+      for (const auto &tab : import_tabs)
+      {
+        if (!tab.url_last.empty() && ShareFindUrlWithQueryHash(tab.url_last, &import_bad_url))
+        {
+          import_urls_ok = false;
+          break;
+        }
+      }
+      record_check("import_urls_sanitized", import_urls_ok,
+                   import_urls_ok ? "" : import_bad_url);
+
+      bool offline_found = false;
+      std::string offline_detail;
+      const auto import_workspace_root =
+          import_appdata_dir / "workspaces" / imported_workspace_id;
+      for (const auto &tab : import_tabs)
+      {
+        if (!tab.offline_artifacts_json)
+        {
+          continue;
+        }
+        nlohmann::json parsed;
+        try
+        {
+          parsed = aw::util::ParseJsonStrict(*tab.offline_artifacts_json);
+        }
+        catch (...)
+        {
+          continue;
+        }
+        if (!parsed.is_object())
+        {
+          continue;
+        }
+        const auto mhtml_rel = parsed.value("mhtml_relpath", "");
+        if (mhtml_rel.empty())
+        {
+          continue;
+        }
+        std::error_code file_ec;
+        const auto mhtml_path = import_workspace_root / aw::util::Utf8ToPath(mhtml_rel);
+        if (std::filesystem::exists(mhtml_path, file_ec) && !file_ec)
+        {
+          offline_found = true;
+          offline_detail = mhtml_path.string();
+          break;
+        }
+      }
+      record_check("import_offline_files", offline_found,
+                   offline_detail.empty() ? "missing offline files" : offline_detail);
 
       out.ok = true;
     }
@@ -4343,9 +4244,9 @@ namespace aw::runner
     {
       report_lines.push_back("zip=" + export_zip.string());
     }
-    if (!entry_page_id.empty())
+    if (!imported_workspace_id.empty())
     {
-      report_lines.push_back("entry_page_id=" + entry_page_id);
+      report_lines.push_back("imported_workspace_id=" + imported_workspace_id);
     }
     for (const auto &check : checks)
     {
@@ -4366,7 +4267,8 @@ namespace aw::runner
       for (size_t i = 0; i < report_lines.size(); ++i)
       {
         if (i > 0)
-          combined.append("\n");
+          combined.append("
+");
         combined.append(report_lines[i]);
       }
       out.report = combined;
@@ -4387,6 +4289,7 @@ namespace aw::runner
     }
     return out.ok;
   }
+
 
   bool RunWorkspaceSelfcheck(std::string *warning, std::string *error)
   {
@@ -4821,6 +4724,17 @@ namespace aw::runner
       out.push_back(static_cast<char>(c));
     }
     return out;
+  }
+
+  std::string PathToFileUrl(const std::filesystem::path &path)
+  {
+    std::string out = PathToUtf8(path);
+    for (auto &c : out)
+    {
+      if (c == '\\')
+        c = '/';
+    }
+    return std::string("file:///") + out;
   }
 
   bool ReadSchemaVersionFromDb(sqlite3 *db, int *version, std::string *error)
@@ -6091,20 +6005,36 @@ namespace aw::runner
         return;
       }
       const auto state = live_manager_.GetState();
+      spdlog::info(
+          "livepane.selfcheck attach2 state attached={} pane_id={} tab_id={} "
+          "attached_count={} attach_generation={}",
+          state.attached,
+          state.pane_id,
+          state.tab_id,
+          state.attached_count,
+          state.attach_generation);
       if (!state.attached || state.pane_id != params_.pane2_id ||
           state.tab_id != params_.tab2_id)
       {
-        Finish(false, "live switch state mismatch");
+        Finish(false, "live switch state mismatch attached=" +
+                           std::string(state.attached ? "true" : "false") +
+                           " pane_id=" + state.pane_id +
+                           " tab_id=" + state.tab_id +
+                           " expected_pane_id=" + params_.pane2_id +
+                           " expected_tab_id=" + params_.tab2_id);
         return;
       }
       if (state.attached_count != 1)
       {
-        Finish(false, "live attached_count expected 1");
+        Finish(false, "live attached_count expected 1 actual=" +
+                           std::to_string(state.attached_count));
         return;
       }
       if (state.attach_generation <= first_attach_generation_)
       {
-        Finish(false, "attach generation did not advance");
+        Finish(false, "attach generation did not advance first=" +
+                           std::to_string(first_attach_generation_) +
+                           " current=" + std::to_string(state.attach_generation));
         return;
       }
 
@@ -6125,6 +6055,16 @@ namespace aw::runner
       finished_ = true;
       result_.ok = ok;
       result_.error = error;
+      if (!ok)
+      {
+        spdlog::warn("livepane.selfcheck failed: {}", error);
+      }
+      else
+      {
+        spdlog::info("livepane.selfcheck completed");
+      }
+      spdlog::default_logger()->flush();
+      ExitProcess(ok ? 0 : 1);
       if (browser_)
       {
         browser_->GetHost()->CloseBrowser(true);
@@ -6133,7 +6073,21 @@ namespace aw::runner
       {
         browser_closed_ = true;
         MaybeNotifyDone();
+        return;
       }
+
+      auto self = shared_from_this();
+      PostDelayed(500, [self]()
+                  {
+        if (self->notified_ || !self->finished_)
+        {
+          return;
+        }
+        if (!self->browser_closed_)
+        {
+          self->browser_closed_ = true;
+        }
+        self->MaybeNotifyDone(); });
     }
 
     void MaybeNotifyDone()
@@ -6216,6 +6170,223 @@ namespace aw::runner
     {
       owner_->OnLoadStateChange(isLoading, canGoBack, canGoForward);
     }
+  }
+
+  bool RunLivePaneSelfcheck(const CefMainArgs &main_args,
+                            CefRefPtr<CefApp> app,
+                            std::string *summary,
+                            std::string *error)
+  {
+    const auto run_id =
+        "livepane_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto actions_path = aw::util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to create actions log" : err;
+        return false;
+      }
+    }
+
+    const auto log_dir = aw::util::GetAppDataDir() / "logs";
+    try
+    {
+      aw::util::EnsureDir(log_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    InitLogging(log_dir / "IntegritellentRunner.log");
+
+    const auto html_path = aw::util::GetAppDataDir() / "livepane_selfcheck.html";
+    {
+      std::ofstream out(html_path, std::ios::out | std::ios::binary | std::ios::trunc);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to write livepane selfcheck html";
+        return false;
+      }
+      out << "<!doctype html><html><head><title>Live Pane Selfcheck</title></head>"
+             "<body><h1>Live Pane Selfcheck</h1></body></html>";
+    }
+    const auto file_url = PathToFileUrl(html_path);
+
+    struct LivePaneIds
+    {
+      std::string workspace_id;
+      std::string tab_id;
+      std::string pane_id;
+      std::string tab2_id;
+      std::string pane2_id;
+    };
+
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+    LivePaneIds ids;
+    try
+    {
+      auto future = worker->Post([file_url](aw::store::StoreApi &api)
+                                 {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow workspace;
+        if (!api.CreateWorkspace("Live Pane Selfcheck", std::nullopt, std::nullopt,
+                                 true, &workspace, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        aw::store::TabRow tab1;
+        if (!api.CreateTab(workspace.workspace_id, "Live Tab 1", file_url,
+                           "#0f766e", "unloaded", std::nullopt, std::nullopt,
+                           &tab1, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateTab 1 failed" : err);
+        }
+
+        aw::store::TabRow tab2;
+        if (!api.CreateTab(workspace.workspace_id, "Live Tab 2", file_url,
+                           "#1d4ed8", "unloaded", std::nullopt, std::nullopt,
+                           &tab2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateTab 2 failed" : err);
+        }
+
+        aw::store::PaneRow pane1;
+        if (!api.CreatePane(workspace.workspace_id, tab1.tab_id, 24, 24, 900, 620,
+                            std::nullopt, true, &pane1, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreatePane 1 failed" : err);
+        }
+
+        aw::store::PaneRow pane2;
+        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 48, 900, 620,
+                            std::nullopt, false, &pane2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
+        }
+
+        LivePaneIds out;
+        out.workspace_id = workspace.workspace_id;
+        out.tab_id = tab1.tab_id;
+        out.pane_id = pane1.pane_id;
+        out.tab2_id = tab2.tab_id;
+        out.pane2_id = pane2.pane_id;
+        return out; });
+      ids = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+    worker->StopAndJoin();
+
+    CefSettings settings;
+    settings.no_sandbox = 1;
+    settings.windowless_rendering_enabled = 0;
+    settings.command_line_args_disabled = 0;
+    settings.multi_threaded_message_loop = 0;
+
+    try
+    {
+      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
+      CefString(&settings.resources_dir_path) = exe_dir.wstring();
+      const auto locales_dir = exe_dir / "locales";
+      if (std::filesystem::exists(locales_dir))
+      {
+        CefString(&settings.locales_dir_path) = locales_dir.wstring();
+      }
+    }
+    catch (...)
+    {
+    }
+
+    const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
+    try
+    {
+      aw::util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    CefString(&settings.cache_path) = cache_dir.wstring();
+
+    if (!CefInitialize(main_args, settings, app, nullptr))
+    {
+      if (error)
+        *error = "CefInitialize failed";
+      return false;
+    }
+
+    LivePaneSelfcheck::Params params;
+    params.workspace_id = ids.workspace_id;
+    params.tab_id = ids.tab_id;
+    params.pane_id = ids.pane_id;
+    params.tab2_id = ids.tab2_id;
+    params.pane2_id = ids.pane2_id;
+    params.url = file_url;
+    params.expected_title = "Live Pane Selfcheck";
+    params.bounds = CefRect(0, 0, 900, 620);
+
+    LivePaneSelfcheck::Result result;
+    auto selfcheck = std::make_shared<LivePaneSelfcheck>(
+        params, [&](const LivePaneSelfcheck::Result &r)
+        {
+          result = r;
+          CefQuitMessageLoop();
+        });
+
+    CefPostTask(TID_UI, new LambdaTask([selfcheck]()
+                                       { selfcheck->Start(); }));
+    CefPostDelayedTask(TID_UI, new LambdaTask([selfcheck]()
+                                              { selfcheck->Abort("livepane selfcheck timed out"); }),
+                       20000);
+    CefRunMessageLoop();
+    CefShutdown();
+    CefShutdown();
+    const bool ok = result.ok;
+    if (!ok)
+    {
+      if (error)
+        *error = result.error.empty() ? "livepane selfcheck failed" : result.error;
+    }
+    if (summary)
+    {
+      *summary = result.summary;
+    }
+    return ok;
   }
 
   class RunnerClient final : public CefClient, public CefLifeSpanHandler

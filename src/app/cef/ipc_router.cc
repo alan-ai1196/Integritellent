@@ -264,7 +264,12 @@ namespace aw
       const auto folder = zip_path.parent_path();
       std::string name = TemplateIdFromZip(zip_path);
       std::string description;
-      std::string entry_page_id;
+      int tab_count = 0;
+      int pane_count = 0;
+      bool include_urls = false;
+      bool include_scroll = false;
+      bool include_screenshot = false;
+      bool include_mhtml = false;
 
       const auto manifest_path = folder / "manifest.json";
       if (auto manifest_text = ReadTextFile(manifest_path))
@@ -276,7 +281,16 @@ namespace aw
           {
             name = manifest.value("name", name);
             description = manifest.value("description", "");
-            entry_page_id = manifest.value("entry_page_id", "");
+            tab_count = manifest.value("tab_count", 0);
+            pane_count = manifest.value("pane_count", 0);
+            if (manifest.contains("included") && manifest.at("included").is_object())
+            {
+              const auto &included = manifest.at("included");
+              include_urls = included.value("urls", false);
+              include_scroll = included.value("scroll", false);
+              include_screenshot = included.value("screenshot", false);
+              include_mhtml = included.value("mhtml", false);
+            }
           }
         }
         catch (...)
@@ -291,10 +305,14 @@ namespace aw
       {
         entry["description"] = description;
       }
-      if (!entry_page_id.empty())
-      {
-        entry["entry_page_id"] = entry_page_id;
-      }
+      entry["tab_count"] = tab_count;
+      entry["pane_count"] = pane_count;
+      entry["included"] = nlohmann::json{
+          {"urls", include_urls},
+          {"scroll", include_scroll},
+          {"screenshot", include_screenshot},
+          {"mhtml", include_mhtml},
+      };
       entry["zip_path"] = PathToUtf8(zip_path);
       entry["folder_path"] = PathToUtf8(folder);
       const auto readme_path = folder / "README_share.md";
@@ -2022,9 +2040,25 @@ namespace aw
       if (method == "app.getUiSettings")
       {
         const auto settings = LoadUiSettings();
+        auto share_defaults = settings.value("share_defaults", nlohmann::json::object());
+        if (!share_defaults.is_object())
+        {
+          share_defaults = nlohmann::json::object();
+        }
+        nlohmann::json share_defaults_out;
+        share_defaults_out["include_urls"] = share_defaults.value("include_urls", false);
+        share_defaults_out["include_scroll"] = share_defaults.value("include_scroll", false);
+        share_defaults_out["include_screenshot"] =
+            share_defaults.value("include_screenshot", false);
+        share_defaults_out["include_mhtml"] = share_defaults.value("include_mhtml", false);
         nlohmann::json resp;
         resp["ok"] = true;
         resp["developer_mode"] = settings.value("developer_mode", false);
+        resp["offline_cache_max_mhtml_mb"] =
+            settings.value("offline_cache_max_mhtml_mb", 50);
+        resp["share_defaults"] = share_defaults_out;
+        resp["share_sensitive_prompt_ack"] =
+            settings.value("share_sensitive_prompt_ack", false);
         resp["dev_ui_forced"] = util::IsDevUiForced();
         callback->Success(resp.dump());
         return true;
@@ -2032,22 +2066,83 @@ namespace aw
 
       if (method == "app.setUiSettings")
       {
-        if (!params.contains("developer_mode"))
+        const bool has_dev_mode = params.contains("developer_mode");
+        const bool has_cache_cap = params.contains("offline_cache_max_mhtml_mb");
+        const bool has_share_defaults = params.contains("share_defaults");
+        const bool has_share_ack = params.contains("share_sensitive_prompt_ack");
+        if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack)
         {
-          callback->Failure(400, "app.setUiSettings: missing developer_mode");
+          callback->Failure(400, "app.setUiSettings: no settings provided");
           return true;
         }
-        const bool developer_mode = params.value("developer_mode", false);
         auto settings = LoadUiSettings();
-        settings["developer_mode"] = developer_mode;
+        if (has_dev_mode)
+        {
+          const bool developer_mode = params.value("developer_mode", false);
+          settings["developer_mode"] = developer_mode;
+        }
+        if (has_cache_cap)
+        {
+          const int cap_mb = params.value("offline_cache_max_mhtml_mb", 50);
+          settings["offline_cache_max_mhtml_mb"] = std::max(1, cap_mb);
+        }
+        if (has_share_defaults)
+        {
+          if (!params.at("share_defaults").is_object())
+          {
+            callback->Failure(400, "app.setUiSettings: share_defaults must be object");
+            return true;
+          }
+          const auto &defaults = params.at("share_defaults");
+          nlohmann::json stored;
+          stored["include_urls"] = defaults.value("include_urls", false);
+          stored["include_scroll"] = defaults.value("include_scroll", false);
+          stored["include_screenshot"] = defaults.value("include_screenshot", false);
+          stored["include_mhtml"] = defaults.value("include_mhtml", false);
+          settings["share_defaults"] = stored;
+        }
+        if (has_share_ack)
+        {
+          const bool ack = params.value("share_sensitive_prompt_ack", false);
+          settings["share_sensitive_prompt_ack"] = ack;
+        }
         std::string err;
         if (!WriteUiSettings(settings, &err))
         {
           callback->Failure(500, err.empty() ? "failed to write ui settings" : err);
           return true;
         }
-        callback->Success(nlohmann::json({{"ok", true}, {"developer_mode", developer_mode}})
-                              .dump());
+        nlohmann::json resp;
+        resp["ok"] = true;
+        if (has_dev_mode)
+        {
+          resp["developer_mode"] = settings.value("developer_mode", false);
+        }
+        if (has_cache_cap)
+        {
+          resp["offline_cache_max_mhtml_mb"] =
+              settings.value("offline_cache_max_mhtml_mb", 50);
+        }
+        if (has_share_defaults)
+        {
+          resp["share_defaults"] = settings.value("share_defaults", nlohmann::json::object());
+        }
+        if (has_share_ack)
+        {
+          resp["share_sensitive_prompt_ack"] =
+              settings.value("share_sensitive_prompt_ack", false);
+        }
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "app.requestExit")
+      {
+        if (main_window_)
+        {
+          main_window_->RequestClose();
+        }
+        callback->Success(nlohmann::json({{"ok", true}}).dump());
         return true;
       }
 
@@ -2088,8 +2183,13 @@ namespace aw
       if (method == "share.exportTemplate" || method == "share.exportTemplateSafe")
       {
         integrations::TemplateExportParams opts;
-        opts.workspace_dir = util::GetAppDataDir() / "workspace";
-        opts.adapters_dir = util::GetAppDataDir() / "adapters";
+        const auto workspace_id = params.value("workspace_id", "");
+        if (workspace_id.empty())
+        {
+          callback->Failure(400, "share.exportTemplate: missing workspace_id");
+          return true;
+        }
+        opts.workspace_id = workspace_id;
         const auto out_dir = params.value("out_dir", "");
         if (!out_dir.empty())
         {
@@ -2097,6 +2197,10 @@ namespace aw
         }
         opts.name = params.value("name", "");
         opts.description = params.value("description", "");
+        opts.include_urls = params.value("include_urls", false);
+        opts.include_scroll = params.value("include_scroll", false);
+        opts.include_screenshot = params.value("include_screenshot", false);
+        opts.include_mhtml = params.value("include_mhtml", false);
         auto future = std::async(std::launch::async, [opts]()
                                  {
         auto result = integrations::ExportTemplateSafe(opts);
@@ -2111,7 +2215,6 @@ namespace aw
         resp["readme_path"] = result.readme_path.string();
         resp["share_card_path"] = result.share_card_path.string();
         resp["share_card_text"] = result.share_card_text;
-        resp["entry_page_id"] = result.entry_page_id;
         return OkResponse(resp); });
         StartAsyncResponse(callback, std::move(future));
         return true;
@@ -2143,10 +2246,8 @@ namespace aw
           }
           nlohmann::json resp;
           resp["ok"] = true;
-          resp["workspace_dir"] = result.workspace_dir.string();
-          resp["active_workspace_dir"] = result.active_workspace_dir.string();
-          resp["entry_page_id"] = result.entry_page_id;
-          resp["opened_entry_page_id"] = result.entry_page_id;
+          resp["workspace_id"] = result.workspace_id;
+          resp["workspace_root"] = result.workspace_root.string();
           callback->Success(resp.dump());
         }); })
             .detach();
@@ -2365,6 +2466,120 @@ namespace aw
           return true;
         }
         callback->Success(nlohmann::json({{"ok", true}}).dump());
+        return true;
+      }
+
+      if (method == "live.restoreScroll")
+      {
+        const auto devtools = main_window_->web_devtools();
+        if (!devtools || !main_window_->live_manager() ||
+            !main_window_->live_manager()->attached())
+        {
+          callback->Failure(409, "live.restoreScroll: live pane unavailable");
+          return true;
+        }
+        const bool has_scroll_y =
+            params.contains("scroll_y") && params.at("scroll_y").is_number();
+        const bool has_ratio =
+            params.contains("scroll_ratio") && params.at("scroll_ratio").is_number();
+        if (!has_scroll_y && !has_ratio)
+        {
+          callback->Failure(400, "live.restoreScroll: missing scroll_y or scroll_ratio");
+          return true;
+        }
+        const double scroll_y = params.value("scroll_y", 0.0);
+        const double scroll_ratio = params.value("scroll_ratio", 0.0);
+        const int timeout_ms = params.value("timeout_ms", 3000);
+
+        nlohmann::json p;
+        if (has_scroll_y)
+        {
+          p["expression"] =
+              "(() => { const y=" + std::to_string(scroll_y) +
+              "; window.scrollTo(0, y); return {y: window.scrollY, h: document.documentElement.scrollHeight, vh: window.innerHeight}; })()";
+        }
+        else
+        {
+          p["expression"] =
+              "(() => { const ratio=" + std::to_string(scroll_ratio) +
+              "; const h=document.documentElement.scrollHeight; const vh=window.innerHeight || 1; const y=Math.max(0, (h - vh) * ratio); window.scrollTo(0, y); return {y, h, vh}; })()";
+        }
+        p["returnByValue"] = true;
+        p["awaitPromise"] = true;
+
+        auto done = std::make_shared<bool>(false);
+        PostDelayedToUi(timeout_ms, [callback, done]()
+                        {
+          if (*done) {
+            return;
+          }
+          *done = true;
+          callback->Failure(504, "live.restoreScroll timed out"); });
+
+        devtools->Execute(
+            "Runtime.evaluate", p,
+            [callback, done](bool ok, const nlohmann::json &, const std::string &error)
+            {
+              if (*done)
+              {
+                return;
+              }
+              *done = true;
+              if (!ok)
+              {
+                callback->Failure(500, error.empty() ? "scroll restore failed" : error.c_str());
+                return;
+              }
+              callback->Success(nlohmann::json({{"ok", true}, {"scrolled", true}}).dump());
+            });
+        return true;
+      }
+
+      if (method == "offline.cacheNow")
+      {
+        auto manager = main_window_->offline_cache_manager();
+        if (!manager)
+        {
+          callback->Failure(409, "offline.cacheNow: manager unavailable");
+          return true;
+        }
+        const auto workspace_id = params.value("workspace_id", "");
+        const auto tab_id = params.value("tab_id", "");
+        if (workspace_id.empty() || tab_id.empty())
+        {
+          callback->Failure(400, "offline.cacheNow: missing workspace_id/tab_id");
+          return true;
+        }
+        aw::app::OfflineCacheRequest req;
+        req.workspace_id = workspace_id;
+        req.tab_id = tab_id;
+        req.url = params.value("url", "");
+        req.reason = params.value("reason", "manual");
+        req.capture_scroll = params.value("capture_scroll", true);
+        req.capture_mhtml = params.value("capture_mhtml", true);
+        req.capture_screenshot = params.value("capture_screenshot", true);
+        req.max_mhtml_mb = params.value("max_mhtml_mb", 50);
+        const auto op_id = manager->Enqueue(req);
+        callback->Success(nlohmann::json({{"ok", true}, {"op_id", op_id}}).dump());
+        return true;
+      }
+
+      if (method == "offline.cancel")
+      {
+        auto manager = main_window_->offline_cache_manager();
+        if (!manager)
+        {
+          callback->Failure(409, "offline.cancel: manager unavailable");
+          return true;
+        }
+        const auto op_id = params.value("op_id", "");
+        if (op_id.empty())
+        {
+          callback->Failure(400, "offline.cancel: missing op_id");
+          return true;
+        }
+        const bool canceled = manager->Cancel(op_id);
+        callback->Success(nlohmann::json({{"ok", true}, {"canceled", canceled}}).dump());
         return true;
       }
 

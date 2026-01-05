@@ -9,6 +9,7 @@
 
 #include "app/cef/client_handler.h"
 #include "app/live_browser_manager.h"
+#include "app/offline_cache_manager.h"
 #include "app/operation_manager.h"
 #include "bridge/devtools_client.h"
 #include "bridge/risk_policy.h"
@@ -70,6 +71,10 @@ namespace aw
                                   bool can_go_forward);
 
     LiveBrowserManager *live_manager() const { return live_manager_.get(); }
+    aw::app::OfflineCacheManager *offline_cache_manager() const
+    {
+      return offline_cache_manager_.get();
+    }
 
     // LiveBrowserHost
     CefRefPtr<CefBrowser> GetLiveBrowser() const override { return web_browser_; }
@@ -90,6 +95,7 @@ namespace aw
     void PrimeLogIndexStateToEnd();
     void RequestLogReindex(bool from_beginning);
     bool GetLogIndexerStatus(aw::integrations::LogIndexerStatus *out) const;
+    void RequestClose();
 
   private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
@@ -98,6 +104,7 @@ namespace aw
     void CreateBrowsers();
     void ResizeBrowsers();
     void CloseBrowsers();
+    bool TryStartExitCache();
     void InitWorkspaceServices();
     void ApplyWebPanelBounds();
 
@@ -116,8 +123,10 @@ namespace aw
     std::string web_title_;
     std::optional<std::string> pending_web_url_;
     std::unique_ptr<LiveBrowserManager> live_manager_;
+    std::unique_ptr<aw::app::OfflineCacheManager> offline_cache_manager_;
     CefRect live_bounds_{0, 0, 1, 1};
     bool live_visible_ = false;
+    bool exit_cache_pending_ = false;
     std::shared_ptr<store::StoreWorker> store_worker_;
     std::unique_ptr<integrations::LogIndexerService> log_indexer_;
     std::unique_ptr<integrations::Snapshotter> snapshotter_;

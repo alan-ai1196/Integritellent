@@ -5,10 +5,43 @@
 #include "app/cef/ipc_router.h"
 #include "app/win/main_window.h"
 #include "include/cef_frame.h"
+#include "include/cef_parser.h"
+#include "include/cef_request.h"
 #include "spdlog/spdlog.h"
 
 namespace aw
 {
+  namespace
+  {
+    bool IsHttpUrl(const std::string &url)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      const auto scheme = CefString(&parts.scheme).ToString();
+      return scheme == "http" || scheme == "https";
+    }
+
+    bool IsOfflineUrl(const std::string &url)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      if (CefString(&parts.scheme) != "app")
+      {
+        return false;
+      }
+      if (CefString(&parts.host) != "offline")
+      {
+        return false;
+      }
+      return true;
+    }
+  } // namespace
 
   ClientHandler::ClientHandler(BrowserRole role,
                                MainWindow *main_window,
@@ -83,15 +116,49 @@ namespace aw
 
   bool ClientHandler::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                                      CefRefPtr<CefFrame> frame,
-                                     CefRefPtr<CefRequest> /*request*/,
+                                     CefRefPtr<CefRequest> request,
                                      bool /*user_gesture*/,
                                      bool /*is_redirect*/)
   {
+    if (role_ == BrowserRole::kUi && frame && request)
+    {
+      const auto current = frame->GetURL().ToString();
+      if (IsOfflineUrl(current))
+      {
+        const auto next_url = request->GetURL().ToString();
+        if (IsHttpUrl(next_url))
+        {
+          spdlog::warn("OfflinePreview navigation blocked url={}", next_url);
+          return true;
+        }
+      }
+    }
     if (ipc_router_)
     {
       ipc_router_->router()->OnBeforeBrowse(browser, frame);
     }
     return false;
+  }
+
+  cef_return_value_t ClientHandler::OnBeforeResourceLoad(CefRefPtr<CefBrowser> /*browser*/,
+                                                         CefRefPtr<CefFrame> frame,
+                                                         CefRefPtr<CefRequest> request,
+                                                         CefRefPtr<CefCallback> /*callback*/)
+  {
+    if (role_ == BrowserRole::kUi && frame && request)
+    {
+      const auto current = frame->GetURL().ToString();
+      if (IsOfflineUrl(current))
+      {
+        const auto url = request->GetURL().ToString();
+        if (IsHttpUrl(url))
+        {
+          spdlog::warn("OfflinePreview resource blocked url={}", url);
+          return RV_CANCEL;
+        }
+      }
+    }
+    return RV_CONTINUE;
   }
 
   void ClientHandler::OnLoadError(CefRefPtr<CefBrowser> browser,

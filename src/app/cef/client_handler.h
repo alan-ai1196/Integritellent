@@ -59,6 +59,10 @@ namespace aw
                         CefRefPtr<CefRequest> request,
                         bool user_gesture,
                         bool is_redirect) override;
+    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,
+                                            CefRefPtr<CefFrame> frame,
+                                            CefRefPtr<CefRequest> request,
+                                            CefRefPtr<CefCallback> callback) override;
 
     // CefLoadHandler
     void OnLoadError(CefRefPtr<CefBrowser> browser,

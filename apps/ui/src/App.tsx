@@ -113,6 +113,20 @@ type OpStatusResponse = {
 
 type PickPathResponse = { ok: boolean; path?: string; canceled?: boolean };
 
+type ShareDefaults = {
+  include_urls: boolean;
+  include_scroll: boolean;
+  include_screenshot: boolean;
+  include_mhtml: boolean;
+};
+
+type TemplateIncludes = {
+  urls: boolean;
+  scroll: boolean;
+  screenshot: boolean;
+  mhtml: boolean;
+};
+
 type ShareExportResponse = {
   ok: boolean;
   output_dir?: string;
@@ -120,15 +134,12 @@ type ShareExportResponse = {
   readme_path?: string;
   share_card_path?: string;
   share_card_text?: string;
-  entry_page_id?: string;
 };
 
 type ShareImportResponse = {
   ok: boolean;
-  workspace_dir?: string;
-  active_workspace_dir?: string;
-  entry_page_id?: string;
-  opened_entry_page_id?: string;
+  workspace_id?: string;
+  workspace_root?: string;
 };
 
 type BuildInfoResponse = {
@@ -238,13 +249,29 @@ type UiSettingsResponse = {
   ok: boolean;
   developer_mode?: boolean;
   dev_ui_forced?: boolean;
+  offline_cache_max_mhtml_mb?: number;
+  share_defaults?: ShareDefaults;
+  share_sensitive_prompt_ack?: boolean;
+};
+
+type PanePreviewMode = "screenshot" | "offline";
+
+type OfflineCacheUiState = {
+  op_id: string;
+  tab_id: string;
+  reason: string;
+  state: "running" | "success" | "failed" | "canceled" | "timeout";
+  status: OpStatusResponse | null;
+  error?: string;
 };
 
 type TemplateEntry = {
   id: string;
   name: string;
   description?: string;
-  entry_page_id?: string;
+  tab_count?: number;
+  pane_count?: number;
+  included?: TemplateIncludes;
   zip_path: string;
   folder_path?: string;
   readme_path?: string;
@@ -295,6 +322,17 @@ function formatTs(ms?: number | null) {
 function shortText(value: string, max = 32) {
   if (value.length <= max) return value;
   return `${value.slice(0, max - 3)}...`;
+}
+
+function templateIncludesLabel(entry: TemplateEntry) {
+  const included = entry.included;
+  if (!included) return "none";
+  const labels: string[] = [];
+  if (included.urls) labels.push("URLs");
+  if (included.scroll) labels.push("scroll");
+  if (included.screenshot) labels.push("screenshots");
+  if (included.mhtml) labels.push("MHTML");
+  return labels.length ? labels.join(", ") : "none";
 }
 
 function parseSchemaJson(raw?: string): SchemaJson | null {
@@ -498,6 +536,19 @@ export function App() {
   const [shareImporting, setShareImporting] = useState<boolean>(false);
   const [shareImportError, setShareImportError] = useState<string>("");
   const [shareImportBanner, setShareImportBanner] = useState<string>("");
+  const [shareIncludeUrls, setShareIncludeUrls] = useState<boolean>(false);
+  const [shareIncludeScroll, setShareIncludeScroll] = useState<boolean>(false);
+  const [shareIncludeScreenshot, setShareIncludeScreenshot] = useState<boolean>(false);
+  const [shareIncludeMhtml, setShareIncludeMhtml] = useState<boolean>(false);
+  const [shareSensitivePromptAck, setShareSensitivePromptAck] = useState<boolean>(false);
+  const [shareSensitivePromptOpen, setShareSensitivePromptOpen] =
+    useState<boolean>(false);
+  const [shareSensitivePromptDontAsk, setShareSensitivePromptDontAsk] =
+    useState<boolean>(false);
+  const [sharePendingToggle, setSharePendingToggle] = useState<{
+    key: keyof ShareDefaults;
+    value: boolean;
+  } | null>(null);
   const [templatesBuiltIn, setTemplatesBuiltIn] = useState<TemplateEntry[]>([]);
   const [templatesUser, setTemplatesUser] = useState<TemplateEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState<boolean>(false);
@@ -535,6 +586,15 @@ export function App() {
     attach_generation: 0
   });
   const [liveError, setLiveError] = useState<string>("");
+  const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
+    null
+  );
+  const [offlineCacheMaxMb, setOfflineCacheMaxMb] = useState<number>(50);
+  const [offlineCacheMaxMbDraft, setOfflineCacheMaxMbDraft] =
+    useState<string>("50");
+  const [panePreviewModes, setPanePreviewModes] = useState<
+    Record<string, PanePreviewMode>
+  >({});
   const workspaceRootId = "page_home";
   const effectiveDeveloperMode = developerMode || developerModeForced;
   const settingsTabs: SettingsSection[] = [
@@ -567,6 +627,11 @@ export function App() {
   const activePaneForLive =
     activeTabPanes.find((pane) => pane.is_focused) ?? activeTabPanes[0] ?? null;
   const liveAttachedToActive = liveState.attached && liveState.tab_id === activeTabId;
+  const activePanePreviewMode = activePaneForLive
+    ? panePreviewModes[activePaneForLive.pane_id]
+    : undefined;
+  const activePaneIsOfflinePreview =
+    Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
 
   // Derived data for the REBUILD wizard panel (referenced by render helpers below).
   // Keep these above any closures/JSX that access them to avoid TS TDZ errors.
@@ -582,6 +647,8 @@ export function App() {
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
   const panesRef = React.useRef<WorkbenchPane[]>([]);
   const dragStateRef = React.useRef<PaneDragState | null>(null);
+  const offlineCacheRunRef = React.useRef<number>(0);
+  const liveScrollRestoreRef = React.useRef<Record<string, number>>({});
 
   useEffect(() => {
     (async () => {
@@ -601,6 +668,17 @@ export function App() {
         const forced = Boolean(resp.dev_ui_forced);
         setDeveloperMode(Boolean(resp.developer_mode) || forced);
         setDeveloperModeForced(forced);
+        if (typeof resp.offline_cache_max_mhtml_mb === "number") {
+          setOfflineCacheMaxMb(resp.offline_cache_max_mhtml_mb);
+          setOfflineCacheMaxMbDraft(String(resp.offline_cache_max_mhtml_mb));
+        }
+        if (resp.share_defaults) {
+          setShareIncludeUrls(Boolean(resp.share_defaults.include_urls));
+          setShareIncludeScroll(Boolean(resp.share_defaults.include_scroll));
+          setShareIncludeScreenshot(Boolean(resp.share_defaults.include_screenshot));
+          setShareIncludeMhtml(Boolean(resp.share_defaults.include_mhtml));
+        }
+        setShareSensitivePromptAck(Boolean(resp.share_sensitive_prompt_ack));
       } catch {
         setDeveloperMode(false);
         setDeveloperModeForced(false);
@@ -611,6 +689,28 @@ export function App() {
   useEffect(() => {
     void loadWorkbenchState();
   }, []);
+
+  useEffect(() => {
+    const handleExitCache = () => {
+      const liveTabId = liveState.tab_id;
+      const liveTab = liveTabId
+        ? workbenchTabs.find((row) => row.tab_id === liveTabId)
+        : null;
+      (async () => {
+        try {
+          if (liveState.attached && liveTab) {
+            await startOfflineCache(liveTab, "app_exit");
+          }
+        } finally {
+          await nativeCall("app.requestExit", {});
+        }
+      })();
+    };
+    window.addEventListener("app-exit-cache", handleExitCache as EventListener);
+    return () => {
+      window.removeEventListener("app-exit-cache", handleExitCache as EventListener);
+    };
+  }, [liveState.attached, liveState.tab_id, workbenchTabs]);
 
   useEffect(() => {
     let alive = true;
@@ -628,6 +728,22 @@ export function App() {
 
   useEffect(() => {
     panesRef.current = workbenchPanes;
+  }, [workbenchPanes]);
+
+  useEffect(() => {
+    setPanePreviewModes((prev) => {
+      const next: Record<string, PanePreviewMode> = {};
+      const ids = new Set(workbenchPanes.map((pane) => pane.pane_id));
+      let changed = false;
+      for (const [key, value] of Object.entries(prev)) {
+        if (ids.has(key)) {
+          next[key] = value;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [workbenchPanes]);
 
   useEffect(() => {
@@ -705,13 +821,17 @@ export function App() {
       setAddressValue("");
       return;
     }
+    if (activePaneIsOfflinePreview) {
+      setAddressValue(`offline://${activeTabId}`);
+      return;
+    }
     if (liveState.attached && liveState.tab_id === activeTabId) {
       setAddressValue(liveState.url ?? "");
       return;
     }
     const tab = workbenchTabs.find((row) => row.tab_id === activeTabId);
     setAddressValue(tab?.url_last ?? "");
-  }, [activeTabId, liveState, workbenchTabs]);
+  }, [activeTabId, activePaneIsOfflinePreview, liveState, workbenchTabs]);
 
   useEffect(() => {
     if (!liveState.attached || !liveState.tab_id) return;
@@ -724,6 +844,43 @@ export function App() {
       void updateTabTitle(liveState.tab_id, liveState.title);
     }
   }, [liveState, workbenchTabs]);
+
+  useEffect(() => {
+    if (!liveState.attached || !liveState.tab_id) return;
+    const tab = workbenchTabs.find((row) => row.tab_id === liveState.tab_id);
+    if (!tab) return;
+    const nextState = liveState.loading ? "live_loading" : "live_ready";
+    if (tab.resume_state !== nextState) {
+      void updateTabResumeState(liveState.tab_id, nextState);
+    }
+  }, [liveState.attached, liveState.loading, liveState.tab_id, workbenchTabs]);
+
+  useEffect(() => {
+    if (!liveState.attached || liveState.loading || !liveState.tab_id) return;
+    const tab = workbenchTabs.find((row) => row.tab_id === liveState.tab_id);
+    if (!tab || !tab.last_scroll || typeof tab.last_scroll !== "object") return;
+    const scrollY =
+      typeof tab.last_scroll.y === "number" ? tab.last_scroll.y : null;
+    const scrollRatio =
+      typeof tab.last_scroll.ratio === "number" ? tab.last_scroll.ratio : null;
+    if (scrollY === null && scrollRatio === null) return;
+    const gen = liveState.attach_generation;
+    if (liveScrollRestoreRef.current[tab.tab_id] === gen) return;
+    liveScrollRestoreRef.current[tab.tab_id] = gen;
+    const params: Record<string, any> = { timeout_ms: 3000 };
+    if (scrollY !== null) {
+      params.scroll_y = scrollY;
+    } else if (scrollRatio !== null) {
+      params.scroll_ratio = scrollRatio;
+    }
+    void callLive("live.restoreScroll", params, { timeoutMs: 3500, silent: true });
+  }, [
+    liveState.attached,
+    liveState.loading,
+    liveState.tab_id,
+    liveState.attach_generation,
+    workbenchTabs
+  ]);
 
   useEffect(() => {
     const defaults = { workbench: true, tabs: true, timeline: true, templates: true };
@@ -994,6 +1151,59 @@ export function App() {
     };
   }
 
+  function getOfflineArtifacts(tab?: WorkbenchTab | null) {
+    if (!tab || !tab.offline_artifacts || typeof tab.offline_artifacts !== "object") {
+      return null;
+    }
+    return tab.offline_artifacts as Record<string, any>;
+  }
+
+  function hasOfflineMhtml(tab?: WorkbenchTab | null) {
+    const artifacts = getOfflineArtifacts(tab);
+    return Boolean(artifacts && typeof artifacts.mhtml_relpath === "string");
+  }
+
+  function getEffectiveResumeState(tab?: WorkbenchTab | null) {
+    if (!tab) return "unloaded";
+    const state = tab.resume_state || "unloaded";
+    if (state.startsWith("live_")) {
+      if (!liveState.attached || liveState.tab_id !== tab.tab_id) {
+        return hasOfflineMhtml(tab) ? "offline_ready" : "unloaded";
+      }
+    }
+    return state;
+  }
+
+  function offlineAssetUrl(workspaceId: string, relpath: string) {
+    const trimmed = relpath.replace(/^\/+/, "");
+    return `app://offline/${workspaceId}/${trimmed}`;
+  }
+
+  function offlinePreviewUrl(workspaceId: string, tab: WorkbenchTab) {
+    const scroll = tab.last_scroll && typeof tab.last_scroll === "object" ? tab.last_scroll : null;
+    const scrollY = typeof scroll?.y === "number" ? scroll.y : null;
+    const scrollRatio = typeof scroll?.ratio === "number" ? scroll.ratio : null;
+    const params: string[] = [];
+    if (scrollY !== null) {
+      params.push(`y=${scrollY}`);
+    } else if (scrollRatio !== null) {
+      params.push(`ratio=${scrollRatio}`);
+    }
+    const qs = params.length ? `?${params.join("&")}` : "";
+    return `app://offline/${workspaceId}/preview/${tab.tab_id}${qs}`;
+  }
+
+  function offlineUnavailableReason(tab?: WorkbenchTab | null) {
+    const artifacts = getOfflineArtifacts(tab);
+    if (!artifacts) return "";
+    const code =
+      typeof artifacts.last_error_code === "string" ? artifacts.last_error_code : "";
+    const message =
+      typeof artifacts.last_error_message === "string" ? artifacts.last_error_message : "";
+    if (code && message) return `${code}: ${message}`;
+    return code || message;
+  }
+
   async function loadWorkbenchState() {
     setWorkbenchLoading(true);
     setWorkbenchError("");
@@ -1086,6 +1296,13 @@ export function App() {
 
   async function attachLive(pane: WorkbenchPane) {
     setLiveError("");
+    if (
+      liveState.attached &&
+      liveState.tab_id &&
+      liveState.tab_id !== pane.tab_id
+    ) {
+      await maybeCacheLiveTab("tab_blur");
+    }
     const bounds = getPaneBounds(pane.pane_id);
     if (!bounds) {
       setLiveError("Live attach failed: pane bounds unavailable.");
@@ -1098,13 +1315,30 @@ export function App() {
     });
     if (!resp) return;
     setLiveState(normalizeLiveState(resp.state));
-    await setActiveTab(pane.tab_id);
+    setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "screenshot" }));
+    await updateTabResumeState(pane.tab_id, "live_loading");
+    await selectTab(pane.tab_id, { skipCache: true });
   }
 
-  async function detachLive() {
+  async function detachLive(opts?: { skipCache?: boolean }) {
     setLiveError("");
+    const prevTabId = liveState.tab_id;
+    if (!opts?.skipCache && liveState.attached) {
+      await maybeCacheLiveTab("live_detach");
+    }
     await callLive("live.detach", {});
     await refreshLiveState({ silent: true });
+    if (prevTabId) {
+      const tab = workbenchTabs.find((row) => row.tab_id === prevTabId) || null;
+      const artifacts = getOfflineArtifacts(tab);
+      let nextState = "unloaded";
+      if (hasOfflineMhtml(tab)) {
+        nextState = "offline_ready";
+      } else if (artifacts) {
+        nextState = "offline_unavailable";
+      }
+      await updateTabResumeState(prevTabId, nextState);
+    }
   }
 
   async function navigateLive(url: string) {
@@ -1120,6 +1354,10 @@ export function App() {
   async function commitAddress() {
     const nextUrl = addressValue.trim();
     if (!activeTabId) return;
+    if (activePaneIsOfflinePreview) {
+      setLiveError("Exit offline preview to edit the address.");
+      return;
+    }
     await updateTabUrl(activeTabId, nextUrl);
     if (liveAttachedToActive && nextUrl) {
       await navigateLive(nextUrl);
@@ -1239,10 +1477,16 @@ export function App() {
   async function switchWorkspace(workspaceId: string) {
     if (!workspaceId || workspaceId === activeWorkspaceId) return;
     setWorkspaceActionError("");
+    if (liveState.attached) {
+      await maybeCacheLiveTab("workspace_switch");
+      await detachLive({ skipCache: true });
+    }
     setActiveWorkspaceId(workspaceId);
     setActiveTabId("");
     setWorkbenchTabs([]);
     setWorkbenchPanes([]);
+    setPanePreviewModes({});
+    setOfflineCacheState(null);
     try {
       await nativeCall("workspace.switch", { workspace_id: workspaceId });
     } catch (e) {
@@ -1268,13 +1512,13 @@ export function App() {
       });
       const tab = resp.tab;
       setWorkbenchTabs((prev) => [...prev, tab]);
-      await setActiveTab(tab.tab_id);
+      await selectTab(tab.tab_id, { skipCache: true });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
   }
 
-  async function setActiveTab(tabId: string) {
+  async function setActiveTabRaw(tabId: string) {
     setActiveTabId(tabId);
     if (!activeWorkspaceId || !tabId) return;
     try {
@@ -1282,6 +1526,14 @@ export function App() {
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
+  }
+
+  async function selectTab(tabId: string, opts?: { skipCache?: boolean }) {
+    if (!tabId || tabId === activeTabId) return;
+    if (!opts?.skipCache && liveState.attached && liveState.tab_id !== tabId) {
+      await maybeCacheLiveTab("tab_blur");
+    }
+    await setActiveTabRaw(tabId);
   }
 
   async function updateTabUrl(tabId: string, nextUrl: string) {
@@ -1303,6 +1555,18 @@ export function App() {
     );
     try {
       await nativeCall("tab.update", { tab_id: tabId, title_last: nextTitle });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function updateTabResumeState(tabId: string, resumeState: string) {
+    if (!tabId) return;
+    setWorkbenchTabs((prev) =>
+      prev.map((tab) => (tab.tab_id === tabId ? { ...tab, resume_state: resumeState } : tab))
+    );
+    try {
+      await nativeCall("tab.update", { tab_id: tabId, resume_state: resumeState });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -1519,10 +1783,43 @@ export function App() {
               >
                 {sortedWorkbenchPanes.map((pane) => {
                   const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
-                  const resumeState = tab?.resume_state ?? "unloaded";
+                  const resumeState = getEffectiveResumeState(tab);
                   const isLivePane = liveState.attached && liveState.pane_id === pane.pane_id;
+                  const isLiveTab = liveState.attached && liveState.tab_id === pane.tab_id;
                   const showUnloaded = resumeState === "unloaded" && !isLivePane;
                   const showOfflineReady = resumeState === "offline_ready" && !isLivePane;
+                  const showOfflineUnavailable =
+                    resumeState === "offline_unavailable" && !isLivePane;
+                  const artifacts = getOfflineArtifacts(tab);
+                  const screenshotRel =
+                    artifacts && typeof artifacts.screenshot_relpath === "string"
+                      ? artifacts.screenshot_relpath
+                      : "";
+                  const screenshotUrl =
+                    screenshotRel && activeWorkspaceId
+                      ? offlineAssetUrl(activeWorkspaceId, screenshotRel)
+                      : "";
+                  const canOfflinePreview =
+                    resumeState === "offline_ready" &&
+                    artifacts &&
+                    typeof artifacts.mhtml_relpath === "string";
+                  const previewMode = panePreviewModes[pane.pane_id] ?? "screenshot";
+                  const showOfflinePreview =
+                    Boolean(canOfflinePreview) &&
+                    previewMode === "offline" &&
+                    !isLivePane &&
+                    Boolean(activeWorkspaceId);
+                  const cacheState =
+                    offlineCacheState && offlineCacheState.tab_id === tab?.tab_id
+                      ? offlineCacheState
+                      : null;
+                  const cacheRunning = cacheState?.state === "running";
+                  const cacheBusy = offlineCacheState?.state === "running";
+                  const cacheError =
+                    cacheState?.state === "failed" || cacheState?.state === "timeout"
+                      ? cacheState.error || "Offline cache failed"
+                      : "";
+                  const offlineReason = offlineUnavailableReason(tab);
                   return (
                     <div
                       key={pane.pane_id}
@@ -1554,6 +1851,9 @@ export function App() {
                         {!showUnloaded && showOfflineReady ? (
                           <span className="pane-dot offline" />
                         ) : null}
+                        {showOfflineUnavailable ? (
+                          <span className="pane-dot unavailable" />
+                        ) : null}
                         <button
                           className="pane-close"
                           onClick={(event) => {
@@ -1564,26 +1864,145 @@ export function App() {
                           x
                         </button>
                       </div>
-                      <div className="pane-body">
-                        <div className="pane-placeholder">
-                          <div className="pane-placeholder-title">
-                            {tab?.title_last || "Untitled tab"}
-                          </div>
-                          <div className="pane-placeholder-url">
-                            {tab?.url_last || "No URL set"}
-                          </div>
-                          <div className="pane-placeholder-meta">
-                            {resumeState.replace("_", " ")}
-                          </div>
-                          <div className="pane-actions">
-                            <button disabled={!showOfflineReady}>Offline preview</button>
-                            {isLivePane ? (
-                              <button onClick={() => void detachLive()}>Unload</button>
-                            ) : (
-                              <button onClick={() => void attachLive(pane)}>Load Live</button>
-                            )}
-                          </div>
-                        </div>
+                      <div
+                        className={`pane-body ${showOfflinePreview ? "offline-preview" : ""}`}
+                        onClick={() => {
+                          if (showOfflineReady && !isLivePane) {
+                            setPanePreviewModes((prev) => ({
+                              ...prev,
+                              [pane.pane_id]: "offline"
+                            }));
+                          }
+                        }}
+                      >
+                        {showOfflinePreview && tab && activeWorkspaceId ? (
+                          <>
+                            <iframe
+                              className="pane-offline-frame"
+                              title={`Offline preview ${tab.tab_id}`}
+                              src={offlinePreviewUrl(activeWorkspaceId, tab)}
+                            />
+                            <div className="pane-offline-banner">
+                              <span>Offline preview</span>
+                              <button
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void attachLive(pane);
+                                }}
+                              >
+                                Load Live
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            {screenshotUrl ? (
+                              <img
+                                className="pane-screenshot"
+                                src={screenshotUrl}
+                                alt="Offline screenshot"
+                              />
+                            ) : null}
+                            <div className="pane-placeholder">
+                              <div className="pane-placeholder-title">
+                                {tab?.title_last || "Untitled tab"}
+                              </div>
+                              <div className="pane-placeholder-url">
+                                {tab?.url_last || "No URL set"}
+                              </div>
+                              <div className="pane-placeholder-meta">
+                                {resumeState.replace("_", " ")}
+                              </div>
+                              {showOfflineUnavailable ? (
+                                <div className="pane-placeholder-warning">
+                                  Offline unavailable{offlineReason ? `: ${offlineReason}` : ""}
+                                </div>
+                              ) : null}
+                              {cacheRunning ? (
+                                <div className="pane-op">
+                                  <span className="muted">
+                                    {cacheState?.status?.message || "Caching offline..."}
+                                  </span>
+                                  <button onClick={() => void cancelOfflineCache()}>
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : null}
+                              {cacheError ? (
+                                <div className="pane-op">
+                                  <span className="muted">{cacheError}</span>
+                                  <button
+                                    onClick={() => {
+                                      if (tab) void startOfflineCache(tab, "manual");
+                                    }}
+                                  >
+                                    Retry
+                                  </button>
+                                  <button
+                                    onClick={() =>
+                                      void copyDiagnostics("offline_cache", {
+                                        op_id: cacheState?.op_id,
+                                        tab_id: tab?.tab_id,
+                                        pane_id: pane.pane_id,
+                                        workspace_id: activeWorkspaceId,
+                                        reason: cacheState?.reason,
+                                        max_mhtml_mb: offlineCacheMaxMb,
+                                        capture_mhtml: true,
+                                        capture_screenshot: true,
+                                        capture_scroll: true,
+                                        status: cacheState?.status
+                                      })
+                                    }
+                                  >
+                                    Copy diagnostics
+                                  </button>
+                                </div>
+                              ) : null}
+                              <div className="pane-actions">
+                                <button
+                                  disabled={!showOfflineReady}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setPanePreviewModes((prev) => ({
+                                      ...prev,
+                                      [pane.pane_id]: "offline"
+                                    }));
+                                  }}
+                                >
+                                  Offline preview
+                                </button>
+                                <button
+                                  disabled={!isLiveTab || cacheBusy}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (tab) void startOfflineCache(tab, "manual");
+                                  }}
+                                >
+                                  Cache Now
+                                </button>
+                                {isLivePane ? (
+                                  <button
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void detachLive();
+                                    }}
+                                  >
+                                    Unload
+                                  </button>
+                                ) : (
+                                  <button
+                                    onClick={(event) => {
+                                      event.stopPropagation();
+                                      void attachLive(pane);
+                                    }}
+                                  >
+                                    Load Live
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </>
+                        )}
                       </div>
                       <div
                         className="pane-resize"
@@ -2428,7 +2847,7 @@ export function App() {
                     setSettingsSection("Share Defaults");
                   }}
                 >
-                  Export Template (Safe)
+                  Export Template
                 </button>
                 <button onClick={() => void importShareTemplate()} disabled={shareImporting}>
                   {shareImporting ? "Importing..." : "Import Template"}
@@ -2452,10 +2871,12 @@ export function App() {
                           {entry.description || "No description provided."}
                         </div>
                         <div className="template-meta">
-                          Entry page:{" "}
-                          <span className="mono">
-                            {entry.entry_page_id ? shortText(entry.entry_page_id, 18) : "-"}
-                          </span>
+                          Tabs: <span className="mono">{entry.tab_count ?? "-"}</span> · Panes:{" "}
+                          <span className="mono">{entry.pane_count ?? "-"}</span>
+                        </div>
+                        <div className="template-meta">
+                          Includes:{" "}
+                          <span className="mono">{templateIncludesLabel(entry)}</span>
                         </div>
                         <div className="template-actions">
                           <button onClick={() => void importTemplateFromList(entry.zip_path)}>
@@ -2493,10 +2914,12 @@ export function App() {
                           {entry.description || "No description provided."}
                         </div>
                         <div className="template-meta">
-                          Entry page:{" "}
-                          <span className="mono">
-                            {entry.entry_page_id ? shortText(entry.entry_page_id, 18) : "-"}
-                          </span>
+                          Tabs: <span className="mono">{entry.tab_count ?? "-"}</span> · Panes:{" "}
+                          <span className="mono">{entry.pane_count ?? "-"}</span>
+                        </div>
+                        <div className="template-meta">
+                          Includes:{" "}
+                          <span className="mono">{templateIncludesLabel(entry)}</span>
                         </div>
                         <div className="template-actions">
                           <button onClick={() => void importTemplateFromList(entry.zip_path)}>
@@ -2667,12 +3090,11 @@ export function App() {
                     <div>Share Defaults</div>
                     <div className="spacer" />
                     <button onClick={() => void exportShareTemplate()} disabled={shareExporting}>
-                      {shareExporting ? "Exporting..." : "Export Template (Safe)"}
+                      {shareExporting ? "Exporting..." : "Export Template"}
                     </button>
                   </div>
                   <div className="muted" style={{ marginTop: 6 }}>
-                    Safe template export. URLs are sanitized. Runs, logs, snapshots, and sessions
-                    are excluded.
+                    Export Workbench canvas state. Sensitive fields default OFF and are remembered.
                   </div>
                   <div className="share-form">
                     <label className="share-field">
@@ -2693,6 +3115,46 @@ export function App() {
                         placeholder="Short description"
                         rows={3}
                       />
+                    </label>
+                  </div>
+                  <div className="share-options">
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={shareIncludeUrls}
+                        onChange={(e) => requestShareToggle("include_urls", e.target.checked)}
+                      />
+                      <span>Include URLs (sanitized)</span>
+                    </label>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={shareIncludeScroll}
+                        onChange={(e) =>
+                          requestShareToggle("include_scroll", e.target.checked)
+                        }
+                      />
+                      <span>Include scroll restore</span>
+                    </label>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={shareIncludeScreenshot}
+                        onChange={(e) =>
+                          requestShareToggle("include_screenshot", e.target.checked)
+                        }
+                      />
+                      <span>Include screenshots</span>
+                    </label>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={shareIncludeMhtml}
+                        onChange={(e) =>
+                          requestShareToggle("include_mhtml", e.target.checked)
+                        }
+                      />
+                      <span>Include MHTML offline preview</span>
                     </label>
                   </div>
                   <div className="share-actions">
@@ -2729,8 +3191,8 @@ export function App() {
                     <div>Privacy</div>
                   </div>
                   <div className="muted" style={{ marginTop: 6 }}>
-                    Template exports default to privacy-safe settings. Configure sensitive
-                    defaults in Share Defaults when available.
+                    Template exports default to privacy-safe settings. Enable URLs, scroll,
+                    screenshots, or MHTML in Share Defaults only when you intend to share them.
                   </div>
                 </div>
               ) : null}
@@ -2764,6 +3226,32 @@ export function App() {
                   </div>
                   {effectiveDeveloperMode ? (
                     <>
+                      <div className="card">
+                        <div className="workspace-header">
+                          <div>Offline cache</div>
+                        </div>
+                        <div className="muted" style={{ marginTop: 6 }}>
+                          Max MHTML size in MB. Larger pages store screenshots only.
+                        </div>
+                        <div className="field-row" style={{ marginTop: 10 }}>
+                          <input
+                            type="number"
+                            min={1}
+                            value={offlineCacheMaxMbDraft}
+                            onChange={(e) => setOfflineCacheMaxMbDraft(e.target.value)}
+                          />
+                          <button
+                            onClick={() => {
+                              const parsed = parseInt(offlineCacheMaxMbDraft, 10);
+                              if (Number.isFinite(parsed)) {
+                                void updateOfflineCacheMaxMb(parsed);
+                              }
+                            }}
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      </div>
                       <div className="card">
                         <div className="workspace-header">
                           <div>Developer controls</div>
@@ -3073,9 +3561,17 @@ export function App() {
     setShareExporting(true);
     setShareExportError("");
     try {
+      if (!activeWorkspaceId) {
+        throw new Error("Select a workspace to export.");
+      }
       const params: Record<string, any> = {
+        workspace_id: activeWorkspaceId,
         name: shareName,
-        description: shareDescription
+        description: shareDescription,
+        include_urls: shareIncludeUrls,
+        include_scroll: shareIncludeScroll,
+        include_screenshot: shareIncludeScreenshot,
+        include_mhtml: shareIncludeMhtml
       };
       if (shareOutDir) {
         params.out_dir = shareOutDir;
@@ -3137,18 +3633,14 @@ export function App() {
     const resp = await nativeCall<ShareImportResponse>("share.importTemplateSafe", {
       zip_path: zipPath
     });
-    const entry = resp.entry_page_id ?? resp.opened_entry_page_id ?? "";
     setShareImportBanner(
-      "Imported template. No account/session data included. URLs are sanitized."
+      "Imported template into a new workspace. Privacy defaults were respected."
     );
-    setActiveSection("Workspace");
-    setWorkspaceSchemaId("pages");
-    setWorkspaceViewId("");
-    setSelectedRowId(entry);
-    setSelectedEventId("");
-    setRunDetail(null);
-    setEventPayload(null);
-    setSelectedPageId(entry);
+    if (resp.workspace_id) {
+      await nativeCall("workspace.switch", { workspace_id: resp.workspace_id });
+      await loadWorkbenchState();
+      setActiveSection("Workbench");
+    }
   }
 
   async function importTemplateFromList(zipPath: string) {
@@ -3173,6 +3665,82 @@ export function App() {
     } catch {
       setDeveloperMode(prev);
     }
+  }
+
+  async function updateOfflineCacheMaxMb(nextValue: number) {
+    const prev = offlineCacheMaxMb;
+    const sanitized = Math.max(1, nextValue);
+    setOfflineCacheMaxMb(sanitized);
+    setOfflineCacheMaxMbDraft(String(sanitized));
+    try {
+      await nativeCall("app.setUiSettings", {
+        offline_cache_max_mhtml_mb: sanitized
+      });
+    } catch {
+      setOfflineCacheMaxMb(prev);
+      setOfflineCacheMaxMbDraft(String(prev));
+    }
+  }
+
+  function currentShareDefaults(): ShareDefaults {
+    return {
+      include_urls: shareIncludeUrls,
+      include_scroll: shareIncludeScroll,
+      include_screenshot: shareIncludeScreenshot,
+      include_mhtml: shareIncludeMhtml
+    };
+  }
+
+  async function applyShareDefaults(next: ShareDefaults) {
+    const prev = currentShareDefaults();
+    setShareIncludeUrls(next.include_urls);
+    setShareIncludeScroll(next.include_scroll);
+    setShareIncludeScreenshot(next.include_screenshot);
+    setShareIncludeMhtml(next.include_mhtml);
+    try {
+      await nativeCall("app.setUiSettings", { share_defaults: next });
+    } catch {
+      setShareIncludeUrls(prev.include_urls);
+      setShareIncludeScroll(prev.include_scroll);
+      setShareIncludeScreenshot(prev.include_screenshot);
+      setShareIncludeMhtml(prev.include_mhtml);
+    }
+  }
+
+  async function updateShareSensitiveAck(next: boolean) {
+    const prev = shareSensitivePromptAck;
+    setShareSensitivePromptAck(next);
+    try {
+      await nativeCall("app.setUiSettings", { share_sensitive_prompt_ack: next });
+    } catch {
+      setShareSensitivePromptAck(prev);
+    }
+  }
+
+  function requestShareToggle(key: keyof ShareDefaults, value: boolean) {
+    if (value && !shareSensitivePromptAck) {
+      setSharePendingToggle({ key, value });
+      setShareSensitivePromptOpen(true);
+      return;
+    }
+    const next = { ...currentShareDefaults(), [key]: value };
+    void applyShareDefaults(next as ShareDefaults);
+  }
+
+  async function confirmShareSensitivePrompt(confirmed: boolean) {
+    const pending = sharePendingToggle;
+    setSharePendingToggle(null);
+    setShareSensitivePromptOpen(false);
+    if (!confirmed || !pending) {
+      setShareSensitivePromptDontAsk(false);
+      return;
+    }
+    const next = { ...currentShareDefaults(), [pending.key]: pending.value };
+    await applyShareDefaults(next as ShareDefaults);
+    if (shareSensitivePromptDontAsk) {
+      await updateShareSensitiveAck(true);
+    }
+    setShareSensitivePromptDontAsk(false);
   }
 
   async function refreshTemplates() {
@@ -3215,13 +3783,17 @@ export function App() {
     }
   }
 
-  async function copyDiagnostics(kind: "freeze" | "reindex", payload: any) {
+  async function copyDiagnostics(
+    kind: "freeze" | "reindex" | "offline_cache",
+    payload: any
+  ) {
     // Best-effort diagnostics that work even when DevTools is gated.
     let tail: any = null;
     try {
       tail = await nativeCall<any>("tailLogs", {
         max_lines: 250,
-        filter: kind === "freeze" ? "Freeze" : "Reindex"
+        filter:
+          kind === "freeze" ? "Freeze" : kind === "reindex" ? "Reindex" : "OfflineCache"
       });
     } catch {
       // ignore
@@ -3264,6 +3836,114 @@ export function App() {
       await sleep(pollMs);
     }
     throw new OpTimedOutError(opId, last);
+  }
+
+  async function startOfflineCache(
+    tab: WorkbenchTab,
+    reason: string,
+    opts?: { timeoutMs?: number }
+  ) {
+    if (!activeWorkspaceId || !tab.tab_id) return null;
+    if (!liveState.attached || liveState.tab_id !== tab.tab_id) {
+      setLiveError("Load Live to cache this tab for offline use.");
+      return null;
+    }
+    if (offlineCacheState?.state === "running") {
+      setLiveError("Offline cache already running.");
+      return null;
+    }
+    const runToken = ++offlineCacheRunRef.current;
+    let opId = "";
+    setOfflineCacheState({
+      op_id: "",
+      tab_id: tab.tab_id,
+      reason,
+      state: "running",
+      status: null
+    });
+    try {
+      const start = await nativeCall<{ ok: boolean; op_id: string }>("offline.cacheNow", {
+        workspace_id: activeWorkspaceId,
+        tab_id: tab.tab_id,
+        url: liveState.url || tab.url_last || "",
+        reason,
+        max_mhtml_mb: offlineCacheMaxMb,
+        capture_scroll: true,
+        capture_mhtml: true,
+        capture_screenshot: true
+      });
+      opId = start.op_id;
+      setOfflineCacheState((prev) =>
+        prev ? { ...prev, op_id: start.op_id } : prev
+      );
+      const final = await waitForOp(
+        start.op_id,
+        (st) => {
+          if (offlineCacheRunRef.current === runToken) {
+            setOfflineCacheState((prev) => (prev ? { ...prev, status: st } : prev));
+          }
+        },
+        {
+          timeoutMs: opts?.timeoutMs ?? 30_000,
+          pollMs: 300,
+          shouldAbort: () => offlineCacheRunRef.current !== runToken
+        }
+      );
+      if (final.state !== "success") {
+        const msg = final.error || final.message || "Offline cache failed";
+        setOfflineCacheState((prev) =>
+          prev ? { ...prev, state: "failed", error: msg, status: final } : prev
+        );
+        return final;
+      }
+      setOfflineCacheState((prev) =>
+        prev ? { ...prev, state: "success", status: final } : prev
+      );
+      return final;
+    } catch (e) {
+      if (e instanceof OpCancelledError) {
+        setOfflineCacheState((prev) =>
+          prev ? { ...prev, state: "canceled", error: "Offline cache canceled" } : prev
+        );
+      } else if (e instanceof OpTimedOutError) {
+        setOfflineCacheState((prev) =>
+          prev ? { ...prev, state: "timeout", error: "Offline cache timed out" } : prev
+        );
+      } else {
+        setOfflineCacheState((prev) =>
+          prev ? { ...prev, state: "failed", error: (e as Error).message } : prev
+        );
+      }
+      return null;
+    } finally {
+      if (opId) {
+        await loadWorkbenchState();
+      }
+    }
+  }
+
+  async function cancelOfflineCache() {
+    if (!offlineCacheState?.op_id) return;
+    offlineCacheRunRef.current++;
+    try {
+      await nativeCall("offline.cancel", { op_id: offlineCacheState.op_id });
+    } catch {
+      // ignore
+    }
+    setOfflineCacheState((prev) =>
+      prev ? { ...prev, state: "canceled", error: "Offline cache canceled" } : prev
+    );
+  }
+
+  async function maybeCacheLiveTab(reason: string) {
+    if (!liveState.attached || !liveState.tab_id) return;
+    const tab = workbenchTabs.find((row) => row.tab_id === liveState.tab_id);
+    if (!tab) return;
+    try {
+      await startOfflineCache(tab, reason);
+    } catch {
+      // handled in startOfflineCache
+    }
   }
 
   const freezeRunRef = React.useRef<number>(0);
@@ -3812,10 +4492,12 @@ export function App() {
                 </button>
                 <div className="tab-list">
                   {sortedWorkbenchTabs.map((tab) => {
-                    const resumeState = tab.resume_state;
+                    const resumeState = getEffectiveResumeState(tab);
                     const isLiveTab = liveState.attached && liveState.tab_id === tab.tab_id;
                     const showUnloaded = resumeState === "unloaded" && !isLiveTab;
                     const showOfflineReady = resumeState === "offline_ready" && !isLiveTab;
+                    const showOfflineUnavailable =
+                      resumeState === "offline_unavailable" && !isLiveTab;
                     return (
                       <div
                         key={tab.tab_id}
@@ -3826,7 +4508,7 @@ export function App() {
                         onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
                         onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
                         onDragEnd={handleTabDragEnd}
-                        onClick={() => void setActiveTab(tab.tab_id)}
+                        onClick={() => void selectTab(tab.tab_id)}
                       >
                         <span
                           className="tab-color"
@@ -3838,6 +4520,9 @@ export function App() {
                         {showUnloaded ? <span className="status-dot unloaded" /> : null}
                         {!showUnloaded && showOfflineReady ? (
                           <span className="status-dot offline" />
+                        ) : null}
+                        {showOfflineUnavailable ? (
+                          <span className="status-dot unavailable" />
                         ) : null}
                         <button
                           className="tab-close"
@@ -3954,10 +4639,12 @@ export function App() {
               </button>
               <div className="tabstrip-list">
                 {sortedWorkbenchTabs.map((tab) => {
-                  const resumeState = tab.resume_state;
+                  const resumeState = getEffectiveResumeState(tab);
                   const isLiveTab = liveState.attached && liveState.tab_id === tab.tab_id;
                   const showUnloaded = resumeState === "unloaded" && !isLiveTab;
                   const showOfflineReady = resumeState === "offline_ready" && !isLiveTab;
+                  const showOfflineUnavailable =
+                    resumeState === "offline_unavailable" && !isLiveTab;
                   return (
                     <div
                       key={tab.tab_id}
@@ -3968,7 +4655,7 @@ export function App() {
                       onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
                       onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
                       onDragEnd={handleTabDragEnd}
-                      onClick={() => void setActiveTab(tab.tab_id)}
+                      onClick={() => void selectTab(tab.tab_id)}
                     >
                       <span
                         className="tab-color"
@@ -3980,6 +4667,9 @@ export function App() {
                       {showUnloaded ? <span className="status-dot unloaded" /> : null}
                       {!showUnloaded && showOfflineReady ? (
                         <span className="status-dot offline" />
+                      ) : null}
+                      {showOfflineUnavailable ? (
+                        <span className="status-dot unavailable" />
                       ) : null}
                       <button
                         className="tab-close"
@@ -4034,12 +4724,12 @@ export function App() {
                   }
                 }}
                 placeholder="Search or enter URL"
-                disabled={!activeTabId}
+                disabled={!activeTabId || activePaneIsOfflinePreview}
               />
               <button
                 className="button primary"
                 onClick={() => void commitAddress()}
-                disabled={!activeTabId}
+                disabled={!activeTabId || activePaneIsOfflinePreview}
               >
                 Set
               </button>
@@ -4109,6 +4799,31 @@ export function App() {
                 </div>
               </div>
             ) : null}
+          </div>
+        </div>
+      ) : null}
+      {shareSensitivePromptOpen ? (
+        <div className="modal-backdrop">
+          <div className="modal">
+            <div className="modal-title">Include sensitive data?</div>
+            <div className="muted" style={{ marginTop: 6 }}>
+              You are about to include URLs, scroll, screenshots, or MHTML in a template.
+              Share only with trusted recipients.
+            </div>
+            <label className="checkbox" style={{ marginTop: 12 }}>
+              <input
+                type="checkbox"
+                checked={shareSensitivePromptDontAsk}
+                onChange={(e) => setShareSensitivePromptDontAsk(e.target.checked)}
+              />
+              <span>Don&apos;t ask again</span>
+            </label>
+            <div className="modal-actions">
+              <button onClick={() => void confirmShareSensitivePrompt(false)}>Cancel</button>
+              <button onClick={() => void confirmShareSensitivePrompt(true)}>
+                Enable
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

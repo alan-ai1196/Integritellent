@@ -2,12 +2,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <functional>
 #include <utility>
 
 #include "app/cef/ipc_router.h"
 #include "app/cef/scheme_handler.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
+#include "include/cef_task.h"
+#include "include/cef_request_context.h"
 #include "integrations/log_indexer_service.h"
 #include "integrations/snapshotter.h"
 #include "integrations/workspace_snapshot.h"
@@ -42,6 +45,22 @@ namespace aw
       return out;
     }
 
+    class LambdaTask final : public CefTask
+    {
+    public:
+      explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
+      void Execute() override { fn_(); }
+
+    private:
+      std::function<void()> fn_;
+      IMPLEMENT_REFCOUNTING(LambdaTask);
+    };
+
+    void PostDelayedToUi(int delay_ms, std::function<void()> fn)
+    {
+      CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
+    }
+
   } // namespace
 
   MainWindow::MainWindow(AppStartupConfig config) : config_(std::move(config))
@@ -62,6 +81,8 @@ namespace aw
   void MainWindow::InitWorkspaceServices()
   {
     store_worker_ = std::make_shared<store::StoreWorker>(store::StoreDbConfig{});
+    offline_cache_manager_ =
+        std::make_unique<aw::app::OfflineCacheManager>(this, store_worker_);
     const auto log_path = util::GetActionsLogPath();
     {
       std::string err;
@@ -103,6 +124,10 @@ namespace aw
     if (snapshotter_)
     {
       snapshotter_.reset();
+    }
+    if (offline_cache_manager_)
+    {
+      offline_cache_manager_.reset();
     }
     if (!store_worker_)
     {
@@ -171,6 +196,12 @@ namespace aw
     }
     *out = log_indexer_->GetStatus();
     return true;
+  }
+
+  void MainWindow::RequestClose()
+  {
+    exit_cache_pending_ = false;
+    CloseBrowsers();
   }
 
   bool MainWindow::CreateAndShow()
@@ -353,6 +384,10 @@ namespace aw
     }
     case WM_CLOSE:
     {
+      if (TryStartExitCache())
+      {
+        return 0;
+      }
       CloseBrowsers();
       return 0;
     }
@@ -366,10 +401,46 @@ namespace aw
     }
   }
 
+  bool MainWindow::TryStartExitCache()
+  {
+    if (closing_ || exit_cache_pending_)
+    {
+      return false;
+    }
+    if (!offline_cache_manager_ || !live_manager_ || !live_manager_->attached())
+    {
+      return false;
+    }
+    if (!ui_browser_)
+    {
+      return false;
+    }
+
+    exit_cache_pending_ = true;
+    const auto tab_id = live_manager_->attached_tab_id();
+    const std::string script =
+        "window.dispatchEvent(new CustomEvent('app-exit-cache', { detail: { tab_id: '" +
+        tab_id + "' } }));";
+    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    spdlog::info("Exit cache requested tab_id={}", tab_id);
+
+    PostDelayedToUi(30000, [this]()
+                    {
+      if (!exit_cache_pending_) {
+        return;
+      }
+      spdlog::warn("Exit cache timed out, closing window");
+      exit_cache_pending_ = false;
+      CloseBrowsers(); });
+    return true;
+  }
+
   void MainWindow::CreateBrowsers()
   {
     CefRegisterSchemeHandlerFactory("app", "ui",
                                     new UiSchemeHandlerFactory(config_.ui_dist_dir));
+    CefRegisterSchemeHandlerFactory("app", "offline",
+                                    new OfflineSchemeHandlerFactory(util::GetAppDataDir()));
 
     RECT client;
     GetClientRect(hwnd_, &client);
@@ -384,8 +455,12 @@ namespace aw
     CefBrowserSettings ui_settings;
     auto ipc_router = new IpcRouter(this);
     ui_handler_ = new ClientHandler(BrowserRole::kUi, this, ipc_router);
+    CefRequestContextSettings ui_ctx_settings;
+    ui_ctx_settings.persist_session_cookies = 0;
+    ui_ctx_settings.persist_user_preferences = 0;
+    auto ui_context = CefRequestContext::CreateContext(ui_ctx_settings, nullptr);
     CefBrowserHost::CreateBrowser(ui_info, ui_handler_, "app://ui/index.html",
-                                  ui_settings, nullptr, nullptr);
+                                  ui_settings, ui_context, nullptr);
 
     // Web browser (live pane).
     CefWindowInfo web_info;
@@ -452,6 +527,7 @@ namespace aw
     {
       return;
     }
+    exit_cache_pending_ = false;
     closing_ = true;
 
     if (web_devtools_)

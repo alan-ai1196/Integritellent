@@ -25,4 +25,23 @@ class UiSchemeHandlerFactory final : public CefSchemeHandlerFactory {
   IMPLEMENT_REFCOUNTING(UiSchemeHandlerFactory);
 };
 
+// Serves app://offline/<workspace_id>/<relpath> from AppData workspaces.
+class OfflineSchemeHandlerFactory final : public CefSchemeHandlerFactory {
+ public:
+  explicit OfflineSchemeHandlerFactory(std::filesystem::path appdata_root);
+
+  OfflineSchemeHandlerFactory(const OfflineSchemeHandlerFactory&) = delete;
+  OfflineSchemeHandlerFactory& operator=(const OfflineSchemeHandlerFactory&) = delete;
+
+  CefRefPtr<CefResourceHandler> Create(CefRefPtr<CefBrowser> browser,
+                                       CefRefPtr<CefFrame> frame,
+                                       const CefString& scheme_name,
+                                       CefRefPtr<CefRequest> request) override;
+
+ private:
+  std::filesystem::path appdata_root_;
+
+  IMPLEMENT_REFCOUNTING(OfflineSchemeHandlerFactory);
+};
+
 }  // namespace aw

@@ -2,12 +2,11 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cctype>
+#include <filesystem>
 #include <fstream>
 #include <optional>
-#include <set>
 #include <string>
-#include <unordered_set>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -15,8 +14,9 @@
 #include "include/cef_stream.h"
 #include "include/cef_zip_reader.h"
 #include "nlohmann/json.hpp"
-#include "sqlite3.h"
+#include "store/store_api.h"
 #include "store/store_db.h"
+#include "util/app_paths.h"
 #include "util/build_info.h"
 #include "util/fs.h"
 #include "util/json.h"
@@ -26,94 +26,26 @@ namespace aw::integrations
 {
   namespace
   {
+    using nlohmann::json;
 
-    using namespace std::chrono;
-
-    struct ScopedSqlite
-    {
-      sqlite3 *db = nullptr;
-      ~ScopedSqlite()
-      {
-        if (db)
-          sqlite3_close(db);
-      }
-    };
-
-    struct SafetyScan
-    {
-      std::set<std::string> sensitive_domains;
-      std::set<std::string> token_keywords;
-    };
+    constexpr const char *kTemplateVersion = "0.2";
+    constexpr const char *kLayoutVersion = "workbench_v0";
 
     int64_t NowUnixMs()
     {
+      using namespace std::chrono;
       return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
     }
 
     std::string NowIsoUtcForPath()
     {
-      const auto now = system_clock::now();
-      const auto now_t = system_clock::to_time_t(now);
+      const auto now = std::chrono::system_clock::now();
+      const auto now_t = std::chrono::system_clock::to_time_t(now);
       std::tm tm{};
       gmtime_s(&tm, &now_t);
       char buf[32];
       strftime(buf, sizeof(buf), "%Y-%m-%dT%H-%M-%S", &tm);
       return std::string(buf) + "Z";
-    }
-
-    bool OpenSqlite(const std::filesystem::path &path, int flags, sqlite3 **out,
-                    std::string *error)
-    {
-      if (!out)
-      {
-        if (error)
-          *error = "sqlite output is null";
-        return false;
-      }
-      *out = nullptr;
-      const int rc = sqlite3_open_v2(path.string().c_str(), out, flags, nullptr);
-      if (rc != SQLITE_OK)
-      {
-        if (error)
-        {
-          *error = *out ? sqlite3_errmsg(*out) : sqlite3_errstr(rc);
-        }
-        if (*out)
-        {
-          sqlite3_close(*out);
-          *out = nullptr;
-        }
-        return false;
-      }
-      sqlite3_busy_timeout(*out, 2000);
-      return true;
-    }
-
-    bool ExecSql(sqlite3 *db, const std::string &sql, std::string *error)
-    {
-      char *err_msg = nullptr;
-      const int rc = sqlite3_exec(db, sql.c_str(), nullptr, nullptr, &err_msg);
-      if (rc != SQLITE_OK)
-      {
-        if (error)
-        {
-          if (err_msg)
-          {
-            *error = err_msg;
-          }
-          else if (db)
-          {
-            *error = sqlite3_errmsg(db);
-          }
-          else
-          {
-            *error = "sqlite exec failed";
-          }
-        }
-        sqlite3_free(err_msg);
-        return false;
-      }
-      return true;
     }
 
     bool WriteTextFile(const std::filesystem::path &path, const std::string &data,
@@ -136,36 +68,6 @@ namespace aw::integrations
       return true;
     }
 
-    bool IsUrlTerminator(char c)
-    {
-      if (std::isspace(static_cast<unsigned char>(c)))
-        return true;
-      switch (c)
-      {
-      case '"':
-      case '\'':
-      case ')':
-      case ']':
-      case '}':
-      case '>':
-      case '<':
-        return true;
-      default:
-        return false;
-      }
-    }
-
-    size_t FindNextUrlStart(const std::string &input, size_t from)
-    {
-      const auto http = input.find("http://", from);
-      const auto https = input.find("https://", from);
-      if (http == std::string::npos)
-        return https;
-      if (https == std::string::npos)
-        return http;
-      return std::min(http, https);
-    }
-
     std::string SanitizeUrl(std::string url)
     {
       const auto q = url.find('?');
@@ -174,132 +76,12 @@ namespace aw::integrations
       if (q != std::string::npos)
         cut = q;
       if (h != std::string::npos)
-        cut = std::min(cut, h);
+        cut = (cut == std::string::npos) ? h : std::min(cut, h);
       if (cut != std::string::npos)
       {
         url.resize(cut);
       }
       return url;
-    }
-
-    std::string ExtractDomain(const std::string &url)
-    {
-      size_t start = url.find("://");
-      start = (start == std::string::npos) ? 0 : start + 3;
-      size_t end = url.find_first_of("/?#", start);
-      std::string host = url.substr(start, end == std::string::npos ? url.size() - start
-                                                                    : end - start);
-      const auto at = host.rfind('@');
-      if (at != std::string::npos)
-      {
-        host = host.substr(at + 1);
-      }
-      const auto colon = host.find(':');
-      if (colon != std::string::npos)
-      {
-        host = host.substr(0, colon);
-      }
-      host = aw::util::ToLowerAscii(host);
-      while (!host.empty() && host.back() == '.')
-      {
-        host.pop_back();
-      }
-      return host;
-    }
-
-    bool IsSensitiveDomain(const std::string &domain)
-    {
-      if (domain.empty())
-        return false;
-      static const std::vector<std::string> kSensitiveHints = {
-          "paypal.com", "stripe.com", "squareup.com", "checkout.",
-          "bank", "chase.com", "wellsfargo.com", "capitalone.com", "citi.com",
-          "oauth", "auth", "login", "sso", "okta.com", "auth0.com",
-          "workday.com", "bamboohr.com", "salesforce.com", "hubspot.com",
-          "zendesk.com"};
-      for (const auto &hint : kSensitiveHints)
-      {
-        if (domain.find(hint) != std::string::npos)
-        {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    void ScanTokenKeywords(const std::string &text, SafetyScan *scan)
-    {
-      if (!scan)
-        return;
-      static const std::vector<std::string> kTokens = {
-          "authorization", "bearer", "token", "cookie", "set-cookie",
-          "session", "apikey", "secret"};
-      const auto lower = aw::util::ToLowerAscii(text);
-      for (const auto &token : kTokens)
-      {
-        if (lower.find(token) != std::string::npos)
-        {
-          scan->token_keywords.insert(token);
-        }
-      }
-    }
-
-    std::string RedactAndScanText(const std::string &input, SafetyScan *scan)
-    {
-      ScanTokenKeywords(input, scan);
-      std::string out;
-      size_t pos = 0;
-      while (pos < input.size())
-      {
-        const auto start = FindNextUrlStart(input, pos);
-        if (start == std::string::npos)
-        {
-          out.append(input.substr(pos));
-          break;
-        }
-        out.append(input.substr(pos, start - pos));
-        size_t end = start;
-        while (end < input.size() && !IsUrlTerminator(input[end]))
-        {
-          end++;
-        }
-        const std::string url = input.substr(start, end - start);
-        const std::string sanitized = SanitizeUrl(url);
-        const std::string domain = ExtractDomain(url);
-        if (scan && IsSensitiveDomain(domain))
-        {
-          scan->sensitive_domains.insert(domain);
-        }
-        out.append(sanitized);
-        pos = end;
-      }
-      return out;
-    }
-
-    void RedactAndScanJson(nlohmann::json *value, SafetyScan *scan)
-    {
-      if (!value)
-        return;
-      if (value->is_string())
-      {
-        *value = RedactAndScanText(value->get<std::string>(), scan);
-        return;
-      }
-      if (value->is_array())
-      {
-        for (auto &item : *value)
-        {
-          RedactAndScanJson(&item, scan);
-        }
-        return;
-      }
-      if (value->is_object())
-      {
-        for (auto &item : value->items())
-        {
-          RedactAndScanJson(&item.value(), scan);
-        }
-      }
     }
 
     std::string SanitizeFileName(const std::string &input)
@@ -429,787 +211,147 @@ namespace aw::integrations
       return true;
     }
 
-    bool CopySqlSchema(sqlite3 *src_db, sqlite3 *dst_db,
-                       const std::vector<std::string> &tables,
-                       std::string *error)
+    std::optional<json> ParseJsonMaybe(const std::optional<std::string> &value)
     {
-      const char *table_sql =
-          "SELECT sql FROM sqlite_master WHERE type='table' AND name=? AND sql IS NOT NULL";
-      const char *index_sql =
-          "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL";
-      sqlite3_stmt *table_stmt = nullptr;
-      sqlite3_stmt *index_stmt = nullptr;
-      if (sqlite3_prepare_v2(src_db, table_sql, -1, &table_stmt, nullptr) != SQLITE_OK)
+      if (!value || value->empty())
       {
-        if (error)
-          *error = sqlite3_errmsg(src_db);
-        return false;
-      }
-      if (sqlite3_prepare_v2(src_db, index_sql, -1, &index_stmt, nullptr) != SQLITE_OK)
-      {
-        sqlite3_finalize(table_stmt);
-        if (error)
-          *error = sqlite3_errmsg(src_db);
-        return false;
-      }
-
-      for (const auto &table : tables)
-      {
-        sqlite3_reset(table_stmt);
-        sqlite3_bind_text(table_stmt, 1, table.c_str(), -1, SQLITE_TRANSIENT);
-        const int step = sqlite3_step(table_stmt);
-        if (step != SQLITE_ROW)
-        {
-          sqlite3_finalize(table_stmt);
-          sqlite3_finalize(index_stmt);
-          if (error)
-            *error = "missing schema for table: " + table;
-          return false;
-        }
-        const char *sql = reinterpret_cast<const char *>(sqlite3_column_text(table_stmt, 0));
-        if (!sql || !ExecSql(dst_db, sql, error))
-        {
-          sqlite3_finalize(table_stmt);
-          sqlite3_finalize(index_stmt);
-          if (error && error->empty())
-            *error = "failed to create table: " + table;
-          return false;
-        }
-
-        sqlite3_reset(index_stmt);
-        sqlite3_bind_text(index_stmt, 1, table.c_str(), -1, SQLITE_TRANSIENT);
-        while (sqlite3_step(index_stmt) == SQLITE_ROW)
-        {
-          const char *idx_sql =
-              reinterpret_cast<const char *>(sqlite3_column_text(index_stmt, 0));
-          if (!idx_sql)
-            continue;
-          if (!ExecSql(dst_db, idx_sql, error))
-          {
-            sqlite3_finalize(table_stmt);
-            sqlite3_finalize(index_stmt);
-            return false;
-          }
-        }
-      }
-      sqlite3_finalize(table_stmt);
-      sqlite3_finalize(index_stmt);
-      return true;
-    }
-
-    bool BlocksHasPosition(sqlite3 *db, std::string *error)
-    {
-      const char *sql = "PRAGMA table_info(blocks)";
-      sqlite3_stmt *stmt = nullptr;
-      if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK)
-      {
-        if (error)
-          *error = sqlite3_errmsg(db);
-        return false;
-      }
-      bool has_position = false;
-      while (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        const char *name = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-        if (name && std::string(name) == "position")
-        {
-          has_position = true;
-          break;
-        }
-      }
-      sqlite3_finalize(stmt);
-      return has_position;
-    }
-
-    std::optional<std::string> FindEntryPageId(sqlite3 *db, std::string *error)
-    {
-      sqlite3_stmt *stmt = nullptr;
-      const char *sql_home =
-          "SELECT id FROM blocks WHERE type='page' AND id='page_home' LIMIT 1";
-      if (sqlite3_prepare_v2(db, sql_home, -1, &stmt, nullptr) != SQLITE_OK)
-      {
-        if (error)
-          *error = sqlite3_errmsg(db);
         return std::nullopt;
       }
-      if (sqlite3_step(stmt) == SQLITE_ROW)
+      try
       {
-        const char *id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-        const std::string entry = id ? id : "";
-        sqlite3_finalize(stmt);
-        if (!entry.empty())
-          return entry;
+        return aw::util::ParseJsonStrict(*value);
       }
-      sqlite3_finalize(stmt);
-
-      const char *sql_any =
-          "SELECT id FROM blocks WHERE type='page' ORDER BY updated_at DESC LIMIT 1";
-      if (sqlite3_prepare_v2(db, sql_any, -1, &stmt, nullptr) != SQLITE_OK)
+      catch (...)
       {
-        if (error)
-          *error = sqlite3_errmsg(db);
         return std::nullopt;
       }
-      if (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        const char *id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-        const std::string entry = id ? id : "";
-        sqlite3_finalize(stmt);
-        if (!entry.empty())
-          return entry;
-      }
-      sqlite3_finalize(stmt);
-      if (error)
-        *error = "no page blocks found";
-      return std::nullopt;
     }
 
-    bool CopySchemas(sqlite3 *src_db, sqlite3 *dst_db, SafetyScan *scan,
-                     std::string *error)
+    std::string DumpJsonOrEmpty(const json &value, std::string *error)
     {
-      const char *sql = "SELECT schema_id, name, schema_json FROM schemas";
-      sqlite3_stmt *stmt = nullptr;
-      if (sqlite3_prepare_v2(src_db, sql, -1, &stmt, nullptr) != SQLITE_OK)
+      try
+      {
+        return aw::util::DumpCanonical(value);
+      }
+      catch (const std::exception &e)
       {
         if (error)
-          *error = sqlite3_errmsg(src_db);
-        return false;
+          *error = e.what();
+        return std::string();
       }
-      const char *insert_sql =
-          "INSERT INTO schemas (schema_id, name, schema_json) VALUES (?, ?, ?)";
-      sqlite3_stmt *insert_stmt = nullptr;
-      if (sqlite3_prepare_v2(dst_db, insert_sql, -1, &insert_stmt, nullptr) != SQLITE_OK)
-      {
-        sqlite3_finalize(stmt);
-        if (error)
-          *error = sqlite3_errmsg(dst_db);
-        return false;
-      }
-      while (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        const char *schema_id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-        const char *name = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-        const char *schema_json = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-        std::string cleaned = schema_json ? schema_json : "";
-        if (!cleaned.empty())
-        {
-          try
-          {
-            auto parsed = aw::util::ParseJsonStrict(cleaned);
-            RedactAndScanJson(&parsed, scan);
-            cleaned = aw::util::DumpCanonical(parsed);
-          }
-          catch (...)
-          {
-          }
-        }
-        sqlite3_reset(insert_stmt);
-        sqlite3_bind_text(insert_stmt, 1, schema_id ? schema_id : "", -1, SQLITE_TRANSIENT);
-        if (name)
-        {
-          sqlite3_bind_text(insert_stmt, 2, name, -1, SQLITE_TRANSIENT);
-        }
-        else
-        {
-          sqlite3_bind_null(insert_stmt, 2);
-        }
-        sqlite3_bind_text(insert_stmt, 3, cleaned.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(insert_stmt) != SQLITE_DONE)
-        {
-          sqlite3_finalize(stmt);
-          sqlite3_finalize(insert_stmt);
-          if (error)
-            *error = sqlite3_errmsg(dst_db);
-          return false;
-        }
-      }
-      sqlite3_finalize(stmt);
-      sqlite3_finalize(insert_stmt);
-      return true;
     }
 
-    bool CopyViews(sqlite3 *src_db, sqlite3 *dst_db, SafetyScan *scan,
-                   std::string *error)
-    {
-      const char *sql = "SELECT view_id, schema_id, name, view_type, view_json FROM views";
-      sqlite3_stmt *stmt = nullptr;
-      if (sqlite3_prepare_v2(src_db, sql, -1, &stmt, nullptr) != SQLITE_OK)
-      {
-        if (error)
-          *error = sqlite3_errmsg(src_db);
-        return false;
-      }
-      const char *insert_sql =
-          "INSERT INTO views (view_id, schema_id, name, view_type, view_json) "
-          "VALUES (?, ?, ?, ?, ?)";
-      sqlite3_stmt *insert_stmt = nullptr;
-      if (sqlite3_prepare_v2(dst_db, insert_sql, -1, &insert_stmt, nullptr) != SQLITE_OK)
-      {
-        sqlite3_finalize(stmt);
-        if (error)
-          *error = sqlite3_errmsg(dst_db);
-        return false;
-      }
-      while (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        const char *view_id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-        const char *schema_id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-        const char *name = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-        const char *view_type = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
-        const char *view_json = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 4));
-        std::string cleaned = view_json ? view_json : "";
-        if (!cleaned.empty())
-        {
-          try
-          {
-            auto parsed = aw::util::ParseJsonStrict(cleaned);
-            RedactAndScanJson(&parsed, scan);
-            cleaned = aw::util::DumpCanonical(parsed);
-          }
-          catch (...)
-          {
-          }
-        }
-        sqlite3_reset(insert_stmt);
-        sqlite3_bind_text(insert_stmt, 1, view_id ? view_id : "", -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert_stmt, 2, schema_id ? schema_id : "", -1, SQLITE_TRANSIENT);
-        if (name)
-        {
-          sqlite3_bind_text(insert_stmt, 3, name, -1, SQLITE_TRANSIENT);
-        }
-        else
-        {
-          sqlite3_bind_null(insert_stmt, 3);
-        }
-        sqlite3_bind_text(insert_stmt, 4, view_type ? view_type : "", -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert_stmt, 5, cleaned.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(insert_stmt) != SQLITE_DONE)
-        {
-          sqlite3_finalize(stmt);
-          sqlite3_finalize(insert_stmt);
-          if (error)
-            *error = sqlite3_errmsg(dst_db);
-          return false;
-        }
-      }
-      sqlite3_finalize(stmt);
-      sqlite3_finalize(insert_stmt);
-      return true;
-    }
-
-    bool CopyBlocks(sqlite3 *src_db, sqlite3 *dst_db,
-                    std::unordered_set<std::string> *out_ids,
-                    std::string *error)
-    {
-      if (!out_ids)
-      {
-        if (error)
-          *error = "block id output is null";
-        return false;
-      }
-      out_ids->clear();
-      const bool has_position = BlocksHasPosition(src_db, error);
-      if (error && !error->empty())
-      {
-        return false;
-      }
-
-      const char *sql_with_pos =
-          "SELECT id, type, parent_id, created_at, updated_at, position "
-          "FROM blocks WHERE type IN ('page', 'paragraph', 'code')";
-      const char *sql_no_pos =
-          "SELECT id, type, parent_id, created_at, updated_at "
-          "FROM blocks WHERE type IN ('page', 'paragraph', 'code')";
-      sqlite3_stmt *stmt = nullptr;
-      if (sqlite3_prepare_v2(src_db, has_position ? sql_with_pos : sql_no_pos, -1, &stmt,
-                             nullptr) != SQLITE_OK)
-      {
-        if (error)
-          *error = sqlite3_errmsg(src_db);
-        return false;
-      }
-
-      const char *insert_with_pos =
-          "INSERT INTO blocks (id, type, parent_id, created_at, updated_at, position) "
-          "VALUES (?, ?, ?, ?, ?, ?)";
-      const char *insert_no_pos =
-          "INSERT INTO blocks (id, type, parent_id, created_at, updated_at) "
-          "VALUES (?, ?, ?, ?, ?)";
-      sqlite3_stmt *insert_stmt = nullptr;
-      if (sqlite3_prepare_v2(dst_db, has_position ? insert_with_pos : insert_no_pos, -1,
-                             &insert_stmt, nullptr) != SQLITE_OK)
-      {
-        sqlite3_finalize(stmt);
-        if (error)
-          *error = sqlite3_errmsg(dst_db);
-        return false;
-      }
-
-      while (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        const char *id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-        const char *type = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-        const char *parent_id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-        const int64_t created_at = sqlite3_column_int64(stmt, 3);
-        const int64_t updated_at = sqlite3_column_int64(stmt, 4);
-        const int64_t position = has_position ? sqlite3_column_int64(stmt, 5) : 0;
-        const std::string id_str = id ? id : "";
-        out_ids->insert(id_str);
-
-        sqlite3_reset(insert_stmt);
-        sqlite3_bind_text(insert_stmt, 1, id ? id : "", -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert_stmt, 2, type ? type : "", -1, SQLITE_TRANSIENT);
-        if (parent_id)
-        {
-          sqlite3_bind_text(insert_stmt, 3, parent_id, -1, SQLITE_TRANSIENT);
-        }
-        else
-        {
-          sqlite3_bind_null(insert_stmt, 3);
-        }
-        sqlite3_bind_int64(insert_stmt, 4, created_at);
-        sqlite3_bind_int64(insert_stmt, 5, updated_at);
-        if (has_position)
-        {
-          sqlite3_bind_int64(insert_stmt, 6, position);
-        }
-        if (sqlite3_step(insert_stmt) != SQLITE_DONE)
-        {
-          sqlite3_finalize(stmt);
-          sqlite3_finalize(insert_stmt);
-          if (error)
-            *error = sqlite3_errmsg(dst_db);
-          return false;
-        }
-      }
-      sqlite3_finalize(stmt);
-      sqlite3_finalize(insert_stmt);
-      return true;
-    }
-
-    bool CopyProperties(sqlite3 *src_db, sqlite3 *dst_db,
-                        const std::unordered_set<std::string> &ids,
-                        SafetyScan *scan, std::string *error)
-    {
-      const char *sql = "SELECT block_id, key, value_type, value_json FROM properties";
-      sqlite3_stmt *stmt = nullptr;
-      if (sqlite3_prepare_v2(src_db, sql, -1, &stmt, nullptr) != SQLITE_OK)
-      {
-        if (error)
-          *error = sqlite3_errmsg(src_db);
-        return false;
-      }
-      const char *insert_sql =
-          "INSERT INTO properties (block_id, key, value_type, value_json) "
-          "VALUES (?, ?, ?, ?)";
-      sqlite3_stmt *insert_stmt = nullptr;
-      if (sqlite3_prepare_v2(dst_db, insert_sql, -1, &insert_stmt, nullptr) != SQLITE_OK)
-      {
-        sqlite3_finalize(stmt);
-        if (error)
-          *error = sqlite3_errmsg(dst_db);
-        return false;
-      }
-      while (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        const char *block_id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-        const char *key = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-        const char *value_type =
-            reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-        const char *value_json =
-            reinterpret_cast<const char *>(sqlite3_column_text(stmt, 3));
-        if (!block_id || ids.find(block_id) == ids.end())
-        {
-          continue;
-        }
-        std::string cleaned = value_json ? value_json : "";
-        if (!cleaned.empty())
-        {
-          try
-          {
-            auto parsed = aw::util::ParseJsonStrict(cleaned);
-            RedactAndScanJson(&parsed, scan);
-            cleaned = aw::util::DumpCanonical(parsed);
-          }
-          catch (...)
-          {
-          }
-        }
-        sqlite3_reset(insert_stmt);
-        sqlite3_bind_text(insert_stmt, 1, block_id, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert_stmt, 2, key ? key : "", -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert_stmt, 3, value_type ? value_type : "", -1,
-                          SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert_stmt, 4, cleaned.c_str(), -1, SQLITE_TRANSIENT);
-        if (sqlite3_step(insert_stmt) != SQLITE_DONE)
-        {
-          sqlite3_finalize(stmt);
-          sqlite3_finalize(insert_stmt);
-          if (error)
-            *error = sqlite3_errmsg(dst_db);
-          return false;
-        }
-      }
-      sqlite3_finalize(stmt);
-      sqlite3_finalize(insert_stmt);
-      return true;
-    }
-
-    bool CopyRelations(sqlite3 *src_db, sqlite3 *dst_db,
-                       const std::unordered_set<std::string> &ids,
-                       std::string *error)
-    {
-      const char *sql = "SELECT from_block_id, to_block_id, rel_type FROM relations";
-      sqlite3_stmt *stmt = nullptr;
-      if (sqlite3_prepare_v2(src_db, sql, -1, &stmt, nullptr) != SQLITE_OK)
-      {
-        if (error)
-          *error = sqlite3_errmsg(src_db);
-        return false;
-      }
-      const char *insert_sql =
-          "INSERT INTO relations (from_block_id, to_block_id, rel_type) "
-          "VALUES (?, ?, ?)";
-      sqlite3_stmt *insert_stmt = nullptr;
-      if (sqlite3_prepare_v2(dst_db, insert_sql, -1, &insert_stmt, nullptr) != SQLITE_OK)
-      {
-        sqlite3_finalize(stmt);
-        if (error)
-          *error = sqlite3_errmsg(dst_db);
-        return false;
-      }
-      while (sqlite3_step(stmt) == SQLITE_ROW)
-      {
-        const char *from_id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 0));
-        const char *to_id = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
-        const char *rel_type = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
-        if (!from_id || !to_id)
-          continue;
-        if (ids.find(from_id) == ids.end() || ids.find(to_id) == ids.end())
-        {
-          continue;
-        }
-        sqlite3_reset(insert_stmt);
-        sqlite3_bind_text(insert_stmt, 1, from_id, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert_stmt, 2, to_id, -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(insert_stmt, 3, rel_type ? rel_type : "", -1,
-                          SQLITE_TRANSIENT);
-        if (sqlite3_step(insert_stmt) != SQLITE_DONE)
-        {
-          sqlite3_finalize(stmt);
-          sqlite3_finalize(insert_stmt);
-          if (error)
-            *error = sqlite3_errmsg(dst_db);
-          return false;
-        }
-      }
-      sqlite3_finalize(stmt);
-      sqlite3_finalize(insert_stmt);
-      return true;
-    }
-
-    bool CopyAdapters(const std::filesystem::path &adapters_dir,
-                      const std::filesystem::path &out_dir,
-                      SafetyScan *scan,
-                      bool *out_included,
+    bool ReadJsonFile(const std::filesystem::path &path, json *out,
                       std::string *error)
     {
-      if (out_included)
-        *out_included = false;
-      if (adapters_dir.empty())
-      {
-        return true;
-      }
-      std::error_code ec;
-      if (!std::filesystem::exists(adapters_dir, ec))
-      {
-        return true;
-      }
-      if (!std::filesystem::is_directory(adapters_dir, ec))
+      if (!out)
       {
         if (error)
-          *error = "adapters dir is not a directory";
+          *error = "json output is null";
         return false;
       }
-      const auto target_dir = out_dir / "adapters";
-      bool copied_any = false;
-      for (const auto &entry : std::filesystem::directory_iterator(adapters_dir, ec))
+      auto bytes = aw::util::ReadFileBytes(path);
+      if (!bytes)
       {
-        if (ec)
-        {
-          if (error)
-            *error = "failed to read adapters dir";
-          return false;
-        }
-        if (!entry.is_regular_file(ec))
-        {
-          continue;
-        }
-        if (entry.path().extension() != ".json")
-        {
-          continue;
-        }
-        const auto bytes = aw::util::ReadFileBytes(entry.path());
-        if (!bytes)
-        {
-          if (error)
-            *error = "failed to read adapter: " + entry.path().string();
-          return false;
-        }
-        std::string payload(reinterpret_cast<const char *>(bytes->data()), bytes->size());
-        nlohmann::json parsed;
-        try
-        {
-          parsed = aw::util::ParseJsonStrict(payload);
-        }
-        catch (const std::exception &e)
-        {
-          if (error)
-            *error = e.what();
-          return false;
-        }
-        RedactAndScanJson(&parsed, scan);
-        std::string cleaned;
-        try
-        {
-          cleaned = aw::util::DumpCanonical(parsed);
-        }
-        catch (const std::exception &e)
-        {
-          if (error)
-            *error = e.what();
-          return false;
-        }
-        try
-        {
-          aw::util::EnsureDir(target_dir);
-        }
-        catch (const std::exception &e)
-        {
-          if (error)
-            *error = e.what();
-          return false;
-        }
-        const auto target = target_dir / entry.path().filename();
-        if (!WriteTextFile(target, cleaned, error))
-        {
-          return false;
-        }
-        copied_any = true;
+        if (error)
+          *error = "failed to read: " + path.string();
+        return false;
       }
-      if (out_included)
-        *out_included = copied_any;
+      try
+      {
+        const std::string text(reinterpret_cast<const char *>(bytes->data()), bytes->size());
+        *out = aw::util::ParseJsonStrict(text);
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
+        return false;
+      }
       return true;
     }
 
-    bool CopyTemplateDb(const std::filesystem::path &src_db,
-                        const std::filesystem::path &dst_db,
-                        std::string *entry_page_id,
-                        SafetyScan *scan,
-                        std::string *error)
+    bool IsSafeRelPath(const std::filesystem::path &rel)
     {
-      // Delete existing dst_db if present to ensure clean start
-      std::error_code ec;
-      if (std::filesystem::exists(dst_db, ec))
+      if (rel.is_absolute())
+        return false;
+      for (const auto &part : rel)
       {
-        std::filesystem::remove(dst_db, ec);
-        if (ec)
-        {
-          if (error)
-            *error = "failed to remove existing dst_db: " + ec.message();
+        if (part == "..")
           return false;
-        }
-      }
-
-      ScopedSqlite src;
-      ScopedSqlite dst;
-      if (!OpenSqlite(src_db, SQLITE_OPEN_READONLY, &src.db, error))
-      {
-        return false;
-      }
-      if (!OpenSqlite(dst_db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, &dst.db, error))
-      {
-        return false;
-      }
-
-      // Bootstrap schema_version table before copying other tables, since it's our meta table
-      const char *bootstrap_sql = R"sql(
-CREATE TABLE IF NOT EXISTS schema_version (
-  version INTEGER PRIMARY KEY,
-  applied_at INTEGER NOT NULL
-);
-)sql";
-      if (!ExecSql(dst.db, bootstrap_sql, error))
-      {
-        return false;
-      }
-
-      // Copy table schemas (excluding schema_version which we just bootstrapped)
-      const std::vector<std::string> tables = {"blocks", "properties",
-                                               "relations", "schemas", "views"};
-      if (!CopySqlSchema(src.db, dst.db, tables, error))
-      {
-        return false;
-      }
-
-      int schema_version = 0;
-      {
-        const char *sql = "SELECT MAX(version) FROM schema_version";
-        sqlite3_stmt *stmt = nullptr;
-        if (sqlite3_prepare_v2(src.db, sql, -1, &stmt, nullptr) != SQLITE_OK)
-        {
-          if (error)
-            *error = sqlite3_errmsg(src.db);
-          return false;
-        }
-        if (sqlite3_step(stmt) == SQLITE_ROW)
-        {
-          if (sqlite3_column_type(stmt, 0) != SQLITE_NULL)
-          {
-            schema_version = sqlite3_column_int(stmt, 0);
-          }
-        }
-        sqlite3_finalize(stmt);
-      }
-      const char *insert_schema =
-          "INSERT OR REPLACE INTO schema_version (version, applied_at) VALUES (?, ?)";
-      sqlite3_stmt *schema_stmt = nullptr;
-      if (sqlite3_prepare_v2(dst.db, insert_schema, -1, &schema_stmt, nullptr) !=
-          SQLITE_OK)
-      {
-        if (error)
-          *error = sqlite3_errmsg(dst.db);
-        return false;
-      }
-      sqlite3_bind_int(schema_stmt, 1, schema_version);
-      sqlite3_bind_int64(schema_stmt, 2, NowUnixMs());
-      if (sqlite3_step(schema_stmt) != SQLITE_DONE)
-      {
-        sqlite3_finalize(schema_stmt);
-        if (error)
-          *error = sqlite3_errmsg(dst.db);
-        return false;
-      }
-      sqlite3_finalize(schema_stmt);
-
-      if (!CopySchemas(src.db, dst.db, scan, error))
-      {
-        return false;
-      }
-      if (!CopyViews(src.db, dst.db, scan, error))
-      {
-        return false;
-      }
-
-      std::unordered_set<std::string> allowed_ids;
-      if (!CopyBlocks(src.db, dst.db, &allowed_ids, error))
-      {
-        return false;
-      }
-      if (!CopyProperties(src.db, dst.db, allowed_ids, scan, error))
-      {
-        return false;
-      }
-      if (!CopyRelations(src.db, dst.db, allowed_ids, error))
-      {
-        return false;
-      }
-
-      if (entry_page_id)
-      {
-        auto entry = FindEntryPageId(src.db, error);
-        if (!entry)
-        {
-          return false;
-        }
-        *entry_page_id = *entry;
       }
       return true;
     }
 
-    std::string BuildReadmeText(const TemplateExportParams &params,
-                                const std::string &entry_page_id,
-                                const std::vector<std::string> &sensitive_domains,
-                                const std::vector<std::string> &token_findings,
-                                bool adapters_included)
+    bool StartsWith(const std::string &value, const std::string &prefix)
+    {
+      if (value.size() < prefix.size())
+        return false;
+      return std::equal(prefix.begin(), prefix.end(), value.begin());
+    }
+
+    bool CopyFileIfPresent(const std::filesystem::path &src,
+                           const std::filesystem::path &dst,
+                           std::string *error)
+    {
+      std::error_code ec;
+      if (!std::filesystem::exists(src, ec) || ec)
+      {
+        return false;
+      }
+      aw::util::EnsureDir(dst.parent_path());
+      std::filesystem::copy_file(src, dst,
+                                 std::filesystem::copy_options::overwrite_existing, ec);
+      if (ec)
+      {
+        if (error)
+          *error = ec.message();
+        return false;
+      }
+      return true;
+    }
+
+    std::string BuildReadmeText(const std::string &name,
+                                const std::string &description,
+                                bool include_urls,
+                                bool include_scroll,
+                                bool include_screenshot,
+                                bool include_mhtml)
     {
       std::string out;
-      out.append("# Integritellent Template (Safe)\n\n");
+      out.append("# Integritellent Workbench Template\n\n");
       out.append("Name: ");
-      out.append(params.name.empty() ? "Template" : params.name);
+      out.append(name.empty() ? "Template" : name);
       out.append("\n");
-      if (!params.description.empty())
+      if (!description.empty())
       {
         out.append("Description: ");
-        out.append(params.description);
+        out.append(description);
         out.append("\n");
       }
-      out.append("Entry page: ");
-      out.append(entry_page_id.empty() ? "-" : entry_page_id);
-      out.append("\n\n");
-      out.append("Included:\n");
-      out.append("- Schemas\n");
-      out.append("- Views\n");
-      out.append("- Pages (page/paragraph/code)\n");
-      if (adapters_included)
-      {
-        out.append("- Adapters (JSON specs only)\n");
-      }
-      out.append("\nNot included:\n");
-      out.append("- Runs / Rebuilds / Log events\n");
-      out.append("- Snapshots / Payloads\n");
-      out.append("- Session data (cookies/localStorage/tokens)\n\n");
-      out.append("Safety:\n");
-      out.append("- URLs are sanitized (query strings + hashes removed)\n");
-      out.append("- Token keyword scan is best-effort and non-blocking\n\n");
-      out.append("Sensitive domain warnings:\n");
-      if (sensitive_domains.empty())
-      {
-        out.append("- None detected\n");
-      }
-      else
-      {
-        for (const auto &domain : sensitive_domains)
-        {
-          out.append("- ");
-          out.append(domain);
-          out.append("\n");
-        }
-      }
-      out.append("\nToken scan findings:\n");
-      if (token_findings.empty())
-      {
-        out.append("- None detected\n");
-      }
-      else
-      {
-        for (const auto &token : token_findings)
-        {
-          out.append("- ");
-          out.append(token);
-          out.append("\n");
-        }
-      }
-      out.append("\nImport steps:\n");
-      out.append("1. Open Integritellent\n");
-      out.append("2. Settings -> Share -> Import Template...\n");
-      out.append("3. Select the .integritellent-template.zip\n");
-      out.append("4. Open the Start Here page\n");
+      out.append("\nIncludes:\n");
+      out.append("- Canvas layout (panes + tabs)\n");
+      out.append(std::string("- URLs: ") + (include_urls ? "yes" : "no") + "\n");
+      out.append(std::string("- Scroll: ") + (include_scroll ? "yes" : "no") + "\n");
+      out.append(std::string("- Screenshot: ") + (include_screenshot ? "yes" : "no") + "\n");
+      out.append(std::string("- MHTML: ") + (include_mhtml ? "yes" : "no") + "\n\n");
+      out.append("Privacy: URLs/scroll/screenshots/MHTML are opt-in on export.\n");
+      out.append("Import: Settings -> Share Defaults -> Import Template...\n");
       return out;
     }
 
-    std::string BuildShareCardText(const TemplateExportParams &params)
+    std::string BuildShareCardText(const std::string &name)
     {
       std::string out;
-      out.append("Integritellent template: ");
-      out.append(params.name.empty() ? "Template" : params.name);
+      out.append("Integritellent Workbench template: ");
+      out.append(name.empty() ? "Template" : name);
       out.append("\n");
-      out.append("Safe-by-default: no runs/snapshots/sessions. URLs sanitized.\n");
-      out.append("Import: Settings -> Share -> Import Template...\n");
+      out.append("Canvas layout + tabs. Privacy-safe defaults (URLs/content off).\n");
+      out.append("Import: Settings -> Share Defaults -> Import Template...\n");
       return out;
     }
 
-    bool ValidateManifest(const nlohmann::json &manifest, std::string *error)
+    bool ValidateManifest(const json &manifest, std::string *error)
     {
       if (!manifest.is_object())
       {
@@ -1217,61 +359,163 @@ CREATE TABLE IF NOT EXISTS schema_version (
           *error = "manifest is not an object";
         return false;
       }
-      if (manifest.value("template_version", "") != "0.1")
+      const std::string version = manifest.value("template_version", "");
+      if (version != kTemplateVersion)
       {
         if (error)
           *error = "manifest template_version mismatch";
         return false;
       }
-      if (!manifest.contains("entry_page_id") || !manifest.at("entry_page_id").is_string())
+      if (manifest.contains("included") && !manifest.at("included").is_object())
       {
         if (error)
-          *error = "manifest missing entry_page_id";
+          *error = "manifest included must be an object";
         return false;
       }
-      if (!manifest.contains("included") || !manifest.at("included").is_object())
+      return true;
+    }
+
+    std::filesystem::path ResolveAppDataDir(const std::filesystem::path &param)
+    {
+      if (!param.empty())
+      {
+        return param;
+      }
+      return util::GetAppDataDir();
+    }
+
+    struct TemplateTab
+    {
+      std::string template_id;
+      std::string title;
+      std::string url;
+      std::string color;
+      std::string resume_state;
+      std::optional<json> last_scroll;
+      std::optional<json> offline_artifacts;
+      int64_t position = 0;
+    };
+
+    struct TemplatePane
+    {
+      std::string template_id;
+      std::string tab_id;
+      double x = 0.0;
+      double y = 0.0;
+      double w = 420.0;
+      double h = 280.0;
+      int64_t z_index = 0;
+      bool is_focused = false;
+    };
+
+    bool ParseTemplateTabs(const json &layout,
+                           std::vector<TemplateTab> *tabs,
+                           std::string *error)
+    {
+      if (!tabs)
       {
         if (error)
-          *error = "manifest missing included";
+          *error = "tabs output is null";
         return false;
       }
-      const auto &included = manifest.at("included");
-      auto require_bool = [&](const char *key, bool expected) -> bool
+      tabs->clear();
+      if (!layout.contains("tabs") || !layout.at("tabs").is_array())
       {
-        if (!included.contains(key) || !included.at(key).is_boolean())
+        if (error)
+          *error = "layout missing tabs";
+        return false;
+      }
+      int64_t idx = 0;
+      for (const auto &entry : layout.at("tabs"))
+      {
+        if (!entry.is_object())
         {
           if (error)
-            *error = std::string("manifest missing included.") + key;
+            *error = "tab entry must be object";
           return false;
         }
-        if (included.at(key).get<bool>() != expected)
+        TemplateTab tab;
+        tab.template_id = entry.value("tab_id", "");
+        if (tab.template_id.empty())
         {
           if (error)
-            *error = std::string("manifest included.") + key + " mismatch";
+            *error = "tab_id missing";
           return false;
         }
-        return true;
-      };
-      if (!require_bool("schemas", true) || !require_bool("views", true) ||
-          !require_bool("pages", true) || !require_bool("runs", false) ||
-          !require_bool("rebuilds", false) || !require_bool("log_events", false) ||
-          !require_bool("snapshots", false) || !require_bool("payloads", false))
-      {
-        return false;
+        tab.title = entry.value("title_last", "");
+        tab.url = entry.value("url_last", "");
+        tab.color = entry.value("color", "#94a3b8");
+        tab.resume_state = entry.value("resume_state", "unloaded");
+        if (entry.contains("last_scroll") && entry.at("last_scroll").is_object())
+        {
+          tab.last_scroll = entry.at("last_scroll");
+        }
+        if (entry.contains("offline_artifacts") && entry.at("offline_artifacts").is_object())
+        {
+          tab.offline_artifacts = entry.at("offline_artifacts");
+        }
+        if (entry.contains("position") && entry.at("position").is_number_integer())
+        {
+          tab.position = entry.at("position").get<int64_t>();
+        }
+        else
+        {
+          tab.position = idx;
+        }
+        tabs->push_back(std::move(tab));
+        idx++;
       }
-      if (!manifest.contains("safety") || !manifest.at("safety").is_object())
+      std::sort(tabs->begin(), tabs->end(), [](const TemplateTab &a, const TemplateTab &b)
+                { return a.position < b.position; });
+      return true;
+    }
+
+    bool ParseTemplatePanes(const json &layout,
+                            std::vector<TemplatePane> *panes,
+                            std::string *error)
+    {
+      if (!panes)
       {
         if (error)
-          *error = "manifest missing safety";
+          *error = "panes output is null";
         return false;
       }
-      const auto &safety = manifest.at("safety");
-      if (!safety.value("url_sanitized", false) || !safety.value("query_hash_removed", false))
+      panes->clear();
+      if (!layout.contains("panes") || !layout.at("panes").is_array())
       {
         if (error)
-          *error = "manifest safety flags invalid";
+          *error = "layout missing panes";
         return false;
       }
+      int64_t idx = 0;
+      for (const auto &entry : layout.at("panes"))
+      {
+        if (!entry.is_object())
+        {
+          if (error)
+            *error = "pane entry must be object";
+          return false;
+        }
+        TemplatePane pane;
+        pane.template_id = entry.value("pane_id", "");
+        pane.tab_id = entry.value("tab_id", "");
+        if (pane.tab_id.empty())
+        {
+          if (error)
+            *error = "pane tab_id missing";
+          return false;
+        }
+        pane.x = entry.value("x", 0.0);
+        pane.y = entry.value("y", 0.0);
+        pane.w = entry.value("w", 420.0);
+        pane.h = entry.value("h", 280.0);
+        pane.z_index = entry.value("z_index", static_cast<int64_t>(idx));
+        pane.is_focused = entry.value("is_focused", false);
+        panes->push_back(std::move(pane));
+        idx++;
+      }
+      std::sort(panes->begin(), panes->end(), [](const TemplatePane &a, const TemplatePane &b)
+                { return a.z_index < b.z_index; });
       return true;
     }
 
@@ -1280,17 +524,180 @@ CREATE TABLE IF NOT EXISTS schema_version (
   TemplateExportResult ExportTemplateSafe(const TemplateExportParams &params)
   {
     TemplateExportResult result;
-    SafetyScan scan;
     try
     {
-      if (params.workspace_dir.empty())
+      if (params.workspace_id.empty())
       {
-        result.error = "workspace_dir is required";
+        result.error = "workspace_id is required";
         return result;
       }
-      TemplateExportParams safe_params = params;
-      safe_params.name = RedactAndScanText(params.name, &scan);
-      safe_params.description = RedactAndScanText(params.description, &scan);
+
+      store::StoreDb db(store::StoreDbConfig{});
+      auto open = db.Open();
+      if (!open.ok)
+      {
+        result.error = open.error.empty() ? "failed to open workspace db" : open.error;
+        return result;
+      }
+      store::StoreApi api(&db);
+      std::string err;
+      auto workspace = api.GetWorkspace(params.workspace_id, &err);
+      if (!workspace)
+      {
+        result.error = err.empty() ? "workspace not found" : err;
+        return result;
+      }
+
+      std::vector<store::TabRow> tabs;
+      if (!api.ListTabs(params.workspace_id, &tabs, &err))
+      {
+        result.error = err.empty() ? "failed to list tabs" : err;
+        return result;
+      }
+      std::vector<store::PaneRow> panes;
+      if (!api.ListPanes(params.workspace_id, &panes, &err))
+      {
+        result.error = err.empty() ? "failed to list panes" : err;
+        return result;
+      }
+
+      std::sort(tabs.begin(), tabs.end(), [](const store::TabRow &a, const store::TabRow &b)
+                { return a.position < b.position; });
+      std::sort(panes.begin(), panes.end(), [](const store::PaneRow &a, const store::PaneRow &b)
+                { return a.z_index < b.z_index; });
+
+      json layout = json::object();
+      layout["layout_version"] = kLayoutVersion;
+      layout["exported_at_ms"] = NowUnixMs();
+
+      json workspace_json = json::object();
+      workspace_json["name"] = workspace->name;
+      if (workspace->layout_version)
+      {
+        workspace_json["layout_version"] = *workspace->layout_version;
+      }
+      if (auto prefs = ParseJsonMaybe(workspace->ui_prefs_json))
+      {
+        if (prefs->is_object())
+        {
+          workspace_json["ui_prefs"] = *prefs;
+        }
+      }
+      layout["workspace"] = workspace_json;
+
+      const auto workspace_root = util::GetWorkspaceRootPath(params.workspace_id);
+      const bool include_offline = params.include_mhtml || params.include_screenshot;
+
+      layout["tabs"] = json::array();
+      for (const auto &tab : tabs)
+      {
+        json item = json::object();
+        item["tab_id"] = tab.tab_id;
+        item["title_last"] = tab.title_last;
+        item["color"] = tab.color;
+        item["position"] = tab.position;
+        if (params.include_urls && !tab.url_last.empty())
+        {
+          item["url_last"] = SanitizeUrl(tab.url_last);
+        }
+        if (params.include_scroll)
+        {
+          if (auto scroll = ParseJsonMaybe(tab.last_scroll_json))
+          {
+            item["last_scroll"] = *scroll;
+          }
+        }
+
+        bool mhtml_present = false;
+        bool screenshot_present = false;
+        if (include_offline)
+        {
+          if (auto artifacts = ParseJsonMaybe(tab.offline_artifacts_json))
+          {
+            if (artifacts->is_object())
+            {
+              auto mhtml = artifacts->value("mhtml_relpath", "");
+              auto screenshot = artifacts->value("screenshot_relpath", "");
+              if (!params.include_mhtml)
+              {
+                (*artifacts)["mhtml_relpath"] = nullptr;
+              }
+              if (!params.include_screenshot)
+              {
+                (*artifacts)["screenshot_relpath"] = nullptr;
+              }
+              if (params.include_mhtml && !mhtml.empty())
+              {
+                mhtml_present = true;
+              }
+              if (params.include_screenshot && !screenshot.empty())
+              {
+                screenshot_present = true;
+              }
+              if ((params.include_mhtml && mhtml_present) ||
+                  (params.include_screenshot && screenshot_present))
+              {
+                item["offline_artifacts"] = *artifacts;
+              }
+            }
+          }
+        }
+
+        std::string resume_state = "unloaded";
+        if (mhtml_present)
+        {
+          resume_state = "offline_ready";
+        }
+        else if (params.include_mhtml || screenshot_present)
+        {
+          resume_state = "offline_unavailable";
+        }
+        item["resume_state"] = resume_state;
+        layout["tabs"].push_back(std::move(item));
+      }
+
+      layout["panes"] = json::array();
+      for (const auto &pane : panes)
+      {
+        json item = json::object();
+        item["pane_id"] = pane.pane_id;
+        item["tab_id"] = pane.tab_id;
+        item["x"] = pane.x;
+        item["y"] = pane.y;
+        item["w"] = pane.w;
+        item["h"] = pane.h;
+        item["z_index"] = pane.z_index;
+        item["is_focused"] = pane.is_focused;
+        layout["panes"].push_back(std::move(item));
+      }
+
+      json manifest = json::object();
+      manifest["template_version"] = kTemplateVersion;
+      manifest["layout_version"] = kLayoutVersion;
+      manifest["created_at_ms"] = NowUnixMs();
+      manifest["app_version"] = util::GetAppVersion();
+      manifest["commit"] = util::GetGitCommitShort();
+      const std::string manifest_name =
+          params.name.empty() ? workspace->name : params.name;
+      manifest["name"] = manifest_name;
+      if (!params.description.empty())
+      {
+        manifest["description"] = params.description;
+      }
+      manifest["workspace_name"] = workspace->name;
+      manifest["tab_count"] = static_cast<int>(tabs.size());
+      manifest["pane_count"] = static_cast<int>(panes.size());
+      manifest["included"] = json{
+          {"urls", params.include_urls},
+          {"scroll", params.include_scroll},
+          {"screenshot", params.include_screenshot},
+          {"mhtml", params.include_mhtml},
+      };
+      manifest["safety"] = json{
+          {"url_sanitized", params.include_urls},
+          {"query_hash_removed", params.include_urls},
+      };
+
       std::filesystem::path out_dir = params.out_dir;
       if (out_dir.empty())
       {
@@ -1298,85 +705,104 @@ CREATE TABLE IF NOT EXISTS schema_version (
       }
       util::EnsureDir(out_dir);
 
-      const std::string base = SanitizeFileName(
-          params.name.empty() ? "template" : params.name);
+      const std::string base = SanitizeFileName(manifest_name);
       const auto zip_path = out_dir / (base + ".integritellent-template.zip");
       const auto readme_path = out_dir / "README_share.md";
       const auto share_card_path = out_dir / "share_card.txt";
 
       const auto staging_dir = out_dir / "template_staging";
       util::EnsureDir(staging_dir);
-      const auto template_db = staging_dir / "template.db";
 
-      std::string entry_page_id;
-      if (!CopyTemplateDb(params.workspace_dir / "integritellent.db", template_db,
-                          &entry_page_id, &scan, &result.error))
+      std::string json_err;
+      const std::string manifest_text = DumpJsonOrEmpty(manifest, &json_err);
+      if (manifest_text.empty())
+      {
+        result.error = json_err.empty() ? "failed to serialize manifest" : json_err;
+        return result;
+      }
+      const std::string layout_text = DumpJsonOrEmpty(layout, &json_err);
+      if (layout_text.empty())
+      {
+        result.error = json_err.empty() ? "failed to serialize layout" : json_err;
+        return result;
+      }
+
+      if (!WriteTextFile(staging_dir / "manifest.json", manifest_text, &result.error))
+      {
+        return result;
+      }
+      if (!WriteTextFile(staging_dir / "layout.json", layout_text, &result.error))
       {
         return result;
       }
 
-      bool adapters_included = false;
-      if (!CopyAdapters(params.adapters_dir, staging_dir, &scan, &adapters_included,
-                        &result.error))
+      if (include_offline)
       {
-        return result;
+        const auto staging_offline = staging_dir / "offline";
+        for (const auto &tab : tabs)
+        {
+          if (!tab.offline_artifacts_json)
+          {
+            continue;
+          }
+          json artifacts;
+          try
+          {
+            artifacts = aw::util::ParseJsonStrict(*tab.offline_artifacts_json);
+          }
+          catch (...)
+          {
+            continue;
+          }
+          if (!artifacts.is_object())
+          {
+            continue;
+          }
+          const std::string mhtml_rel = artifacts.value("mhtml_relpath", "");
+          const std::string screenshot_rel = artifacts.value("screenshot_relpath", "");
+          if (params.include_mhtml && !mhtml_rel.empty())
+          {
+            const auto rel_path = std::filesystem::path(aw::util::Utf8ToPath(mhtml_rel));
+            if (IsSafeRelPath(rel_path) && StartsWith(mhtml_rel, "offline/"))
+            {
+              std::string copy_err;
+              const auto src = workspace_root / rel_path;
+              const auto dst = staging_dir / rel_path;
+              if (!CopyFileIfPresent(src, dst, &copy_err) && copy_err.empty())
+              {
+                // missing source is tolerated
+              }
+            }
+          }
+          if (params.include_screenshot && !screenshot_rel.empty())
+          {
+            const auto rel_path = std::filesystem::path(aw::util::Utf8ToPath(screenshot_rel));
+            if (IsSafeRelPath(rel_path) && StartsWith(screenshot_rel, "offline/"))
+            {
+              std::string copy_err;
+              const auto src = workspace_root / rel_path;
+              const auto dst = staging_dir / rel_path;
+              if (!CopyFileIfPresent(src, dst, &copy_err) && copy_err.empty())
+              {
+                // missing source is tolerated
+              }
+            }
+          }
+        }
+        util::EnsureDir(staging_offline);
       }
 
-      nlohmann::json manifest;
-      manifest["template_version"] = "0.1";
-      manifest["created_at_ms"] = NowUnixMs();
-      manifest["app_version"] = util::GetAppVersion();
-      manifest["commit"] = util::GetGitCommitShort();
-      manifest["name"] = safe_params.name;
-      manifest["description"] = safe_params.description;
-      manifest["entry_page_id"] = entry_page_id;
-      manifest["included"] = nlohmann::json{
-          {"schemas", true},
-          {"views", true},
-          {"pages", true},
-          {"adapters", adapters_included},
-          {"runs", false},
-          {"rebuilds", false},
-          {"log_events", false},
-          {"snapshots", false},
-          {"payloads", false},
-      };
-
-      std::vector<std::string> sensitive(scan.sensitive_domains.begin(),
-                                         scan.sensitive_domains.end());
-      std::vector<std::string> tokens(scan.token_keywords.begin(),
-                                      scan.token_keywords.end());
-      manifest["safety"] = nlohmann::json{
-          {"url_sanitized", true},
-          {"query_hash_removed", true},
-          {"sensitive_domain_warnings", sensitive},
-          {"token_scan_findings", tokens},
-      };
-
-      const auto manifest_path = staging_dir / "manifest.json";
-      std::string manifest_payload;
-      try
-      {
-        manifest_payload = aw::util::DumpCanonical(manifest);
-      }
-      catch (const std::exception &e)
-      {
-        result.error = e.what();
-        return result;
-      }
-      if (!WriteTextFile(manifest_path, manifest_payload, &result.error))
-      {
-        return result;
-      }
-
-      const std::string readme = BuildReadmeText(safe_params, entry_page_id, sensitive, tokens,
-                                                 adapters_included);
+      const std::string readme = BuildReadmeText(manifest_name, params.description,
+                                                 params.include_urls,
+                                                 params.include_scroll,
+                                                 params.include_screenshot,
+                                                 params.include_mhtml);
       if (!WriteTextFile(readme_path, readme, &result.error))
       {
         return result;
       }
 
-      const std::string share_card = BuildShareCardText(safe_params);
+      const std::string share_card = BuildShareCardText(manifest_name);
       if (!WriteTextFile(share_card_path, share_card, &result.error))
       {
         return result;
@@ -1394,7 +820,6 @@ CREATE TABLE IF NOT EXISTS schema_version (
       result.readme_path = readme_path;
       result.share_card_path = share_card_path;
       result.share_card_text = share_card;
-      result.entry_page_id = entry_page_id;
       result.manifest = std::move(manifest);
       return result;
     }
@@ -1415,12 +840,8 @@ CREATE TABLE IF NOT EXISTS schema_version (
         result.error = "zip_path is required";
         return result;
       }
-      std::filesystem::path appdata_dir = params.appdata_dir;
-      if (appdata_dir.empty())
-      {
-        appdata_dir = util::GetAppDataDir();
-      }
 
+      const auto appdata_dir = ResolveAppDataDir(params.appdata_dir);
       const auto temp_dir = appdata_dir / "imports" / ("tmp_" + NowIsoUtcForPath());
       util::EnsureDir(temp_dir);
       if (!ExtractZip(params.zip_path, temp_dir, &result.error))
@@ -1429,139 +850,235 @@ CREATE TABLE IF NOT EXISTS schema_version (
       }
 
       const auto manifest_path = temp_dir / "manifest.json";
-      const auto db_path = temp_dir / "template.db";
+      const auto layout_path = temp_dir / "layout.json";
       std::error_code ec;
       if (!std::filesystem::exists(manifest_path, ec))
       {
         result.error = "manifest.json missing from template zip";
         return result;
       }
-      if (!std::filesystem::exists(db_path, ec))
+      if (!std::filesystem::exists(layout_path, ec))
       {
-        result.error = "template.db missing from template zip";
+        result.error = "layout.json missing from template zip";
         return result;
       }
 
-      const auto manifest_bytes = aw::util::ReadFileBytes(manifest_path);
-      if (!manifest_bytes)
+      json manifest;
+      if (!ReadJsonFile(manifest_path, &manifest, &result.error))
       {
-        result.error = "failed to read manifest.json";
-        return result;
-      }
-      const std::string manifest_text(reinterpret_cast<const char *>(manifest_bytes->data()),
-                                      manifest_bytes->size());
-      nlohmann::json manifest;
-      try
-      {
-        manifest = aw::util::ParseJsonStrict(manifest_text);
-      }
-      catch (const std::exception &e)
-      {
-        result.error = e.what();
         return result;
       }
       if (!ValidateManifest(manifest, &result.error))
       {
         return result;
       }
-      const std::string entry_page_id = manifest.value("entry_page_id", "");
 
-      const auto workspace_dir =
-          appdata_dir / "workspaces" / ("imported_" + NowIsoUtcForPath());
-      util::EnsureDir(workspace_dir);
-      const auto workspace_db = workspace_dir / "integritellent.db";
-      std::filesystem::copy_file(db_path, workspace_db,
-                                 std::filesystem::copy_options::overwrite_existing, ec);
-      if (ec)
+      json layout;
+      if (!ReadJsonFile(layout_path, &layout, &result.error))
       {
-        result.error = "failed to copy template db: " + ec.message();
         return result;
       }
-      const auto manifest_copy = workspace_dir / "manifest.json";
-      std::filesystem::copy_file(manifest_path, manifest_copy,
-                                 std::filesystem::copy_options::overwrite_existing, ec);
-
-      const auto adapters_src = temp_dir / "adapters";
-      if (std::filesystem::exists(adapters_src, ec))
+      if (!layout.is_object())
       {
-        const auto adapters_dst = workspace_dir / "adapters";
-        util::EnsureDir(adapters_dst);
-        for (const auto &entry : std::filesystem::recursive_directory_iterator(adapters_src, ec))
+        result.error = "layout is not an object";
+        return result;
+      }
+
+      std::vector<TemplateTab> tabs;
+      if (!ParseTemplateTabs(layout, &tabs, &result.error))
+      {
+        return result;
+      }
+      std::vector<TemplatePane> panes;
+      if (!ParseTemplatePanes(layout, &panes, &result.error))
+      {
+        return result;
+      }
+
+      store::StoreDbConfig cfg;
+      cfg.db_path = appdata_dir / "workspace" / "integritellent.db";
+      store::StoreDb db(cfg);
+      auto open = db.Open();
+      if (!open.ok)
+      {
+        result.error = open.error.empty() ? "failed to open workspace db" : open.error;
+        return result;
+      }
+      store::StoreApi api(&db);
+
+      const auto workspace_name = manifest.value("name", "Imported Template");
+      std::string workspace_id;
+      std::unordered_map<std::string, std::string> tab_id_map;
+
+      auto ok = api.RunInTransaction([&](store::StoreApi &tx)
+                                     {
+        store::WorkspaceRow workspace;
+        std::string err;
+        std::optional<std::string> layout_version;
+        if (layout.contains("layout_version") && layout.at("layout_version").is_string())
         {
-          if (ec)
+          layout_version = layout.at("layout_version").get<std::string>();
+        }
+        std::optional<std::string> ui_prefs_json;
+        if (layout.contains("workspace") && layout.at("workspace").is_object())
+        {
+          const auto &ws = layout.at("workspace");
+          if (ws.contains("ui_prefs") && ws.at("ui_prefs").is_object())
           {
-            result.error = "failed to read adapters";
-            return result;
+            ui_prefs_json = aw::util::DumpCanonical(ws.at("ui_prefs"));
           }
-          if (!entry.is_regular_file(ec))
+        }
+        if (!tx.CreateWorkspace(workspace_name, layout_version, ui_prefs_json, false,
+                                &workspace, &err))
+        {
+          if (result.error.empty())
+          {
+            result.error = err.empty() ? "failed to create workspace" : err;
+          }
+          return false;
+        }
+        workspace_id = workspace.workspace_id;
+
+        for (const auto &tab : tabs)
+        {
+          store::TabRow row;
+          const std::string url = tab.url.empty() ? "" : SanitizeUrl(tab.url);
+          const std::string resume_state =
+              tab.resume_state.empty() ? "unloaded" : tab.resume_state;
+          std::optional<std::string> scroll_json;
+          if (tab.last_scroll.has_value())
+          {
+            scroll_json = aw::util::DumpCanonical(tab.last_scroll.value());
+          }
+          if (!tx.CreateTab(workspace.workspace_id, tab.title, url, tab.color,
+                            resume_state, scroll_json, std::nullopt, &row, &err))
+          {
+            if (result.error.empty())
+            {
+              result.error = err.empty() ? "failed to create tab" : err;
+            }
+            return false;
+          }
+          tab_id_map[tab.template_id] = row.tab_id;
+        }
+
+        for (const auto &pane : panes)
+        {
+          auto it = tab_id_map.find(pane.tab_id);
+          if (it == tab_id_map.end())
           {
             continue;
           }
-          const auto rel = entry.path().lexically_relative(adapters_src);
-          const auto target = adapters_dst / rel;
-          util::EnsureDir(target.parent_path());
-          std::filesystem::copy_file(entry.path(), target,
-                                     std::filesystem::copy_options::overwrite_existing, ec);
-          if (ec)
+          store::PaneRow row;
+          if (!tx.CreatePane(workspace.workspace_id, it->second,
+                             pane.x, pane.y, pane.w, pane.h,
+                             pane.z_index, pane.is_focused, &row, &err))
           {
-            result.error = "failed to copy adapters: " + ec.message();
-            return result;
+            if (result.error.empty())
+            {
+              result.error = err.empty() ? "failed to create pane" : err;
+            }
+            return false;
           }
         }
+        return true; });
+
+      if (!ok)
+      {
+        if (result.error.empty())
+        {
+          result.error = "import transaction failed";
+        }
+        return result;
       }
 
-      const auto active_workspace = appdata_dir / "workspace";
-      if (params.activate)
+      const auto workspace_root = appdata_dir / "workspaces" / workspace_id;
+      const auto offline_root = workspace_root / "offline";
+      util::EnsureDir(offline_root);
+
+      for (const auto &tab : tabs)
       {
-        const auto backup_dir =
-            appdata_dir / ("workspace_backup_" + NowIsoUtcForPath());
-        if (std::filesystem::exists(active_workspace, ec))
+        auto it = tab_id_map.find(tab.template_id);
+        if (it == tab_id_map.end())
         {
-          std::filesystem::rename(active_workspace, backup_dir, ec);
-          if (ec)
+          continue;
+        }
+        const std::string &new_tab_id = it->second;
+        bool mhtml_copied = false;
+        bool screenshot_copied = false;
+        json artifacts = json::object();
+        if (tab.offline_artifacts.has_value() && tab.offline_artifacts->is_object())
+        {
+          artifacts = tab.offline_artifacts.value();
+          const std::string mhtml_rel = artifacts.value("mhtml_relpath", "");
+          if (!mhtml_rel.empty())
           {
-            result.error = "failed to backup active workspace: " + ec.message();
-            return result;
+            const auto rel = std::filesystem::path(aw::util::Utf8ToPath(mhtml_rel));
+            if (IsSafeRelPath(rel) && StartsWith(mhtml_rel, "offline/"))
+            {
+              const auto src = temp_dir / rel;
+              const auto dst = offline_root / (new_tab_id + ".mhtml");
+              std::string copy_err;
+              if (CopyFileIfPresent(src, dst, &copy_err))
+              {
+                artifacts["mhtml_relpath"] = std::string("offline/") + new_tab_id + ".mhtml";
+                mhtml_copied = true;
+              }
+            }
+          }
+          const std::string screenshot_rel = artifacts.value("screenshot_relpath", "");
+          if (!screenshot_rel.empty())
+          {
+            const auto rel = std::filesystem::path(aw::util::Utf8ToPath(screenshot_rel));
+            if (IsSafeRelPath(rel) && StartsWith(screenshot_rel, "offline/"))
+            {
+              const auto src = temp_dir / rel;
+              const auto dst = offline_root / (new_tab_id + ".png");
+              std::string copy_err;
+              if (CopyFileIfPresent(src, dst, &copy_err))
+              {
+                artifacts["screenshot_relpath"] =
+                    std::string("offline/") + new_tab_id + ".png";
+                screenshot_copied = true;
+              }
+            }
           }
         }
-        util::EnsureDir(active_workspace);
-        const auto active_db = active_workspace / "integritellent.db";
-        std::filesystem::copy_file(workspace_db, active_db,
-                                   std::filesystem::copy_options::overwrite_existing, ec);
-        if (ec)
+
+        const std::string resume_state = mhtml_copied
+                                             ? "offline_ready"
+                                             : (screenshot_copied ? "offline_unavailable"
+                                                                  : "unloaded");
+        std::optional<std::string> artifacts_json;
+        if (mhtml_copied || screenshot_copied)
         {
-          result.error = "failed to activate workspace db: " + ec.message();
-          return result;
+          artifacts_json = aw::util::DumpCanonical(artifacts);
         }
-        const auto adapters_dir = appdata_dir / "adapters";
-        const auto adapters_backup = appdata_dir / ("adapters_backup_" + NowIsoUtcForPath());
-        if (std::filesystem::exists(adapters_dir, ec))
-        {
-          std::filesystem::rename(adapters_dir, adapters_backup, ec);
-          if (ec)
+
+        auto update = api.RunInTransaction([&](store::StoreApi &tx)
+                                           {
+          std::string err;
+          auto row = tx.GetTab(new_tab_id, &err);
+          if (!row)
           {
-            result.error = "failed to backup adapters: " + ec.message();
-            return result;
+            return false;
           }
-        }
-        if (std::filesystem::exists(adapters_src, ec))
-        {
-          std::filesystem::copy(adapters_src, adapters_dir,
-                                std::filesystem::copy_options::recursive |
-                                    std::filesystem::copy_options::overwrite_existing,
-                                ec);
-          if (ec)
+          row->resume_state = resume_state;
+          if (artifacts_json)
           {
-            result.error = "failed to activate adapters: " + ec.message();
-            return result;
+            row->offline_artifacts_json = artifacts_json;
           }
+          return tx.UpsertTabRow(*row, &err);
+        });
+        if (!update)
+        {
+          // Best-effort; keep going.
         }
       }
 
       result.ok = true;
-      result.workspace_dir = workspace_dir;
-      result.active_workspace_dir = active_workspace;
-      result.entry_page_id = entry_page_id;
+      result.workspace_id = workspace_id;
+      result.workspace_root = workspace_root;
       return result;
     }
     catch (const std::exception &e)

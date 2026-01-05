@@ -50,6 +50,7 @@ namespace aw::util
         const auto logs_dir = appdata / "logs";
         const auto workspace_root = appdata / "workspace";
         const auto workspace_db = workspace_root / "integritellent.db";
+        const auto workspaces_root = appdata / "workspaces";
         const auto actions_log = GetActionsLogPath(appdata);
 
         // Index DB is currently the workspace DB.
@@ -57,8 +58,24 @@ namespace aw::util
         spdlog::info("Logs dir: {}", logs_dir.string());
         spdlog::info("Workspace root: {}", workspace_root.string());
         spdlog::info("Workspace DB path: {}", workspace_db.string());
+        spdlog::info("Workspaces root: {}", workspaces_root.string());
         spdlog::info("Actions log path: {}", actions_log.string());
         spdlog::info("Index DB path: {}", workspace_db.string());
+    }
+
+    std::filesystem::path GetWorkspacesRootPath()
+    {
+        return GetAppDataDir() / "workspaces";
+    }
+
+    std::filesystem::path GetWorkspaceRootPath(const std::string &workspace_id)
+    {
+        return GetWorkspacesRootPath() / util::Utf8ToPath(workspace_id);
+    }
+
+    std::filesystem::path GetWorkspaceOfflineDir(const std::string &workspace_id)
+    {
+        return GetWorkspaceRootPath(workspace_id) / "offline";
     }
 
 } // namespace aw::util
