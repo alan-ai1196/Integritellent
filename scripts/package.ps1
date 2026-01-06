@@ -335,6 +335,11 @@ function Invoke-PortableSmoke {
   $env:APPDATA = $isolatedBase
   $expectedAppDataRootRaw = Join-Path $isolatedBase "Integritellent"
   $smokeLog = Join-Path $expectedAppDataRootRaw "logs\\Integritellent.log"
+  $repoRootNorm = Normalize-PathString $root
+  $repoRootForward = ""
+  if ($repoRootNorm) {
+    $repoRootForward = $repoRootNorm.Replace("\\", "/")
+  }
   try {
     Expand-Archive -Path $ZipPath -DestinationPath $smokeRoot -Force
     $smokeStage = Join-Path $smokeRoot $StageName
@@ -420,6 +425,107 @@ function Invoke-PortableSmoke {
     if ($tickFailures.Count -gt 0) {
       $sample = ($tickFailures | Select-Object -First 3) -join " | "
       throw "Smoke verify: LogIndexerService tick failed present in log ($($tickFailures.Count) hits). Sample: $sample"
+    }
+
+    $logText = ($logLines -join "`n").ToLowerInvariant()
+    if ($repoRootNorm -and $logText.Contains($repoRootNorm)) {
+      throw "Smoke verify: repo path leaked in log ($repoRootNorm)"
+    }
+    if ($repoRootForward -and $logText.Contains($repoRootForward)) {
+      throw "Smoke verify: repo path leaked in log ($repoRootForward)"
+    }
+
+    $runnerExe = Join-Path $smokeStage "IntegritellentRunner.exe"
+    if (-not (Test-Path $runnerExe)) {
+      throw "Smoke verify: missing IntegritellentRunner.exe"
+    }
+    $qrRoot = Join-Path $smokeRoot "quick_resume_selfcheck"
+    New-Item -ItemType Directory -Force -Path $qrRoot | Out-Null
+    $qrStdout = Join-Path $qrRoot "quick_resume_selfcheck_stdout.txt"
+    & $runnerExe --quick-resume-selfcheck --out-dir="$qrRoot" 2>&1 |
+      Tee-Object -FilePath $qrStdout
+    if ($LASTEXITCODE -ne 0) {
+      throw "Smoke verify: quick-resume selfcheck failed"
+    }
+    $qrReport = Join-Path $qrRoot "quick_resume_selfcheck.txt"
+    if (-not (Test-Path $qrReport)) {
+      throw "Smoke verify: quick-resume report missing at $qrReport"
+    }
+    $qrLines = Get-Content -Path $qrReport -ErrorAction Stop
+    $mhtmlLine = $qrLines | Where-Object { $_ -like "offline_mhtml=*" } | Select-Object -First 1
+    $pngLine = $qrLines | Where-Object { $_ -like "offline_png=*" } | Select-Object -First 1
+    if (-not $mhtmlLine -or -not $pngLine) {
+      throw "Smoke verify: quick-resume report missing offline artifact paths"
+    }
+    $mhtmlRaw = $mhtmlLine.Substring("offline_mhtml=".Length)
+    $pngRaw = $pngLine.Substring("offline_png=".Length)
+    $mhtmlNorm = Normalize-PathString $mhtmlRaw
+    $pngNorm = Normalize-PathString $pngRaw
+    if ($mhtmlNorm -and $repoRootNorm -and $mhtmlNorm.Contains($repoRootNorm)) {
+      throw "Smoke verify: offline mhtml leaked into repo path: $mhtmlRaw"
+    }
+    if ($pngNorm -and $repoRootNorm -and $pngNorm.Contains($repoRootNorm)) {
+      throw "Smoke verify: offline png leaked into repo path: $pngRaw"
+    }
+    if ($mhtmlNorm -notmatch "\\integritellent\\workspaces\\") {
+      throw "Smoke verify: offline mhtml not under AppData workspaces: $mhtmlRaw"
+    }
+    if ($pngNorm -notmatch "\\integritellent\\workspaces\\") {
+      throw "Smoke verify: offline png not under AppData workspaces: $pngRaw"
+    }
+    $mhtmlExistsLine = $qrLines | Where-Object { $_ -like "mhtml_exists=*" } | Select-Object -First 1
+    $pngExistsLine = $qrLines | Where-Object { $_ -like "png_exists=*" } | Select-Object -First 1
+    if ($mhtmlExistsLine -and $mhtmlExistsLine -notmatch "true") {
+      throw "Smoke verify: offline mhtml missing according to report"
+    }
+    if ($pngExistsLine -and $pngExistsLine -notmatch "true") {
+      throw "Smoke verify: offline png missing according to report"
+    }
+    $runnerLogPath = ""
+    if ($mhtmlRaw -match "(?i)^(.+\\\\Integritellent)\\\\workspaces\\\\") {
+      $runnerLogPath = Join-Path $Matches[1] "logs\\IntegritellentRunner.log"
+    }
+    if ($runnerLogPath -and (Test-Path $runnerLogPath)) {
+      $runnerLogText = (Get-Content -Path $runnerLogPath -ErrorAction Stop) -join "`n"
+      $runnerLogText = $runnerLogText.ToLowerInvariant()
+      if ($repoRootNorm -and $runnerLogText.Contains($repoRootNorm)) {
+        throw "Smoke verify: repo path leaked in runner log ($runnerLogPath)"
+      }
+      if ($repoRootForward -and $runnerLogText.Contains($repoRootForward)) {
+        throw "Smoke verify: repo path leaked in runner log ($runnerLogPath)"
+      }
+    }
+
+    $unicodeSuffix = "unicode_" + [char]0x6D4B + [char]0x8BD5
+    $unicodeRoot = Join-Path $smokeRoot $unicodeSuffix
+    New-Item -ItemType Directory -Force -Path $unicodeRoot | Out-Null
+    Expand-Archive -Path $ZipPath -DestinationPath $unicodeRoot -Force
+    $unicodeStage = Join-Path $unicodeRoot $StageName
+    if (-not (Test-Path $unicodeStage)) {
+      throw "Smoke verify: missing unicode root folder in zip: $StageName"
+    }
+    $unicodeExe = Join-Path $unicodeStage "Integritellent.exe"
+    if (-not (Test-Path $unicodeExe)) {
+      throw "Smoke verify: missing unicode Integritellent.exe"
+    }
+    $unicodeProc = Start-Process -FilePath $unicodeExe -WorkingDirectory $unicodeStage -PassThru
+    Start-Sleep -Seconds 4
+    if (-not $unicodeProc.HasExited) {
+      Stop-Process -Id $unicodeProc.Id -Force
+    }
+    Start-Sleep -Milliseconds 500
+    $unicodeLogLines = Get-Content -Path $smokeLog -ErrorAction Stop
+    $unicodeUiLine = $unicodeLogLines | Where-Object { $_ -match "UI root:" } | Select-Object -Last 1
+    if (-not $unicodeUiLine) {
+      throw "Smoke verify: unicode UI root line missing in log"
+    }
+    if ($unicodeUiLine -notmatch "UI root: path=(.+) priority=.* portable_ui=(true|false)") {
+      throw "Smoke verify: unicode UI root line malformed: $unicodeUiLine"
+    }
+    $unicodeUiPath = Normalize-PathString $Matches[1]
+    $expectedUnicodeUiRoot = Normalize-PathString (Join-Path $unicodeStage "ui")
+    if ($unicodeUiPath -ne $expectedUnicodeUiRoot) {
+      throw "Smoke verify: unicode UI root mismatch. Expected $expectedUnicodeUiRoot, got $unicodeUiPath"
     }
   }
   finally {

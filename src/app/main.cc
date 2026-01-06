@@ -1,20 +1,25 @@
 #include <windows.h>
 
+#include <atomic>
 #include <filesystem>
 #include <system_error>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "app/cef/client_app.h"
 #include "app/win/main_window.h"
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
 #include "include/cef_sandbox_win.h"
+#include "nlohmann/json.hpp"
 #include "spdlog/sinks/basic_file_sink.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
 #include "util/app_paths.h"
 #include "util/build_info.h"
 #include "util/fs.h"
+#include "util/hash.h"
 #include "util/runtime_paths.h"
 
 namespace
@@ -69,6 +74,187 @@ namespace
     }
   }
 
+  struct SingleInstanceConfig
+  {
+    std::wstring mutex_name;
+    std::wstring pipe_name;
+  };
+
+  SingleInstanceConfig BuildSingleInstanceConfig()
+  {
+    const auto appdata = aw::util::GetAppDataDir();
+    const auto hash = aw::util::Sha256Hex(appdata.string());
+    const auto suffix = hash.substr(0, 12);
+    const auto suffix_w = aw::util::Utf8ToPath(suffix).wstring();
+    SingleInstanceConfig cfg;
+    cfg.mutex_name = std::wstring(L"Local\\Integritellent-") + suffix_w;
+    cfg.pipe_name = std::wstring(L"\\\\.\\pipe\\Integritellent-") + suffix_w;
+    return cfg;
+  }
+
+  std::string ReadPipePayload(HANDLE pipe)
+  {
+    std::string out;
+    char buffer[4096];
+    DWORD bytes_read = 0;
+    while (ReadFile(pipe, buffer, sizeof(buffer), &bytes_read, nullptr))
+    {
+      if (bytes_read == 0)
+      {
+        break;
+      }
+      out.append(buffer, buffer + bytes_read);
+      if (out.size() > 16384)
+      {
+        break;
+      }
+    }
+    return out;
+  }
+
+  class SingleInstanceServer
+  {
+  public:
+    explicit SingleInstanceServer(std::wstring pipe_name)
+        : pipe_name_(std::move(pipe_name)) {}
+
+    void SetTarget(aw::MainWindow *target) { target_.store(target); }
+
+    void Start()
+    {
+      running_.store(true);
+      thread_ = std::thread([this]()
+                            { Run(); });
+      thread_.detach();
+    }
+
+  private:
+    void Run()
+    {
+      while (running_.load())
+      {
+        HANDLE pipe = CreateNamedPipeW(
+            pipe_name_.c_str(),
+            PIPE_ACCESS_INBOUND,
+            PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+            PIPE_UNLIMITED_INSTANCES,
+            4096,
+            4096,
+            0,
+            nullptr);
+        if (pipe == INVALID_HANDLE_VALUE)
+        {
+          Sleep(200);
+          continue;
+        }
+
+        const BOOL connected =
+            ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
+        if (!connected)
+        {
+          CloseHandle(pipe);
+          continue;
+        }
+
+        const std::string payload = ReadPipePayload(pipe);
+        CloseHandle(pipe);
+
+        if (payload.empty())
+        {
+          continue;
+        }
+
+        std::string kind;
+        std::string url;
+        try
+        {
+          const auto parsed = nlohmann::json::parse(payload);
+          kind = parsed.value("kind", "");
+          url = parsed.value("url", "");
+        }
+        catch (...)
+        {
+          kind = "open-url";
+          url = payload;
+        }
+
+        auto *target = target_.load();
+        if (!target)
+        {
+          continue;
+        }
+
+        if (kind == "open-url" && !url.empty())
+        {
+          target->EnqueueExternalOpenUrl(url);
+        }
+        else
+        {
+          target->EnqueueExternalActivate();
+        }
+      }
+    }
+
+    std::wstring pipe_name_;
+    std::atomic<bool> running_{true};
+    std::atomic<aw::MainWindow *> target_{nullptr};
+    std::thread thread_;
+  };
+
+  bool SendSingleInstanceCommand(const SingleInstanceConfig &cfg,
+                                 const CefRefPtr<CefCommandLine> &cmd)
+  {
+    std::string url;
+    if (cmd->HasSwitch("url"))
+    {
+      url = cmd->GetSwitchValue("url").ToString();
+    }
+    nlohmann::json payload;
+    if (!url.empty())
+    {
+      payload["kind"] = "open-url";
+      payload["url"] = url;
+    }
+    else
+    {
+      payload["kind"] = "activate";
+    }
+    const std::string message = payload.dump();
+
+    for (int attempt = 0; attempt < 20; ++attempt)
+    {
+      if (!WaitNamedPipeW(cfg.pipe_name.c_str(), 200))
+      {
+        Sleep(50);
+        continue;
+      }
+      HANDLE pipe =
+          CreateFileW(cfg.pipe_name.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0,
+                      nullptr);
+      if (pipe == INVALID_HANDLE_VALUE)
+      {
+        Sleep(50);
+        continue;
+      }
+      DWORD bytes_written = 0;
+      const BOOL ok =
+          WriteFile(pipe, message.data(), static_cast<DWORD>(message.size()), &bytes_written,
+                    nullptr);
+      FlushFileBuffers(pipe);
+      CloseHandle(pipe);
+      if (ok)
+      {
+        spdlog::info("SingleInstance forward ok kind={} url={}",
+                     payload.value("kind", ""), payload.value("url", ""));
+        return true;
+      }
+      Sleep(50);
+    }
+    spdlog::warn("SingleInstance forward failed pipe={}",
+                 std::string(cfg.pipe_name.begin(), cfg.pipe_name.end()));
+    return false;
+  }
+
 } // namespace
 
 int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
@@ -91,6 +277,14 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
 
   auto cmd = CefCommandLine::CreateCommandLine();
   cmd->InitFromString(::GetCommandLineW());
+  const auto instance_cfg = BuildSingleInstanceConfig();
+  HANDLE instance_mutex = CreateMutexW(nullptr, TRUE, instance_cfg.mutex_name.c_str());
+  if (instance_mutex && GetLastError() == ERROR_ALREADY_EXISTS)
+  {
+    SendSingleInstanceCommand(instance_cfg, cmd);
+    CloseHandle(instance_mutex);
+    return 0;
+  }
 
   const auto repo_root = aw::util::GetRepoRootDir();
   const auto ui_resolution = aw::util::GetUiRootResolution();
@@ -155,8 +349,19 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
     return 1;
   }
 
+  auto *single_instance_server = new SingleInstanceServer(instance_cfg.pipe_name);
+  single_instance_server->SetTarget(&main_window);
+  single_instance_server->Start();
+  spdlog::info("SingleInstance server listening pipe={}",
+               std::string(instance_cfg.pipe_name.begin(), instance_cfg.pipe_name.end()));
+
   CefRunMessageLoop();
+  single_instance_server->SetTarget(nullptr);
   main_window.StopStoreWorker();
   CefShutdown();
+  if (instance_mutex)
+  {
+    CloseHandle(instance_mutex);
+  }
   return 0;
 }

@@ -14,6 +14,7 @@
 #include "integrations/log_indexer_service.h"
 #include "integrations/snapshotter.h"
 #include "integrations/workspace_snapshot.h"
+#include "nlohmann/json.hpp"
 #include "spdlog/spdlog.h"
 #include "store/dtos.h"
 #include "store/store_worker.h"
@@ -240,12 +241,43 @@ namespace aw
     pending_web_url_ = url;
   }
 
+  void MainWindow::EnqueueExternalOpenUrl(const std::string &url)
+  {
+    if (url.empty())
+    {
+      return;
+    }
+    {
+      std::lock_guard<std::mutex> lock(external_mu_);
+      external_commands_.push_back({ExternalCommandKind::kOpenUrl, url});
+    }
+    if (hwnd_)
+    {
+      PostMessage(hwnd_, kMsgExternalCommand, 0, 0);
+    }
+    spdlog::info("SingleInstance received open-url url={}", url);
+  }
+
+  void MainWindow::EnqueueExternalActivate()
+  {
+    {
+      std::lock_guard<std::mutex> lock(external_mu_);
+      external_commands_.push_back({ExternalCommandKind::kActivate, {}});
+    }
+    if (hwnd_)
+    {
+      PostMessage(hwnd_, kMsgExternalCommand, 0, 0);
+    }
+    spdlog::info("SingleInstance received activate");
+  }
+
   void MainWindow::OnBrowserCreated(BrowserRole role, CefRefPtr<CefBrowser> browser)
   {
     browser_count_++;
     if (role == BrowserRole::kUi)
     {
       ui_browser_ = browser;
+      ProcessExternalCommands();
     }
     else
     {
@@ -396,9 +428,79 @@ namespace aw
       PostQuitMessage(0);
       return 0;
     }
+    case kMsgExternalCommand:
+    {
+      ProcessExternalCommands();
+      return 0;
+    }
     default:
       return DefWindowProcW(hwnd_, msg, wparam, lparam);
     }
+  }
+
+  void MainWindow::ProcessExternalCommands()
+  {
+    std::vector<ExternalCommand> commands;
+    {
+      std::lock_guard<std::mutex> lock(external_mu_);
+      if (external_commands_.empty())
+      {
+        return;
+      }
+      commands.swap(external_commands_);
+    }
+
+    std::vector<ExternalCommand> deferred;
+    for (const auto &cmd : commands)
+    {
+      if (cmd.kind == ExternalCommandKind::kActivate)
+      {
+        ActivateWindow();
+        continue;
+      }
+      if (!ui_browser_)
+      {
+        deferred.push_back(cmd);
+        continue;
+      }
+      ActivateWindow();
+      DispatchExternalOpenUrl(cmd.url);
+    }
+
+    if (!deferred.empty())
+    {
+      std::lock_guard<std::mutex> lock(external_mu_);
+      external_commands_.insert(external_commands_.begin(),
+                                deferred.begin(), deferred.end());
+    }
+  }
+
+  void MainWindow::DispatchExternalOpenUrl(const std::string &url)
+  {
+    if (!ui_browser_ || url.empty())
+    {
+      return;
+    }
+    nlohmann::json payload;
+    payload["url"] = url;
+    const std::string detail = payload.dump();
+    const std::string script =
+        "(function(){ window.__externalOpenUrlQueue = window.__externalOpenUrlQueue || []; "
+        "window.__externalOpenUrlQueue.push(" +
+        detail +
+        "); window.dispatchEvent(new CustomEvent('external-open-url', { detail: " +
+        detail + " })); })();";
+    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+  }
+
+  void MainWindow::ActivateWindow()
+  {
+    if (!hwnd_)
+    {
+      return;
+    }
+    ShowWindow(hwnd_, SW_RESTORE);
+    SetForegroundWindow(hwnd_);
   }
 
   bool MainWindow::TryStartExitCache()

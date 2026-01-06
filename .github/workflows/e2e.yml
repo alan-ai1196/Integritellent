@@ -139,6 +139,40 @@ jobs:
             throw "livepane selfcheck failed"
           }
 
+      - name: Run quick-resume selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $qrRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "quick_resume_selfcheck"
+          New-Item -ItemType Directory -Force -Path $qrRoot | Out-Null
+          $stdoutPath = Join-Path $qrRoot "quick_resume_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --quick-resume-selfcheck --out-dir="$qrRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_QUICK_RESUME_ROOT=$qrRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "quick-resume selfcheck failed"
+          }
+
+      - name: Run single-instance selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $siRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "single_instance_selfcheck"
+          New-Item -ItemType Directory -Force -Path $siRoot | Out-Null
+          $stdoutPath = Join-Path $siRoot "single_instance_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --single-instance-selfcheck --out-dir="$siRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_SINGLE_INSTANCE_ROOT=$siRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "single-instance selfcheck failed"
+          }
+
       - name: Package portable
         shell: pwsh
         run: |
@@ -204,6 +238,24 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_SHARE_ROOT }}
+
+      - name: Upload quick-resume selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_QUICK_RESUME_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-quick-resume-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_QUICK_RESUME_ROOT }}
+
+      - name: Upload single-instance selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_SINGLE_INSTANCE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-single-instance-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_SINGLE_INSTANCE_ROOT }}
 
       - name: Check diagnostics zip (on failure)
         if: failure()

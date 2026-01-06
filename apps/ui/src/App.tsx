@@ -713,6 +713,28 @@ export function App() {
   }, [liveState.attached, liveState.tab_id, workbenchTabs]);
 
   useEffect(() => {
+    const drainQueue = () => {
+      const queue = (window as any).__externalOpenUrlQueue;
+      if (!Array.isArray(queue) || queue.length === 0) return;
+      const pending = queue.splice(0, queue.length);
+      for (const entry of pending) {
+        const url = entry && typeof entry.url === "string" ? entry.url : "";
+        if (url.trim()) {
+          void openUrlFromExternal(url);
+        }
+      }
+    };
+    drainQueue();
+    const handleExternalOpenUrl = () => {
+      drainQueue();
+    };
+    window.addEventListener("external-open-url", handleExternalOpenUrl as EventListener);
+    return () => {
+      window.removeEventListener("external-open-url", handleExternalOpenUrl as EventListener);
+    };
+  }, [activeTabId, activeWorkspaceId, workbenchPanes, workspaces.length]);
+
+  useEffect(() => {
     let alive = true;
     const tick = async () => {
       if (!alive) return;
@@ -3759,6 +3781,81 @@ export function App() {
 
   async function openUrl(nextUrl: string) {
     await nativeCall("openUrl", { url: nextUrl });
+  }
+
+  async function openUrlFromExternal(nextUrl: string) {
+    const url = nextUrl.trim();
+    if (!url) return;
+    setLiveError("");
+    try {
+      let workspaceId = activeWorkspaceId;
+      if (!workspaceId) {
+        const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
+          "workspace.create",
+          {
+            name: "New workspace",
+            set_default: workspaces.length === 0
+          }
+        );
+        workspaceId = resp.workspace.workspace_id;
+        await nativeCall("workspace.switch", { workspace_id: workspaceId });
+      }
+      if (!workspaceId) return;
+
+      let tabId = activeTabId;
+      if (!tabId) {
+        const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+          workspace_id: workspaceId,
+          title_last: "New tab",
+          url_last: url,
+          color: pickTabColor(),
+          resume_state: "unloaded"
+        });
+        tabId = resp.tab.tab_id;
+      } else {
+        await nativeCall("tab.update", { tab_id: tabId, url_last: url });
+      }
+      if (!tabId) return;
+
+      await nativeCall("tab.setActive", { workspace_id: workspaceId, tab_id: tabId });
+
+      let paneId = workbenchPanes.find((pane) => pane.tab_id === tabId)?.pane_id;
+      if (!paneId) {
+        let x = 40;
+        let y = 40;
+        if (canvasRef.current) {
+          const bounds = canvasRef.current.getBoundingClientRect();
+          const width = 420;
+          const height = 280;
+          x = Math.max(0, (bounds.width - width) * 0.5);
+          y = Math.max(0, (bounds.height - height) * 0.2);
+        }
+        const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+          workspace_id: workspaceId,
+          tab_id: tabId,
+          x,
+          y,
+          w: 420,
+          h: 280,
+          is_focused: true
+        });
+        paneId = resp.pane.pane_id;
+      } else {
+        await nativeCall("pane.focus", { workspace_id: workspaceId, pane_id: paneId });
+      }
+
+      await loadWorkbenchState();
+      setActiveSection("Workbench");
+      await sleep(120);
+      if (paneId) {
+        const pane = { pane_id: paneId, tab_id: tabId } as WorkbenchPane;
+        await attachLive(pane);
+        await callLive("live.navigate", { url }, { timeoutMs: 5000, silent: true });
+        await refreshLiveState({ silent: true });
+      }
+    } catch (e) {
+      setLiveError((e as Error).message);
+    }
   }
 
   function sleep(ms: number) {

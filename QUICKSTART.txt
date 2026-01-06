@@ -2,10 +2,11 @@ Integritellent Quickstart
 
 1) Unzip the portable package.
 2) Launch Integritellent.exe.
-3) Import a template:
-   Settings -> Share -> Import Template...
-   templates/getting-started/getting-started.integritellent-template.zip
-4) Use Timeline: Freeze before a context switch, Restore when resuming.
-5) Review Runs/Rebuilds for the evidence chain.
+3) Create or switch workspaces from the sidebar.
+4) Add tabs, drag into the canvas to create panes, and arrange your Workbench.
+5) Use "Cache Now" to make tabs Offline Ready (MHTML + screenshot).
+6) Click a pane to open Offline Preview; use "Load Live" for a single live pane.
+7) Templates: Export/Import from Templates (privacy defaults are OFF).
+8) Timeline snapshots remain available for historical review.
 
 More guidance is available in README.md and docs/.

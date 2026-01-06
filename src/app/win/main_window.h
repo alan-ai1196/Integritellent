@@ -2,8 +2,10 @@
 
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <windows.h>
 
@@ -59,6 +61,8 @@ namespace aw
     bool CreateAndShow();
 
     void LoadUrlInWebPanel(const std::string &url);
+    void EnqueueExternalOpenUrl(const std::string &url);
+    void EnqueueExternalActivate();
 
     // Called from CEF handlers (UI thread).
     void OnBrowserCreated(BrowserRole role, CefRefPtr<CefBrowser> browser);
@@ -107,6 +111,23 @@ namespace aw
     bool TryStartExitCache();
     void InitWorkspaceServices();
     void ApplyWebPanelBounds();
+    void ProcessExternalCommands();
+    void DispatchExternalOpenUrl(const std::string &url);
+    void ActivateWindow();
+
+    enum class ExternalCommandKind
+    {
+      kActivate,
+      kOpenUrl
+    };
+
+    struct ExternalCommand
+    {
+      ExternalCommandKind kind = ExternalCommandKind::kActivate;
+      std::string url;
+    };
+
+    static constexpr UINT kMsgExternalCommand = WM_APP + 41;
 
     AppStartupConfig config_;
     HWND hwnd_ = nullptr;
@@ -122,6 +143,8 @@ namespace aw
     std::string ui_title_;
     std::string web_title_;
     std::optional<std::string> pending_web_url_;
+    std::mutex external_mu_;
+    std::vector<ExternalCommand> external_commands_;
     std::unique_ptr<LiveBrowserManager> live_manager_;
     std::unique_ptr<aw::app::OfflineCacheManager> offline_cache_manager_;
     CefRect live_bounds_{0, 0, 1, 1};

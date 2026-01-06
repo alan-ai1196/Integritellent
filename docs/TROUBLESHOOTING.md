@@ -28,6 +28,53 @@
 - `FreezeSnapshot completed`
 - `FreezeSnapshot failed`
 
+## Quick Resume / Offline Cache
+
+### 预期行为
+- 触发 Cache Now 后应立即显示进行中状态，并在有限时间内完成或失败。
+- 成功后 Tab/Panes 进入 Offline Ready（可离线阅读）。
+- 失败时 UI 必须显示“Offline unavailable”+原因（不会静默失败）。
+
+### 常见失败原因
+- `TOO_LARGE`: MHTML 超出上限，截图仍会保存。
+- `TIMEOUT`: 捕获/写入超时（应可重试，并可复制诊断信息）。
+- `NO_CONTEXT`: 当前没有可用 Live WebView / DevTools。
+
+### 日志关键字
+在 `Integritellent.log` 中搜索：
+- `OfflineCache start`
+- `OfflineCache completed`
+- `OfflineCache failed`
+- `OfflineCache mhtml too large`
+
+## Offline Preview（离线预览）
+
+### 预期行为
+- 地址栏显示 `offline://...`，不泄露原始 URL。
+- 预览模式禁止 http/https 导航（必须被阻止）。
+- 点击 “Load Live” 才会进入联网 Live 模式。
+
+### 常见失败原因
+- `Offline unavailable`: MHTML 不存在或读取失败（但截图可能可用）。
+- `Blocked navigation`: 离线预览阻止了 http/https 资源。
+
+### 日志关键字
+在 `Integritellent.log` 中搜索：
+- `OfflinePreview navigation blocked`
+- `OfflinePreview resource blocked`
+- `OfflineSchemeHandler:`
+
+## Single-instance（单实例）
+
+### 预期行为
+- 第二次启动应转发 URL 到主实例并退出，不出现第二个窗口。
+
+### 日志关键字
+在 `Integritellent.log` 中搜索：
+- `SingleInstance server listening`
+- `SingleInstance received`
+- `SingleInstance forward`
+
 ## Reindex logs（Workspace → Reindex logs）
 
 ### 预期行为

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cctype>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdint>
@@ -27,6 +28,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/cef/scheme_handler.h"
 #include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
 #include "app/operation_manager.h"
@@ -46,6 +48,7 @@
 #include "include/cef_command_line.h"
 #include "include/cef_file_util.h"
 #include "include/cef_frame.h"
+#include "include/cef_parser.h"
 #include "include/cef_stream.h"
 #include "include/cef_task.h"
 #include "include/cef_version.h"
@@ -208,6 +211,8 @@ namespace aw::runner
     bool ui_ops_selfcheck = false;
     bool ui_freeze_selfcheck = false;
     bool livepane_selfcheck = false;
+    bool quick_resume_selfcheck = false;
+    bool single_instance_selfcheck = false;
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
     std::optional<std::filesystem::path> export_workspace;
@@ -328,6 +333,16 @@ namespace aw::runner
       if (a == L"--livepane-selfcheck")
       {
         out.livepane_selfcheck = true;
+        continue;
+      }
+      if (a == L"--quick-resume-selfcheck")
+      {
+        out.quick_resume_selfcheck = true;
+        continue;
+      }
+      if (a == L"--single-instance-selfcheck")
+      {
+        out.single_instance_selfcheck = true;
         continue;
       }
       if (a == L"--workspace-repair")
@@ -640,6 +655,8 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --ui-ops-selfcheck\n");
     printf("  IntegritellentRunner.exe --ui-freeze-selfcheck\n");
     printf("  IntegritellentRunner.exe --livepane-selfcheck\n");
+    printf("  IntegritellentRunner.exe --quick-resume-selfcheck\n");
+    printf("  IntegritellentRunner.exe --single-instance-selfcheck\n");
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
     printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
@@ -5726,6 +5743,14 @@ namespace aw::runner
   class RunnerCefApp final : public CefApp
   {
   public:
+    void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override
+    {
+      registrar->AddCustomScheme("app",
+                                 CEF_SCHEME_OPTION_STANDARD |
+                                     CEF_SCHEME_OPTION_SECURE |
+                                     CEF_SCHEME_OPTION_CORS_ENABLED);
+    }
+
     void OnBeforeCommandLineProcessing(const CefString &process_type,
                                        CefRefPtr<CefCommandLine> command_line) override
     {
@@ -6384,6 +6409,1517 @@ namespace aw::runner
       *summary = result.summary;
     }
     return ok;
+  }
+
+  int CountWindowsByClassName(const wchar_t *class_name)
+  {
+    struct Counter
+    {
+      const wchar_t *target = nullptr;
+      int count = 0;
+    } counter;
+    counter.target = class_name;
+
+    EnumWindows(
+        [](HWND hwnd, LPARAM lparam) -> BOOL
+        {
+          auto *ctx = reinterpret_cast<Counter *>(lparam);
+          wchar_t buffer[256] = {};
+          if (GetClassNameW(hwnd, buffer, static_cast<int>(std::size(buffer))) > 0)
+          {
+            if (wcscmp(buffer, ctx->target) == 0)
+            {
+              ctx->count++;
+            }
+          }
+          return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&counter));
+    return counter.count;
+  }
+
+  bool WaitForWindowCount(const wchar_t *class_name,
+                          int min_count,
+                          int timeout_ms,
+                          int *out_count)
+  {
+    const auto deadline = NowUnixMs() + timeout_ms;
+    int count = 0;
+    while (NowUnixMs() < deadline)
+    {
+      count = CountWindowsByClassName(class_name);
+      if (count >= min_count)
+      {
+        if (out_count)
+          *out_count = count;
+        return true;
+      }
+      Sleep(100);
+    }
+    if (out_count)
+      *out_count = count;
+    return false;
+  }
+
+  bool WaitForLogSubstring(const std::filesystem::path &path,
+                           const std::string &needle,
+                           int timeout_ms)
+  {
+    const auto deadline = NowUnixMs() + timeout_ms;
+    std::string text;
+    while (NowUnixMs() < deadline)
+    {
+      std::string err;
+      if (ReadFileToString(path, &text, &err))
+      {
+        if (text.find(needle) != std::string::npos)
+        {
+          return true;
+        }
+      }
+      Sleep(200);
+    }
+    return false;
+  }
+
+  bool RunSingleInstanceSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                  std::string *report,
+                                  std::string *error)
+  {
+    const auto run_id =
+        "single_instance_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+    const auto log_dir = aw::util::GetAppDataDir() / "logs";
+    try
+    {
+      aw::util::EnsureDir(log_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    InitLogging(log_dir / "IntegritellentRunner.log");
+
+    const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
+    auto app_exe = ResolveExecutablePath(exe_dir / "AgenticWorkspace.exe");
+    if (!app_exe)
+    {
+      app_exe = ResolveExecutablePath(exe_dir / "Integritellent.exe");
+    }
+    if (!app_exe)
+    {
+      if (error)
+        *error = "app executable not found";
+      return false;
+    }
+
+    struct ProcessHandle
+    {
+      HANDLE process = nullptr;
+      HANDLE job = nullptr;
+      DWORD pid = 0;
+
+      bool Start(const std::filesystem::path &exe,
+                 const std::vector<std::wstring> &args,
+                 const std::filesystem::path &workdir,
+                 std::string *error_out)
+      {
+        std::vector<std::wstring> argv;
+        argv.push_back(exe.wstring());
+        argv.insert(argv.end(), args.begin(), args.end());
+        auto cmdline = JoinCommandLine(argv);
+        STARTUPINFOW si{};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi{};
+        const DWORD flags = CREATE_NEW_PROCESS_GROUP;
+        const BOOL ok = CreateProcessW(nullptr, cmdline.data(), nullptr, nullptr, FALSE,
+                                       flags, nullptr, workdir.wstring().c_str(), &si, &pi);
+        if (!ok)
+        {
+          if (error_out)
+          {
+            *error_out = "CreateProcess failed (" + std::to_string(GetLastError()) + ")";
+          }
+          return false;
+        }
+        process = pi.hProcess;
+        pid = pi.dwProcessId;
+        CloseHandle(pi.hThread);
+
+        job = CreateJobObjectW(nullptr, nullptr);
+        if (job)
+        {
+          JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
+          info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+          SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info,
+                                  sizeof(info));
+          AssignProcessToJobObject(job, process);
+        }
+        return true;
+      }
+
+      bool WaitForExit(int timeout_ms, DWORD *exit_code_out)
+      {
+        if (!process)
+          return false;
+        const DWORD wait = WaitForSingleObject(process, timeout_ms);
+        if (wait != WAIT_OBJECT_0)
+        {
+          return false;
+        }
+        DWORD exit_code = 0;
+        if (!GetExitCodeProcess(process, &exit_code))
+        {
+          return false;
+        }
+        if (exit_code_out)
+          *exit_code_out = exit_code;
+        return true;
+      }
+
+      void Stop()
+      {
+        if (!process)
+          return;
+        DWORD exit_code = 0;
+        if (GetExitCodeProcess(process, &exit_code) && exit_code == STILL_ACTIVE)
+        {
+          TerminateProcess(process, 1);
+          WaitForSingleObject(process, 2000);
+        }
+        CloseHandle(process);
+        process = nullptr;
+        if (job)
+        {
+          CloseHandle(job);
+          job = nullptr;
+        }
+      }
+    };
+
+    ProcessHandle primary;
+    if (!primary.Start(*app_exe, {}, exe_dir, error))
+    {
+      return false;
+    }
+
+    const wchar_t kClassName[] = L"IntegritellentMainWindow";
+    int window_count = 0;
+    if (!WaitForWindowCount(kClassName, 1, 10000, &window_count))
+    {
+      primary.Stop();
+      if (error)
+        *error = "primary window not detected";
+      return false;
+    }
+
+    const auto log_path = log_dir / "Integritellent.log";
+    if (!WaitForLogSubstring(log_path, "SingleInstance server listening", 10000))
+    {
+      primary.Stop();
+      if (error)
+        *error = "single-instance server did not start";
+      return false;
+    }
+
+    const std::string target_url =
+        "http://example.com/single-instance-selfcheck";
+    std::vector<std::wstring> secondary_args;
+    secondary_args.push_back(
+        std::wstring(L"--url=") + std::wstring(target_url.begin(), target_url.end()));
+
+    ProcessHandle secondary;
+    if (!secondary.Start(*app_exe, secondary_args, exe_dir, error))
+    {
+      primary.Stop();
+      return false;
+    }
+
+    DWORD secondary_exit = 0;
+    if (!secondary.WaitForExit(4000, &secondary_exit))
+    {
+      secondary.Stop();
+      primary.Stop();
+      if (error)
+        *error = "second instance did not exit";
+      return false;
+    }
+
+    const int window_after = CountWindowsByClassName(kClassName);
+    if (window_after > window_count)
+    {
+      primary.Stop();
+      if (error)
+        *error = "additional window detected";
+      return false;
+    }
+
+    if (!WaitForLogSubstring(log_path, "SingleInstance received open-url", 5000))
+    {
+      primary.Stop();
+      if (error)
+        *error = "forwarded url not received";
+      return false;
+    }
+
+    bool url_seen = false;
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+    const auto deadline = NowUnixMs() + 5000;
+    while (NowUnixMs() < deadline)
+    {
+      auto future = worker->Post([&target_url](aw::store::StoreApi &api)
+                                 {
+        std::string err;
+        std::vector<aw::store::WorkspaceRow> workspaces;
+        if (!api.ListWorkspaces(&workspaces, &err))
+        {
+          throw std::runtime_error(err.empty() ? "ListWorkspaces failed" : err);
+        }
+        for (const auto &ws : workspaces)
+        {
+          std::vector<aw::store::TabRow> tabs;
+          if (!api.ListTabs(ws.workspace_id, &tabs, &err))
+          {
+            continue;
+          }
+          for (const auto &tab : tabs)
+          {
+            if (tab.url_last == target_url)
+            {
+              return true;
+            }
+          }
+        }
+        return false; });
+      try
+      {
+        if (future.get())
+        {
+          url_seen = true;
+          break;
+        }
+      }
+      catch (...)
+      {
+      }
+      Sleep(200);
+    }
+    worker->StopAndJoin();
+
+    primary.Stop();
+
+    std::vector<std::string> lines;
+    lines.push_back(std::string("single_instance_selfcheck=") +
+                    (url_seen ? "PASS" : "FAIL"));
+    lines.push_back(std::string("app_exe=") + app_exe->string());
+    lines.push_back("window_count=" + std::to_string(window_count));
+    lines.push_back("window_after=" + std::to_string(window_after));
+    lines.push_back(std::string("url_seen=") + (url_seen ? "true" : "false"));
+    lines.push_back("log_path=" + log_path.string());
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      aw::util::EnsureDir(*out_dir);
+      WriteFileToString(*out_dir / "single_instance_selfcheck.txt", report_text, &write_err);
+    }
+    if (!url_seen)
+    {
+      if (error)
+        *error = "url not recorded in workspace";
+      return false;
+    }
+    return true;
+  }
+
+  struct BrowserTracker
+  {
+    std::mutex mu;
+    std::condition_variable cv;
+    CefRefPtr<CefBrowser> browser;
+    CefRefPtr<aw::bridge::DevToolsClient> devtools;
+    bool created = false;
+    bool loaded = false;
+    bool closed = false;
+    std::string title;
+
+    void ResetLoad()
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      loaded = false;
+    }
+
+    void OnCreated(CefRefPtr<CefBrowser> b)
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      browser = b;
+      devtools = new aw::bridge::DevToolsClient(b);
+      created = true;
+      cv.notify_all();
+    }
+
+    void OnClosed()
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      closed = true;
+      cv.notify_all();
+    }
+
+    void OnLoad(bool is_loading)
+    {
+      if (is_loading)
+      {
+        return;
+      }
+      std::lock_guard<std::mutex> lock(mu);
+      loaded = true;
+      cv.notify_all();
+    }
+
+    void OnTitle(const std::string &value)
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      title = value;
+    }
+
+    bool WaitForCreated(int timeout_ms)
+    {
+      std::unique_lock<std::mutex> lock(mu);
+      return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                         [&]()
+                         { return created; });
+    }
+
+    bool WaitForLoaded(int timeout_ms)
+    {
+      std::unique_lock<std::mutex> lock(mu);
+      return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                         [&]()
+                         { return loaded; });
+    }
+
+    bool WaitForClosed(int timeout_ms)
+    {
+      std::unique_lock<std::mutex> lock(mu);
+      return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                         [&]()
+                         { return closed; });
+    }
+
+    CefRefPtr<CefBrowser> browser_copy()
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      return browser;
+    }
+
+    CefRefPtr<aw::bridge::DevToolsClient> devtools_copy()
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      return devtools;
+    }
+  };
+
+  bool IsHttpUrl(const std::string &url)
+  {
+    CefURLParts parts;
+    if (!CefParseURL(url, parts))
+    {
+      return false;
+    }
+    const auto scheme = CefString(&parts.scheme).ToString();
+    return scheme == "http" || scheme == "https";
+  }
+
+  class BasicLoadClient final : public CefClient,
+                                public CefLifeSpanHandler,
+                                public CefDisplayHandler,
+                                public CefLoadHandler
+  {
+  public:
+    explicit BasicLoadClient(BrowserTracker *tracker) : tracker_(tracker) {}
+
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+    CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+    CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+
+    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
+    {
+      browser_count_++;
+      if (browser_count_ > 1)
+      {
+        if (browser && browser->GetHost())
+        {
+          browser->GetHost()->CloseBrowser(/*force_close=*/true);
+        }
+        return;
+      }
+      if (tracker_)
+      {
+        tracker_->OnCreated(browser);
+      }
+    }
+
+    void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
+    {
+      if (browser_count_ > 0)
+      {
+        browser_count_--;
+      }
+      if (browser_count_ == 0 && tracker_)
+      {
+        tracker_->OnClosed();
+      }
+    }
+
+    void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
+                       const CefString &title) override
+    {
+      if (tracker_)
+      {
+        tracker_->OnTitle(title.ToString());
+      }
+    }
+
+    void OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
+                              bool isLoading,
+                              bool /*canGoBack*/,
+                              bool /*canGoForward*/) override
+    {
+      if (tracker_)
+      {
+        tracker_->OnLoad(isLoading);
+      }
+    }
+
+  private:
+    BrowserTracker *tracker_ = nullptr;
+    int browser_count_ = 0;
+
+    IMPLEMENT_REFCOUNTING(BasicLoadClient);
+  };
+
+  class OfflinePreviewClient final : public CefClient,
+                                     public CefLifeSpanHandler,
+                                     public CefDisplayHandler,
+                                     public CefLoadHandler,
+                                     public CefRequestHandler,
+                                     public CefResourceRequestHandler
+  {
+  public:
+    explicit OfflinePreviewClient(BrowserTracker *tracker) : tracker_(tracker) {}
+
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+    CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+    CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+    CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+
+    CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+        CefRefPtr<CefBrowser> /*browser*/,
+        CefRefPtr<CefFrame> /*frame*/,
+        CefRefPtr<CefRequest> /*request*/,
+        bool /*is_navigation*/,
+        bool /*is_download*/,
+        const CefString & /*request_initiator*/,
+        bool & /*disable_default_handling*/) override
+    {
+      return this;
+    }
+
+    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
+    {
+      browser_count_++;
+      if (browser_count_ > 1)
+      {
+        if (browser && browser->GetHost())
+        {
+          browser->GetHost()->CloseBrowser(/*force_close=*/true);
+        }
+        return;
+      }
+      if (tracker_)
+      {
+        tracker_->OnCreated(browser);
+      }
+    }
+
+    void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
+    {
+      if (browser_count_ > 0)
+      {
+        browser_count_--;
+      }
+      if (browser_count_ == 0 && tracker_)
+      {
+        tracker_->OnClosed();
+      }
+    }
+
+    void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
+                       const CefString &title) override
+    {
+      if (tracker_)
+      {
+        tracker_->OnTitle(title.ToString());
+      }
+    }
+
+    void OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
+                              bool isLoading,
+                              bool /*canGoBack*/,
+                              bool /*canGoForward*/) override
+    {
+      if (tracker_)
+      {
+        tracker_->OnLoad(isLoading);
+      }
+    }
+
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser> /*browser*/,
+                        CefRefPtr<CefFrame> /*frame*/,
+                        CefRefPtr<CefRequest> request,
+                        bool /*user_gesture*/,
+                        bool /*is_redirect*/) override
+    {
+      if (request)
+      {
+        const auto url = request->GetURL().ToString();
+        if (IsHttpUrl(url))
+        {
+          blocked_http_.store(true);
+          return true;
+        }
+      }
+      return false;
+    }
+
+    cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser> /*browser*/,
+                                            CefRefPtr<CefFrame> /*frame*/,
+                                            CefRefPtr<CefRequest> request,
+                                            CefRefPtr<CefCallback> /*callback*/) override
+    {
+      if (request)
+      {
+        const auto url = request->GetURL().ToString();
+        if (IsHttpUrl(url))
+        {
+          blocked_http_.store(true);
+          return RV_CANCEL;
+        }
+      }
+      return RV_CONTINUE;
+    }
+
+    bool blocked_http() const { return blocked_http_.load(); }
+    void ResetBlocked() { blocked_http_.store(false); }
+
+  private:
+    BrowserTracker *tracker_ = nullptr;
+    std::atomic<bool> blocked_http_{false};
+    int browser_count_ = 0;
+
+    IMPLEMENT_REFCOUNTING(OfflinePreviewClient);
+  };
+
+  struct DevToolsResponse
+  {
+    bool ok = false;
+    nlohmann::json payload;
+    std::string error;
+  };
+
+  DevToolsResponse RunDevTools(CefRefPtr<aw::bridge::DevToolsClient> devtools,
+                               const std::string &method,
+                               const nlohmann::json &params,
+                               int timeout_ms)
+  {
+    DevToolsResponse out;
+    if (!devtools)
+    {
+      out.error = "devtools unavailable";
+      return out;
+    }
+
+    struct WaitState
+    {
+      std::mutex mu;
+      std::condition_variable cv;
+      bool done = false;
+      DevToolsResponse result;
+    };
+
+    auto state = std::make_shared<WaitState>();
+    CefPostTask(TID_UI, new LambdaTask([devtools, method, params, state]()
+                                       {
+      devtools->Execute(method, params,
+                        [state](bool ok, const nlohmann::json& payload,
+                                const std::string& error) {
+                          std::lock_guard<std::mutex> lock(state->mu);
+                          if (state->done) {
+                            return;
+                          }
+                          state->result.ok = ok;
+                          state->result.payload = payload;
+                          state->result.error = error;
+                          state->done = true;
+                          state->cv.notify_all();
+                        }); }));
+
+    std::unique_lock<std::mutex> lock(state->mu);
+    if (!state->cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                            [&]()
+                            { return state->done; }))
+    {
+      state->done = true;
+      out.error = "devtools timeout";
+      return out;
+    }
+    return state->result;
+  }
+
+  bool WriteBytesAtomic(const std::filesystem::path &path,
+                        const std::vector<uint8_t> &data,
+                        std::string *error)
+  {
+    const auto tmp = std::filesystem::path(path.string() + ".tmp");
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+    {
+      if (error)
+        *error = "failed to open temp file";
+      return false;
+    }
+    out.write(reinterpret_cast<const char *>(data.data()),
+              static_cast<std::streamsize>(data.size()));
+    if (!out.good())
+    {
+      if (error)
+        *error = "failed to write temp file";
+      return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec)
+    {
+      if (error)
+        *error = "failed to rename temp file: " + ec.message();
+      return false;
+    }
+    return true;
+  }
+
+  bool WriteTextAtomic(const std::filesystem::path &path,
+                       const std::string &data,
+                       std::string *error)
+  {
+    const auto tmp = std::filesystem::path(path.string() + ".tmp");
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out.is_open())
+    {
+      if (error)
+        *error = "failed to open temp file";
+      return false;
+    }
+    out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    if (!out.good())
+    {
+      if (error)
+        *error = "failed to write temp file";
+      return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(tmp, path, ec);
+    if (ec)
+    {
+      if (error)
+        *error = "failed to rename temp file: " + ec.message();
+      return false;
+    }
+    return true;
+  }
+
+  bool RunQuickResumeSelfcheck(const CefMainArgs &main_args,
+                               CefRefPtr<CefApp> app,
+                               const std::optional<std::filesystem::path> &out_dir,
+                               std::string *report,
+                               std::string *error)
+  {
+    const auto run_id =
+        "quick_resume_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+    const auto log_dir = aw::util::GetAppDataDir() / "logs";
+    try
+    {
+      aw::util::EnsureDir(log_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    InitLogging(log_dir / "IntegritellentRunner.log");
+
+    const auto actions_path = aw::util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to create actions log" : err;
+        return false;
+      }
+    }
+
+    const auto html_dir = aw::util::GetAppDataDir() / "quick_resume_selfcheck";
+    try
+    {
+      aw::util::EnsureDir(html_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    const std::string marker = "Quick Resume Selfcheck";
+    const auto small_html_path = html_dir / "small.html";
+    const auto large_html_path = html_dir / "large.html";
+    {
+      std::string html;
+      html += "<!doctype html><html><head><title>Quick Resume Selfcheck</title>";
+      html += "<style>body{margin:0;padding:0;}#pad{height:4000px;}</style>";
+      html += "</head><body><h1 id='marker'>";
+      html += marker;
+      html += "</h1><div id='pad'></div></body></html>";
+      std::string err;
+      if (!WriteFileToString(small_html_path, html, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to write small html" : err;
+        return false;
+      }
+    }
+    {
+      std::string payload(2 * 1024 * 1024, 'A');
+      std::string html;
+      html += "<!doctype html><html><head><title>Quick Resume Large</title></head><body>";
+      html += "<pre>";
+      html += payload;
+      html += "</pre></body></html>";
+      std::string err;
+      if (!WriteFileToString(large_html_path, html, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to write large html" : err;
+        return false;
+      }
+    }
+
+    const auto file_url = PathToFileUrl(small_html_path);
+    const auto large_url = PathToFileUrl(large_html_path);
+
+    struct QuickIds
+    {
+      std::string workspace_id;
+      std::string tab_id;
+      std::string tab_large_id;
+    };
+
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+    QuickIds ids;
+    try
+    {
+      auto future = worker->Post([&file_url, &large_url](aw::store::StoreApi &api)
+                                 {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow workspace;
+        if (!api.CreateWorkspace("Quick Resume Selfcheck", std::nullopt, std::nullopt,
+                                 true, &workspace, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        aw::store::TabRow tab1;
+        if (!api.CreateTab(workspace.workspace_id, "Quick Resume", file_url,
+                           "#0ea5e9", "unloaded", std::nullopt, std::nullopt,
+                           &tab1, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateTab 1 failed" : err);
+        }
+
+        aw::store::TabRow tab2;
+        if (!api.CreateTab(workspace.workspace_id, "Quick Resume Large", large_url,
+                           "#f97316", "unloaded", std::nullopt, std::nullopt,
+                           &tab2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateTab 2 failed" : err);
+        }
+
+        aw::store::PaneRow pane1;
+        if (!api.CreatePane(workspace.workspace_id, tab1.tab_id, 24, 24, 900, 620,
+                            std::nullopt, true, &pane1, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreatePane failed" : err);
+        }
+
+        QuickIds out;
+        out.workspace_id = workspace.workspace_id;
+        out.tab_id = tab1.tab_id;
+        out.tab_large_id = tab2.tab_id;
+        return out; });
+      const auto status = future.wait_for(std::chrono::seconds(10));
+      if (status != std::future_status::ready)
+      {
+        if (error)
+          *error = "timeout waiting for workspace seed";
+        worker->StopAndJoin();
+        return false;
+      }
+      ids = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    CefSettings settings;
+    settings.no_sandbox = 1;
+    settings.windowless_rendering_enabled = 0;
+    settings.command_line_args_disabled = 0;
+    settings.multi_threaded_message_loop = 0;
+
+    try
+    {
+      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
+      CefString(&settings.resources_dir_path) = exe_dir.wstring();
+      const auto locales_dir = exe_dir / "locales";
+      if (std::filesystem::exists(locales_dir))
+      {
+        CefString(&settings.locales_dir_path) = locales_dir.wstring();
+      }
+    }
+    catch (...)
+    {
+    }
+
+    const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
+    try
+    {
+      aw::util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+    CefString(&settings.cache_path) = cache_dir.wstring();
+
+    if (!CefInitialize(main_args, settings, app, nullptr))
+    {
+      if (error)
+        *error = "CefInitialize failed";
+      worker->StopAndJoin();
+      return false;
+    }
+
+    CefRegisterSchemeHandlerFactory("app", "offline",
+                                    new aw::OfflineSchemeHandlerFactory(
+                                        aw::util::GetAppDataDir()));
+
+    HWND hwnd = CreateHiddenWindow(1200, 900);
+
+    BrowserTracker live;
+    CefRefPtr<BasicLoadClient> live_client(new BasicLoadClient(&live));
+
+    std::string report_text;
+    bool ok = true;
+    std::string failure;
+
+    std::thread orchestrator([&]()
+                             {
+      spdlog::info("QuickResume: orchestrator start");
+      CefPostTask(TID_UI, new LambdaTask([&]()
+                                         {
+        CefWindowInfo info;
+        info.SetAsChild(hwnd, CefRect(0, 0, 1200, 900));
+        CefBrowserSettings browser_settings;
+        CefBrowserHost::CreateBrowser(info, live_client, file_url,
+                                      browser_settings, nullptr, nullptr);
+      }));
+
+      if (!live.WaitForCreated(10000) || !live.WaitForLoaded(15000))
+      {
+        failure = "live browser failed to load";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: live loaded");
+
+      auto devtools = live.devtools_copy();
+
+      const double target_scroll = 800.0;
+      nlohmann::json scroll_params;
+      scroll_params["expression"] =
+          "(function(){window.scrollTo(0," + std::to_string(target_scroll) +
+          ");return {x:window.scrollX,y:window.scrollY,h:document.documentElement.scrollHeight,"
+          "vh:window.innerHeight,t:document.title};})()";
+      scroll_params["returnByValue"] = true;
+      scroll_params["awaitPromise"] = true;
+      const auto scroll_resp = RunDevTools(devtools, "Runtime.evaluate", scroll_params, 5000);
+      if (!scroll_resp.ok)
+      {
+        failure = "scroll capture failed";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: scroll captured");
+      const auto value =
+          scroll_resp.payload.value("result", nlohmann::json::object())
+              .value("value", nlohmann::json::object());
+      const double scroll_x = value.value("x", 0.0);
+      const double scroll_y = value.value("y", 0.0);
+      const double scroll_h = value.value("h", 0.0);
+      const double scroll_vh = value.value("vh", 0.0);
+      const std::string page_title = value.value("t", "");
+      const double denom = std::max(1.0, scroll_h - scroll_vh);
+      const double scroll_ratio = std::clamp(scroll_y / denom, 0.0, 1.0);
+
+      nlohmann::json shot_params;
+      shot_params["format"] = "png";
+      shot_params["fromSurface"] = true;
+      const auto shot_resp =
+          RunDevTools(devtools, "Page.captureScreenshot", shot_params, 5000);
+      if (!shot_resp.ok)
+      {
+        failure = "screenshot capture failed";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: screenshot captured");
+      const auto shot_b64 = shot_resp.payload.value("data", "");
+      auto decoded = CefBase64Decode(shot_b64);
+      if (!decoded)
+      {
+        failure = "screenshot decode failed";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      std::vector<uint8_t> screenshot_bytes;
+      screenshot_bytes.resize(decoded->GetSize());
+      decoded->GetData(screenshot_bytes.data(), decoded->GetSize(), 0);
+
+      nlohmann::json mhtml_params;
+      mhtml_params["format"] = "mhtml";
+      const auto mhtml_resp =
+          RunDevTools(devtools, "Page.captureSnapshot", mhtml_params, 10000);
+      if (!mhtml_resp.ok)
+      {
+        failure = "mhtml capture failed";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      const auto mhtml_data = mhtml_resp.payload.value("data", "");
+      if (mhtml_data.empty())
+      {
+        failure = "mhtml payload empty";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: mhtml captured size_bytes={}", mhtml_data.size());
+
+      const auto workspace_root = aw::util::GetWorkspaceRootPath(ids.workspace_id);
+      const auto offline_dir = aw::util::GetWorkspaceOfflineDir(ids.workspace_id);
+      const std::string mhtml_rel = std::string("offline/") + ids.tab_id + ".mhtml";
+      const std::string screenshot_rel = std::string("offline/") + ids.tab_id + ".png";
+      const auto mhtml_path = workspace_root / aw::util::Utf8ToPath(mhtml_rel);
+      const auto screenshot_path = workspace_root / aw::util::Utf8ToPath(screenshot_rel);
+
+      try
+      {
+        aw::util::EnsureDir(offline_dir);
+      }
+      catch (const std::exception &e)
+      {
+        failure = e.what();
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+
+      std::string write_err;
+      if (!WriteBytesAtomic(screenshot_path, screenshot_bytes, &write_err))
+      {
+        failure = write_err.empty() ? "failed to write screenshot" : write_err;
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (!WriteTextAtomic(mhtml_path, mhtml_data, &write_err))
+      {
+        failure = write_err.empty() ? "failed to write mhtml" : write_err;
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+
+      nlohmann::json artifacts = nlohmann::json::object();
+      artifacts["mhtml_relpath"] = mhtml_rel;
+      artifacts["screenshot_relpath"] = screenshot_rel;
+      artifacts["artifact_ts_utc"] = NowIsoUtcForLog();
+      artifacts["size_bytes"] = static_cast<int64_t>(mhtml_data.size());
+      artifacts["digest"] = aw::util::Sha256Hex(mhtml_data);
+
+      nlohmann::json scroll_state = nlohmann::json::object();
+      scroll_state["x"] = scroll_x;
+      scroll_state["y"] = scroll_y;
+      scroll_state["ratio"] = scroll_ratio;
+      scroll_state["ts_utc"] = NowIsoUtcForLog();
+
+      try
+      {
+        auto future = worker->Post([&](aw::store::StoreApi &api)
+                                   {
+          std::string err;
+          auto row = api.GetTab(ids.tab_id, &err);
+          if (!row)
+          {
+            throw std::runtime_error(err.empty() ? "tab not found" : err);
+          }
+          row->resume_state = "offline_ready";
+          row->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+          row->last_scroll_json = aw::util::DumpCanonical(scroll_state);
+          if (!page_title.empty())
+          {
+            row->title_last = page_title;
+          }
+          if (!api.UpsertTabRow(*row, &err))
+          {
+            throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
+          }
+          return true; });
+        const auto status = future.wait_for(std::chrono::seconds(10));
+        if (status != std::future_status::ready)
+        {
+          failure = "timeout waiting for tab update";
+          ok = false;
+          CefPostTask(TID_UI, new LambdaTask([]()
+                                             { CefQuitMessageLoop(); }));
+          return;
+        }
+        future.get();
+      }
+      catch (const std::exception &e)
+      {
+        failure = e.what();
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: tab updated");
+
+      live.ResetLoad();
+      CefPostTask(TID_UI, new LambdaTask([&]()
+                                         {
+        auto browser = live.browser_copy();
+        if (browser)
+        {
+          browser->GetMainFrame()->LoadURL(large_url);
+        }
+      }));
+      if (!live.WaitForLoaded(15000))
+      {
+        failure = "large page failed to load";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: large page loaded");
+
+      const auto shot_resp2 =
+          RunDevTools(devtools, "Page.captureScreenshot", shot_params, 5000);
+      if (!shot_resp2.ok)
+      {
+        failure = "large screenshot capture failed";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      const auto shot_b64_2 = shot_resp2.payload.value("data", "");
+      auto decoded2 = CefBase64Decode(shot_b64_2);
+      if (!decoded2)
+      {
+        failure = "large screenshot decode failed";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: large screenshot captured");
+      std::vector<uint8_t> screenshot_large;
+      screenshot_large.resize(decoded2->GetSize());
+      decoded2->GetData(screenshot_large.data(), decoded2->GetSize(), 0);
+
+      const auto mhtml_resp2 =
+          RunDevTools(devtools, "Page.captureSnapshot", mhtml_params, 10000);
+      if (!mhtml_resp2.ok)
+      {
+        failure = "large mhtml capture failed";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      const auto mhtml_large = mhtml_resp2.payload.value("data", "");
+
+      const int max_mhtml_mb = 1;
+      const size_t cap_bytes = static_cast<size_t>(max_mhtml_mb) * 1024 * 1024;
+
+      const std::string mhtml_large_rel =
+          std::string("offline/") + ids.tab_large_id + ".mhtml";
+      const std::string screenshot_large_rel =
+          std::string("offline/") + ids.tab_large_id + ".png";
+      const auto mhtml_large_path =
+          workspace_root / aw::util::Utf8ToPath(mhtml_large_rel);
+      const auto screenshot_large_path =
+          workspace_root / aw::util::Utf8ToPath(screenshot_large_rel);
+
+      if (!WriteBytesAtomic(screenshot_large_path, screenshot_large, &write_err))
+      {
+        failure = write_err.empty() ? "failed to write large screenshot" : write_err;
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: large mhtml captured size_bytes={}", mhtml_large.size());
+
+      bool mhtml_large_ok = true;
+      if (mhtml_large.size() > cap_bytes)
+      {
+        mhtml_large_ok = false;
+      }
+      else
+      {
+        if (!WriteTextAtomic(mhtml_large_path, mhtml_large, &write_err))
+        {
+          mhtml_large_ok = false;
+        }
+      }
+
+      nlohmann::json artifacts_large = nlohmann::json::object();
+      artifacts_large["mhtml_relpath"] =
+          mhtml_large_ok ? nlohmann::json(mhtml_large_rel) : nlohmann::json(nullptr);
+      artifacts_large["screenshot_relpath"] = screenshot_large_rel;
+      artifacts_large["artifact_ts_utc"] = NowIsoUtcForLog();
+      artifacts_large["size_bytes"] =
+          mhtml_large_ok ? static_cast<int64_t>(mhtml_large.size()) : 0;
+      artifacts_large["digest"] =
+          mhtml_large_ok ? aw::util::Sha256Hex(mhtml_large) : "";
+      if (!mhtml_large_ok)
+      {
+        artifacts_large["last_error_code"] = "TOO_LARGE";
+        artifacts_large["last_error_message"] = "mhtml exceeds size cap";
+      }
+
+      try
+      {
+        auto future = worker->Post([&](aw::store::StoreApi &api)
+                                   {
+          std::string err;
+          auto row = api.GetTab(ids.tab_large_id, &err);
+          if (!row)
+          {
+            throw std::runtime_error(err.empty() ? "large tab not found" : err);
+          }
+          row->resume_state = mhtml_large_ok ? "offline_ready" : "offline_unavailable";
+          row->offline_artifacts_json = aw::util::DumpCanonical(artifacts_large);
+          if (!api.UpsertTabRow(*row, &err))
+          {
+            throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
+          }
+          return true; });
+        const auto status = future.wait_for(std::chrono::seconds(10));
+        if (status != std::future_status::ready)
+        {
+          failure = "timeout waiting for large tab update";
+          ok = false;
+          CefPostTask(TID_UI, new LambdaTask([]()
+                                             { CefQuitMessageLoop(); }));
+          return;
+        }
+        future.get();
+      }
+      catch (const std::exception &e)
+      {
+        failure = e.what();
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: large tab updated mhtml_ok={}", mhtml_large_ok ? "true" : "false");
+
+      CefPostTask(TID_UI, new LambdaTask([&]()
+                                         {
+        auto browser = live.browser_copy();
+        if (browser && browser->GetHost())
+        {
+          browser->GetHost()->CloseBrowser(true);
+        }
+      }));
+      live.WaitForClosed(8000);
+      spdlog::info("QuickResume: live closed");
+
+      BrowserTracker preview;
+      CefRefPtr<OfflinePreviewClient> preview_client(new OfflinePreviewClient(&preview));
+
+      const std::string preview_url =
+          "app://offline/" + ids.workspace_id + "/preview/" + ids.tab_id +
+          "?y=" + std::to_string(scroll_y) +
+          "&ratio=" + std::to_string(scroll_ratio);
+
+      CefPostTask(TID_UI, new LambdaTask([&]()
+                                         {
+        CefWindowInfo info;
+        info.SetAsChild(hwnd, CefRect(0, 0, 1200, 900));
+        CefBrowserSettings browser_settings;
+        CefBrowserHost::CreateBrowser(info, preview_client, preview_url,
+                                      browser_settings, nullptr, nullptr);
+      }));
+
+      if (!preview.WaitForCreated(10000) || !preview.WaitForLoaded(10000))
+      {
+        failure = "offline preview failed to load";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: preview loaded");
+
+      Sleep(600);
+      auto preview_devtools = preview.devtools_copy();
+      nlohmann::json marker_params;
+      marker_params["expression"] =
+          "(function(){const f=document.getElementById('frame');"
+          "if(!f||!f.contentWindow||!f.contentWindow.document) return '';"
+          "return f.contentWindow.document.body ? f.contentWindow.document.body.innerText : '';})()";
+      marker_params["returnByValue"] = true;
+      marker_params["awaitPromise"] = true;
+      const auto marker_resp =
+          RunDevTools(preview_devtools, "Runtime.evaluate", marker_params, 5000);
+      std::string marker_text;
+      if (marker_resp.ok)
+      {
+        const auto val =
+            marker_resp.payload.value("result", nlohmann::json::object())
+                .value("value", nlohmann::json());
+        if (val.is_string())
+        {
+          marker_text = val.get<std::string>();
+        }
+      }
+      if (marker_text.find(marker) == std::string::npos)
+      {
+        failure = "offline preview missing marker";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+
+      nlohmann::json scroll_check_params;
+      scroll_check_params["expression"] =
+          "(function(){const f=document.getElementById('frame');"
+          "if(!f||!f.contentWindow) return {ok:false};"
+          "return {ok:true,y:f.contentWindow.scrollY||0};})()";
+      scroll_check_params["returnByValue"] = true;
+      scroll_check_params["awaitPromise"] = true;
+      const auto scroll_check =
+          RunDevTools(preview_devtools, "Runtime.evaluate", scroll_check_params, 5000);
+      double preview_scroll = 0.0;
+      if (scroll_check.ok)
+      {
+        const auto val =
+            scroll_check.payload.value("result", nlohmann::json::object())
+                .value("value", nlohmann::json::object());
+        preview_scroll = val.value("y", 0.0);
+      }
+      if (std::abs(preview_scroll - scroll_y) > 80.0)
+      {
+        failure = "offline preview scroll restore failed";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: preview scroll restored");
+
+      preview_client->ResetBlocked();
+      CefPostTask(TID_UI, new LambdaTask([&]()
+                                         {
+        auto browser = preview.browser_copy();
+        if (browser)
+        {
+          browser->GetMainFrame()->LoadURL("http://example.com/blocked");
+        }
+      }));
+      const auto block_deadline = NowUnixMs() + 2000;
+      while (NowUnixMs() < block_deadline)
+      {
+        if (preview_client->blocked_http())
+        {
+          break;
+        }
+        Sleep(50);
+      }
+      if (!preview_client->blocked_http())
+      {
+        failure = "offline preview allowed http navigation";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      spdlog::info("QuickResume: offline navigation blocked");
+
+      CefPostTask(TID_UI, new LambdaTask([&]()
+                                         {
+        auto browser = preview.browser_copy();
+        if (browser && browser->GetHost())
+        {
+          browser->GetHost()->CloseBrowser(true);
+        }
+      }));
+      preview.WaitForClosed(8000);
+      spdlog::info("QuickResume: preview closed");
+
+      const bool mhtml_exists = std::filesystem::exists(mhtml_path);
+      const bool screenshot_exists = std::filesystem::exists(screenshot_path);
+      const bool mhtml_large_exists = std::filesystem::exists(mhtml_large_path);
+      const bool screenshot_large_exists = std::filesystem::exists(screenshot_large_path);
+
+      report_text += "quick_resume_selfcheck=";
+      report_text += ok ? "PASS\n" : "FAIL\n";
+      report_text += "workspace_id=" + ids.workspace_id + "\n";
+      report_text += "tab_id=" + ids.tab_id + "\n";
+      report_text += "tab_large_id=" + ids.tab_large_id + "\n";
+      report_text += "offline_mhtml=" + mhtml_path.string() + "\n";
+      report_text += "offline_png=" + screenshot_path.string() + "\n";
+      report_text += "offline_large_png=" + screenshot_large_path.string() + "\n";
+      report_text += std::string("mhtml_exists=") + (mhtml_exists ? "true" : "false") + "\n";
+      report_text += std::string("png_exists=") + (screenshot_exists ? "true" : "false") + "\n";
+      report_text += std::string("mhtml_large_exists=") +
+                     (mhtml_large_exists ? "true" : "false") + "\n";
+      report_text += std::string("png_large_exists=") +
+                     (screenshot_large_exists ? "true" : "false") + "\n";
+
+      CefPostTask(TID_UI, new LambdaTask([]()
+                                         { CefQuitMessageLoop(); }));
+      spdlog::info("QuickResume: orchestrator end ok={}", ok ? "true" : "false");
+    });
+
+    spdlog::info("QuickResume: message loop start");
+    CefRunMessageLoop();
+    spdlog::info("QuickResume: message loop exit");
+    orchestrator.join();
+    CefShutdown();
+    worker->StopAndJoin();
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      aw::util::EnsureDir(*out_dir);
+      WriteFileToString(*out_dir / "quick_resume_selfcheck.txt", report_text, &write_err);
+    }
+    if (!ok)
+    {
+      if (error)
+        *error = failure.empty() ? "quick resume selfcheck failed" : failure;
+      return false;
+    }
+    if (!failure.empty())
+    {
+      if (error)
+        *error = failure;
+      return false;
+    }
+    return true;
   }
 
   class RunnerClient final : public CefClient, public CefLifeSpanHandler
@@ -7055,7 +8591,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7083,7 +8620,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7112,7 +8650,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7141,7 +8680,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7170,7 +8710,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7200,7 +8741,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.livepane_selfcheck)
+        args.ui_ops_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7229,7 +8771,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck)
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7252,13 +8795,74 @@ int wmain(int argc, wchar_t *argv[])
     printf("LIVEPANE SELFCHECK OK\n");
     return 0;
   }
+  if (args.quick_resume_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunQuickResumeSelfcheck(main_args, app, args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("QUICK RESUME SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("QUICK RESUME SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.single_instance_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunSingleInstanceSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("SINGLE INSTANCE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("SINGLE INSTANCE SELFCHECK OK\n");
+    return 0;
+  }
   if (args.workspace_repair)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7290,7 +8894,8 @@ int wmain(int argc, wchar_t *argv[])
         args.index_actions || args.export_workspace || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck)
+        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7310,7 +8915,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages || args.index_actions ||
         args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck ||
-        args.livepane_selfcheck)
+        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7331,7 +8937,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck)
+        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7352,7 +8959,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck)
+        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7373,7 +8981,8 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
         args.export_workspace || args.import_workspace || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck)
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -7396,7 +9005,8 @@ int wmain(int argc, wchar_t *argv[])
   if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
       !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
       !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck &&
-      !args.livepane_selfcheck)
+      !args.livepane_selfcheck && !args.quick_resume_selfcheck &&
+      !args.single_instance_selfcheck)
   {
     aw::runner::PrintUsage();
     return 2;
