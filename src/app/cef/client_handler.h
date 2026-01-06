@@ -19,7 +19,8 @@ namespace aw
                               public CefLifeSpanHandler,
                               public CefDisplayHandler,
                               public CefLoadHandler,
-                              public CefRequestHandler
+                              public CefRequestHandler,
+                              public CefResourceRequestHandler
   {
   public:
     ClientHandler(BrowserRole role, MainWindow *main_window, CefRefPtr<IpcRouter> ipc_router);
@@ -59,6 +60,16 @@ namespace aw
                         CefRefPtr<CefRequest> request,
                         bool user_gesture,
                         bool is_redirect) override;
+    CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
+        CefRefPtr<CefBrowser> browser,
+        CefRefPtr<CefFrame> frame,
+        CefRefPtr<CefRequest> request,
+        bool is_navigation,
+        bool is_download,
+        const CefString& request_initiator,
+        bool& disable_default_handling) override;
+
+    // CefResourceRequestHandler
     cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,
                                             CefRefPtr<CefFrame> frame,
                                             CefRefPtr<CefRequest> request,

@@ -1,3 +1,3 @@
-Integritellent template: Adapter Demo
-Safe-by-default: no runs/snapshots/sessions. URLs sanitized.
-Import: Settings -> Share -> Import Template...
+Integritellent Workbench template: Adapter Demo
+Canvas layout + tabs. Privacy-safe defaults (URLs/content off).
+Import: Settings -> Share Defaults -> Import Template...

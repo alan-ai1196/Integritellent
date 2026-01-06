@@ -1,25 +1,13 @@
-# Integritellent Template (Safe)
+# Integritellent Workbench Template
 
 Name: Getting Started
 Description: Start here with the core workflow.
-Entry page: page_home
 
-Included:
-- Schemas
-- Views
-- Pages (page/paragraph/code)
+Includes:
+- Canvas layout (panes + tabs)
+- URLs: no
+- Scroll: no
+- Screenshot: no
+- MHTML: no
 
-Not included:
-- Runs / Rebuilds / Log events
-- Snapshots / Payloads
-- Session data (cookies/localStorage/tokens)
-
-Safety:
-- URLs are sanitized (query strings + hashes removed)
-- Token keyword scan is best-effort and non-blocking
-
-Import steps:
-1. Open Integritellent
-2. Settings -> Share -> Import Template...
-3. Select the .integritellent-template.zip
-4. Open the Start Here page
+Import: Settings -> Share Defaults -> Import Template...

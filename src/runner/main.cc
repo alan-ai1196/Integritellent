@@ -3945,9 +3945,7 @@ namespace aw::runner
       }
       {
         std::ofstream out(png_path, std::ios::binary | std::ios::trunc);
-        const unsigned char header[] = {0x89, 'P', 'N', 'G', '', '
-', 0x1A, '
-'};
+        const unsigned char header[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
         out.write(reinterpret_cast<const char *>(header), sizeof(header));
         if (!out)
         {
@@ -4267,8 +4265,7 @@ namespace aw::runner
       for (size_t i = 0; i < report_lines.size(); ++i)
       {
         if (i > 0)
-          combined.append("
-");
+          combined.append("\n");
         combined.append(report_lines[i]);
       }
       out.report = combined;

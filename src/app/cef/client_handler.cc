@@ -140,6 +140,18 @@ namespace aw
     return false;
   }
 
+  CefRefPtr<CefResourceRequestHandler> ClientHandler::GetResourceRequestHandler(
+      CefRefPtr<CefBrowser> /*browser*/,
+      CefRefPtr<CefFrame> /*frame*/,
+      CefRefPtr<CefRequest> /*request*/,
+      bool /*is_navigation*/,
+      bool /*is_download*/,
+      const CefString& /*request_initiator*/,
+      bool& /*disable_default_handling*/)
+  {
+    return this;
+  }
+
   cef_return_value_t ClientHandler::OnBeforeResourceLoad(CefRefPtr<CefBrowser> /*browser*/,
                                                          CefRefPtr<CefFrame> frame,
                                                          CefRefPtr<CefRequest> request,

@@ -910,6 +910,7 @@ namespace aw::integrations
       std::string workspace_id;
       std::unordered_map<std::string, std::string> tab_id_map;
 
+      std::string txn_err;
       auto ok = api.RunInTransaction([&](store::StoreApi &tx)
                                      {
         store::WorkspaceRow workspace;
@@ -981,13 +982,15 @@ namespace aw::integrations
             return false;
           }
         }
-        return true; });
+        return true;
+      },
+                                     &txn_err);
 
       if (!ok)
       {
         if (result.error.empty())
         {
-          result.error = "import transaction failed";
+          result.error = txn_err.empty() ? "import transaction failed" : txn_err;
         }
         return result;
       }
@@ -1055,6 +1058,7 @@ namespace aw::integrations
           artifacts_json = aw::util::DumpCanonical(artifacts);
         }
 
+        std::string update_err;
         auto update = api.RunInTransaction([&](store::StoreApi &tx)
                                            {
           std::string err;
@@ -1069,7 +1073,8 @@ namespace aw::integrations
             row->offline_artifacts_json = artifacts_json;
           }
           return tx.UpsertTabRow(*row, &err);
-        });
+        },
+                                           &update_err);
         if (!update)
         {
           // Best-effort; keep going.

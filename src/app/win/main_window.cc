@@ -457,10 +457,9 @@ namespace aw
     ui_handler_ = new ClientHandler(BrowserRole::kUi, this, ipc_router);
     CefRequestContextSettings ui_ctx_settings;
     ui_ctx_settings.persist_session_cookies = 0;
-    ui_ctx_settings.persist_user_preferences = 0;
     auto ui_context = CefRequestContext::CreateContext(ui_ctx_settings, nullptr);
     CefBrowserHost::CreateBrowser(ui_info, ui_handler_, "app://ui/index.html",
-                                  ui_settings, ui_context, nullptr);
+                                  ui_settings, nullptr, ui_context);
 
     // Web browser (live pane).
     CefWindowInfo web_info;
