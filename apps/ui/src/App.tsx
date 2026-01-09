@@ -563,6 +563,11 @@ export function App() {
   const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("");
   const [addressValue, setAddressValue] = useState<string>("");
+  // Address bar draft/committed separation: when editing, addressValue is the draft;
+  // committedValue tracks the last known url from activeTab/liveState.
+  // While addressBarEditing is true, poll/refresh won't overwrite addressValue.
+  const [addressBarEditing, setAddressBarEditing] = useState<boolean>(false);
+  const addressBarEditingRef = React.useRef<boolean>(false);
   const [workspaceSearch, setWorkspaceSearch] = useState<string>("");
   const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
   const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
@@ -840,6 +845,12 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    // Address bar draft/committed separation: do NOT overwrite when user is editing.
+    // Only sync when focus is outside the address bar (addressBarEditing=false).
+    if (addressBarEditingRef.current) {
+      console.debug("ui:addressbar:skip-sync editing=true");
+      return;
+    }
     if (!activeTabId) {
       setAddressValue("");
       return;
@@ -1318,6 +1329,7 @@ export function App() {
   }
 
   async function attachLive(pane: WorkbenchPane) {
+    console.debug("ui:attach-live:start pane_id=", pane.pane_id, "tab_id=", pane.tab_id);
     setLiveError("");
     if (
       liveState.attached &&
@@ -1341,6 +1353,17 @@ export function App() {
     setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "screenshot" }));
     await updateTabResumeState(pane.tab_id, "live_loading");
     await selectTab(pane.tab_id, { skipCache: true });
+
+    // After successful attach, navigate to the tab's url_last so user sees content.
+    // This is the key fix: Load Live = attach + navigate in a single action.
+    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
+    const targetUrl = tab?.url_last ?? "";
+    if (targetUrl) {
+      console.debug("ui:attach-live:navigate url=", targetUrl);
+      await callLive("live.navigate", { url: targetUrl }, { timeoutMs: 5000, silent: true });
+      await refreshLiveState({ silent: true });
+    }
+    console.debug("ui:attach-live:done");
   }
 
   async function detachLive(opts?: { skipCache?: boolean }) {
@@ -1375,7 +1398,11 @@ export function App() {
   }
 
   async function commitAddress() {
+    console.debug("ui:commit-address:start");
     const nextUrl = addressValue.trim();
+    // Clear editing state on commit (Enter/Set pressed)
+    setAddressBarEditing(false);
+    addressBarEditingRef.current = false;
     if (!activeTabId) return;
     if (activePaneIsOfflinePreview) {
       setLiveError("Exit offline preview to edit the address.");
@@ -1534,24 +1561,58 @@ export function App() {
     }
   }
 
+  // Default URL for new tabs - ensures "Load Live" immediately works with a valid destination.
+  const DEFAULT_NEW_TAB_URL = "https://www.bing.com/";
+
   async function createWorkbenchTab() {
+    console.debug("ui:create-tab:start");
     if (!activeWorkspaceId) {
       setWorkspaceActionError("Create a workspace first.");
       return;
     }
     setWorkspaceActionError("");
     try {
+      // Create tab with default bing URL so Load Live works immediately
       const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
         workspace_id: activeWorkspaceId,
         title_last: "New tab",
-        url_last: "",
+        url_last: DEFAULT_NEW_TAB_URL,
         color: pickTabColor(),
         resume_state: "unloaded"
       });
       const tab = resp.tab;
+      console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
       setWorkbenchTabs((prev) => [...prev, tab]);
+
+      // Auto-create pane for the new tab so Load Live is immediately available.
+      // This ensures user doesn't see "Load Live disabled" right after creating a tab.
+      let x = 40;
+      let y = 40;
+      if (canvasRef.current) {
+        const bounds = canvasRef.current.getBoundingClientRect();
+        const width = 420;
+        const height = 280;
+        x = Math.max(0, (bounds.width - width) * 0.5);
+        y = Math.max(0, (bounds.height - height) * 0.2);
+      }
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+        workspace_id: activeWorkspaceId,
+        tab_id: tab.tab_id,
+        x,
+        y,
+        w: 420,
+        h: 280,
+        is_focused: true
+      });
+      const pane = paneResp.pane;
+      console.debug("ui:create-tab:pane-created pane_id=", pane.pane_id);
+      setWorkbenchPanes((prev) => [...prev, pane]);
+
+      // Select the new tab (making it activeTab)
       await selectTab(tab.tab_id, { skipCache: true });
+      console.debug("ui:create-tab:done activeTabId=", tab.tab_id);
     } catch (e) {
+      console.error("ui:create-tab:error", e);
       setWorkspaceActionError((e as Error).message);
     }
   }
@@ -4845,6 +4906,18 @@ export function App() {
               <input
                 value={addressValue}
                 onChange={(event) => setAddressValue(event.target.value)}
+                onFocus={() => {
+                  // Address bar draft/committed separation: mark as editing to prevent poll overwrite
+                  setAddressBarEditing(true);
+                  addressBarEditingRef.current = true;
+                  console.debug("ui:addressbar:focus editing=true");
+                }}
+                onBlur={() => {
+                  // Clear editing state on blur; next poll will sync committed value
+                  setAddressBarEditing(false);
+                  addressBarEditingRef.current = false;
+                  console.debug("ui:addressbar:blur editing=false");
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
                     void commitAddress();
@@ -4866,6 +4939,13 @@ export function App() {
                 <button
                   onClick={() => (activePaneForLive ? void attachLive(activePaneForLive) : null)}
                   disabled={!activePaneForLive || !activeTabId}
+                  title={
+                    !activeTabId
+                      ? "No tab selected. Create or select a tab first."
+                      : !activePaneForLive
+                        ? "No pane available. Drag a tab into the canvas or create a new tab."
+                        : undefined
+                  }
                 >
                   Load Live
                 </button>
