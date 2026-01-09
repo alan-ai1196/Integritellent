@@ -113,6 +113,7 @@ namespace aw
     void ApplyWebPanelBounds();
     void ProcessExternalCommands();
     void DispatchExternalOpenUrl(const std::string &url);
+    void PersistExternalOpenUrl(const std::string &url);
     void ActivateWindow();
 
     enum class ExternalCommandKind
@@ -125,6 +126,7 @@ namespace aw
     {
       ExternalCommandKind kind = ExternalCommandKind::kActivate;
       std::string url;
+      bool persisted = false;
     };
 
     static constexpr UINT kMsgExternalCommand = WM_APP + 41;
@@ -142,6 +144,7 @@ namespace aw
     bridge::RiskPolicy risk_policy_;
     std::string ui_title_;
     std::string web_title_;
+    bool ui_ready_ = false;
     std::optional<std::string> pending_web_url_;
     std::mutex external_mu_;
     std::vector<ExternalCommand> external_commands_;

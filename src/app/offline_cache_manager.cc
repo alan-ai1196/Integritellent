@@ -19,6 +19,7 @@
 #include "store/store_api.h"
 #include "store/store_worker.h"
 #include "util/app_paths.h"
+#include "util/fs.h"
 #include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
@@ -590,10 +591,10 @@ namespace aw::app
       const auto title = page_title;
       const auto url = params.url;
       const auto tab_id = params.tab_id;
-      auto worker = worker;
+      auto worker_copy = worker;
       auto weak = weak_from_this();
       std::thread([weak,
-                   worker,
+                   worker_copy,
                    tab_id,
                    resume_state,
                    scroll_payload,
@@ -604,7 +605,7 @@ namespace aw::app
         bool ok = false;
         std::string err_msg;
         try {
-          const auto resp = worker->Post([tab_id,
+          auto resp = worker_copy->Post([tab_id,
                                           resume_state,
                                           scroll_payload,
                                           artifacts,

@@ -20,6 +20,7 @@
 #include "store/store_worker.h"
 #include "util/app_paths.h"
 #include "util/fs.h"
+#include "util/json_canon.h"
 
 namespace aw
 {
@@ -299,6 +300,7 @@ namespace aw
     {
       ui_browser_ = nullptr;
       ui_title_.clear();
+      ui_ready_ = false;
     }
     else
     {
@@ -352,6 +354,15 @@ namespace aw
                                             bool can_go_back,
                                             bool can_go_forward)
   {
+    if (role == BrowserRole::kUi)
+    {
+      if (!is_loading && !ui_ready_)
+      {
+        ui_ready_ = true;
+        ProcessExternalCommands();
+      }
+      return;
+    }
     if (role != BrowserRole::kWeb)
     {
       return;
@@ -450,6 +461,7 @@ namespace aw
       commands.swap(external_commands_);
     }
 
+    const bool ui_can_dispatch = ui_browser_ && ui_ready_;
     std::vector<ExternalCommand> deferred;
     for (const auto &cmd : commands)
     {
@@ -458,12 +470,18 @@ namespace aw
         ActivateWindow();
         continue;
       }
-      if (!ui_browser_)
+      ActivateWindow();
+      ExternalCommand next = cmd;
+      if (!next.persisted)
       {
-        deferred.push_back(cmd);
+        PersistExternalOpenUrl(next.url);
+        next.persisted = true;
+      }
+      if (!ui_can_dispatch)
+      {
+        deferred.push_back(next);
         continue;
       }
-      ActivateWindow();
       DispatchExternalOpenUrl(cmd.url);
     }
 
@@ -491,6 +509,169 @@ namespace aw
         "); window.dispatchEvent(new CustomEvent('external-open-url', { detail: " +
         detail + " })); })();";
     ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+  }
+
+  void MainWindow::PersistExternalOpenUrl(const std::string &url)
+  {
+    if (url.empty())
+    {
+      return;
+    }
+    auto worker = store_worker_;
+    if (!worker)
+    {
+      return;
+    }
+    worker->Post([url](store::StoreApi &api)
+                 {
+      std::string err;
+      std::vector<store::WorkspaceRow> workspaces;
+      if (!api.ListWorkspaces(&workspaces, &err))
+      {
+        spdlog::warn("SingleInstance persist: ListWorkspaces failed: {}",
+                     err.empty() ? "unknown" : err);
+        return;
+      }
+
+      store::WorkspaceRow workspace;
+      if (workspaces.empty())
+      {
+        if (!api.CreateWorkspace("New workspace", std::nullopt, std::nullopt, true,
+                                 &workspace, &err))
+        {
+          spdlog::warn("SingleInstance persist: CreateWorkspace failed: {}",
+                       err.empty() ? "unknown" : err);
+          return;
+        }
+      }
+      else
+      {
+        auto it = std::find_if(workspaces.begin(), workspaces.end(),
+                               [](const auto &row)
+                               { return row.is_default; });
+        if (it != workspaces.end())
+        {
+          workspace = *it;
+        }
+        else
+        {
+          workspace = *std::max_element(
+              workspaces.begin(), workspaces.end(),
+              [](const auto &a, const auto &b)
+              { return a.last_opened_at_ms < b.last_opened_at_ms; });
+        }
+      }
+
+      nlohmann::json prefs = nlohmann::json::object();
+      if (workspace.ui_prefs_json)
+      {
+        try
+        {
+          const auto parsed = nlohmann::json::parse(*workspace.ui_prefs_json);
+          if (parsed.is_object())
+          {
+            prefs = parsed;
+          }
+        }
+        catch (...)
+        {
+        }
+      }
+
+      std::string active_tab_id = prefs.value("active_tab_id", "");
+      if (!active_tab_id.empty())
+      {
+        const auto tab = api.GetTab(active_tab_id, &err);
+        if (!tab || tab->workspace_id != workspace.workspace_id)
+        {
+          active_tab_id.clear();
+        }
+      }
+
+      if (active_tab_id.empty())
+      {
+        std::vector<store::TabRow> tabs;
+        if (api.ListTabs(workspace.workspace_id, &tabs, &err) && !tabs.empty())
+        {
+          active_tab_id = tabs.front().tab_id;
+        }
+      }
+
+      if (active_tab_id.empty())
+      {
+        store::TabRow tab;
+        if (!api.CreateTab(workspace.workspace_id, "New tab", url, "#94a3b8",
+                           "unloaded", std::nullopt, std::nullopt, &tab, &err))
+        {
+          spdlog::warn("SingleInstance persist: CreateTab failed: {}",
+                       err.empty() ? "unknown" : err);
+          return;
+        }
+        active_tab_id = tab.tab_id;
+      }
+      else
+      {
+        auto tab = api.GetTab(active_tab_id, &err);
+        if (tab)
+        {
+          tab->url_last = url;
+          if (tab->title_last.empty())
+          {
+            tab->title_last = "New tab";
+          }
+          if (!api.UpsertTabRow(*tab, &err))
+          {
+            spdlog::warn("SingleInstance persist: UpsertTabRow failed: {}",
+                         err.empty() ? "unknown" : err);
+          }
+        }
+      }
+
+      prefs["active_tab_id"] = active_tab_id;
+      workspace.ui_prefs_json = util::DumpCanonical(prefs);
+      workspace.updated_at_ms = NowUnixMs();
+      workspace.last_opened_at_ms = NowUnixMs();
+      if (!api.UpsertWorkspaceRow(workspace, &err))
+      {
+        spdlog::warn("SingleInstance persist: UpsertWorkspace failed: {}",
+                     err.empty() ? "unknown" : err);
+      }
+
+      std::vector<store::PaneRow> panes;
+      std::string pane_id;
+      if (api.ListPanes(workspace.workspace_id, &panes, &err))
+      {
+        for (const auto &pane : panes)
+        {
+          if (pane.tab_id == active_tab_id)
+          {
+            pane_id = pane.pane_id;
+            break;
+          }
+        }
+      }
+      if (pane_id.empty())
+      {
+        store::PaneRow pane;
+        if (api.CreatePane(workspace.workspace_id, active_tab_id, 40, 40, 420, 280,
+                           std::nullopt, true, &pane, &err))
+        {
+          pane_id = pane.pane_id;
+        }
+        else
+        {
+          spdlog::warn("SingleInstance persist: CreatePane failed: {}",
+                       err.empty() ? "unknown" : err);
+        }
+      }
+      else
+      {
+        if (!api.FocusPane(workspace.workspace_id, pane_id, &err) && !err.empty())
+        {
+          spdlog::warn("SingleInstance persist: FocusPane failed: {}", err);
+        }
+      } });
+    spdlog::info("SingleInstance persisted open-url url={}", url);
   }
 
   void MainWindow::ActivateWindow()

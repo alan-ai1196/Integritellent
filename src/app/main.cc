@@ -74,6 +74,18 @@ namespace
     }
   }
 
+  std::string PathToUtf8(const std::filesystem::path &path)
+  {
+    const auto u8 = path.u8string();
+    std::string out;
+    out.reserve(u8.size());
+    for (auto c : u8)
+    {
+      out.push_back(static_cast<char>(c));
+    }
+    return out;
+  }
+
   struct SingleInstanceConfig
   {
     std::wstring mutex_name;
@@ -325,8 +337,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   cfg.ui_dist_dir = ui_dist_dir;
   cfg.initial_url = initial_url;
 
-  spdlog::info("Repo root: {}", repo_root.string());
-  spdlog::info("UI root: path={} priority={} portable_ui={}", ui_dist_dir.string(),
+  spdlog::info("Repo root: {}", PathToUtf8(repo_root));
+  spdlog::info("UI root: path={} priority={} portable_ui={}", PathToUtf8(ui_dist_dir),
                aw::util::UiRootPriorityLabel(ui_resolution.priority),
                ui_resolution.portable_ui ? "true" : "false");
   spdlog::info("Web URL:   {}", initial_url);

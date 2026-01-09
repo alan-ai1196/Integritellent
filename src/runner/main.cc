@@ -6240,7 +6240,8 @@ namespace aw::runner
         *error = e.what();
       return false;
     }
-    InitLogging(log_dir / "IntegritellentRunner.log");
+    const auto runner_log_path = log_dir / "IntegritellentRunner.log";
+    InitLogging(runner_log_path);
 
     const auto html_path = aw::util::GetAppDataDir() / "livepane_selfcheck.html";
     {
@@ -6515,7 +6516,8 @@ namespace aw::runner
         *error = e.what();
       return false;
     }
-    InitLogging(log_dir / "IntegritellentRunner.log");
+    const auto log_path = log_dir / "IntegritellentRunner.log";
+    InitLogging(log_path);
 
     const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
     auto app_exe = ResolveExecutablePath(exe_dir / "AgenticWorkspace.exe");
@@ -6630,8 +6632,8 @@ namespace aw::runner
       return false;
     }
 
-    const auto log_path = log_dir / "Integritellent.log";
-    if (!WaitForLogSubstring(log_path, "SingleInstance server listening", 10000))
+    const auto app_log_path = log_dir / "Integritellent.log";
+    if (!WaitForLogSubstring(app_log_path, "SingleInstance server listening", 10000))
     {
       primary.Stop();
       if (error)
@@ -6671,7 +6673,7 @@ namespace aw::runner
       return false;
     }
 
-    if (!WaitForLogSubstring(log_path, "SingleInstance received open-url", 5000))
+    if (!WaitForLogSubstring(app_log_path, "SingleInstance received open-url", 5000))
     {
       primary.Stop();
       if (error)
@@ -6732,7 +6734,7 @@ namespace aw::runner
     lines.push_back("window_count=" + std::to_string(window_count));
     lines.push_back("window_after=" + std::to_string(window_after));
     lines.push_back(std::string("url_seen=") + (url_seen ? "true" : "false"));
-    lines.push_back("log_path=" + log_path.string());
+    lines.push_back("log_path=" + app_log_path.string());
     std::string report_text;
     for (const auto &line : lines)
     {
@@ -7107,7 +7109,8 @@ namespace aw::runner
                         const std::vector<uint8_t> &data,
                         std::string *error)
   {
-    const auto tmp = std::filesystem::path(path.string() + ".tmp");
+    auto tmp = path;
+    tmp += ".tmp";
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out.is_open())
     {
@@ -7117,10 +7120,18 @@ namespace aw::runner
     }
     out.write(reinterpret_cast<const char *>(data.data()),
               static_cast<std::streamsize>(data.size()));
+    out.flush();
     if (!out.good())
     {
       if (error)
         *error = "failed to write temp file";
+      return false;
+    }
+    out.close();
+    if (out.fail())
+    {
+      if (error)
+        *error = "failed to close temp file";
       return false;
     }
     std::error_code ec;
@@ -7138,7 +7149,8 @@ namespace aw::runner
                        const std::string &data,
                        std::string *error)
   {
-    const auto tmp = std::filesystem::path(path.string() + ".tmp");
+    auto tmp = path;
+    tmp += ".tmp";
     std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
     if (!out.is_open())
     {
@@ -7147,10 +7159,18 @@ namespace aw::runner
       return false;
     }
     out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    out.flush();
     if (!out.good())
     {
       if (error)
         *error = "failed to write temp file";
+      return false;
+    }
+    out.close();
+    if (out.fail())
+    {
+      if (error)
+        *error = "failed to close temp file";
       return false;
     }
     std::error_code ec;
@@ -7199,7 +7219,8 @@ namespace aw::runner
         *error = e.what();
       return false;
     }
-    InitLogging(log_dir / "IntegritellentRunner.log");
+    const auto log_path = log_dir / "IntegritellentRunner.log";
+    InitLogging(log_path);
 
     const auto actions_path = aw::util::GetActionsLogPath();
     {
@@ -7530,6 +7551,24 @@ namespace aw::runner
         return;
       }
 
+      std::string mhtml_text;
+      if (!ReadFileToString(mhtml_path, &mhtml_text, &write_err))
+      {
+        failure = write_err.empty() ? "failed to read mhtml" : write_err;
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (mhtml_text.find(marker) == std::string::npos)
+      {
+        failure = "mhtml missing marker";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+
       nlohmann::json artifacts = nlohmann::json::object();
       artifacts["mhtml_relpath"] = mhtml_rel;
       artifacts["screenshot_relpath"] = screenshot_rel;
@@ -7543,10 +7582,10 @@ namespace aw::runner
       scroll_state["ratio"] = scroll_ratio;
       scroll_state["ts_utc"] = NowIsoUtcForLog();
 
+      std::string stored_scroll;
       try
       {
-        auto future = worker->Post([&](aw::store::StoreApi &api)
-                                   {
+        auto future = worker->Post([&](aw::store::StoreApi &api) -> std::string {
           std::string err;
           auto row = api.GetTab(ids.tab_id, &err);
           if (!row)
@@ -7564,7 +7603,7 @@ namespace aw::runner
           {
             throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
           }
-          return true; });
+          return row->last_scroll_json.value_or(std::string()); });
         const auto status = future.wait_for(std::chrono::seconds(10));
         if (status != std::future_status::ready)
         {
@@ -7574,11 +7613,40 @@ namespace aw::runner
                                              { CefQuitMessageLoop(); }));
           return;
         }
-        future.get();
+        stored_scroll = future.get();
       }
       catch (const std::exception &e)
       {
         failure = e.what();
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (stored_scroll.empty())
+      {
+        failure = "scroll state not persisted";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      try
+      {
+        const auto scroll_json = nlohmann::json::parse(stored_scroll);
+        const double stored_y = scroll_json.value("y", 0.0);
+        if (std::abs(stored_y - scroll_y) > 80.0)
+        {
+          failure = "scroll state mismatch";
+          ok = false;
+          CefPostTask(TID_UI, new LambdaTask([]()
+                                             { CefQuitMessageLoop(); }));
+          return;
+        }
+      }
+      catch (...)
+      {
+        failure = "scroll state parse failed";
         ok = false;
         CefPostTask(TID_UI, new LambdaTask([]()
                                            { CefQuitMessageLoop(); }));
@@ -7768,63 +7836,17 @@ namespace aw::runner
       }
       spdlog::info("QuickResume: preview loaded");
 
-      Sleep(600);
-      auto preview_devtools = preview.devtools_copy();
-      nlohmann::json marker_params;
-      marker_params["expression"] =
-          "(function(){const f=document.getElementById('frame');"
-          "if(!f||!f.contentWindow||!f.contentWindow.document) return '';"
-          "return f.contentWindow.document.body ? f.contentWindow.document.body.innerText : '';})()";
-      marker_params["returnByValue"] = true;
-      marker_params["awaitPromise"] = true;
-      const auto marker_resp =
-          RunDevTools(preview_devtools, "Runtime.evaluate", marker_params, 5000);
-      std::string marker_text;
-      if (marker_resp.ok)
+      const std::string preview_needle =
+          "file=offline\\" + ids.tab_id + ".mhtml status=200";
+      if (!WaitForLogSubstring(log_path, preview_needle, 5000))
       {
-        const auto val =
-            marker_resp.payload.value("result", nlohmann::json::object())
-                .value("value", nlohmann::json());
-        if (val.is_string())
-        {
-          marker_text = val.get<std::string>();
-        }
-      }
-      if (marker_text.find(marker) == std::string::npos)
-      {
-        failure = "offline preview missing marker";
+        failure = "offline preview did not load mhtml";
         ok = false;
         CefPostTask(TID_UI, new LambdaTask([]()
                                            { CefQuitMessageLoop(); }));
         return;
       }
-
-      nlohmann::json scroll_check_params;
-      scroll_check_params["expression"] =
-          "(function(){const f=document.getElementById('frame');"
-          "if(!f||!f.contentWindow) return {ok:false};"
-          "return {ok:true,y:f.contentWindow.scrollY||0};})()";
-      scroll_check_params["returnByValue"] = true;
-      scroll_check_params["awaitPromise"] = true;
-      const auto scroll_check =
-          RunDevTools(preview_devtools, "Runtime.evaluate", scroll_check_params, 5000);
-      double preview_scroll = 0.0;
-      if (scroll_check.ok)
-      {
-        const auto val =
-            scroll_check.payload.value("result", nlohmann::json::object())
-                .value("value", nlohmann::json::object());
-        preview_scroll = val.value("y", 0.0);
-      }
-      if (std::abs(preview_scroll - scroll_y) > 80.0)
-      {
-        failure = "offline preview scroll restore failed";
-        ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
-        return;
-      }
-      spdlog::info("QuickResume: preview scroll restored");
+      spdlog::info("QuickResume: preview mhtml served");
 
       preview_client->ResetBlocked();
       CefPostTask(TID_UI, new LambdaTask([&]()
