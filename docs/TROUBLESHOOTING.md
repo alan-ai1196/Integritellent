@@ -28,10 +28,10 @@
 - `FreezeSnapshot completed`
 - `FreezeSnapshot failed`
 
-## Quick Resume / Offline Cache
+## Quick Resume / Freeze
 
 ### 预期行为
-- 触发 Cache Now 后应立即显示进行中状态，并在有限时间内完成或失败。
+- 触发 Freeze 后应立即显示进行中状态，并在有限时间内完成或失败。
 - 成功后 Tab/Panes 进入 Offline Ready（可离线阅读）。
 - 失败时 UI 必须显示“Offline unavailable”+原因（不会静默失败）。
 
@@ -52,7 +52,7 @@
 ### 预期行为
 - 地址栏显示 `offline://...`，不泄露原始 URL。
 - 预览模式禁止 http/https 导航（必须被阻止）。
-- 点击 “Load Live” 才会进入联网 Live 模式。
+- 点击 “Live view” 切回联网 Live 模式。
 
 ### 常见失败原因
 - `Offline unavailable`: MHTML 不存在或读取失败（但截图可能可用）。

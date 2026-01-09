@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include "include/cef_client.h"
 #include "app/cef/ipc_router.h"
 
@@ -23,12 +25,16 @@ namespace aw
                               public CefResourceRequestHandler
   {
   public:
-    ClientHandler(BrowserRole role, MainWindow *main_window, CefRefPtr<IpcRouter> ipc_router);
+    ClientHandler(BrowserRole role,
+                  MainWindow *main_window,
+                  CefRefPtr<IpcRouter> ipc_router,
+                  std::string pane_id = "");
 
     ClientHandler(const ClientHandler &) = delete;
     ClientHandler &operator=(const ClientHandler &) = delete;
 
     BrowserRole role() const { return role_; }
+    const std::string &pane_id() const { return pane_id_; }
 
     // CefClient
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
@@ -90,6 +96,7 @@ namespace aw
     BrowserRole role_;
     MainWindow *main_window_ = nullptr;
     CefRefPtr<IpcRouter> ipc_router_;
+    std::string pane_id_;
 
     IMPLEMENT_REFCOUNTING(ClientHandler);
   };

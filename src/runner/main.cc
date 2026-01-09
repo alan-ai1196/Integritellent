@@ -24,6 +24,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -5791,7 +5792,8 @@ namespace aw::runner
                                         public CefLoadHandler
   {
   public:
-    explicit LivePaneSelfcheckClient(LivePaneSelfcheck *owner) : owner_(owner) {}
+    LivePaneSelfcheckClient(LivePaneSelfcheck *owner, std::string pane_id)
+        : owner_(owner), pane_id_(std::move(pane_id)) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -5811,6 +5813,7 @@ namespace aw::runner
 
   private:
     LivePaneSelfcheck *owner_ = nullptr;
+    std::string pane_id_;
 
     IMPLEMENT_REFCOUNTING(LivePaneSelfcheckClient);
   };
@@ -5857,15 +5860,7 @@ namespace aw::runner
         Finish(false, "failed to create hidden window");
         return;
       }
-
-      client_ = new LivePaneSelfcheckClient(this);
-
-      CefWindowInfo win_info;
-      win_info.SetAsChild(hwnd_, CefRect(0, 0, kWidth, kHeight));
-
-      CefBrowserSettings browser_settings;
-      CefBrowserHost::CreateBrowser(win_info, client_, "about:blank",
-                                    browser_settings, nullptr, nullptr);
+      BeginSteps();
     }
 
     void Abort(const std::string &reason)
@@ -5873,32 +5868,121 @@ namespace aw::runner
       Finish(false, reason);
     }
 
-    CefRefPtr<CefBrowser> GetLiveBrowser() const override { return browser_; }
-
-    void SetLiveBrowserBounds(const CefRect &bounds, bool visible) override
+    CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
+                                            const CefRect &bounds,
+                                            std::string *error) override
     {
-      live_bounds_ = bounds;
-      live_visible_ = visible;
-      ApplyLiveBounds();
-    }
-
-    void OnBrowserCreated(CefRefPtr<CefBrowser> browser)
-    {
-      browser_ = std::move(browser);
-      ApplyLiveBounds();
-      BeginSteps();
-    }
-
-    void OnBrowserBeforeClose()
-    {
-      browser_closed_ = true;
-      browser_ = nullptr;
-      if (hwnd_ && IsWindow(hwnd_))
+      if (!hwnd_ || !IsWindow(hwnd_))
       {
-        DestroyWindow(hwnd_);
+        if (error)
+          *error = "livepane selfcheck window not ready";
+        return nullptr;
       }
-      hwnd_ = nullptr;
-      if (!finished_)
+
+      auto existing = panes_.find(pane_id);
+      if (existing != panes_.end() && existing->second.browser)
+      {
+        return existing->second.browser;
+      }
+
+      CefWindowInfo win_info;
+      win_info.SetAsChild(hwnd_, bounds);
+
+      CefBrowserSettings browser_settings;
+      auto client = new LivePaneSelfcheckClient(this, pane_id);
+      auto browser = CefBrowserHost::CreateBrowserSync(
+          win_info, client, "about:blank", browser_settings, nullptr, nullptr);
+      if (!browser)
+      {
+        if (error && error->empty())
+          *error = "failed to create live browser";
+        return nullptr;
+      }
+
+      PaneRuntime entry;
+      entry.browser = browser;
+      entry.client = client;
+      entry.bounds = bounds;
+      entry.visible = true;
+      panes_[pane_id] = entry;
+      browser_id_to_pane_[browser->GetIdentifier()] = pane_id;
+      return browser;
+    }
+
+    void CloseLiveBrowser(CefRefPtr<CefBrowser> browser) override
+    {
+      if (!browser)
+      {
+        return;
+      }
+      const int browser_id = browser->GetIdentifier();
+      auto it = browser_id_to_pane_.find(browser_id);
+      if (it != browser_id_to_pane_.end())
+      {
+        closing_panes_.insert(it->second);
+      }
+      else
+      {
+        for (const auto &entry : panes_)
+        {
+          if (entry.second.browser == browser)
+          {
+            closing_panes_.insert(entry.first);
+            break;
+          }
+        }
+      }
+      browser->GetHost()->CloseBrowser(true);
+    }
+
+    void SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
+                              const CefRect &bounds,
+                              bool visible) override
+    {
+      if (!browser)
+      {
+        return;
+      }
+      ApplyBrowserBounds(browser, bounds, visible);
+    }
+
+    void FocusLiveBrowser(CefRefPtr<CefBrowser> browser) override
+    {
+      if (!browser)
+      {
+        return;
+      }
+      browser->GetHost()->SetFocus(true);
+    }
+
+    void OnBrowserCreated(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
+    {
+      auto it = panes_.find(pane_id);
+      if (it == panes_.end())
+      {
+        return;
+      }
+      it->second.browser = browser;
+      browser_id_to_pane_[browser->GetIdentifier()] = pane_id;
+    }
+
+    void OnBrowserBeforeClose(const std::string &pane_id)
+    {
+      const bool expected = closing_panes_.erase(pane_id) > 0;
+      live_manager_.OnBrowserDestroyed(pane_id);
+      auto it = panes_.find(pane_id);
+      if (it != panes_.end() && it->second.browser)
+      {
+        browser_id_to_pane_.erase(it->second.browser->GetIdentifier());
+      }
+      panes_.erase(pane_id);
+      auto hwnd = hwnd_;
+      if (panes_.empty() && hwnd && IsWindow(hwnd))
+      {
+        DestroyWindow(hwnd);
+        hwnd_ = nullptr;
+      }
+      if (!finished_ && !expected)
       {
         Finish(false, "live browser closed unexpectedly");
         return;
@@ -5906,49 +5990,47 @@ namespace aw::runner
       MaybeNotifyDone();
     }
 
-    void OnTitleChange(const std::string &title)
+    void OnTitleChange(const std::string &pane_id, const std::string &title)
     {
-      last_title_ = title;
-      live_manager_.OnTitleChange(title);
+      live_manager_.OnTitleChange(pane_id, title);
     }
 
-    void OnAddressChange(const std::string &url)
+    void OnAddressChange(const std::string &pane_id, const std::string &url)
     {
-      last_url_ = url;
-      live_manager_.OnAddressChange(url);
+      live_manager_.OnAddressChange(pane_id, url);
     }
 
-    void OnLoadStateChange(bool is_loading, bool can_go_back, bool can_go_forward)
+    void OnLoadStateChange(const std::string &pane_id,
+                           bool is_loading,
+                           bool can_go_back,
+                           bool can_go_forward)
     {
-      if (is_loading)
-      {
-        saw_loading_ = true;
-      }
-      else if (saw_loading_)
-      {
-        saw_loaded_ = true;
-      }
-      live_manager_.OnLoadStateChange(is_loading, can_go_back, can_go_forward);
+      live_manager_.OnLoadStateChange(pane_id, is_loading, can_go_back, can_go_forward);
     }
 
   private:
-    void ApplyLiveBounds()
+    struct PaneRuntime
     {
-      if (!browser_)
-      {
-        return;
-      }
-      const auto hwnd = browser_->GetHost()->GetWindowHandle();
+      CefRefPtr<CefBrowser> browser;
+      CefRefPtr<LivePaneSelfcheckClient> client;
+      CefRect bounds{0, 0, 1, 1};
+      bool visible = false;
+    };
+
+    void ApplyBrowserBounds(CefRefPtr<CefBrowser> browser,
+                            const CefRect &bounds,
+                            bool visible)
+    {
+      const auto hwnd = browser ? browser->GetHost()->GetWindowHandle() : nullptr;
       if (!hwnd)
       {
         return;
       }
-      const int width = std::max(1, live_bounds_.width);
-      const int height = std::max(1, live_bounds_.height);
-      if (live_visible_)
+      const int width = std::max(1, bounds.width);
+      const int height = std::max(1, bounds.height);
+      if (visible)
       {
-        ::SetWindowPos(hwnd, HWND_TOP, live_bounds_.x, live_bounds_.y, width, height,
-                       SWP_NOACTIVATE);
+        ::SetWindowPos(hwnd, HWND_TOP, bounds.x, bounds.y, width, height, SWP_NOACTIVATE);
         ::ShowWindow(hwnd, SW_SHOWNA);
       }
       else
@@ -5966,57 +6048,28 @@ namespace aw::runner
         Finish(false, err.empty() ? "attach failed" : err);
         return;
       }
-      auto state = live_manager_.GetState();
-      if (!state.attached || state.pane_id != params_.pane_id ||
-          state.tab_id != params_.tab_id)
+      auto state = live_manager_.GetState(params_.pane_id);
+      if (!state || !state->attached || state->pane_id != params_.pane_id ||
+          state->tab_id != params_.tab_id)
       {
         Finish(false, "live attach state mismatch");
         return;
       }
-      first_attach_generation_ = state.attach_generation;
-      if (!live_manager_.Navigate(params_.url, &err))
+      if (!live_manager_.Navigate(params_.pane_id, params_.url, &err))
       {
         Finish(false, err.empty() ? "navigate failed" : err);
         return;
       }
-      WaitForPrimaryLoad();
-    }
-
-    void WaitForPrimaryLoad()
-    {
-      const auto start = std::chrono::steady_clock::now();
-      auto self = shared_from_this();
-      auto poll = std::make_shared<std::function<void()>>();
-      *poll = [self, start, poll]()
-      {
-        if (self->finished_)
-        {
-          return;
-        }
-        const auto state = self->live_manager_.GetState();
-        const bool url_ok =
-            !state.url.empty() && state.url.find(self->params_.url) != std::string::npos;
-        const bool title_ok =
-            !state.title.empty() &&
-            state.title.find(self->params_.expected_title) != std::string::npos;
-        if (self->saw_loading_ && self->saw_loaded_ && !state.loading &&
-            state.attached && url_ok && title_ok)
-        {
-          self->AttachSecond();
-          return;
-        }
-        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                    std::chrono::steady_clock::now() - start)
-                                    .count();
-        if (elapsed_ms > 10000)
-        {
-          self->Finish(false, "timeout waiting for live navigation");
-          return;
-        }
-        PostDelayed(50, [poll]()
-                    { (*poll)(); });
-      };
-      (*poll)();
+      WaitForLoad(params_.pane_id, params_.url, params_.expected_title,
+                  [self = shared_from_this()](bool ok, const std::string &error)
+                  {
+                    if (!ok)
+                    {
+                      self->Finish(false, error);
+                      return;
+                    }
+                    self->AttachSecond();
+                  });
     }
 
     void AttachSecond()
@@ -6027,46 +6080,131 @@ namespace aw::runner
         Finish(false, err.empty() ? "attach second failed" : err);
         return;
       }
-      const auto state = live_manager_.GetState();
-      spdlog::info(
-          "livepane.selfcheck attach2 state attached={} pane_id={} tab_id={} "
-          "attached_count={} attach_generation={}",
-          state.attached,
-          state.pane_id,
-          state.tab_id,
-          state.attached_count,
-          state.attach_generation);
-      if (!state.attached || state.pane_id != params_.pane2_id ||
-          state.tab_id != params_.tab2_id)
+      if (!live_manager_.Navigate(params_.pane2_id, params_.url, &err))
       {
-        Finish(false, "live switch state mismatch attached=" +
-                          std::string(state.attached ? "true" : "false") +
-                          " pane_id=" + state.pane_id +
-                          " tab_id=" + state.tab_id +
-                          " expected_pane_id=" + params_.pane2_id +
-                          " expected_tab_id=" + params_.tab2_id);
+        Finish(false, err.empty() ? "navigate second failed" : err);
         return;
       }
-      if (state.attached_count != 1)
+      WaitForLoad(params_.pane2_id, params_.url, params_.expected_title,
+                  [self = shared_from_this()](bool ok, const std::string &error)
+                  {
+                    if (!ok)
+                    {
+                      self->Finish(false, error);
+                      return;
+                    }
+                    self->VerifyBoth();
+                  });
+    }
+
+    void VerifyBoth()
+    {
+      const auto state1 = live_manager_.GetState(params_.pane_id);
+      const auto state2 = live_manager_.GetState(params_.pane2_id);
+      if (!state1 || !state2)
+      {
+        Finish(false, "live state missing after dual attach");
+        return;
+      }
+      if (!state1->attached || !state2->attached)
+      {
+        Finish(false, "live state not attached for both panes");
+        return;
+      }
+      if (state1->attached_count != 2 || state2->attached_count != 2)
+      {
+        Finish(false, "live attached_count expected 2 actual=" +
+                          std::to_string(state1->attached_count) + "/" +
+                          std::to_string(state2->attached_count));
+        return;
+      }
+      DetachFirst();
+    }
+
+    void DetachFirst()
+    {
+      std::string err;
+      if (!live_manager_.Detach(params_.pane_id, &err))
+      {
+        Finish(false, err.empty() ? "detach first failed" : err);
+        return;
+      }
+      const auto state2 = live_manager_.GetState(params_.pane2_id);
+      if (!state2 || !state2->attached)
+      {
+        Finish(false, "second pane detached unexpectedly");
+        return;
+      }
+      if (state2->attached_count != 1)
       {
         Finish(false, "live attached_count expected 1 actual=" +
-                          std::to_string(state.attached_count));
+                          std::to_string(state2->attached_count));
         return;
       }
-      if (state.attach_generation <= first_attach_generation_)
+      if (!live_manager_.Reload(params_.pane2_id, &err))
       {
-        Finish(false, "attach generation did not advance first=" +
-                          std::to_string(first_attach_generation_) +
-                          " current=" + std::to_string(state.attach_generation));
+        Finish(false, err.empty() ? "reload second failed" : err);
         return;
       }
+      WaitForLoad(params_.pane2_id, params_.url, params_.expected_title,
+                  [self = shared_from_this()](bool ok, const std::string &error)
+                  {
+                    if (!ok)
+                    {
+                      self->Finish(false, error);
+                      return;
+                    }
+                    auto final_state = self->live_manager_.GetState(self->params_.pane2_id);
+                    self->result_.summary = "workspace_id=" + self->params_.workspace_id +
+                                            " pane1_id=" + self->params_.pane_id +
+                                            " pane2_id=" + self->params_.pane2_id +
+                                            " url=" + (final_state ? final_state->url : "") +
+                                            " title=" +
+                                            (final_state ? final_state->title : "");
+                    self->Finish(true, "");
+                  });
+    }
 
-      result_.summary = "workspace_id=" + params_.workspace_id +
-                        " pane1_id=" + params_.pane_id +
-                        " pane2_id=" + params_.pane2_id +
-                        " url=" + state.url +
-                        " title=" + state.title;
-      Finish(true, "");
+    void WaitForLoad(const std::string &pane_id,
+                     const std::string &expected_url,
+                     const std::string &expected_title,
+                     std::function<void(bool, const std::string &)> done)
+    {
+      const auto start = std::chrono::steady_clock::now();
+      auto self = shared_from_this();
+      auto poll = std::make_shared<std::function<void()>>();
+      *poll = [self, pane_id, expected_url, expected_title, start, poll, done]()
+      {
+        if (self->finished_)
+        {
+          return;
+        }
+        const auto state = self->live_manager_.GetState(pane_id);
+        if (state)
+        {
+          const bool url_ok =
+              !state->url.empty() && state->url.find(expected_url) != std::string::npos;
+          const bool title_ok =
+              !state->title.empty() &&
+              state->title.find(expected_title) != std::string::npos;
+          if (state->attached && !state->loading && url_ok && title_ok)
+          {
+            done(true, "");
+            return;
+          }
+        }
+        const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - start)
+                                    .count();
+        if (elapsed_ms > 10000)
+        {
+          done(false, "timeout waiting for live navigation");
+          return;
+        }
+        PostDelayed(50, [poll]()
+                    { (*poll)(); });
+      };
+      (*poll)();
     }
 
     void Finish(bool ok, const std::string &error)
@@ -6088,13 +6226,14 @@ namespace aw::runner
       }
       spdlog::default_logger()->flush();
       ExitProcess(ok ? 0 : 1);
-      if (browser_)
+      live_manager_.DetachAll();
+      if (panes_.empty() && hwnd_ && IsWindow(hwnd_))
       {
-        browser_->GetHost()->CloseBrowser(true);
+        DestroyWindow(hwnd_);
+        hwnd_ = nullptr;
       }
-      else
+      if (panes_.empty())
       {
-        browser_closed_ = true;
         MaybeNotifyDone();
         return;
       }
@@ -6102,20 +6241,17 @@ namespace aw::runner
       auto self = shared_from_this();
       PostDelayed(500, [self]()
                   {
-        if (self->notified_ || !self->finished_)
-        {
-          return;
-        }
-        if (!self->browser_closed_)
-        {
-          self->browser_closed_ = true;
-        }
-        self->MaybeNotifyDone(); });
+                    if (self->notified_ || !self->finished_)
+                    {
+                      return;
+                    }
+                    self->MaybeNotifyDone();
+                  });
     }
 
     void MaybeNotifyDone()
     {
-      if (notified_ || !finished_ || !browser_closed_)
+      if (notified_ || !finished_ || !panes_.empty())
       {
         return;
       }
@@ -6130,26 +6266,19 @@ namespace aw::runner
     DoneFn done_;
     Result result_;
     LiveBrowserManager live_manager_;
-    CefRefPtr<LivePaneSelfcheckClient> client_;
-    CefRefPtr<CefBrowser> browser_;
+    std::unordered_map<std::string, PaneRuntime> panes_;
+    std::unordered_map<int, std::string> browser_id_to_pane_;
+    std::unordered_set<std::string> closing_panes_;
     HWND hwnd_ = nullptr;
-    CefRect live_bounds_{0, 0, 1, 1};
-    bool live_visible_ = false;
     bool finished_ = false;
     bool notified_ = false;
-    bool browser_closed_ = false;
-    bool saw_loading_ = false;
-    bool saw_loaded_ = false;
-    int first_attach_generation_ = 0;
-    std::string last_title_;
-    std::string last_url_;
   };
 
   void LivePaneSelfcheckClient::OnAfterCreated(CefRefPtr<CefBrowser> browser)
   {
     if (owner_)
     {
-      owner_->OnBrowserCreated(std::move(browser));
+      owner_->OnBrowserCreated(pane_id_, std::move(browser));
     }
   }
 
@@ -6157,7 +6286,7 @@ namespace aw::runner
   {
     if (owner_)
     {
-      owner_->OnBrowserBeforeClose();
+      owner_->OnBrowserBeforeClose(pane_id_);
     }
   }
 
@@ -6166,7 +6295,7 @@ namespace aw::runner
   {
     if (owner_)
     {
-      owner_->OnTitleChange(title.ToString());
+      owner_->OnTitleChange(pane_id_, title.ToString());
     }
   }
 
@@ -6180,7 +6309,7 @@ namespace aw::runner
     }
     if (owner_)
     {
-      owner_->OnAddressChange(url.ToString());
+      owner_->OnAddressChange(pane_id_, url.ToString());
     }
   }
 
@@ -6191,7 +6320,7 @@ namespace aw::runner
   {
     if (owner_)
     {
-      owner_->OnLoadStateChange(isLoading, canGoBack, canGoForward);
+      owner_->OnLoadStateChange(pane_id_, isLoading, canGoBack, canGoForward);
     }
   }
 
@@ -6395,7 +6524,7 @@ namespace aw::runner
                                        { selfcheck->Start(); }));
     CefPostDelayedTask(TID_UI, new LambdaTask([selfcheck]()
                                               { selfcheck->Abort("livepane selfcheck timed out"); }),
-                       20000);
+                       30000);
     CefRunMessageLoop();
     CefShutdown();
     CefShutdown();

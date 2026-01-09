@@ -4,8 +4,8 @@ Integritellent Quickstart
 2) Launch Integritellent.exe.
 3) Create or switch workspaces from the sidebar.
 4) Add tabs, drag into the canvas to create panes, and arrange your Workbench.
-5) Use "Cache Now" to make tabs Offline Ready (MHTML + screenshot).
-6) Click a pane to open Offline Preview; use "Load Live" for a single live pane.
+5) Use "Freeze" to capture offline snapshots (MHTML + screenshot).
+6) Offline preview is available on frozen tabs; panes stay live by default.
 7) Templates: Export/Import from Templates (privacy defaults are OFF).
 8) Timeline snapshots remain available for historical review.
 

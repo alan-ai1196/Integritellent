@@ -115,8 +115,27 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
     payload["layout"] = BuildWorkspaceLayoutState(*main_window);
 
     web_state["block_id"] = kWorkspaceWebPanelId;
-    const auto web = main_window->web_browser();
-    const auto devtools = main_window->web_devtools();
+    std::string pane_id;
+    CefRefPtr<CefBrowser> web;
+    CefRefPtr<bridge::DevToolsClient> devtools;
+    if (main_window) {
+      if (auto* live_manager = main_window->live_manager()) {
+        pane_id = live_manager->focused_pane_id();
+        if (pane_id.empty()) {
+          for (const auto& state : live_manager->GetStates()) {
+            if (state.attached && !state.pane_id.empty()) {
+              pane_id = state.pane_id;
+              break;
+            }
+          }
+        }
+        if (!pane_id.empty()) {
+          web = live_manager->GetBrowser(pane_id);
+          devtools = live_manager->GetDevTools(pane_id);
+          web_state["pane_id"] = pane_id;
+        }
+      }
+    }
     const std::string url =
         web ? web->GetMainFrame()->GetURL().ToString() : std::string();
     web_state["url"] = url;

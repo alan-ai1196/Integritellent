@@ -233,12 +233,34 @@ namespace aw
   void MainWindow::LoadUrlInWebPanel(const std::string &url)
   {
     spdlog::info("openUrl -> {}", url);
-    if (web_browser_)
+    if (url.empty())
     {
-      web_browser_->GetMainFrame()->LoadURL(url);
       return;
     }
-    pending_web_url_ = url;
+    if (!live_manager_)
+    {
+      spdlog::warn("openUrl dropped: live manager unavailable");
+      return;
+    }
+    std::string target_pane = live_manager_->focused_pane_id();
+    if (target_pane.empty())
+    {
+      const auto states = live_manager_->GetStates();
+      if (!states.empty())
+      {
+        target_pane = states.front().pane_id;
+      }
+    }
+    if (target_pane.empty())
+    {
+      spdlog::warn("openUrl dropped: no live pane available");
+      return;
+    }
+    std::string err;
+    if (!live_manager_->Navigate(target_pane, url, &err))
+    {
+      spdlog::warn("openUrl navigate failed: {}", err.empty() ? "unknown" : err);
+    }
   }
 
   void MainWindow::EnqueueExternalOpenUrl(const std::string &url)
@@ -271,7 +293,9 @@ namespace aw
     spdlog::info("SingleInstance received activate");
   }
 
-  void MainWindow::OnBrowserCreated(BrowserRole role, CefRefPtr<CefBrowser> browser)
+  void MainWindow::OnBrowserCreated(BrowserRole role,
+                                    CefRefPtr<CefBrowser> browser,
+                                    const std::string &pane_id)
   {
     browser_count_++;
     if (role == BrowserRole::kUi)
@@ -279,21 +303,12 @@ namespace aw
       ui_browser_ = browser;
       ProcessExternalCommands();
     }
-    else
-    {
-      web_browser_ = browser;
-      web_devtools_ = new bridge::DevToolsClient(web_browser_);
-      if (pending_web_url_)
-      {
-        web_browser_->GetMainFrame()->LoadURL(*pending_web_url_);
-        pending_web_url_.reset();
-      }
-      ApplyWebPanelBounds();
-    }
     ResizeBrowsers();
   }
 
-  void MainWindow::OnBrowserBeforeClose(BrowserRole role, CefRefPtr<CefBrowser> /*browser*/)
+  void MainWindow::OnBrowserBeforeClose(BrowserRole role,
+                                        CefRefPtr<CefBrowser> /*browser*/,
+                                        const std::string &pane_id)
   {
     if (role == BrowserRole::kUi)
     {
@@ -301,15 +316,13 @@ namespace aw
       ui_title_.clear();
       ui_ready_ = false;
     }
-    else
+    else if (live_manager_)
     {
-      web_browser_ = nullptr;
-      web_devtools_ = nullptr;
-      web_title_.clear();
-      if (live_manager_)
-      {
-        live_manager_->OnBrowserDestroyed();
-      }
+      live_manager_->OnBrowserDestroyed(pane_id);
+    }
+    if (!pane_id.empty())
+    {
+      live_handlers_.erase(pane_id);
     }
 
     browser_count_--;
@@ -320,38 +333,39 @@ namespace aw
     }
   }
 
-  void MainWindow::OnBrowserTitleChange(BrowserRole role, const std::string &title)
+  void MainWindow::OnBrowserTitleChange(BrowserRole role,
+                                        const std::string &title,
+                                        const std::string &pane_id)
   {
     if (role == BrowserRole::kUi)
     {
       ui_title_ = title;
     }
-    else
+    else if (live_manager_ && !pane_id.empty())
     {
-      web_title_ = title;
-      if (live_manager_)
-      {
-        live_manager_->OnTitleChange(title);
-      }
+      live_manager_->OnTitleChange(pane_id, title);
     }
   }
 
-  void MainWindow::OnBrowserAddressChange(BrowserRole role, const std::string &url)
+  void MainWindow::OnBrowserAddressChange(BrowserRole role,
+                                          const std::string &url,
+                                          const std::string &pane_id)
   {
     if (role != BrowserRole::kWeb)
     {
       return;
     }
-    if (live_manager_)
+    if (live_manager_ && !pane_id.empty())
     {
-      live_manager_->OnAddressChange(url);
+      live_manager_->OnAddressChange(pane_id, url);
     }
   }
 
   void MainWindow::OnBrowserLoadStateChange(BrowserRole role,
                                             bool is_loading,
                                             bool can_go_back,
-                                            bool can_go_forward)
+                                            bool can_go_forward,
+                                            const std::string &pane_id)
   {
     if (role == BrowserRole::kUi)
     {
@@ -366,17 +380,92 @@ namespace aw
     {
       return;
     }
-    if (live_manager_)
+    if (live_manager_ && !pane_id.empty())
     {
-      live_manager_->OnLoadStateChange(is_loading, can_go_back, can_go_forward);
+      live_manager_->OnLoadStateChange(pane_id, is_loading, can_go_back, can_go_forward);
     }
   }
 
-  void MainWindow::SetLiveBrowserBounds(const CefRect &bounds, bool visible)
+  CefRefPtr<CefBrowser> MainWindow::CreateLiveBrowser(const std::string &pane_id,
+                                                      const CefRect &bounds,
+                                                      std::string *error)
   {
-    live_bounds_ = bounds;
-    live_visible_ = visible;
-    ApplyWebPanelBounds();
+    if (!hwnd_)
+    {
+      if (error)
+        *error = "main window not ready";
+      return nullptr;
+    }
+
+    CefWindowInfo web_info;
+    const int width = std::max(1, bounds.width);
+    const int height = std::max(1, bounds.height);
+    web_info.SetAsChild(hwnd_, CefRect(bounds.x, bounds.y, width, height));
+
+    CefBrowserSettings web_settings;
+    auto handler = new ClientHandler(BrowserRole::kWeb, this, nullptr, pane_id);
+    live_handlers_[pane_id] = handler;
+    auto browser =
+        CefBrowserHost::CreateBrowserSync(web_info, handler, "about:blank",
+                                          web_settings, nullptr, nullptr);
+    if (!browser && error)
+    {
+      *error = "CreateBrowserSync failed";
+    }
+    return browser;
+  }
+
+  void MainWindow::CloseLiveBrowser(CefRefPtr<CefBrowser> browser)
+  {
+    if (!browser)
+    {
+      return;
+    }
+    browser->GetHost()->CloseBrowser(false);
+  }
+
+  void MainWindow::SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
+                                        const CefRect &bounds,
+                                        bool visible)
+  {
+    if (!browser)
+    {
+      return;
+    }
+    const auto hwnd = browser->GetHost()->GetWindowHandle();
+    if (!hwnd)
+    {
+      return;
+    }
+    const int width = std::max(1, bounds.width);
+    const int height = std::max(1, bounds.height);
+    if (visible)
+    {
+      ::SetWindowPos(hwnd, nullptr, bounds.x, bounds.y, width, height,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+      ::ShowWindow(hwnd, SW_SHOWNA);
+    }
+    else
+    {
+      ::SetWindowPos(hwnd, nullptr, 0, 0, 1, 1, SWP_NOZORDER | SWP_NOACTIVATE);
+      ::ShowWindow(hwnd, SW_HIDE);
+    }
+  }
+
+  void MainWindow::FocusLiveBrowser(CefRefPtr<CefBrowser> browser)
+  {
+    if (!browser)
+    {
+      return;
+    }
+    const auto hwnd = browser->GetHost()->GetWindowHandle();
+    if (!hwnd)
+    {
+      return;
+    }
+    ::SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ::SetFocus(hwnd);
   }
 
   LRESULT CALLBACK MainWindow::WndProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
@@ -413,10 +502,9 @@ namespace aw
     }
     case WM_SETFOCUS:
     {
-      const bool live_attached = live_manager_ && live_manager_->attached();
-      if (live_attached && web_browser_)
+      if (live_manager_ && !live_manager_->focused_pane_id().empty())
       {
-        ::SetFocus(web_browser_->GetHost()->GetWindowHandle());
+        live_manager_->FocusPane(live_manager_->focused_pane_id());
       }
       else if (ui_browser_)
       {
@@ -689,7 +777,7 @@ namespace aw
     {
       return false;
     }
-    if (!offline_cache_manager_ || !live_manager_ || !live_manager_->attached())
+    if (!offline_cache_manager_ || !live_manager_)
     {
       return false;
     }
@@ -698,11 +786,29 @@ namespace aw
       return false;
     }
 
+    std::string pane_id = live_manager_->focused_pane_id();
+    if (pane_id.empty())
+    {
+      const auto states = live_manager_->GetStates();
+      if (!states.empty())
+      {
+        pane_id = states.front().pane_id;
+      }
+    }
+    if (pane_id.empty())
+    {
+      return false;
+    }
+    const auto state = live_manager_->GetState(pane_id);
+    if (!state || !state->attached)
+    {
+      return false;
+    }
     exit_cache_pending_ = true;
-    const auto tab_id = live_manager_->attached_tab_id();
+    const auto tab_id = state->tab_id;
     const std::string script =
         "window.dispatchEvent(new CustomEvent('app-exit-cache', { detail: { tab_id: '" +
-        tab_id + "' } }));";
+        tab_id + "', pane_id: '" + pane_id + "' } }));";
     ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
     spdlog::info("Exit cache requested tab_id={}", tab_id);
 
@@ -742,16 +848,6 @@ namespace aw
     CefBrowserHost::CreateBrowser(ui_info, ui_handler_, "app://ui/index.html",
                                   ui_settings, nullptr, nullptr);
 
-    // Web browser (live pane).
-    CefWindowInfo web_info;
-    web_info.SetAsChild(hwnd_, CefRect(layout.web.left, layout.web.top,
-                                       layout.web.right - layout.web.left,
-                                       layout.web.bottom - layout.web.top));
-
-    CefBrowserSettings web_settings;
-    web_handler_ = new ClientHandler(BrowserRole::kWeb, this, nullptr);
-    CefBrowserHost::CreateBrowser(web_info, web_handler_, config_.initial_url,
-                                  web_settings, nullptr, nullptr);
   }
 
   void MainWindow::ResizeBrowsers()
@@ -772,33 +868,6 @@ namespace aw
                      layout.ui.bottom - layout.ui.top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    ApplyWebPanelBounds();
-  }
-
-  void MainWindow::ApplyWebPanelBounds()
-  {
-    if (!web_browser_)
-    {
-      return;
-    }
-    const auto hwnd = web_browser_->GetHost()->GetWindowHandle();
-    if (!hwnd)
-    {
-      return;
-    }
-    const int width = std::max(1, live_bounds_.width);
-    const int height = std::max(1, live_bounds_.height);
-    if (live_visible_)
-    {
-      ::SetWindowPos(hwnd, HWND_TOP, live_bounds_.x, live_bounds_.y, width, height,
-                     SWP_NOACTIVATE);
-      ::ShowWindow(hwnd, SW_SHOWNA);
-    }
-    else
-    {
-      ::SetWindowPos(hwnd, nullptr, 0, 0, 1, 1, SWP_NOZORDER | SWP_NOACTIVATE);
-      ::ShowWindow(hwnd, SW_HIDE);
-    }
   }
 
   void MainWindow::CloseBrowsers()
@@ -810,22 +879,18 @@ namespace aw
     exit_cache_pending_ = false;
     closing_ = true;
 
-    if (web_devtools_)
+    if (live_manager_)
     {
-      web_devtools_->Detach();
-      web_devtools_ = nullptr;
+      live_manager_->DetachAll();
     }
+    live_handlers_.clear();
 
     if (ui_browser_)
     {
       ui_browser_->GetHost()->CloseBrowser(false);
     }
-    if (web_browser_)
-    {
-      web_browser_->GetHost()->CloseBrowser(false);
-    }
 
-    if (!ui_browser_ && !web_browser_)
+    if (!ui_browser_)
     {
       DestroyWindow(hwnd_);
     }

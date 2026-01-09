@@ -26,6 +26,7 @@
 #include "adapters/adapter_runtime.h"
 #include "adapters/adapter_store.h"
 #include "audit/action_log.h"
+#include "bridge/devtools_client.h"
 #include "bridge/snapshot.h"
 #include "include/cef_task.h"
 #include "integrations/log_indexer.h"
@@ -116,6 +117,11 @@ namespace aw
       std::string payload;
       std::string error;
     };
+
+    std::string SelectLivePaneId(MainWindow *main_window, const nlohmann::json &params);
+    CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id);
+    CefRefPtr<bridge::DevToolsClient> GetLiveDevTools(MainWindow *main_window,
+                                                      const std::string &pane_id);
 
     bool IsHttpUrl(const std::string &url)
     {
@@ -472,8 +478,9 @@ namespace aw
 
         web_state["block_id"] = kWorkspaceWebPanelId;
 
-        const auto web = main_window->web_browser();
-        const auto devtools = main_window->web_devtools();
+        const auto pane_id = SelectLivePaneId(main_window, nlohmann::json::object());
+        const auto web = GetLiveBrowser(main_window, pane_id);
+        const auto devtools = GetLiveDevTools(main_window, pane_id);
         const std::string url =
             web ? web->GetMainFrame()->GetURL().ToString() : std::string();
         web_state["url"] = url;
@@ -668,8 +675,9 @@ namespace aw
 
         web_state["block_id"] = kWorkspaceWebPanelId;
 
-        const auto web = main_window->web_browser();
-        const auto devtools = main_window->web_devtools();
+        const auto pane_id = SelectLivePaneId(main_window, nlohmann::json::object());
+        const auto web = GetLiveBrowser(main_window, pane_id);
+        const auto devtools = GetLiveDevTools(main_window, pane_id);
         const std::string url =
             web ? web->GetMainFrame()->GetURL().ToString() : std::string();
         web_state["url"] = url;
@@ -994,6 +1002,7 @@ namespace aw
       RestoreWebResult result;
       bool layout_ok = true;
       std::vector<std::string> layout_errors;
+      std::string pane_id;
 
       bool finished = false;
       int64_t restore_started_at_ms = 0;
@@ -1013,6 +1022,7 @@ namespace aw
           PostFailure(callback, 500, "restore: main_window missing");
           return;
         }
+        pane_id = SelectLivePaneId(main_window, nlohmann::json::object());
 
         restore_started_at_ms = NowUnixMs();
         deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
@@ -1110,6 +1120,10 @@ namespace aw
         result.block_id = target.block_id;
         result.url = target.url;
         web_start = std::chrono::steady_clock::now();
+        if (pane_id.empty())
+        {
+          pane_id = SelectLivePaneId(main_window, nlohmann::json::object());
+        }
 
         LogSnapshotRestore("info", "snapshot_restore_web_start", target.url,
                            {{"snapshot_id", snapshot_id},
@@ -1162,7 +1176,7 @@ namespace aw
                                               const std::string &error)>
                                cb)
       {
-        const auto devtools = main_window->web_devtools();
+        const auto devtools = GetLiveDevTools(main_window, pane_id);
         if (!devtools)
         {
           cb(false, nlohmann::json::object(), "devtools_unavailable");
@@ -1858,6 +1872,49 @@ namespace aw
       return true;
     }
 
+    std::string SelectLivePaneId(MainWindow *main_window, const nlohmann::json &params)
+    {
+      if (!main_window || !main_window->live_manager())
+      {
+        return "";
+      }
+      const auto requested = params.value("pane_id", "");
+      if (!requested.empty())
+      {
+        return requested;
+      }
+      auto focused = main_window->live_manager()->focused_pane_id();
+      if (!focused.empty())
+      {
+        return focused;
+      }
+      const auto states = main_window->live_manager()->GetStates();
+      if (!states.empty())
+      {
+        return states.front().pane_id;
+      }
+      return "";
+    }
+
+    CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id)
+    {
+      if (!main_window || !main_window->live_manager())
+      {
+        return nullptr;
+      }
+      return main_window->live_manager()->GetBrowser(pane_id);
+    }
+
+    CefRefPtr<bridge::DevToolsClient> GetLiveDevTools(MainWindow *main_window,
+                                                      const std::string &pane_id)
+    {
+      if (!main_window || !main_window->live_manager())
+      {
+        return nullptr;
+      }
+      return main_window->live_manager()->GetDevTools(pane_id);
+    }
+
     nlohmann::json SchemaRowToJson(const aw::store::SchemaRow &row)
     {
       nlohmann::json out;
@@ -2302,10 +2359,28 @@ namespace aw
           callback->Failure(500, "live.getState: live manager unavailable");
           return true;
         }
-        const auto state = main_window_->live_manager()->GetState();
         nlohmann::json resp;
         resp["ok"] = true;
-        resp["state"] = LivePaneStateToJson(state);
+        const auto pane_id = params.value("pane_id", "");
+        if (!pane_id.empty())
+        {
+          const auto state = main_window_->live_manager()->GetState(pane_id);
+          if (!state)
+          {
+            callback->Failure(404, "live.getState: pane not attached");
+            return true;
+          }
+          resp["state"] = LivePaneStateToJson(*state);
+        }
+        else
+        {
+          resp["states"] = nlohmann::json::array();
+          const auto states = main_window_->live_manager()->GetStates();
+          for (const auto &state : states)
+          {
+            resp["states"].push_back(LivePaneStateToJson(state));
+          }
+        }
         callback->Success(resp.dump());
         return true;
       }
@@ -2333,7 +2408,11 @@ namespace aw
         }
         nlohmann::json resp;
         resp["ok"] = true;
-        resp["state"] = LivePaneStateToJson(main_window_->live_manager()->GetState());
+        const auto state = main_window_->live_manager()->GetState(pane_id);
+        if (state)
+        {
+          resp["state"] = LivePaneStateToJson(*state);
+        }
         callback->Success(resp.dump());
         return true;
       }
@@ -2345,6 +2424,12 @@ namespace aw
           callback->Failure(500, "live.setBounds: live manager unavailable");
           return true;
         }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "live.setBounds: missing pane_id");
+          return true;
+        }
         CefRect bounds;
         std::string err;
         if (!ParseLiveBounds(params, &bounds, &err))
@@ -2352,7 +2437,7 @@ namespace aw
           callback->Failure(400, std::string("live.setBounds: ") + err);
           return true;
         }
-        if (!main_window_->live_manager()->SetBounds(bounds, &err))
+        if (!main_window_->live_manager()->SetBounds(pane_id, bounds, &err))
         {
           callback->Failure(500, err.empty() ? "live.setBounds failed" : err);
           return true;
@@ -2368,8 +2453,14 @@ namespace aw
           callback->Failure(500, "live.detach: live manager unavailable");
           return true;
         }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "live.detach: missing pane_id");
+          return true;
+        }
         std::string err;
-        if (!main_window_->live_manager()->Detach(&err))
+        if (!main_window_->live_manager()->Detach(pane_id, &err))
         {
           callback->Failure(500, err.empty() ? "live.detach failed" : err);
           return true;
@@ -2385,6 +2476,12 @@ namespace aw
           callback->Failure(500, "live.navigate: live manager unavailable");
           return true;
         }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "live.navigate: missing pane_id");
+          return true;
+        }
         const auto url = params.value("url", "");
         if (url.empty())
         {
@@ -2392,7 +2489,7 @@ namespace aw
           return true;
         }
         std::string err;
-        if (!main_window_->live_manager()->Navigate(url, &err))
+        if (!main_window_->live_manager()->Navigate(pane_id, url, &err))
         {
           callback->Failure(500, err.empty() ? "live.navigate failed" : err);
           return true;
@@ -2408,8 +2505,14 @@ namespace aw
           callback->Failure(500, "live.back: live manager unavailable");
           return true;
         }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "live.back: missing pane_id");
+          return true;
+        }
         std::string err;
-        if (!main_window_->live_manager()->Back(&err))
+        if (!main_window_->live_manager()->Back(pane_id, &err))
         {
           callback->Failure(500, err.empty() ? "live.back failed" : err);
           return true;
@@ -2425,8 +2528,14 @@ namespace aw
           callback->Failure(500, "live.forward: live manager unavailable");
           return true;
         }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "live.forward: missing pane_id");
+          return true;
+        }
         std::string err;
-        if (!main_window_->live_manager()->Forward(&err))
+        if (!main_window_->live_manager()->Forward(pane_id, &err))
         {
           callback->Failure(500, err.empty() ? "live.forward failed" : err);
           return true;
@@ -2442,8 +2551,14 @@ namespace aw
           callback->Failure(500, "live.reload: live manager unavailable");
           return true;
         }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "live.reload: missing pane_id");
+          return true;
+        }
         std::string err;
-        if (!main_window_->live_manager()->Reload(&err))
+        if (!main_window_->live_manager()->Reload(pane_id, &err))
         {
           callback->Failure(500, err.empty() ? "live.reload failed" : err);
           return true;
@@ -2459,8 +2574,14 @@ namespace aw
           callback->Failure(500, "live.stop: live manager unavailable");
           return true;
         }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "live.stop: missing pane_id");
+          return true;
+        }
         std::string err;
-        if (!main_window_->live_manager()->Stop(&err))
+        if (!main_window_->live_manager()->Stop(pane_id, &err))
         {
           callback->Failure(500, err.empty() ? "live.stop failed" : err);
           return true;
@@ -2471,9 +2592,17 @@ namespace aw
 
       if (method == "live.restoreScroll")
       {
-        const auto devtools = main_window_->web_devtools();
-        if (!devtools || !main_window_->live_manager() ||
-            !main_window_->live_manager()->attached())
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "live.restoreScroll: missing pane_id");
+          return true;
+        }
+        const auto devtools = GetLiveDevTools(main_window_, pane_id);
+        const auto state = main_window_->live_manager()
+                               ? main_window_->live_manager()->GetState(pane_id)
+                               : std::nullopt;
+        if (!devtools || !state || !state->attached)
         {
           callback->Failure(409, "live.restoreScroll: live pane unavailable");
           return true;
@@ -2545,14 +2674,25 @@ namespace aw
         }
         const auto workspace_id = params.value("workspace_id", "");
         const auto tab_id = params.value("tab_id", "");
+        auto pane_id = params.value("pane_id", "");
         if (workspace_id.empty() || tab_id.empty())
         {
           callback->Failure(400, "offline.cacheNow: missing workspace_id/tab_id");
           return true;
         }
+        if (pane_id.empty())
+        {
+          pane_id = SelectLivePaneId(main_window_, params);
+        }
+        if (pane_id.empty())
+        {
+          callback->Failure(409, "offline.cacheNow: pane_id unavailable");
+          return true;
+        }
         aw::app::OfflineCacheRequest req;
         req.workspace_id = workspace_id;
         req.tab_id = tab_id;
+        req.pane_id = pane_id;
         req.url = params.value("url", "");
         req.reason = params.value("reason", "manual");
         req.capture_scroll = params.value("capture_scroll", true);
@@ -2703,8 +2843,9 @@ namespace aw
 
       if (method == "getSnapshot" || method == "listInteractables")
       {
-        const auto web = main_window_->web_browser();
-        const auto devtools = main_window_->web_devtools();
+        const auto pane_id = SelectLivePaneId(main_window_, params);
+        const auto web = GetLiveBrowser(main_window_, pane_id);
+        const auto devtools = GetLiveDevTools(main_window_, pane_id);
         if (!web || !devtools)
         {
           callback->Failure(409, "web browser not ready");
@@ -2712,7 +2853,15 @@ namespace aw
         }
 
         const std::string current_url = web->GetMainFrame()->GetURL().ToString();
-        const std::string title = main_window_->web_title();
+        std::string title;
+        if (main_window_->live_manager())
+        {
+          const auto state = main_window_->live_manager()->GetState(pane_id);
+          if (state)
+          {
+            title = state->title;
+          }
+        }
 
         devtools->Execute(
             "Accessibility.getFullAXTree", nlohmann::json::object(),
@@ -2808,12 +2957,12 @@ namespace aw
           callback->Failure(409, "store worker not ready");
           return true;
         }
-        std::optional<aw::LivePaneState> live_state;
+        std::vector<aw::LivePaneState> live_states;
         if (main_window_->live_manager())
         {
-          live_state = main_window_->live_manager()->GetState();
+          live_states = main_window_->live_manager()->GetStates();
         }
-        auto future = worker->Post([live_state](aw::store::StoreApi &api)
+        auto future = worker->Post([live_states](aw::store::StoreApi &api)
                                    {
         std::vector<aw::store::WorkspaceRow> workspaces;
         std::string err;
@@ -2923,19 +3072,9 @@ namespace aw
         } else {
           resp["active_tab_id"] = active_tab_id;
         }
-        if (live_state) {
-          resp["live"] = LivePaneStateToJson(*live_state);
-        } else {
-          resp["live"] = nlohmann::json{{"attached", false},
-                                        {"pane_id", nullptr},
-                                        {"tab_id", nullptr},
-                                        {"url", nullptr},
-                                        {"title", nullptr},
-                                        {"can_back", false},
-                                        {"can_forward", false},
-                                        {"loading", false},
-                                        {"attached_count", 0},
-                                        {"attach_generation", 0}};
+        resp["live"] = nlohmann::json::array();
+        for (const auto &state : live_states) {
+          resp["live"].push_back(LivePaneStateToJson(state));
         }
         return OkResponse(resp); });
         StartAsyncResponse(callback, std::move(future));
@@ -3641,6 +3780,10 @@ namespace aw
           callback->Failure(400, "tab.delete: missing tab_id");
           return true;
         }
+        if (main_window_->live_manager())
+        {
+          main_window_->live_manager()->DetachByTab(tab_id);
+        }
         auto future = worker->Post([tab_id](aw::store::StoreApi &api)
                                    {
         std::string err;
@@ -3906,6 +4049,11 @@ namespace aw
           callback->Failure(400, "pane.delete: missing pane_id");
           return true;
         }
+        if (main_window_->live_manager())
+        {
+          std::string err;
+          main_window_->live_manager()->Detach(pane_id, &err);
+        }
         auto future = worker->Post([pane_id](aw::store::StoreApi &api)
                                    {
         std::string err;
@@ -3967,6 +4115,10 @@ namespace aw
         {
           callback->Failure(400, "pane.focus: missing workspace_id or pane_id");
           return true;
+        }
+        if (main_window_->live_manager())
+        {
+          main_window_->live_manager()->FocusPane(pane_id);
         }
         auto future = worker->Post([workspace_id, pane_id](aw::store::StoreApi &api)
                                    {
@@ -4903,8 +5055,9 @@ namespace aw
 
       if (method == "runAdapter")
       {
-        const auto web = main_window_->web_browser();
-        const auto devtools = main_window_->web_devtools();
+        const auto pane_id = SelectLivePaneId(main_window_, params);
+        const auto web = GetLiveBrowser(main_window_, pane_id);
+        const auto devtools = GetLiveDevTools(main_window_, pane_id);
         if (!web || !devtools)
         {
           callback->Failure(409, "web browser not ready");
@@ -4933,8 +5086,9 @@ namespace aw
 
       if (method == "rebuildAdapter")
       {
-        const auto web = main_window_->web_browser();
-        const auto devtools = main_window_->web_devtools();
+        const auto pane_id = SelectLivePaneId(main_window_, params);
+        const auto web = GetLiveBrowser(main_window_, pane_id);
+        const auto devtools = GetLiveDevTools(main_window_, pane_id);
         if (!web || !devtools)
         {
           callback->Failure(409, "web browser not ready");
@@ -4958,7 +5112,15 @@ namespace aw
         auto store = std::make_shared<adapters::AdapterStore>(util::GetAppDataDir() / "adapters");
 
         const std::string current_url = web->GetMainFrame()->GetURL().ToString();
-        const std::string title = main_window_->web_title();
+        std::string title;
+        if (main_window_->live_manager())
+        {
+          const auto state = main_window_->live_manager()->GetState(pane_id);
+          if (state)
+          {
+            title = state->title;
+          }
+        }
 
         devtools->Execute(
             "Accessibility.getFullAXTree", nlohmann::json::object(),

@@ -1,11 +1,19 @@
 #pragma once
 
+#include <optional>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include "include/cef_browser.h"
+#include "bridge/devtools_client.h"
 
 namespace aw
 {
+  namespace bridge
+  {
+    class DevToolsClient;
+  }
 
   struct LivePaneState
   {
@@ -25,8 +33,14 @@ namespace aw
   {
   public:
     virtual ~LiveBrowserHost() = default;
-    virtual CefRefPtr<CefBrowser> GetLiveBrowser() const = 0;
-    virtual void SetLiveBrowserBounds(const CefRect &bounds, bool visible) = 0;
+    virtual CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
+                                                    const CefRect &bounds,
+                                                    std::string *error) = 0;
+    virtual void CloseLiveBrowser(CefRefPtr<CefBrowser> browser) = 0;
+    virtual void SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
+                                      const CefRect &bounds,
+                                      bool visible) = 0;
+    virtual void FocusLiveBrowser(CefRefPtr<CefBrowser> browser) = 0;
   };
 
   class LiveBrowserManager
@@ -34,35 +48,57 @@ namespace aw
   public:
     explicit LiveBrowserManager(LiveBrowserHost *host);
 
-    LivePaneState GetState();
+    std::vector<LivePaneState> GetStates();
+    std::optional<LivePaneState> GetState(const std::string &pane_id);
     bool Attach(const std::string &pane_id,
                 const std::string &tab_id,
                 const CefRect &bounds,
                 std::string *error);
-    bool Detach(std::string *error);
-    bool Navigate(const std::string &url, std::string *error);
-    bool Back(std::string *error);
-    bool Forward(std::string *error);
-    bool Reload(std::string *error);
-    bool Stop(std::string *error);
-    bool SetBounds(const CefRect &bounds, std::string *error);
+    bool Detach(const std::string &pane_id, std::string *error);
+    void DetachAll();
+    void DetachByTab(const std::string &tab_id);
+    bool Navigate(const std::string &pane_id, const std::string &url, std::string *error);
+    bool Back(const std::string &pane_id, std::string *error);
+    bool Forward(const std::string &pane_id, std::string *error);
+    bool Reload(const std::string &pane_id, std::string *error);
+    bool Stop(const std::string &pane_id, std::string *error);
+    bool SetBounds(const std::string &pane_id, const CefRect &bounds, std::string *error);
 
-    void OnAddressChange(const std::string &url);
-    void OnTitleChange(const std::string &title);
-    void OnLoadStateChange(bool is_loading, bool can_go_back, bool can_go_forward);
-    void OnBrowserDestroyed();
+    void FocusPane(const std::string &pane_id);
+    std::string focused_pane_id() const { return focused_pane_id_; }
+    CefRefPtr<CefBrowser> GetBrowser(const std::string &pane_id) const;
+    CefRefPtr<bridge::DevToolsClient> GetDevTools(const std::string &pane_id) const;
 
-    bool attached() const { return state_.attached; }
-    const std::string &attached_pane_id() const { return state_.pane_id; }
-    const std::string &attached_tab_id() const { return state_.tab_id; }
+    void OnAddressChange(const std::string &pane_id, const std::string &url);
+    void OnTitleChange(const std::string &pane_id, const std::string &title);
+    void OnLoadStateChange(const std::string &pane_id,
+                           bool is_loading,
+                           bool can_go_back,
+                           bool can_go_forward);
+    void OnBrowserDestroyed(const std::string &pane_id);
 
   private:
-    bool EnsureBrowser(std::string *error, CefRefPtr<CefBrowser> *out);
-    void ClearAttachment();
+    struct LiveBrowserEntry
+    {
+      LivePaneState state;
+      CefRefPtr<CefBrowser> browser;
+      CefRefPtr<bridge::DevToolsClient> devtools;
+      CefRect last_bounds{0, 0, 1, 1};
+    };
+
+    LiveBrowserEntry *GetEntry(const std::string &pane_id);
+    const LiveBrowserEntry *GetEntry(const std::string &pane_id) const;
+    bool EnsureBrowser(const std::string &pane_id,
+                       const CefRect &bounds,
+                       std::string *error,
+                       LiveBrowserEntry **out);
+    void UpdateStateFromBrowser(LiveBrowserEntry &entry);
+    void RemoveEntry(const std::string &pane_id);
+    int AttachedCount() const;
 
     LiveBrowserHost *host_ = nullptr;
-    LivePaneState state_;
-    CefRect last_bounds_{0, 0, 1, 1};
+    std::unordered_map<std::string, LiveBrowserEntry> entries_;
+    std::string focused_pane_id_;
   };
 
 } // namespace aw

@@ -45,8 +45,12 @@ namespace aw
 
   ClientHandler::ClientHandler(BrowserRole role,
                                MainWindow *main_window,
-                               CefRefPtr<IpcRouter> ipc_router)
-      : role_(role), main_window_(main_window), ipc_router_(std::move(ipc_router)) {}
+                               CefRefPtr<IpcRouter> ipc_router,
+                               std::string pane_id)
+      : role_(role),
+        main_window_(main_window),
+        ipc_router_(std::move(ipc_router)),
+        pane_id_(std::move(pane_id)) {}
 
   bool ClientHandler::OnProcessMessageReceived(CefRefPtr<CefBrowser> browser,
                                                CefRefPtr<CefFrame> frame,
@@ -65,7 +69,7 @@ namespace aw
   {
     if (main_window_)
     {
-      main_window_->OnBrowserCreated(role_, browser);
+      main_window_->OnBrowserCreated(role_, browser, pane_id_);
     }
   }
 
@@ -73,7 +77,7 @@ namespace aw
   {
     if (main_window_)
     {
-      main_window_->OnBrowserBeforeClose(role_, browser);
+      main_window_->OnBrowserBeforeClose(role_, browser, pane_id_);
     }
     if (ipc_router_)
     {
@@ -96,7 +100,7 @@ namespace aw
   {
     if (main_window_)
     {
-      main_window_->OnBrowserTitleChange(role_, title.ToString());
+      main_window_->OnBrowserTitleChange(role_, title.ToString(), pane_id_);
     }
   }
 
@@ -110,7 +114,7 @@ namespace aw
     }
     if (main_window_)
     {
-      main_window_->OnBrowserAddressChange(role_, url.ToString());
+      main_window_->OnBrowserAddressChange(role_, url.ToString(), pane_id_);
     }
   }
 
@@ -200,7 +204,7 @@ namespace aw
   {
     if (main_window_)
     {
-      main_window_->OnBrowserLoadStateChange(role_, isLoading, canGoBack, canGoForward);
+      main_window_->OnBrowserLoadStateChange(role_, isLoading, canGoBack, canGoForward, pane_id_);
     }
   }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "bridge/devtools_client.h"
 #include "spdlog/spdlog.h"
 
 namespace aw
@@ -19,26 +20,125 @@ namespace aw
 
   LiveBrowserManager::LiveBrowserManager(LiveBrowserHost *host) : host_(host) {}
 
-  LivePaneState LiveBrowserManager::GetState()
+  LiveBrowserManager::LiveBrowserEntry *LiveBrowserManager::GetEntry(
+      const std::string &pane_id)
   {
-    auto browser = host_ ? host_->GetLiveBrowser() : nullptr;
-    if (browser)
+    auto it = entries_.find(pane_id);
+    if (it == entries_.end())
     {
-      state_.can_back = browser->CanGoBack();
-      state_.can_forward = browser->CanGoForward();
-      state_.loading = browser->IsLoading();
-      const auto frame = browser->GetMainFrame();
-      if (frame)
+      return nullptr;
+    }
+    return &it->second;
+  }
+
+  const LiveBrowserManager::LiveBrowserEntry *LiveBrowserManager::GetEntry(
+      const std::string &pane_id) const
+  {
+    auto it = entries_.find(pane_id);
+    if (it == entries_.end())
+    {
+      return nullptr;
+    }
+    return &it->second;
+  }
+
+  int LiveBrowserManager::AttachedCount() const
+  {
+    int count = 0;
+    for (const auto &entry : entries_)
+    {
+      if (entry.second.state.attached)
       {
-        const auto url = frame->GetURL();
-        if (!url.empty())
-        {
-          state_.url = url.ToString();
-        }
+        count += 1;
       }
     }
-    state_.attached_count = state_.attached ? 1 : 0;
-    return state_;
+    return count;
+  }
+
+  void LiveBrowserManager::UpdateStateFromBrowser(LiveBrowserEntry &entry)
+  {
+    const auto browser = entry.browser;
+    if (!browser)
+    {
+      return;
+    }
+    entry.state.can_back = browser->CanGoBack();
+    entry.state.can_forward = browser->CanGoForward();
+    entry.state.loading = browser->IsLoading();
+    const auto frame = browser->GetMainFrame();
+    if (frame)
+    {
+      const auto url = frame->GetURL();
+      if (!url.empty())
+      {
+        entry.state.url = url.ToString();
+      }
+    }
+  }
+
+  std::vector<LivePaneState> LiveBrowserManager::GetStates()
+  {
+    std::vector<LivePaneState> states;
+    const int attached_count = AttachedCount();
+    states.reserve(entries_.size());
+    for (auto &entry : entries_)
+    {
+      UpdateStateFromBrowser(entry.second);
+      entry.second.state.attached_count = attached_count;
+      states.push_back(entry.second.state);
+    }
+    return states;
+  }
+
+  std::optional<LivePaneState> LiveBrowserManager::GetState(const std::string &pane_id)
+  {
+    auto *entry = GetEntry(pane_id);
+    if (!entry)
+    {
+      return std::nullopt;
+    }
+    UpdateStateFromBrowser(*entry);
+    entry->state.attached_count = AttachedCount();
+    return entry->state;
+  }
+
+  bool LiveBrowserManager::EnsureBrowser(const std::string &pane_id,
+                                         const CefRect &bounds,
+                                         std::string *error,
+                                         LiveBrowserEntry **out)
+  {
+    if (!host_)
+    {
+      if (error)
+        *error = "live browser host unavailable";
+      return false;
+    }
+    auto *entry = GetEntry(pane_id);
+    if (!entry)
+    {
+      if (error)
+        *error = "live pane not tracked";
+      return false;
+    }
+    if (!entry->browser)
+    {
+      const auto normalized = NormalizeBounds(bounds);
+      auto browser = host_->CreateLiveBrowser(pane_id, normalized, error);
+      if (!browser)
+      {
+        if (error && error->empty())
+          *error = "live browser not ready";
+        return false;
+      }
+      entry->browser = browser;
+      entry->devtools = new bridge::DevToolsClient(browser);
+      entry->last_bounds = normalized;
+    }
+    if (out)
+    {
+      *out = entry;
+    }
+    return true;
   }
 
   bool LiveBrowserManager::Attach(const std::string &pane_id,
@@ -54,71 +154,125 @@ namespace aw
       spdlog::warn("live.attach failed: missing pane_id/tab_id");
       return false;
     }
-    CefRefPtr<CefBrowser> browser;
-    if (!EnsureBrowser(error, &browser))
+
+    const bool existed = entries_.find(pane_id) != entries_.end();
+    auto &entry = entries_[pane_id];
+    entry.state.attached = true;
+    entry.state.pane_id = pane_id;
+    entry.state.tab_id = tab_id;
+    entry.state.attach_generation += 1;
+
+    LiveBrowserEntry *entry_ptr = nullptr;
+    if (!EnsureBrowser(pane_id, bounds, error, &entry_ptr))
     {
       spdlog::warn("live.attach failed: {}", error ? *error : "browser unavailable");
+      if (!existed)
+      {
+        entries_.erase(pane_id);
+      }
       return false;
     }
-    if (state_.attached && state_.pane_id != pane_id)
-    {
-      std::string detach_error;
-      if (!Detach(&detach_error))
-      {
-        if (error)
-          *error = detach_error.empty() ? "failed to detach current live pane" : detach_error;
-        spdlog::warn("live.attach failed during detach: {}",
-                     error ? *error : "detach failed");
-        return false;
-      }
-    }
 
-    state_.attached = true;
-    state_.pane_id = pane_id;
-    state_.tab_id = tab_id;
-    state_.attach_generation += 1;
-    state_.attached_count = 1;
-
-    last_bounds_ = NormalizeBounds(bounds);
+    const auto normalized = NormalizeBounds(bounds);
+    entry_ptr->last_bounds = normalized;
     if (host_)
     {
-      host_->SetLiveBrowserBounds(last_bounds_, true);
+      host_->SetLiveBrowserBounds(entry_ptr->browser, normalized, true);
     }
 
-    const auto frame = browser->GetMainFrame();
-    if (frame)
+    UpdateStateFromBrowser(*entry_ptr);
+    entry_ptr->state.attached_count = AttachedCount();
+
+    if (focused_pane_id_.empty())
     {
-      const auto url = frame->GetURL();
-      if (!url.empty())
-      {
-        state_.url = url.ToString();
-      }
+      focused_pane_id_ = pane_id;
     }
+
     spdlog::info("live.attach completed pane_id={} tab_id={}", pane_id, tab_id);
     return true;
   }
 
-  bool LiveBrowserManager::Detach(std::string *error)
+  bool LiveBrowserManager::Detach(const std::string &pane_id, std::string *error)
   {
-    spdlog::info("live.detach started");
-    if (!state_.attached)
+    spdlog::info("live.detach started pane_id={}", pane_id);
+    if (pane_id.empty())
+    {
+      if (error)
+        *error = "detach requires pane_id";
+      return false;
+    }
+    auto it = entries_.find(pane_id);
+    if (it == entries_.end())
     {
       spdlog::info("live.detach skipped: not attached");
       return true;
     }
-    ClearAttachment();
-    if (host_)
+    auto browser = it->second.browser;
+    auto bounds = it->second.last_bounds;
+    if (it->second.devtools)
     {
-      host_->SetLiveBrowserBounds(last_bounds_, false);
+      it->second.devtools->Detach();
     }
-    spdlog::info("live.detach completed");
+    if (host_ && browser)
+    {
+      host_->SetLiveBrowserBounds(browser, bounds, false);
+      host_->CloseLiveBrowser(browser);
+    }
+    entries_.erase(it);
+    if (focused_pane_id_ == pane_id)
+    {
+      focused_pane_id_ = entries_.empty() ? "" : entries_.begin()->first;
+    }
+    spdlog::info("live.detach completed pane_id={}", pane_id);
     return true;
   }
 
-  bool LiveBrowserManager::Navigate(const std::string &url, std::string *error)
+  void LiveBrowserManager::DetachAll()
   {
-    spdlog::info("live.navigate started url={}", url);
-    if (!state_.attached)
+    for (auto &entry : entries_)
+    {
+      if (entry.second.devtools)
+      {
+        entry.second.devtools->Detach();
+      }
+      if (host_ && entry.second.browser)
+      {
+        host_->SetLiveBrowserBounds(entry.second.browser, entry.second.last_bounds, false);
+        host_->CloseLiveBrowser(entry.second.browser);
+      }
+    }
+    entries_.clear();
+    focused_pane_id_.clear();
+  }
+
+  void LiveBrowserManager::DetachByTab(const std::string &tab_id)
+  {
+    if (tab_id.empty())
+    {
+      return;
+    }
+    std::vector<std::string> pane_ids;
+    for (const auto &entry : entries_)
+    {
+      if (entry.second.state.tab_id == tab_id)
+      {
+        pane_ids.push_back(entry.first);
+      }
+    }
+    for (const auto &pane_id : pane_ids)
+    {
+      std::string err;
+      Detach(pane_id, &err);
+    }
+  }
+
+  bool LiveBrowserManager::Navigate(const std::string &pane_id,
+                                    const std::string &url,
+                                    std::string *error)
+  {
+    spdlog::info("live.navigate started pane_id={} url={}", pane_id, url);
+    auto *entry = GetEntry(pane_id);
+    if (!entry || !entry->state.attached)
     {
       if (error)
         *error = "live pane is not attached";
@@ -126,21 +280,29 @@ namespace aw
       return false;
     }
     CefRefPtr<CefBrowser> browser;
-    if (!EnsureBrowser(error, &browser))
+    if (!EnsureBrowser(pane_id, entry->last_bounds, error, &entry))
     {
       spdlog::warn("live.navigate failed: {}", error ? *error : "browser unavailable");
       return false;
     }
+    browser = entry->browser;
+    if (!browser)
+    {
+      if (error)
+        *error = "live browser not ready";
+      return false;
+    }
     browser->GetMainFrame()->LoadURL(url);
-    state_.url = url;
-    spdlog::info("live.navigate completed url={}", url);
+    entry->state.url = url;
+    spdlog::info("live.navigate completed pane_id={} url={}", pane_id, url);
     return true;
   }
 
-  bool LiveBrowserManager::Back(std::string *error)
+  bool LiveBrowserManager::Back(const std::string &pane_id, std::string *error)
   {
-    spdlog::info("live.back started");
-    if (!state_.attached)
+    spdlog::info("live.back started pane_id={}", pane_id);
+    auto *entry = GetEntry(pane_id);
+    if (!entry || !entry->state.attached)
     {
       if (error)
         *error = "live pane is not attached";
@@ -148,9 +310,16 @@ namespace aw
       return false;
     }
     CefRefPtr<CefBrowser> browser;
-    if (!EnsureBrowser(error, &browser))
+    if (!EnsureBrowser(pane_id, entry->last_bounds, error, &entry))
     {
       spdlog::warn("live.back failed: {}", error ? *error : "browser unavailable");
+      return false;
+    }
+    browser = entry->browser;
+    if (!browser)
+    {
+      if (error)
+        *error = "live browser not ready";
       return false;
     }
     if (!browser->CanGoBack())
@@ -161,14 +330,15 @@ namespace aw
       return false;
     }
     browser->GoBack();
-    spdlog::info("live.back completed");
+    spdlog::info("live.back completed pane_id={}", pane_id);
     return true;
   }
 
-  bool LiveBrowserManager::Forward(std::string *error)
+  bool LiveBrowserManager::Forward(const std::string &pane_id, std::string *error)
   {
-    spdlog::info("live.forward started");
-    if (!state_.attached)
+    spdlog::info("live.forward started pane_id={}", pane_id);
+    auto *entry = GetEntry(pane_id);
+    if (!entry || !entry->state.attached)
     {
       if (error)
         *error = "live pane is not attached";
@@ -176,9 +346,16 @@ namespace aw
       return false;
     }
     CefRefPtr<CefBrowser> browser;
-    if (!EnsureBrowser(error, &browser))
+    if (!EnsureBrowser(pane_id, entry->last_bounds, error, &entry))
     {
       spdlog::warn("live.forward failed: {}", error ? *error : "browser unavailable");
+      return false;
+    }
+    browser = entry->browser;
+    if (!browser)
+    {
+      if (error)
+        *error = "live browser not ready";
       return false;
     }
     if (!browser->CanGoForward())
@@ -189,14 +366,15 @@ namespace aw
       return false;
     }
     browser->GoForward();
-    spdlog::info("live.forward completed");
+    spdlog::info("live.forward completed pane_id={}", pane_id);
     return true;
   }
 
-  bool LiveBrowserManager::Reload(std::string *error)
+  bool LiveBrowserManager::Reload(const std::string &pane_id, std::string *error)
   {
-    spdlog::info("live.reload started");
-    if (!state_.attached)
+    spdlog::info("live.reload started pane_id={}", pane_id);
+    auto *entry = GetEntry(pane_id);
+    if (!entry || !entry->state.attached)
     {
       if (error)
         *error = "live pane is not attached";
@@ -204,20 +382,28 @@ namespace aw
       return false;
     }
     CefRefPtr<CefBrowser> browser;
-    if (!EnsureBrowser(error, &browser))
+    if (!EnsureBrowser(pane_id, entry->last_bounds, error, &entry))
     {
       spdlog::warn("live.reload failed: {}", error ? *error : "browser unavailable");
       return false;
     }
+    browser = entry->browser;
+    if (!browser)
+    {
+      if (error)
+        *error = "live browser not ready";
+      return false;
+    }
     browser->Reload();
-    spdlog::info("live.reload completed");
+    spdlog::info("live.reload completed pane_id={}", pane_id);
     return true;
   }
 
-  bool LiveBrowserManager::Stop(std::string *error)
+  bool LiveBrowserManager::Stop(const std::string &pane_id, std::string *error)
   {
-    spdlog::info("live.stop started");
-    if (!state_.attached)
+    spdlog::info("live.stop started pane_id={}", pane_id);
+    auto *entry = GetEntry(pane_id);
+    if (!entry || !entry->state.attached)
     {
       if (error)
         *error = "live pane is not attached";
@@ -225,85 +411,128 @@ namespace aw
       return false;
     }
     CefRefPtr<CefBrowser> browser;
-    if (!EnsureBrowser(error, &browser))
+    if (!EnsureBrowser(pane_id, entry->last_bounds, error, &entry))
     {
       spdlog::warn("live.stop failed: {}", error ? *error : "browser unavailable");
       return false;
     }
-    browser->StopLoad();
-    spdlog::info("live.stop completed");
-    return true;
-  }
-
-  bool LiveBrowserManager::SetBounds(const CefRect &bounds, std::string *error)
-  {
-    if (!state_.attached)
-    {
-      if (error)
-        *error = "live pane is not attached";
-      return false;
-    }
-    last_bounds_ = NormalizeBounds(bounds);
-    if (host_)
-    {
-      host_->SetLiveBrowserBounds(last_bounds_, true);
-    }
-    return true;
-  }
-
-  void LiveBrowserManager::OnAddressChange(const std::string &url)
-  {
-    state_.url = url;
-  }
-
-  void LiveBrowserManager::OnTitleChange(const std::string &title)
-  {
-    state_.title = title;
-  }
-
-  void LiveBrowserManager::OnLoadStateChange(bool is_loading,
-                                             bool can_go_back,
-                                             bool can_go_forward)
-  {
-    state_.loading = is_loading;
-    state_.can_back = can_go_back;
-    state_.can_forward = can_go_forward;
-  }
-
-  void LiveBrowserManager::OnBrowserDestroyed()
-  {
-    ClearAttachment();
-  }
-
-  bool LiveBrowserManager::EnsureBrowser(std::string *error, CefRefPtr<CefBrowser> *out)
-  {
-    if (!host_)
-    {
-      if (error)
-        *error = "live browser host unavailable";
-      return false;
-    }
-    auto browser = host_->GetLiveBrowser();
+    browser = entry->browser;
     if (!browser)
     {
       if (error)
         *error = "live browser not ready";
       return false;
     }
-    if (out)
-      *out = browser;
+    browser->StopLoad();
+    spdlog::info("live.stop completed pane_id={}", pane_id);
     return true;
   }
 
-  void LiveBrowserManager::ClearAttachment()
+  bool LiveBrowserManager::SetBounds(const std::string &pane_id,
+                                     const CefRect &bounds,
+                                     std::string *error)
   {
-    state_.attached = false;
-    state_.pane_id.clear();
-    state_.tab_id.clear();
-    state_.can_back = false;
-    state_.can_forward = false;
-    state_.loading = false;
-    state_.attached_count = 0;
+    auto *entry = GetEntry(pane_id);
+    if (!entry || !entry->state.attached)
+    {
+      if (error)
+        *error = "live pane is not attached";
+      return false;
+    }
+    const auto normalized = NormalizeBounds(bounds);
+    entry->last_bounds = normalized;
+    if (host_ && entry->browser)
+    {
+      host_->SetLiveBrowserBounds(entry->browser, normalized, true);
+    }
+    return true;
+  }
+
+  void LiveBrowserManager::FocusPane(const std::string &pane_id)
+  {
+    auto *entry = GetEntry(pane_id);
+    if (!entry || !entry->state.attached)
+    {
+      return;
+    }
+    focused_pane_id_ = pane_id;
+    if (host_ && entry->browser)
+    {
+      host_->FocusLiveBrowser(entry->browser);
+    }
+  }
+
+  CefRefPtr<CefBrowser> LiveBrowserManager::GetBrowser(const std::string &pane_id) const
+  {
+    const auto *entry = GetEntry(pane_id);
+    return entry ? entry->browser : nullptr;
+  }
+
+  CefRefPtr<bridge::DevToolsClient> LiveBrowserManager::GetDevTools(
+      const std::string &pane_id) const
+  {
+    const auto *entry = GetEntry(pane_id);
+    return entry ? entry->devtools : nullptr;
+  }
+
+  void LiveBrowserManager::OnAddressChange(const std::string &pane_id,
+                                           const std::string &url)
+  {
+    auto *entry = GetEntry(pane_id);
+    if (!entry)
+    {
+      return;
+    }
+    entry->state.url = url;
+  }
+
+  void LiveBrowserManager::OnTitleChange(const std::string &pane_id,
+                                         const std::string &title)
+  {
+    auto *entry = GetEntry(pane_id);
+    if (!entry)
+    {
+      return;
+    }
+    entry->state.title = title;
+  }
+
+  void LiveBrowserManager::OnLoadStateChange(const std::string &pane_id,
+                                             bool is_loading,
+                                             bool can_go_back,
+                                             bool can_go_forward)
+  {
+    auto *entry = GetEntry(pane_id);
+    if (!entry)
+    {
+      return;
+    }
+    entry->state.loading = is_loading;
+    entry->state.can_back = can_go_back;
+    entry->state.can_forward = can_go_forward;
+  }
+
+  void LiveBrowserManager::OnBrowserDestroyed(const std::string &pane_id)
+  {
+    RemoveEntry(pane_id);
+  }
+
+  void LiveBrowserManager::RemoveEntry(const std::string &pane_id)
+  {
+    auto it = entries_.find(pane_id);
+    if (it == entries_.end())
+    {
+      return;
+    }
+    if (it->second.devtools)
+    {
+      it->second.devtools->Detach();
+    }
+    entries_.erase(it);
+    if (focused_pane_id_ == pane_id)
+    {
+      focused_pane_id_ = entries_.empty() ? "" : entries_.begin()->first;
+    }
   }
 
 } // namespace aw

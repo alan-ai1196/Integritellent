@@ -21,6 +21,7 @@ namespace aw
     {
       std::string workspace_id;
       std::string tab_id;
+      std::string pane_id;
       std::string url;
       std::string reason;
       bool capture_scroll = true;

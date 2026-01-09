@@ -183,6 +183,7 @@ namespace aw::app
     std::string page_title;
     std::string mhtml_data;
     std::vector<uint8_t> screenshot_bytes;
+    CefRefPtr<bridge::DevToolsClient> devtools;
 
     bool mhtml_ok = false;
     bool screenshot_ok = false;
@@ -198,15 +199,31 @@ namespace aw::app
         Fail("NO_CONTEXT", "offline cache unavailable", 500);
         return;
       }
-      if (!main_window->live_manager() || !main_window->live_manager()->attached())
+      if (params.pane_id.empty())
+      {
+        Fail("PANE_MISSING", "pane_id required", 400);
+        return;
+      }
+      if (!main_window->live_manager())
       {
         Fail("LIVE_UNAVAILABLE", "live pane not attached", 409);
         return;
       }
-      if (main_window->live_manager()->attached_tab_id() != params.tab_id)
+      const auto state = main_window->live_manager()->GetState(params.pane_id);
+      if (!state || !state->attached)
+      {
+        Fail("LIVE_UNAVAILABLE", "live pane not attached", 409);
+        return;
+      }
+      if (state->tab_id != params.tab_id)
       {
         Fail("TAB_NOT_LIVE", "tab is not the active live pane", 409);
         return;
+      }
+      devtools = main_window->live_manager()->GetDevTools(params.pane_id);
+      if (!state->title.empty())
+      {
+        page_title = state->title;
       }
 
       spdlog::info("OfflineCache start op_id={} workspace_id={} tab_id={} reason={}",
@@ -248,7 +265,6 @@ namespace aw::app
         CaptureScreenshot();
         return;
       }
-      const auto devtools = main_window->web_devtools();
       if (!devtools)
       {
         scroll_ok = false;
@@ -333,7 +349,6 @@ namespace aw::app
         return;
       }
       main_window->op_manager().UpdateMessage(op_id, "Capturing screenshot...");
-      const auto devtools = main_window->web_devtools();
       if (!devtools)
       {
         screenshot_ok = false;
@@ -410,7 +425,6 @@ namespace aw::app
         return;
       }
       main_window->op_manager().UpdateMessage(op_id, "Capturing MHTML...");
-      const auto devtools = main_window->web_devtools();
       if (!devtools)
       {
         mhtml_ok = false;

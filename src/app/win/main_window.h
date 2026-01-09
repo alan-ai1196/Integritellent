@@ -5,6 +5,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <windows.h>
@@ -13,7 +14,6 @@
 #include "app/live_browser_manager.h"
 #include "app/offline_cache_manager.h"
 #include "app/operation_manager.h"
-#include "bridge/devtools_client.h"
 #include "bridge/risk_policy.h"
 #include "include/cef_browser.h"
 
@@ -65,14 +65,23 @@ namespace aw
     void EnqueueExternalActivate();
 
     // Called from CEF handlers (UI thread).
-    void OnBrowserCreated(BrowserRole role, CefRefPtr<CefBrowser> browser);
-    void OnBrowserBeforeClose(BrowserRole role, CefRefPtr<CefBrowser> browser);
-    void OnBrowserTitleChange(BrowserRole role, const std::string &title);
-    void OnBrowserAddressChange(BrowserRole role, const std::string &url);
+    void OnBrowserCreated(BrowserRole role,
+                          CefRefPtr<CefBrowser> browser,
+                          const std::string &pane_id);
+    void OnBrowserBeforeClose(BrowserRole role,
+                              CefRefPtr<CefBrowser> browser,
+                              const std::string &pane_id);
+    void OnBrowserTitleChange(BrowserRole role,
+                              const std::string &title,
+                              const std::string &pane_id);
+    void OnBrowserAddressChange(BrowserRole role,
+                                const std::string &url,
+                                const std::string &pane_id);
     void OnBrowserLoadStateChange(BrowserRole role,
                                   bool is_loading,
                                   bool can_go_back,
-                                  bool can_go_forward);
+                                  bool can_go_forward,
+                                  const std::string &pane_id);
 
     LiveBrowserManager *live_manager() const { return live_manager_.get(); }
     aw::app::OfflineCacheManager *offline_cache_manager() const
@@ -81,13 +90,16 @@ namespace aw
     }
 
     // LiveBrowserHost
-    CefRefPtr<CefBrowser> GetLiveBrowser() const override { return web_browser_; }
-    void SetLiveBrowserBounds(const CefRect &bounds, bool visible) override;
+    CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
+                                            const CefRect &bounds,
+                                            std::string *error) override;
+    void CloseLiveBrowser(CefRefPtr<CefBrowser> browser) override;
+    void SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
+                              const CefRect &bounds,
+                              bool visible) override;
+    void FocusLiveBrowser(CefRefPtr<CefBrowser> browser) override;
 
     CefRefPtr<CefBrowser> ui_browser() const { return ui_browser_; }
-    CefRefPtr<CefBrowser> web_browser() const { return web_browser_; }
-    CefRefPtr<bridge::DevToolsClient> web_devtools() const { return web_devtools_; }
-    const std::string &web_title() const { return web_title_; }
     bridge::RiskPolicy &risk_policy() { return risk_policy_; }
     std::shared_ptr<store::StoreWorker> store_worker() const { return store_worker_; }
     aw::app::OperationManager &op_manager() { return op_manager_; }
@@ -110,7 +122,6 @@ namespace aw
     void CloseBrowsers();
     bool TryStartExitCache();
     void InitWorkspaceServices();
-    void ApplyWebPanelBounds();
     void ProcessExternalCommands();
     void DispatchExternalOpenUrl(const std::string &url);
     void PersistExternalOpenUrl(const std::string &url);
@@ -137,22 +148,16 @@ namespace aw
     int browser_count_ = 0;
 
     CefRefPtr<ClientHandler> ui_handler_;
-    CefRefPtr<ClientHandler> web_handler_;
     CefRefPtr<CefBrowser> ui_browser_;
-    CefRefPtr<CefBrowser> web_browser_;
-    CefRefPtr<bridge::DevToolsClient> web_devtools_;
     bridge::RiskPolicy risk_policy_;
     std::string ui_title_;
-    std::string web_title_;
     bool ui_ready_ = false;
-    std::optional<std::string> pending_web_url_;
     std::mutex external_mu_;
     std::vector<ExternalCommand> external_commands_;
     std::unique_ptr<LiveBrowserManager> live_manager_;
     std::unique_ptr<aw::app::OfflineCacheManager> offline_cache_manager_;
-    CefRect live_bounds_{0, 0, 1, 1};
-    bool live_visible_ = false;
     bool exit_cache_pending_ = false;
+    std::unordered_map<std::string, CefRefPtr<ClientHandler>> live_handlers_;
     std::shared_ptr<store::StoreWorker> store_worker_;
     std::unique_ptr<integrations::LogIndexerService> log_indexer_;
     std::unique_ptr<integrations::Snapshotter> snapshotter_;

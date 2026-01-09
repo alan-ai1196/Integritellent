@@ -220,7 +220,8 @@ type LivePaneState = {
 
 type LiveStateResponse = {
   ok: boolean;
-  state: LivePaneState;
+  state?: LivePaneState;
+  states?: LivePaneState[];
 };
 
 type PaneDragState = {
@@ -242,7 +243,7 @@ type WorkbenchStateResponse = {
   tabs?: WorkbenchTab[];
   panes?: WorkbenchPane[];
   active_tab_id?: string | null;
-  live?: LivePaneState | null;
+  live?: LivePaneState[] | null;
 };
 
 type UiSettingsResponse = {
@@ -564,7 +565,7 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<string>("");
   const [addressValue, setAddressValue] = useState<string>("");
   // Address bar draft/committed separation: when editing, addressValue is the draft;
-  // committedValue tracks the last known url from activeTab/liveState.
+  // committedValue tracks the last known url from activeTab/live state.
   // While addressBarEditing is true, poll/refresh won't overwrite addressValue.
   const [addressBarEditing, setAddressBarEditing] = useState<boolean>(false);
   const addressBarEditingRef = React.useRef<boolean>(false);
@@ -579,18 +580,7 @@ export function App() {
     timeline: true,
     templates: true
   });
-  const [liveState, setLiveState] = useState<LivePaneState>({
-    attached: false,
-    pane_id: null,
-    tab_id: null,
-    url: "",
-    title: "",
-    can_back: false,
-    can_forward: false,
-    loading: false,
-    attached_count: 0,
-    attach_generation: 0
-  });
+  const [liveStates, setLiveStates] = useState<Record<string, LivePaneState>>({});
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
     null
@@ -600,6 +590,9 @@ export function App() {
     useState<string>("50");
   const [panePreviewModes, setPanePreviewModes] = useState<
     Record<string, PanePreviewMode>
+  >({});
+  const [maximizedPanes, setMaximizedPanes] = useState<
+    Record<string, { x: number; y: number; w: number; h: number }>
   >({});
   const workspaceRootId = "page_home";
   const effectiveDeveloperMode = developerMode || developerModeForced;
@@ -629,15 +622,21 @@ export function App() {
       return workspace.name.toLowerCase().includes(workspaceQuery);
     })
     .sort((a, b) => b.last_opened_at_ms - a.last_opened_at_ms);
+  const focusedPane = workbenchPanes.find((pane) => pane.is_focused) ?? null;
   const activeTabPanes = workbenchPanes.filter((pane) => pane.tab_id === activeTabId);
-  const activePaneForLive =
-    activeTabPanes.find((pane) => pane.is_focused) ?? activeTabPanes[0] ?? null;
-  const liveAttachedToActive = liveState.attached && liveState.tab_id === activeTabId;
-  const activePanePreviewMode = activePaneForLive
-    ? panePreviewModes[activePaneForLive.pane_id]
+  const activePane = focusedPane ?? activeTabPanes[0] ?? null;
+  const activeLiveState = activePane ? liveStates[activePane.pane_id] ?? null : null;
+  const liveAttachedToActive = Boolean(activeLiveState?.attached);
+  const activePanePreviewMode = activePane
+    ? panePreviewModes[activePane.pane_id]
     : undefined;
   const activePaneIsOfflinePreview =
     Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
+  const liveTabIds = new Set(
+    Object.values(liveStates)
+      .filter((state) => state.attached && state.tab_id)
+      .map((state) => state.tab_id as string)
+  );
 
   // Derived data for the REBUILD wizard panel (referenced by render helpers below).
   // Keep these above any closures/JSX that access them to avoid TS TDZ errors.
@@ -655,6 +654,9 @@ export function App() {
   const dragStateRef = React.useRef<PaneDragState | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
   const liveScrollRestoreRef = React.useRef<Record<string, number>>({});
+  const liveAttachPendingRef = React.useRef<Set<string>>(new Set());
+  const liveBoundsPendingRef = React.useRef<Set<string>>(new Set());
+  const liveBoundsRafRef = React.useRef<number | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -697,15 +699,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const handleExitCache = () => {
-      const liveTabId = liveState.tab_id;
-      const liveTab = liveTabId
-        ? workbenchTabs.find((row) => row.tab_id === liveTabId)
+    const handleExitCache = (event: CustomEvent) => {
+      const detail = event?.detail as { tab_id?: string; pane_id?: string } | undefined;
+      const paneId = typeof detail?.pane_id === "string" ? detail?.pane_id : "";
+      const tabId = typeof detail?.tab_id === "string" ? detail?.tab_id : "";
+      const liveTab = tabId
+        ? workbenchTabs.find((row) => row.tab_id === tabId)
         : null;
       (async () => {
         try {
-          if (liveState.attached && liveTab) {
-            await startOfflineCache(liveTab, "app_exit");
+          if (paneId && liveTab) {
+            await startOfflineCache(liveTab, "app_exit", { paneId });
           }
         } finally {
           await nativeCall("app.requestExit", {});
@@ -716,7 +720,7 @@ export function App() {
     return () => {
       window.removeEventListener("app-exit-cache", handleExitCache as EventListener);
     };
-  }, [liveState.attached, liveState.tab_id, workbenchTabs]);
+  }, [workbenchTabs]);
 
   useEffect(() => {
     const drainQueue = () => {
@@ -759,8 +763,31 @@ export function App() {
   }, [workbenchPanes]);
 
   useEffect(() => {
+    if (!activeWorkspaceId) return;
+    for (const pane of workbenchPanes) {
+      if (panePreviewModes[pane.pane_id] === "offline") continue;
+      const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
+      void ensureLiveForPane(pane, { url: tab?.url_last });
+    }
+  }, [activeWorkspaceId, panePreviewModes, workbenchPanes, workbenchTabs]);
+
+  useEffect(() => {
     setPanePreviewModes((prev) => {
       const next: Record<string, PanePreviewMode> = {};
+      const ids = new Set(workbenchPanes.map((pane) => pane.pane_id));
+      let changed = false;
+      for (const [key, value] of Object.entries(prev)) {
+        if (ids.has(key)) {
+          next[key] = value;
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    setMaximizedPanes((prev) => {
+      const next: Record<string, { x: number; y: number; w: number; h: number }> =
+        {};
       const ids = new Set(workbenchPanes.map((pane) => pane.pane_id));
       let changed = false;
       for (const [key, value] of Object.entries(prev)) {
@@ -775,15 +802,30 @@ export function App() {
   }, [workbenchPanes]);
 
   useEffect(() => {
-    if (!liveState.attached || !liveState.pane_id) return;
     const handleResize = () => {
-      void syncLiveBounds(liveState.pane_id as string);
+      if (canvasRef.current && Object.keys(maximizedPanes).length) {
+        const bounds = canvasRef.current.getBoundingClientRect();
+        const nextW = Math.max(1, bounds.width);
+        const nextH = Math.max(1, bounds.height);
+        setWorkbenchPanes((prev) => {
+          let changed = false;
+          const next = prev.map((pane) => {
+            if (!maximizedPanes[pane.pane_id]) return pane;
+            changed = true;
+            return { ...pane, x: 0, y: 0, w: nextW, h: nextH };
+          });
+          return changed ? next : prev;
+        });
+      }
+      for (const paneId of Object.keys(liveStates)) {
+        void syncLiveBounds(paneId);
+      }
     };
     window.addEventListener("resize", handleResize);
     return () => {
       window.removeEventListener("resize", handleResize);
     };
-  }, [liveState.attached, liveState.pane_id]);
+  }, [liveStates, maximizedPanes]);
 
   useEffect(() => {
     const handleMove = (event: MouseEvent) => {
@@ -823,6 +865,7 @@ export function App() {
           )
         );
       }
+      queueLiveBoundsSync(drag.pane_id);
     };
 
     const handleUp = () => {
@@ -859,62 +902,89 @@ export function App() {
       setAddressValue(`offline://${activeTabId}`);
       return;
     }
-    if (liveState.attached && liveState.tab_id === activeTabId) {
-      setAddressValue(liveState.url ?? "");
+    if (activeLiveState?.attached) {
+      setAddressValue(activeLiveState.url ?? "");
       return;
     }
     const tab = workbenchTabs.find((row) => row.tab_id === activeTabId);
     setAddressValue(tab?.url_last ?? "");
-  }, [activeTabId, activePaneIsOfflinePreview, liveState, workbenchTabs]);
+  }, [activeTabId, activeLiveState, activePaneIsOfflinePreview, workbenchTabs]);
 
   useEffect(() => {
-    if (!liveState.attached || !liveState.tab_id) return;
-    const tab = workbenchTabs.find((row) => row.tab_id === liveState.tab_id);
-    if (!tab) return;
-    if (liveState.url && tab.url_last !== liveState.url) {
-      void updateTabUrl(liveState.tab_id, liveState.url);
+    for (const state of Object.values(liveStates)) {
+      if (!state.attached || !state.tab_id) continue;
+      const tab = workbenchTabs.find((row) => row.tab_id === state.tab_id);
+      if (!tab) continue;
+      if (state.url && tab.url_last !== state.url) {
+        void updateTabUrl(state.tab_id, state.url);
+      }
+      if (state.title && tab.title_last !== state.title) {
+        void updateTabTitle(state.tab_id, state.title);
+      }
     }
-    if (liveState.title && tab.title_last !== liveState.title) {
-      void updateTabTitle(liveState.tab_id, liveState.title);
-    }
-  }, [liveState, workbenchTabs]);
+  }, [liveStates, workbenchTabs]);
 
   useEffect(() => {
-    if (!liveState.attached || !liveState.tab_id) return;
-    const tab = workbenchTabs.find((row) => row.tab_id === liveState.tab_id);
-    if (!tab) return;
-    const nextState = liveState.loading ? "live_loading" : "live_ready";
-    if (tab.resume_state !== nextState) {
-      void updateTabResumeState(liveState.tab_id, nextState);
+    const liveByTab: Record<string, { loading: boolean }> = {};
+    for (const state of Object.values(liveStates)) {
+      if (!state.attached || !state.tab_id) continue;
+      const key = state.tab_id;
+      const existing = liveByTab[key];
+      if (existing) {
+        existing.loading = existing.loading || state.loading;
+      } else {
+        liveByTab[key] = { loading: state.loading };
+      }
     }
-  }, [liveState.attached, liveState.loading, liveState.tab_id, workbenchTabs]);
+
+    for (const tab of workbenchTabs) {
+      const live = liveByTab[tab.tab_id];
+      if (live) {
+        const nextState = live.loading ? "live_loading" : "live_ready";
+        if (tab.resume_state !== nextState) {
+          void updateTabResumeState(tab.tab_id, nextState);
+        }
+        continue;
+      }
+      if (tab.resume_state && tab.resume_state.startsWith("live_")) {
+        const artifacts = getOfflineArtifacts(tab);
+        let nextState = "unloaded";
+        if (hasOfflineMhtml(tab)) {
+          nextState = "offline_ready";
+        } else if (artifacts) {
+          nextState = "offline_unavailable";
+        }
+        if (tab.resume_state !== nextState) {
+          void updateTabResumeState(tab.tab_id, nextState);
+        }
+      }
+    }
+  }, [liveStates, workbenchTabs]);
 
   useEffect(() => {
-    if (!liveState.attached || liveState.loading || !liveState.tab_id) return;
-    const tab = workbenchTabs.find((row) => row.tab_id === liveState.tab_id);
-    if (!tab || !tab.last_scroll || typeof tab.last_scroll !== "object") return;
-    const scrollY =
-      typeof tab.last_scroll.y === "number" ? tab.last_scroll.y : null;
-    const scrollRatio =
-      typeof tab.last_scroll.ratio === "number" ? tab.last_scroll.ratio : null;
-    if (scrollY === null && scrollRatio === null) return;
-    const gen = liveState.attach_generation;
-    if (liveScrollRestoreRef.current[tab.tab_id] === gen) return;
-    liveScrollRestoreRef.current[tab.tab_id] = gen;
-    const params: Record<string, any> = { timeout_ms: 3000 };
-    if (scrollY !== null) {
-      params.scroll_y = scrollY;
-    } else if (scrollRatio !== null) {
-      params.scroll_ratio = scrollRatio;
+    for (const state of Object.values(liveStates)) {
+      if (!state.attached || state.loading || !state.tab_id || !state.pane_id) {
+        continue;
+      }
+      const tab = workbenchTabs.find((row) => row.tab_id === state.tab_id);
+      if (!tab || !tab.last_scroll || typeof tab.last_scroll !== "object") continue;
+      const scrollY =
+        typeof tab.last_scroll.y === "number" ? tab.last_scroll.y : null;
+      const scrollRatio =
+        typeof tab.last_scroll.ratio === "number" ? tab.last_scroll.ratio : null;
+      if (scrollY === null && scrollRatio === null) continue;
+      const gen = state.attach_generation;
+      if (liveScrollRestoreRef.current[state.pane_id] === gen) continue;
+      liveScrollRestoreRef.current[state.pane_id] = gen;
+      const params: Record<string, any> = { pane_id: state.pane_id, timeout_ms: 3000 };
+      if (scrollY !== null) {
+        params.scroll_y = scrollY;
+      } else if (scrollRatio !== null) {
+        params.scroll_ratio = scrollRatio;
+      }
+      void callLive("live.restoreScroll", params, { timeoutMs: 3500, silent: true });
     }
-    void callLive("live.restoreScroll", params, { timeoutMs: 3500, silent: true });
-  }, [
-    liveState.attached,
-    liveState.loading,
-    liveState.tab_id,
-    liveState.attach_generation,
-    workbenchTabs
-  ]);
+  }, [liveStates, workbenchTabs]);
 
   useEffect(() => {
     const defaults = { workbench: true, tabs: true, timeline: true, templates: true };
@@ -1185,6 +1255,17 @@ export function App() {
     };
   }
 
+  function normalizeLiveStates(states?: LivePaneState[] | null) {
+    const next: Record<string, LivePaneState> = {};
+    if (!states) return next;
+    for (const entry of states) {
+      const normalized = normalizeLiveState(entry);
+      if (!normalized.pane_id) continue;
+      next[normalized.pane_id] = normalized;
+    }
+    return next;
+  }
+
   function getOfflineArtifacts(tab?: WorkbenchTab | null) {
     if (!tab || !tab.offline_artifacts || typeof tab.offline_artifacts !== "object") {
       return null;
@@ -1201,7 +1282,7 @@ export function App() {
     if (!tab) return "unloaded";
     const state = tab.resume_state || "unloaded";
     if (state.startsWith("live_")) {
-      if (!liveState.attached || liveState.tab_id !== tab.tab_id) {
+      if (!liveTabIds.has(tab.tab_id)) {
         return hasOfflineMhtml(tab) ? "offline_ready" : "unloaded";
       }
     }
@@ -1249,7 +1330,7 @@ export function App() {
       setWorkbenchTabs(resp.tabs ?? []);
       setWorkbenchPanes(resp.panes ?? []);
       setActiveTabId(resp.active_tab_id ?? "");
-      setLiveState(normalizeLiveState(resp.live ?? null));
+      setLiveStates(normalizeLiveStates(resp.live ?? null));
     } catch (e) {
       setWorkbenchError((e as Error).message);
     } finally {
@@ -1294,6 +1375,15 @@ export function App() {
     }
   }
 
+  async function callLiveForPane<T>(
+    paneId: string,
+    method: string,
+    params?: any,
+    opts?: { timeoutMs?: number; silent?: boolean }
+  ): Promise<T | null> {
+    return callLive<T>(method, { pane_id: paneId, ...(params ?? {}) }, opts);
+  }
+
   async function refreshLiveState(opts?: { silent?: boolean }) {
     const resp = await callLive<LiveStateResponse>("live.getState", {}, {
       timeoutMs: 2000,
@@ -1301,46 +1391,86 @@ export function App() {
     });
     if (!resp) {
       if (!opts?.silent) {
-        setLiveState(normalizeLiveState(null));
+        setLiveStates({});
       }
       return;
     }
-    setLiveState(normalizeLiveState(resp.state));
+    if (resp.states) {
+      setLiveStates(normalizeLiveStates(resp.states));
+    } else if (resp.state && resp.state.pane_id) {
+      setLiveStates((prev) => ({
+        ...prev,
+        [resp.state!.pane_id as string]: normalizeLiveState(resp.state)
+      }));
+    }
   }
+
+  const LIVE_INSET_PX = 8;
 
   function getPaneBounds(paneId: string): { x: number; y: number; w: number; h: number } | null {
     const element = document.querySelector(`[data-pane-id="${paneId}"]`) as HTMLElement | null;
     if (!element) return null;
-    const rect = element.getBoundingClientRect();
+    const body = element.querySelector(".pane-body") as HTMLElement | null;
+    const rect = (body ?? element).getBoundingClientRect();
+    const inset = LIVE_INSET_PX;
+    const x = rect.left + inset;
+    const y = rect.top + inset;
+    const w = Math.max(1, rect.width - inset * 2);
+    const h = Math.max(1, rect.height - inset * 2);
     const scale = window.devicePixelRatio || 1;
     return {
-      x: Math.round(rect.left * scale),
-      y: Math.round(rect.top * scale),
-      w: Math.round(rect.width * scale),
-      h: Math.round(rect.height * scale)
+      x: Math.round(x * scale),
+      y: Math.round(y * scale),
+      w: Math.round(w * scale),
+      h: Math.round(h * scale)
     };
   }
 
   async function syncLiveBounds(paneId: string) {
-    if (!liveState.attached || liveState.pane_id !== paneId) return;
+    const state = liveStates[paneId];
+    if (!state?.attached) return;
     const bounds = getPaneBounds(paneId);
     if (!bounds) return;
-    await callLive("live.setBounds", { bounds }, { timeoutMs: 2000, silent: true });
+    await callLive(
+      "live.setBounds",
+      { pane_id: paneId, bounds },
+      { timeoutMs: 2000, silent: true }
+    );
   }
 
-  async function attachLive(pane: WorkbenchPane) {
-    console.debug("ui:attach-live:start pane_id=", pane.pane_id, "tab_id=", pane.tab_id);
-    setLiveError("");
-    if (
-      liveState.attached &&
-      liveState.tab_id &&
-      liveState.tab_id !== pane.tab_id
-    ) {
-      await maybeCacheLiveTab("tab_blur");
+  function queueLiveBoundsSync(paneId: string) {
+    liveBoundsPendingRef.current.add(paneId);
+    if (liveBoundsRafRef.current !== null) return;
+    liveBoundsRafRef.current = window.requestAnimationFrame(() => {
+      const pending = Array.from(liveBoundsPendingRef.current);
+      liveBoundsPendingRef.current.clear();
+      liveBoundsRafRef.current = null;
+      for (const id of pending) {
+        void syncLiveBounds(id);
+      }
+    });
+  }
+
+  async function waitForPaneBounds(paneId: string, timeoutMs = 1000) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      const bounds = getPaneBounds(paneId);
+      if (bounds) return bounds;
+      await sleep(50);
     }
-    const bounds = getPaneBounds(pane.pane_id);
+    return null;
+  }
+
+  async function attachLive(pane: WorkbenchPane, opts?: { url?: string; silent?: boolean }) {
+    console.debug("ui:attach-live:start pane_id=", pane.pane_id, "tab_id=", pane.tab_id);
+    if (!opts?.silent) {
+      setLiveError("");
+    }
+    const bounds = await waitForPaneBounds(pane.pane_id);
     if (!bounds) {
-      setLiveError("Live attach failed: pane bounds unavailable.");
+      if (!opts?.silent) {
+        setLiveError("Live attach failed: pane bounds unavailable.");
+      }
       return;
     }
     const resp = await callLive<LiveStateResponse>("live.attach", {
@@ -1349,33 +1479,58 @@ export function App() {
       bounds
     });
     if (!resp) return;
-    setLiveState(normalizeLiveState(resp.state));
+    if (resp.state?.pane_id) {
+      setLiveStates((prev) => ({
+        ...prev,
+        [resp.state!.pane_id as string]: normalizeLiveState(resp.state)
+      }));
+    }
     setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "screenshot" }));
     await updateTabResumeState(pane.tab_id, "live_loading");
-    await selectTab(pane.tab_id, { skipCache: true });
+    if (activeTabId !== pane.tab_id) {
+      await setActiveTabRaw(pane.tab_id);
+    }
 
-    // After successful attach, navigate to the tab's url_last so user sees content.
-    // This is the key fix: Load Live = attach + navigate in a single action.
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
-    const targetUrl = tab?.url_last ?? "";
+    const targetUrl = opts?.url ?? tab?.url_last ?? "";
     if (targetUrl) {
       console.debug("ui:attach-live:navigate url=", targetUrl);
-      await callLive("live.navigate", { url: targetUrl }, { timeoutMs: 5000, silent: true });
+      await callLive(
+        "live.navigate",
+        { pane_id: pane.pane_id, url: targetUrl },
+        { timeoutMs: 5000, silent: true }
+      );
       await refreshLiveState({ silent: true });
     }
     console.debug("ui:attach-live:done");
   }
 
-  async function detachLive(opts?: { skipCache?: boolean }) {
-    setLiveError("");
-    const prevTabId = liveState.tab_id;
-    if (!opts?.skipCache && liveState.attached) {
-      await maybeCacheLiveTab("live_detach");
+  async function ensureLiveForPane(pane: WorkbenchPane, opts?: { url?: string }) {
+    if (!pane?.pane_id) return;
+    if (liveStates[pane.pane_id]?.attached) return;
+    if (liveAttachPendingRef.current.has(pane.pane_id)) return;
+    liveAttachPendingRef.current.add(pane.pane_id);
+    try {
+      await attachLive(pane, { url: opts?.url, silent: true });
+    } finally {
+      liveAttachPendingRef.current.delete(pane.pane_id);
     }
-    await callLive("live.detach", {});
+  }
+
+  async function detachLive(paneId: string, opts?: { skipCache?: boolean }) {
+    setLiveError("");
+    if (!paneId) return;
+    const prevState = liveStates[paneId];
+    if (!opts?.skipCache && prevState?.attached && prevState.tab_id) {
+      const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
+      if (tab) {
+        await startOfflineCache(tab, "live_detach", { paneId });
+      }
+    }
+    await callLive("live.detach", { pane_id: paneId });
     await refreshLiveState({ silent: true });
-    if (prevTabId) {
-      const tab = workbenchTabs.find((row) => row.tab_id === prevTabId) || null;
+    if (prevState?.tab_id) {
+      const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
       const artifacts = getOfflineArtifacts(tab);
       let nextState = "unloaded";
       if (hasOfflineMhtml(tab)) {
@@ -1383,16 +1538,27 @@ export function App() {
       } else if (artifacts) {
         nextState = "offline_unavailable";
       }
-      await updateTabResumeState(prevTabId, nextState);
+      await updateTabResumeState(prevState.tab_id, nextState);
     }
   }
 
-  async function navigateLive(url: string) {
-    if (!liveAttachedToActive) {
-      setLiveError("Live pane is not attached. Click Load Live to continue.");
+  async function detachAllLive(opts?: { skipCache?: boolean }) {
+    const paneIds = Object.keys(liveStates);
+    for (const paneId of paneIds) {
+      await detachLive(paneId, opts);
+    }
+  }
+
+  async function navigateLive(paneId: string, url: string) {
+    const state = liveStates[paneId];
+    if (!state?.attached) {
+      setLiveError("Live pane is not attached for this pane.");
       return;
     }
-    const resp = await callLive<{ ok: boolean }>("live.navigate", { url });
+    const resp = await callLive<{ ok: boolean }>("live.navigate", {
+      pane_id: paneId,
+      url
+    });
     if (!resp) return;
     await refreshLiveState({ silent: true });
   }
@@ -1409,13 +1575,12 @@ export function App() {
       return;
     }
     await updateTabUrl(activeTabId, nextUrl);
-    if (liveAttachedToActive && nextUrl) {
-      await navigateLive(nextUrl);
+    if (!activePane || !nextUrl) return;
+    if (!activeLiveState?.attached) {
+      await attachLive(activePane, { url: nextUrl });
       return;
     }
-    if (!liveAttachedToActive && nextUrl) {
-      setLiveError("Live pane is not attached. Click Load Live to navigate.");
-    }
+    await navigateLive(activePane.pane_id, nextUrl);
   }
 
   async function updateWorkspacePrefs(nextPrefs: Record<string, any>) {
@@ -1542,9 +1707,9 @@ export function App() {
   async function switchWorkspace(workspaceId: string) {
     if (!workspaceId || workspaceId === activeWorkspaceId) return;
     setWorkspaceActionError("");
-    if (liveState.attached) {
+    if (Object.keys(liveStates).length) {
       await maybeCacheLiveTab("workspace_switch");
-      await detachLive({ skipCache: true });
+      await detachAllLive({ skipCache: true });
     }
     setActiveWorkspaceId(workspaceId);
     setActiveTabId("");
@@ -1561,8 +1726,10 @@ export function App() {
     }
   }
 
-  // Default URL for new tabs - ensures "Load Live" immediately works with a valid destination.
+  // Default URL for new tabs - keeps new panes live on a known destination.
   const DEFAULT_NEW_TAB_URL = "https://www.bing.com/";
+  const DEFAULT_PANE_W = 420;
+  const DEFAULT_PANE_H = 280;
 
   async function createWorkbenchTab() {
     console.debug("ui:create-tab:start");
@@ -1572,36 +1739,33 @@ export function App() {
     }
     setWorkspaceActionError("");
     try {
-      // Create tab with default bing URL so Load Live works immediately
+      // Create tab with default bing URL so Live is immediately available
       const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
         workspace_id: activeWorkspaceId,
         title_last: "New tab",
         url_last: DEFAULT_NEW_TAB_URL,
         color: pickTabColor(),
-        resume_state: "unloaded"
+        resume_state: "live_loading"
       });
       const tab = resp.tab;
       console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
       setWorkbenchTabs((prev) => [...prev, tab]);
 
-      // Auto-create pane for the new tab so Load Live is immediately available.
-      // This ensures user doesn't see "Load Live disabled" right after creating a tab.
+      // Auto-create pane for the new tab so Live is immediately available.
       let x = 40;
       let y = 40;
       if (canvasRef.current) {
         const bounds = canvasRef.current.getBoundingClientRect();
-        const width = 420;
-        const height = 280;
-        x = Math.max(0, (bounds.width - width) * 0.5);
-        y = Math.max(0, (bounds.height - height) * 0.2);
+        x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
+        y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
       }
       const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
         x,
         y,
-        w: 420,
-        h: 280,
+        w: DEFAULT_PANE_W,
+        h: DEFAULT_PANE_H,
         is_focused: true
       });
       const pane = paneResp.pane;
@@ -1610,6 +1774,8 @@ export function App() {
 
       // Select the new tab (making it activeTab)
       await selectTab(tab.tab_id, { skipCache: true });
+      await focusPane(pane.pane_id);
+      await ensureLiveForPane(pane, { url: tab.url_last });
       console.debug("ui:create-tab:done activeTabId=", tab.tab_id);
     } catch (e) {
       console.error("ui:create-tab:error", e);
@@ -1629,10 +1795,26 @@ export function App() {
 
   async function selectTab(tabId: string, opts?: { skipCache?: boolean }) {
     if (!tabId || tabId === activeTabId) return;
-    if (!opts?.skipCache && liveState.attached && liveState.tab_id !== tabId) {
-      await maybeCacheLiveTab("tab_blur");
-    }
     await setActiveTabRaw(tabId);
+  }
+
+  async function activateTabFromSidebar(tabId: string) {
+    if (!tabId) return;
+    await selectTab(tabId, { skipCache: true });
+    const panesForTab = workbenchPanes.filter((pane) => pane.tab_id === tabId);
+    if (panesForTab.length) {
+      const target = panesForTab.find((pane) => pane.is_focused) ?? panesForTab[0];
+      await focusPane(target.pane_id);
+      return;
+    }
+    let x = 40;
+    let y = 40;
+    if (canvasRef.current) {
+      const bounds = canvasRef.current.getBoundingClientRect();
+      x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
+      y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
+    }
+    await createPaneForTab(tabId, x, y);
   }
 
   async function updateTabUrl(tabId: string, nextUrl: string) {
@@ -1754,13 +1936,15 @@ export function App() {
         tab_id: tabId,
         x,
         y,
-        w: 420,
-        h: 280,
+        w: DEFAULT_PANE_W,
+        h: DEFAULT_PANE_H,
         is_focused: true
       });
       const pane = resp.pane;
       setWorkbenchPanes((prev) => [...prev, pane]);
       await focusPane(pane.pane_id);
+      const tab = workbenchTabs.find((row) => row.tab_id === tabId);
+      await ensureLiveForPane(pane, { url: tab?.url_last });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -1779,12 +1963,10 @@ export function App() {
     setTabDropTargetId(null);
     if (!tabId || !canvasRef.current) return;
     const bounds = canvasRef.current.getBoundingClientRect();
-    const width = 420;
-    const height = 280;
-    let x = event.clientX - bounds.left - width / 2;
-    let y = event.clientY - bounds.top - height / 2;
-    x = Math.max(0, Math.min(x, bounds.width - width));
-    y = Math.max(0, Math.min(y, bounds.height - height));
+    let x = event.clientX - bounds.left - DEFAULT_PANE_W / 2;
+    let y = event.clientY - bounds.top - DEFAULT_PANE_H / 2;
+    x = Math.max(0, Math.min(x, bounds.width - DEFAULT_PANE_W));
+    y = Math.max(0, Math.min(y, bounds.height - DEFAULT_PANE_H));
     await createPaneForTab(tabId, x, y);
   }
 
@@ -1826,6 +2008,10 @@ export function App() {
 
   async function focusPane(paneId: string) {
     if (!activeWorkspaceId || !paneId) return;
+    const target = panesRef.current.find((item) => item.pane_id === paneId);
+    if (target?.tab_id && target.tab_id !== activeTabId) {
+      await setActiveTabRaw(target.tab_id);
+    }
     setWorkbenchPanes((prev) => {
       const maxZ = prev.reduce((acc, item) => Math.max(acc, item.z_index), 0);
       return prev.map((item) =>
@@ -1850,6 +2036,41 @@ export function App() {
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
+  }
+
+  async function minimizePane(pane: WorkbenchPane) {
+    await deletePane(pane.pane_id);
+  }
+
+  async function toggleMaximizePane(pane: WorkbenchPane) {
+    if (!canvasRef.current) return;
+    const stored = maximizedPanes[pane.pane_id];
+    if (stored) {
+      setMaximizedPanes((prev) => {
+        const next = { ...prev };
+        delete next[pane.pane_id];
+        return next;
+      });
+      const restored = { ...pane, ...stored };
+      setWorkbenchPanes((prev) =>
+        prev.map((row) => (row.pane_id === pane.pane_id ? restored : row))
+      );
+      await persistPaneLayout(restored);
+      return;
+    }
+
+    const bounds = canvasRef.current.getBoundingClientRect();
+    const nextW = Math.max(1, bounds.width);
+    const nextH = Math.max(1, bounds.height);
+    setMaximizedPanes((prev) => ({
+      ...prev,
+      [pane.pane_id]: { x: pane.x, y: pane.y, w: pane.w, h: pane.h }
+    }));
+    const maximized = { ...pane, x: 0, y: 0, w: nextW, h: nextH };
+    setWorkbenchPanes((prev) =>
+      prev.map((row) => (row.pane_id === pane.pane_id ? maximized : row))
+    );
+    await persistPaneLayout(maximized);
   }
 
   const tabContent = (() => {
@@ -1893,12 +2114,27 @@ export function App() {
                 {sortedWorkbenchPanes.map((pane) => {
                   const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
                   const resumeState = getEffectiveResumeState(tab);
-                  const isLivePane = liveState.attached && liveState.pane_id === pane.pane_id;
-                  const isLiveTab = liveState.attached && liveState.tab_id === pane.tab_id;
-                  const showUnloaded = resumeState === "unloaded" && !isLivePane;
-                  const showOfflineReady = resumeState === "offline_ready" && !isLivePane;
-                  const showOfflineUnavailable =
-                    resumeState === "offline_unavailable" && !isLivePane;
+                  const paneLive = liveStates[pane.pane_id] ?? null;
+                  const isLivePane = Boolean(paneLive?.attached);
+                  const isMaximized = Boolean(maximizedPanes[pane.pane_id]);
+                  const canBack = Boolean(paneLive?.attached && paneLive.can_back);
+                  const canForward = Boolean(paneLive?.attached && paneLive.can_forward);
+                  const canReload = Boolean(paneLive?.attached);
+                  const backTitle = !paneLive?.attached
+                    ? "Back disabled: pane is not live."
+                    : canBack
+                      ? "Back"
+                      : "No back history.";
+                  const forwardTitle = !paneLive?.attached
+                    ? "Forward disabled: pane is not live."
+                    : canForward
+                      ? "Forward"
+                      : "No forward history.";
+                  const reloadTitle = !paneLive?.attached
+                    ? "Reload disabled: pane is not live."
+                    : "Reload";
+                  const showOfflineReady = resumeState === "offline_ready";
+                  const showOfflineUnavailable = resumeState === "offline_unavailable";
                   const artifacts = getOfflineArtifacts(tab);
                   const screenshotRel =
                     artifacts && typeof artifacts.screenshot_relpath === "string"
@@ -1926,7 +2162,7 @@ export function App() {
                   const cacheBusy = offlineCacheState?.state === "running";
                   const cacheError =
                     cacheState?.state === "failed" || cacheState?.state === "timeout"
-                      ? cacheState.error || "Offline cache failed"
+                      ? cacheState.error || "Freeze failed"
                       : "";
                   const offlineReason = offlineUnavailableReason(tab);
                   return (
@@ -1948,30 +2184,110 @@ export function App() {
                         className="pane-header"
                         onMouseDown={(event) => startPaneDrag(event, pane, "move")}
                       >
-                        <span
-                          className="pane-color"
-                          style={{ background: tab?.color || "#94a3b8" }}
-                        />
-                        <span className="pane-title">
-                          {tab?.title_last || "Untitled tab"}
-                        </span>
-                        {isLivePane ? <span className="pane-live-label">Live</span> : null}
-                        {showUnloaded ? <span className="pane-dot unloaded" /> : null}
-                        {!showUnloaded && showOfflineReady ? (
-                          <span className="pane-dot offline" />
-                        ) : null}
-                        {showOfflineUnavailable ? (
-                          <span className="pane-dot unavailable" />
-                        ) : null}
-                        <button
-                          className="pane-close"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void deletePane(pane.pane_id);
-                          }}
-                        >
-                          x
-                        </button>
+                        <div className="pane-header-left">
+                          <span
+                            className="pane-color"
+                            style={{ background: tab?.color || "#94a3b8" }}
+                          />
+                          <span className="pane-title">
+                            {tab?.title_last || "Untitled tab"}
+                          </span>
+                        </div>
+                        <div className="pane-header-center" onMouseDown={(event) => event.stopPropagation()}>
+                          <span className="pane-nav-wrap" title={backTitle}>
+                            <button
+                              className="pane-nav-button"
+                              aria-label="Back"
+                              disabled={!canBack}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (!canBack) return;
+                                void focusPane(pane.pane_id);
+                                void callLiveForPane(pane.pane_id, "live.back", {}, { timeoutMs: 2000 });
+                              }}
+                            >
+                              <span className="pane-nav-icon" aria-hidden="true">&#8592;</span>
+                            </button>
+                          </span>
+                          <span className="pane-nav-wrap" title={forwardTitle}>
+                            <button
+                              className="pane-nav-button"
+                              aria-label="Forward"
+                              disabled={!canForward}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (!canForward) return;
+                                void focusPane(pane.pane_id);
+                                void callLiveForPane(pane.pane_id, "live.forward", {}, { timeoutMs: 2000 });
+                              }}
+                            >
+                              <span className="pane-nav-icon" aria-hidden="true">&#8594;</span>
+                            </button>
+                          </span>
+                          <span className="pane-nav-wrap" title={reloadTitle}>
+                            <button
+                              className="pane-nav-button"
+                              aria-label="Reload"
+                              disabled={!canReload}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                if (!canReload) return;
+                                void focusPane(pane.pane_id);
+                                void callLiveForPane(pane.pane_id, "live.reload", {}, { timeoutMs: 2000 });
+                              }}
+                            >
+                              <span className="pane-nav-icon" aria-hidden="true">&#8635;</span>
+                            </button>
+                          </span>
+                        </div>
+                        <div className="pane-header-right" onMouseDown={(event) => event.stopPropagation()}>
+                          <button
+                            className="pane-control-button"
+                            aria-label="Minimize"
+                            title="Minimize"
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void minimizePane(pane);
+                            }}
+                          >
+                            <span className="pane-control-icon" aria-hidden="true">&#8211;</span>
+                          </button>
+                          <button
+                            className="pane-control-button"
+                            aria-label={isMaximized ? "Restore" : "Maximize"}
+                            title={isMaximized ? "Restore" : "Maximize"}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void toggleMaximizePane(pane);
+                            }}
+                          >
+                            {isMaximized ? (
+                              <span className="pane-control-icon" aria-hidden="true">&#9632;</span>
+                            ) : (
+                              <span className="pane-control-icon" aria-hidden="true">&#9633;</span>
+                            )}
+                          </button>
+                          <button
+                            className="pane-control-button close"
+                            aria-label="Close tab"
+                            title="Close tab"
+                            disabled={!tab?.tab_id}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              if (tab?.tab_id) {
+                                void deleteTab(tab.tab_id);
+                              }
+                            }}
+                          >
+                            <span className="pane-control-icon" aria-hidden="true">&#10005;</span>
+                          </button>
+                        </div>
                       </div>
                       <div
                         className={`pane-body ${showOfflinePreview ? "offline-preview" : ""}`}
@@ -1999,7 +2315,7 @@ export function App() {
                                   void attachLive(pane);
                                 }}
                               >
-                                Load Live
+                                Live view
                               </button>
                             </div>
                           </>
@@ -2030,7 +2346,7 @@ export function App() {
                               {cacheRunning ? (
                                 <div className="pane-op">
                                   <span className="muted">
-                                    {cacheState?.status?.message || "Caching offline..."}
+                                    {cacheState?.status?.message || "Freezing offline..."}
                                   </span>
                                   <button onClick={() => void cancelOfflineCache()}>
                                     Cancel
@@ -2042,7 +2358,11 @@ export function App() {
                                   <span className="muted">{cacheError}</span>
                                   <button
                                     onClick={() => {
-                                      if (tab) void startOfflineCache(tab, "manual");
+                                      if (tab) {
+                                        void startOfflineCache(tab, "manual", {
+                                          paneId: pane.pane_id
+                                        });
+                                      }
                                     }}
                                   >
                                     Retry
@@ -2069,9 +2389,12 @@ export function App() {
                               ) : null}
                               <div className="pane-actions">
                                 <button
-                                  disabled={!showOfflineReady}
+                                  disabled={!canOfflinePreview}
                                   onClick={(event) => {
                                     event.stopPropagation();
+                                    if (isLivePane) {
+                                      void detachLive(pane.pane_id, { skipCache: true });
+                                    }
                                     setPanePreviewModes((prev) => ({
                                       ...prev,
                                       [pane.pane_id]: "offline"
@@ -2081,33 +2404,18 @@ export function App() {
                                   Offline preview
                                 </button>
                                 <button
-                                  disabled={!isLiveTab || cacheBusy}
+                                  disabled={!isLivePane || cacheBusy}
                                   onClick={(event) => {
                                     event.stopPropagation();
-                                    if (tab) void startOfflineCache(tab, "manual");
+                                    if (tab) {
+                                      void startOfflineCache(tab, "manual", {
+                                        paneId: pane.pane_id
+                                      });
+                                    }
                                   }}
                                 >
-                                  Cache Now
+                                  Freeze
                                 </button>
-                                {isLivePane ? (
-                                  <button
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      void detachLive();
-                                    }}
-                                  >
-                                    Unload
-                                  </button>
-                                ) : (
-                                  <button
-                                    onClick={(event) => {
-                                      event.stopPropagation();
-                                      void attachLive(pane);
-                                    }}
-                                  >
-                                    Load Live
-                                  </button>
-                                )}
                               </div>
                             </div>
                           </>
@@ -2124,7 +2432,7 @@ export function App() {
                   <div className="workbench-empty canvas-empty">
                     <div className="workbench-empty-title">Drag a tab into the canvas</div>
                     <div className="muted">
-                      Tabs open as offline-ready panes before you load live.
+                      Click a tab to restore its pane or drop to create a new one.
                     </div>
                   </div>
                 ) : null}
@@ -3867,7 +4175,7 @@ export function App() {
   }
 
   async function openUrl(nextUrl: string) {
-    await nativeCall("openUrl", { url: nextUrl });
+    await openUrlFromExternal(nextUrl);
   }
 
   async function openUrlFromExternal(nextUrl: string) {
@@ -3896,7 +4204,7 @@ export function App() {
           title_last: "New tab",
           url_last: url,
           color: pickTabColor(),
-          resume_state: "unloaded"
+          resume_state: "live_loading"
         });
         tabId = resp.tab.tab_id;
       } else {
@@ -3912,18 +4220,16 @@ export function App() {
         let y = 40;
         if (canvasRef.current) {
           const bounds = canvasRef.current.getBoundingClientRect();
-          const width = 420;
-          const height = 280;
-          x = Math.max(0, (bounds.width - width) * 0.5);
-          y = Math.max(0, (bounds.height - height) * 0.2);
+          x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
+          y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
         }
         const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
           workspace_id: workspaceId,
           tab_id: tabId,
           x,
           y,
-          w: 420,
-          h: 280,
+          w: DEFAULT_PANE_W,
+          h: DEFAULT_PANE_H,
           is_focused: true
         });
         paneId = resp.pane.pane_id;
@@ -3936,9 +4242,7 @@ export function App() {
       await sleep(120);
       if (paneId) {
         const pane = { pane_id: paneId, tab_id: tabId } as WorkbenchPane;
-        await attachLive(pane);
-        await callLive("live.navigate", { url }, { timeoutMs: 5000, silent: true });
-        await refreshLiveState({ silent: true });
+        await attachLive(pane, { url });
       }
     } catch (e) {
       setLiveError((e as Error).message);
@@ -4025,15 +4329,17 @@ export function App() {
   async function startOfflineCache(
     tab: WorkbenchTab,
     reason: string,
-    opts?: { timeoutMs?: number }
+    opts?: { timeoutMs?: number; paneId?: string }
   ) {
     if (!activeWorkspaceId || !tab.tab_id) return null;
-    if (!liveState.attached || liveState.tab_id !== tab.tab_id) {
-      setLiveError("Load Live to cache this tab for offline use.");
+    const paneId = opts?.paneId ?? activePane?.pane_id ?? "";
+    const paneLive = paneId ? liveStates[paneId] : null;
+    if (!paneId || !paneLive?.attached || paneLive.tab_id !== tab.tab_id) {
+      setLiveError("Freeze requires the tab to be live in the active pane.");
       return null;
     }
     if (offlineCacheState?.state === "running") {
-      setLiveError("Offline cache already running.");
+      setLiveError("Freeze already running.");
       return null;
     }
     const runToken = ++offlineCacheRunRef.current;
@@ -4049,7 +4355,8 @@ export function App() {
       const start = await nativeCall<{ ok: boolean; op_id: string }>("offline.cacheNow", {
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
-        url: liveState.url || tab.url_last || "",
+        pane_id: paneId,
+        url: paneLive?.url || tab.url_last || "",
         reason,
         max_mhtml_mb: offlineCacheMaxMb,
         capture_scroll: true,
@@ -4074,7 +4381,7 @@ export function App() {
         }
       );
       if (final.state !== "success") {
-        const msg = final.error || final.message || "Offline cache failed";
+        const msg = final.error || final.message || "Freeze failed";
         setOfflineCacheState((prev) =>
           prev ? { ...prev, state: "failed", error: msg, status: final } : prev
         );
@@ -4087,11 +4394,11 @@ export function App() {
     } catch (e) {
       if (e instanceof OpCancelledError) {
         setOfflineCacheState((prev) =>
-          prev ? { ...prev, state: "canceled", error: "Offline cache canceled" } : prev
+          prev ? { ...prev, state: "canceled", error: "Freeze canceled" } : prev
         );
       } else if (e instanceof OpTimedOutError) {
         setOfflineCacheState((prev) =>
-          prev ? { ...prev, state: "timeout", error: "Offline cache timed out" } : prev
+          prev ? { ...prev, state: "timeout", error: "Freeze timed out" } : prev
         );
       } else {
         setOfflineCacheState((prev) =>
@@ -4115,16 +4422,18 @@ export function App() {
       // ignore
     }
     setOfflineCacheState((prev) =>
-      prev ? { ...prev, state: "canceled", error: "Offline cache canceled" } : prev
+      prev ? { ...prev, state: "canceled", error: "Freeze canceled" } : prev
     );
   }
 
-  async function maybeCacheLiveTab(reason: string) {
-    if (!liveState.attached || !liveState.tab_id) return;
-    const tab = workbenchTabs.find((row) => row.tab_id === liveState.tab_id);
+  async function maybeCacheLiveTab(reason: string, paneId?: string) {
+    const targetPaneId = paneId ?? activePane?.pane_id ?? "";
+    const state = targetPaneId ? liveStates[targetPaneId] : null;
+    if (!state?.attached || !state.tab_id) return;
+    const tab = workbenchTabs.find((row) => row.tab_id === state.tab_id);
     if (!tab) return;
     try {
-      await startOfflineCache(tab, reason);
+      await startOfflineCache(tab, reason, { paneId: targetPaneId });
     } catch {
       // handled in startOfflineCache
     }
@@ -4680,23 +4989,19 @@ export function App() {
                 </button>
                 <div className="tab-list">
                   {sortedWorkbenchTabs.map((tab) => {
-                    const resumeState = getEffectiveResumeState(tab);
-                    const isLiveTab = liveState.attached && liveState.tab_id === tab.tab_id;
-                    const showUnloaded = resumeState === "unloaded" && !isLiveTab;
-                    const showOfflineReady = resumeState === "offline_ready" && !isLiveTab;
-                    const showOfflineUnavailable =
-                      resumeState === "offline_unavailable" && !isLiveTab;
+                    const hasPane = workbenchPanes.some((pane) => pane.tab_id === tab.tab_id);
+                    const isMinimized = !hasPane;
                     return (
                       <div
                         key={tab.tab_id}
-                        className={`tab-row ${activeTabId === tab.tab_id ? "active" : ""} ${isLiveTab ? "live" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""
+                        className={`tab-row ${activeTabId === tab.tab_id ? "active" : ""} ${isMinimized ? "minimized" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""
                           }`}
                         draggable
                         onDragStart={(event) => handleTabDragStart(tab.tab_id, event)}
                         onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
                         onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
                         onDragEnd={handleTabDragEnd}
-                        onClick={() => void selectTab(tab.tab_id)}
+                        onClick={() => void activateTabFromSidebar(tab.tab_id)}
                       >
                         <span
                           className="tab-color"
@@ -4705,12 +5010,8 @@ export function App() {
                         <span className="tab-title">
                           {tab.title_last || "Untitled tab"}
                         </span>
-                        {showUnloaded ? <span className="status-dot unloaded" /> : null}
-                        {!showUnloaded && showOfflineReady ? (
-                          <span className="status-dot offline" />
-                        ) : null}
-                        {showOfflineUnavailable ? (
-                          <span className="status-dot unavailable" />
+                        {isMinimized ? (
+                          <span className="status-dot minimized" title="Minimized (no pane)" />
                         ) : null}
                         <button
                           className="tab-close"
@@ -4817,92 +5118,7 @@ export function App() {
         </aside>
         <div className="main">
           <div className="topbar">
-            <div className="tabstrip">
-              <button
-                className="tabstrip-new"
-                onClick={() => void createWorkbenchTab()}
-                disabled={!activeWorkspaceId}
-              >
-                +
-              </button>
-              <div className="tabstrip-list">
-                {sortedWorkbenchTabs.map((tab) => {
-                  const resumeState = getEffectiveResumeState(tab);
-                  const isLiveTab = liveState.attached && liveState.tab_id === tab.tab_id;
-                  const showUnloaded = resumeState === "unloaded" && !isLiveTab;
-                  const showOfflineReady = resumeState === "offline_ready" && !isLiveTab;
-                  const showOfflineUnavailable =
-                    resumeState === "offline_unavailable" && !isLiveTab;
-                  return (
-                    <div
-                      key={tab.tab_id}
-                      className={`tabstrip-item ${activeTabId === tab.tab_id ? "active" : ""} ${isLiveTab ? "live" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""
-                        }`}
-                      draggable
-                      onDragStart={(event) => handleTabDragStart(tab.tab_id, event)}
-                      onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
-                      onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
-                      onDragEnd={handleTabDragEnd}
-                      onClick={() => void selectTab(tab.tab_id)}
-                    >
-                      <span
-                        className="tab-color"
-                        style={{ background: tab.color || "#94a3b8" }}
-                      />
-                      <span className="tab-title">
-                        {tab.title_last || "Untitled"}
-                      </span>
-                      {showUnloaded ? <span className="status-dot unloaded" /> : null}
-                      {!showUnloaded && showOfflineReady ? (
-                        <span className="status-dot offline" />
-                      ) : null}
-                      {showOfflineUnavailable ? (
-                        <span className="status-dot unavailable" />
-                      ) : null}
-                      <button
-                        className="tab-close"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void deleteTab(tab.tab_id);
-                        }}
-                      >
-                        x
-                      </button>
-                    </div>
-                  );
-                })}
-                {!sortedWorkbenchTabs.length ? (
-                  <div className="tabstrip-empty">No tabs</div>
-                ) : null}
-              </div>
-            </div>
             <div className="address-bar">
-              <div className="nav-controls">
-                <button
-                  onClick={() => void callLive("live.back", {}, { timeoutMs: 2000 })}
-                  disabled={!liveAttachedToActive || !liveState.can_back}
-                >
-                  Back
-                </button>
-                <button
-                  onClick={() => void callLive("live.forward", {}, { timeoutMs: 2000 })}
-                  disabled={!liveAttachedToActive || !liveState.can_forward}
-                >
-                  Forward
-                </button>
-                <button
-                  onClick={() => void callLive("live.reload", {}, { timeoutMs: 2000 })}
-                  disabled={!liveAttachedToActive}
-                >
-                  Reload
-                </button>
-                <button
-                  onClick={() => void callLive("live.stop", {}, { timeoutMs: 2000 })}
-                  disabled={!liveAttachedToActive || !liveState.loading}
-                >
-                  Stop
-                </button>
-              </div>
               <input
                 value={addressValue}
                 onChange={(event) => setAddressValue(event.target.value)}
@@ -4926,30 +5142,6 @@ export function App() {
                 placeholder="Search or enter URL"
                 disabled={!activeTabId || activePaneIsOfflinePreview}
               />
-              <button
-                className="button primary"
-                onClick={() => void commitAddress()}
-                disabled={!activeTabId || activePaneIsOfflinePreview}
-              >
-                Set
-              </button>
-              {liveAttachedToActive ? (
-                <button onClick={() => void detachLive()}>Unload</button>
-              ) : (
-                <button
-                  onClick={() => (activePaneForLive ? void attachLive(activePaneForLive) : null)}
-                  disabled={!activePaneForLive || !activeTabId}
-                  title={
-                    !activeTabId
-                      ? "No tab selected. Create or select a tab first."
-                      : !activePaneForLive
-                        ? "No pane available. Drag a tab into the canvas or create a new tab."
-                        : undefined
-                  }
-                >
-                  Load Live
-                </button>
-              )}
             </div>
           </div>
           <div className={contentClassName}>{tabContent}</div>
