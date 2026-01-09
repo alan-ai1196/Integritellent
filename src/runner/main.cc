@@ -6520,10 +6520,11 @@ namespace aw::runner
     InitLogging(log_path);
 
     const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
-    auto app_exe = ResolveExecutablePath(exe_dir / "AgenticWorkspace.exe");
+    auto app_exe = ResolveExecutablePath(exe_dir / "Integritellent.exe");
     if (!app_exe)
     {
-      app_exe = ResolveExecutablePath(exe_dir / "Integritellent.exe");
+      // Legacy fallback for old build output
+      app_exe = ResolveExecutablePath(exe_dir / "AgenticWorkspace.exe");
     }
     if (!app_exe)
     {

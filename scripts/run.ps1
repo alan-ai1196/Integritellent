@@ -13,7 +13,7 @@ function Resolve-RepoRoot {
 }
 
 $root = Resolve-RepoRoot
-$exe = Join-Path $root "$BuildDir\\bin\\$Config\\AgenticWorkspace.exe"
+$exe = Join-Path $root "$BuildDir\\bin\\$Config\\Integritellent.exe"
 if (-not (Test-Path $exe)) { throw "Executable not found: $exe (run build.ps1 first)" }
 
 $exeDir = Split-Path -Parent $exe

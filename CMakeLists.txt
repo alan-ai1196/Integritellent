@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.26)
 
-project(AgenticWorkspace LANGUAGES C CXX)
+project(Integritellent LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -98,7 +98,7 @@ if (TARGET libcef_dll_wrapper)
 endif()
 
 
-add_executable(AgenticWorkspace WIN32
+add_executable(Integritellent WIN32
   src/app/main.cc
   src/app/offline_cache_manager.cc
   src/app/offline_cache_manager.h
@@ -238,7 +238,7 @@ add_executable(IntegritellentRunner
   src/store/store_worker.h
 )
 
-target_include_directories(AgenticWorkspace PRIVATE
+target_include_directories(Integritellent PRIVATE
   "${AW_GENERATED_SRC_DIR}"
   "${AW_ROOT_DIR}/src"
   "${AW_CEF_ROOT}"
@@ -250,7 +250,7 @@ target_include_directories(IntegritellentRunner PRIVATE
   "${AW_CEF_ROOT}"
 )
 
-target_compile_definitions(AgenticWorkspace PRIVATE
+target_compile_definitions(Integritellent PRIVATE
   INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
   UNICODE
   _UNICODE
@@ -266,7 +266,7 @@ target_compile_definitions(IntegritellentRunner PRIVATE
   WIN32_LEAN_AND_MEAN
 )
 
-target_link_libraries(AgenticWorkspace PRIVATE
+target_link_libraries(Integritellent PRIVATE
   libcef_dll_wrapper
   libcef_lib
   ${CEF_STANDARD_LIBS}
@@ -292,7 +292,7 @@ target_link_libraries(IntegritellentRunner PRIVATE
   bcrypt
 )
 
-target_compile_options(AgenticWorkspace PRIVATE
+target_compile_options(Integritellent PRIVATE
   $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
 )
 
@@ -300,7 +300,7 @@ target_compile_options(IntegritellentRunner PRIVATE
   $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
 )
 
-set_target_properties(AgenticWorkspace PROPERTIES
+set_target_properties(Integritellent PROPERTIES
   VS_DEBUGGER_WORKING_DIRECTORY "${AW_ROOT_DIR}"
 )
 
@@ -308,7 +308,7 @@ set_target_properties(AgenticWorkspace PROPERTIES
 set(AW_OUT_CFG_DIR "${AW_OUTPUT_DIR}/$<CONFIG>")
 
 # Copy the entire config-specific binary directory (includes subdirs like swiftshader/).
-add_custom_command(TARGET AgenticWorkspace POST_BUILD
+add_custom_command(TARGET Integritellent POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF binaries from: ${CEF_BINARY_DIR}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory
           "${CEF_BINARY_DIR}"
@@ -327,7 +327,7 @@ add_custom_command(TARGET IntegritellentRunner POST_BUILD
 
 # Copy resources to bin/<Config> (pak files + locales).
 if (EXISTS "${CEF_RESOURCE_DIR}")
-  add_custom_command(TARGET AgenticWorkspace POST_BUILD
+  add_custom_command(TARGET Integritellent POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF resources from: ${CEF_RESOURCE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CEF_RESOURCE_DIR}"
@@ -344,10 +344,10 @@ if (EXISTS "${CEF_RESOURCE_DIR}")
   )
 endif()
 
-# Backward compatibility: keep old runner name for one release cycle.
-add_custom_command(TARGET IntegritellentRunner POST_BUILD
+# Backward compatibility: keep old app exe name for one release cycle.
+add_custom_command(TARGET Integritellent POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          "$<TARGET_FILE:IntegritellentRunner>"
-          "$<TARGET_FILE_DIR:IntegritellentRunner>/AgenticWorkspaceRunner.exe"
+          "$<TARGET_FILE:Integritellent>"
+          "$<TARGET_FILE_DIR:Integritellent>/AgenticWorkspace.exe"
   VERBATIM
 )

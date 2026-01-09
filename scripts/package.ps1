@@ -66,7 +66,7 @@ function Ensure-NativeBuild {
     & (Join-Path $Root "scripts/configure.ps1") -BuildDir "out/build"
   }
   $binDir = Join-Path $buildRoot "bin/$ConfigName"
-  $appExe = Join-Path $binDir "AgenticWorkspace.exe"
+  $appExe = Join-Path $binDir "Integritellent.exe"
   $runnerExe = Join-Path $binDir "IntegritellentRunner.exe"
   if ((-not (Test-Path $appExe)) -or (-not (Test-Path $runnerExe))) {
     & (Join-Path $Root "scripts/build.ps1") -BuildDir "out/build" -Config $ConfigName
@@ -169,7 +169,7 @@ New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
 $buildBin = Join-Path $root "out/build/bin/$Config"
 $uiDist = Join-Path $root "apps/ui/dist"
 
-Copy-Item -Path (Join-Path $buildBin "AgenticWorkspace.exe") -Destination (Join-Path $stageRoot "Integritellent.exe") -Force
+Copy-Item -Path (Join-Path $buildBin "Integritellent.exe") -Destination (Join-Path $stageRoot "Integritellent.exe") -Force
 Copy-Item -Path (Join-Path $buildBin "IntegritellentRunner.exe") -Destination (Join-Path $stageRoot "IntegritellentRunner.exe") -Force
 
 $cefFiles = @(
