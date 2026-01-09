@@ -3002,25 +3002,29 @@ namespace aw
 
       if (method == "workspace.create")
       {
+        spdlog::info("[aw] workspace.create: IPC request received");
         auto worker = main_window_->store_worker();
         if (!worker)
         {
+          spdlog::error("[aw] workspace.create: store worker not ready");
           callback->Failure(409, "store worker not ready");
           return true;
         }
         const auto name = params.value("name", "Workspace");
         const auto layout_version_raw = params.value("layout_version", "");
         const bool set_default = params.value("set_default", false);
+        spdlog::info("[aw] workspace.create: name=\"{}\" set_default={}", name, set_default);
         std::optional<std::string> ui_prefs_json;
         if (params.contains("ui_prefs"))
         {
-          const auto& prefs = params.at("ui_prefs");
+          const auto &prefs = params.at("ui_prefs");
           if (prefs.is_null())
           {
             ui_prefs_json = std::nullopt;
           }
           else if (!prefs.is_object())
           {
+            spdlog::error("[aw] workspace.create: ui_prefs must be an object");
             callback->Failure(400, "workspace.create: ui_prefs must be an object");
             return true;
           }
@@ -3032,6 +3036,7 @@ namespace aw
             }
             catch (const std::exception &e)
             {
+              spdlog::error("[aw] workspace.create: ui_prefs parse error: {}", e.what());
               callback->Failure(400, e.what());
               return true;
             }
@@ -3045,10 +3050,14 @@ namespace aw
                                    {
         aw::store::WorkspaceRow row;
         std::string err;
+        spdlog::info("[aw] workspace.create: calling StoreApi::CreateWorkspace");
         if (!api.CreateWorkspace(name, layout_version, ui_prefs_json, set_default,
                                  &row, &err)) {
+          spdlog::error("[aw] workspace.create: CreateWorkspace failed: {}",
+                        err.empty() ? "(no error message)" : err);
           return ErrorResponse(500, err.empty() ? "CreateWorkspace failed" : err);
         }
+        spdlog::info("[aw] workspace.create: success workspace_id={}", row.workspace_id);
         nlohmann::json resp;
         resp["ok"] = true;
         resp["workspace"] = WorkspaceRowToJson(row);
@@ -3088,7 +3097,7 @@ namespace aw
 
         if (params.contains("layout_version"))
         {
-          const auto& lv = params.at("layout_version");
+          const auto &lv = params.at("layout_version");
           if (lv.is_null())
           {
             layout_version = std::nullopt;
@@ -3106,7 +3115,7 @@ namespace aw
 
         if (params.contains("ui_prefs"))
         {
-          const auto& prefs = params.at("ui_prefs");
+          const auto &prefs = params.at("ui_prefs");
           if (prefs.is_null())
           {
             ui_prefs_json = std::nullopt;
@@ -3410,7 +3419,7 @@ namespace aw
         std::optional<std::string> last_scroll_json;
         if (params.contains("last_scroll"))
         {
-          const auto& scroll = params.at("last_scroll");
+          const auto &scroll = params.at("last_scroll");
           if (scroll.is_null())
           {
             last_scroll_json = std::nullopt;
@@ -3437,7 +3446,7 @@ namespace aw
         std::optional<std::string> offline_artifacts_json;
         if (params.contains("offline_artifacts"))
         {
-          const auto& artifacts = params.at("offline_artifacts");
+          const auto &artifacts = params.at("offline_artifacts");
           if (artifacts.is_null())
           {
             offline_artifacts_json = std::nullopt;
@@ -3539,7 +3548,7 @@ namespace aw
         }
         if (params.contains("last_scroll"))
         {
-          const auto& scroll = params.at("last_scroll");
+          const auto &scroll = params.at("last_scroll");
           if (scroll.is_null())
           {
             last_scroll_json = std::nullopt;
@@ -3564,7 +3573,7 @@ namespace aw
         }
         if (params.contains("offline_artifacts"))
         {
-          const auto& artifacts = params.at("offline_artifacts");
+          const auto &artifacts = params.at("offline_artifacts");
           if (artifacts.is_null())
           {
             offline_artifacts_json = std::nullopt;
@@ -3660,7 +3669,7 @@ namespace aw
         std::vector<std::string> ordered_ids;
         if (params.contains("tab_ids") && params.at("tab_ids").is_array())
         {
-          for (const auto& entry : params.at("tab_ids"))
+          for (const auto &entry : params.at("tab_ids"))
           {
             if (entry.is_string())
             {
@@ -3832,10 +3841,14 @@ namespace aw
         std::optional<bool> is_focused;
         std::optional<std::string> tab_id;
 
-        if (params.contains("x") && params.at("x").is_number()) x = params.at("x").get<double>();
-        if (params.contains("y") && params.at("y").is_number()) y = params.at("y").get<double>();
-        if (params.contains("w") && params.at("w").is_number()) w = params.at("w").get<double>();
-        if (params.contains("h") && params.at("h").is_number()) h = params.at("h").get<double>();
+        if (params.contains("x") && params.at("x").is_number())
+          x = params.at("x").get<double>();
+        if (params.contains("y") && params.at("y").is_number())
+          y = params.at("y").get<double>();
+        if (params.contains("w") && params.at("w").is_number())
+          w = params.at("w").get<double>();
+        if (params.contains("h") && params.at("h").is_number())
+          h = params.at("h").get<double>();
         if (params.contains("z_index") && params.at("z_index").is_number_integer())
           z_index = params.at("z_index").get<int64_t>();
         if (params.contains("is_focused") && params.at("is_focused").is_boolean())
@@ -3921,7 +3934,7 @@ namespace aw
         std::vector<std::string> ordered_ids;
         if (params.contains("pane_ids") && params.at("pane_ids").is_array())
         {
-          for (const auto& entry : params.at("pane_ids"))
+          for (const auto &entry : params.at("pane_ids"))
           {
             if (entry.is_string())
             {

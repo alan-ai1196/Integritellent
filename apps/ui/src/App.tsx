@@ -565,6 +565,7 @@ export function App() {
   const [addressValue, setAddressValue] = useState<string>("");
   const [workspaceSearch, setWorkspaceSearch] = useState<string>("");
   const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
+  const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
   const [sidebarSectionsOpen, setSidebarSectionsOpen] = useState<Record<string, boolean>>({
@@ -1423,22 +1424,37 @@ export function App() {
   }
 
   async function createWorkspace() {
-    const name = window.prompt("Workspace name", "New workspace");
-    if (name === null) return;
+    console.log("ui:create-workspace:click");
+    if (workspaceCreating) {
+      console.log("ui:create-workspace:already-creating");
+      return;
+    }
+    setWorkspaceCreating(true);
     setWorkspaceActionError("");
     try {
+      // Auto-generate workspace name
+      const existingCount = workspaces.length;
+      const autoName = existingCount === 0 ? "My Workspace" : `Workspace ${existingCount + 1}`;
+      console.log("ui:create-workspace:calling-ipc name=", autoName);
       const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
         "workspace.create",
         {
-          name: name.trim() || "Workspace",
+          name: autoName,
           set_default: workspaces.length === 0
-        }
+        },
+        { timeoutMs: 15000 }
       );
+      console.log("ui:create-workspace:ipc-success workspace_id=", resp.workspace?.workspace_id);
       const workspace = resp.workspace;
       setWorkspaces((prev) => [...prev, workspace]);
       await switchWorkspace(workspace.workspace_id);
+      console.log("ui:create-workspace:switched");
     } catch (e) {
-      setWorkspaceActionError((e as Error).message);
+      const errMsg = (e as Error).message || "Failed to create workspace";
+      console.error("ui:create-workspace:error", errMsg);
+      setWorkspaceActionError(errMsg);
+    } finally {
+      setWorkspaceCreating(false);
     }
   }
 
@@ -1794,7 +1810,17 @@ export function App() {
                 <div className="muted">
                   Workspaces store tabs, panes, and offline cache state.
                 </div>
-                <button onClick={() => void createWorkspace()}>Create workspace</button>
+                <button
+                  onClick={() => void createWorkspace()}
+                  disabled={workspaceCreating}
+                >
+                  {workspaceCreating ? "Creating..." : "Create workspace"}
+                </button>
+                {workspaceActionError ? (
+                  <div className="muted" style={{ marginTop: 8, color: "#ef4444" }}>
+                    {workspaceActionError}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div
@@ -4489,8 +4515,12 @@ export function App() {
           <div className="sidebar-block workspace-switcher">
             <div className="sidebar-block-header">
               <div className="sidebar-title">Workspaces</div>
-              <button className="mini-button" onClick={() => void createWorkspace()}>
-                New
+              <button
+                className="mini-button"
+                onClick={() => void createWorkspace()}
+                disabled={workspaceCreating}
+              >
+                {workspaceCreating ? "..." : "New"}
               </button>
             </div>
             <input
@@ -4711,8 +4741,8 @@ export function App() {
               <button
                 key={section}
                 className={`sidebar-link ${activeSection === "Settings" && settingsSection === section
-                    ? "active"
-                    : ""
+                  ? "active"
+                  : ""
                   }`}
                 onClick={() => {
                   setActiveSection("Settings");
