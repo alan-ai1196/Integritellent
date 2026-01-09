@@ -6,7 +6,6 @@
 #include <utility>
 
 #include "app/cef/ipc_router.h"
-#include "app/cef/scheme_handler.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "include/cef_task.h"
@@ -720,10 +719,9 @@ namespace aw
 
   void MainWindow::CreateBrowsers()
   {
-    CefRegisterSchemeHandlerFactory("app", "ui",
-                                    new UiSchemeHandlerFactory(config_.ui_dist_dir));
-    CefRegisterSchemeHandlerFactory("app", "offline",
-                                    new OfflineSchemeHandlerFactory(util::GetAppDataDir()));
+    // Scheme handler factories are registered in main.cc immediately after CefInitialize.
+    // This ensures the app:// scheme is ready before any browser is created.
+    spdlog::info("Navigating UI to app://ui/index.html");
 
     RECT client;
     GetClientRect(hwnd_, &client);
@@ -738,11 +736,11 @@ namespace aw
     CefBrowserSettings ui_settings;
     auto ipc_router = new IpcRouter(this);
     ui_handler_ = new ClientHandler(BrowserRole::kUi, this, ipc_router);
-    CefRequestContextSettings ui_ctx_settings;
-    ui_ctx_settings.persist_session_cookies = 0;
-    auto ui_context = CefRequestContext::CreateContext(ui_ctx_settings, nullptr);
+    // Use the global request context (nullptr) so that scheme handler factories
+    // registered via CefRegisterSchemeHandlerFactory are available.
+    // Custom request contexts do NOT automatically inherit global scheme handlers.
     CefBrowserHost::CreateBrowser(ui_info, ui_handler_, "app://ui/index.html",
-                                  ui_settings, nullptr, ui_context);
+                                  ui_settings, nullptr, nullptr);
 
     // Web browser (live pane).
     CefWindowInfo web_info;

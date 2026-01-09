@@ -184,23 +184,15 @@ namespace aw
       {
         request_url_ = request->GetURL();
 
-        spdlog::info("UiFileResourceHandler: request_url={}", request_url_);
-        spdlog::info("UiFileResourceHandler: ui_dist_dir={}", ui_dist_dir_.string());
-
         const auto candidate = MapAppUiUrlToPath(ui_dist_dir_, request_url_);
-        spdlog::info("UiFileResourceHandler: candidate={}", candidate.string());
         if (!candidate.empty())
         {
           const auto canonical = util::TryCanonicalize(candidate);
           const auto canonical_root = util::TryCanonicalize(ui_dist_dir_);
-          spdlog::info("UiFileResourceHandler: canonical={}, canonical_root={}",
-                       canonical ? canonical->string() : "nullopt",
-                       canonical_root ? canonical_root->string() : "nullopt");
           if (canonical && canonical_root &&
               util::IsPathWithinRoot(*canonical, *canonical_root))
           {
             data_ = util::ReadFileBytes(*canonical);
-            spdlog::info("UiFileResourceHandler: data_={}", data_.has_value() ? "loaded" : "nullopt");
             mime_type_ = GuessMimeTypeFromPath(*canonical);
           }
           else

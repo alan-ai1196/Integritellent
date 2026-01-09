@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "app/cef/client_app.h"
+#include "app/cef/scheme_handler.h"
 #include "app/win/main_window.h"
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
@@ -331,6 +332,14 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
     spdlog::error("CefInitialize failed");
     return 1;
   }
+
+  // Register scheme handler factories immediately after CefInitialize, before any browser creation.
+  // This ensures the app:// scheme is ready for the UI browser.
+  const bool ui_reg = CefRegisterSchemeHandlerFactory("app", "ui",
+                                                      new aw::UiSchemeHandlerFactory(ui_dist_dir));
+  const bool offline_reg = CefRegisterSchemeHandlerFactory("app", "offline",
+                                                           new aw::OfflineSchemeHandlerFactory(aw::util::GetAppDataDir()));
+  spdlog::info("Registered custom scheme: app:// (hosts: ui={}, offline={})", ui_reg, offline_reg);
 
   aw::AppStartupConfig cfg;
   cfg.repo_root = repo_root;

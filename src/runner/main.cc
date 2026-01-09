@@ -3788,7 +3788,7 @@ namespace aw::runner
     return true;
   }
 
-    bool RunShareSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+  bool RunShareSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                          std::string *report,
                          std::string *error)
   {
@@ -4303,7 +4303,6 @@ namespace aw::runner
     }
     return out.ok;
   }
-
 
   bool RunWorkspaceSelfcheck(std::string *warning, std::string *error)
   {
@@ -5745,10 +5744,12 @@ namespace aw::runner
   public:
     void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override
     {
-      registrar->AddCustomScheme("app",
-                                 CEF_SCHEME_OPTION_STANDARD |
-                                     CEF_SCHEME_OPTION_SECURE |
-                                     CEF_SCHEME_OPTION_CORS_ENABLED);
+      // FETCH_ENABLED is required for navigation to work in modern CEF (M89+).
+      const int flags = CEF_SCHEME_OPTION_STANDARD |
+                        CEF_SCHEME_OPTION_SECURE |
+                        CEF_SCHEME_OPTION_CORS_ENABLED |
+                        CEF_SCHEME_OPTION_FETCH_ENABLED;
+      registrar->AddCustomScheme("app", flags);
     }
 
     void OnBeforeCommandLineProcessing(const CefString &process_type,
@@ -6039,24 +6040,24 @@ namespace aw::runner
           state.tab_id != params_.tab2_id)
       {
         Finish(false, "live switch state mismatch attached=" +
-                           std::string(state.attached ? "true" : "false") +
-                           " pane_id=" + state.pane_id +
-                           " tab_id=" + state.tab_id +
-                           " expected_pane_id=" + params_.pane2_id +
-                           " expected_tab_id=" + params_.tab2_id);
+                          std::string(state.attached ? "true" : "false") +
+                          " pane_id=" + state.pane_id +
+                          " tab_id=" + state.tab_id +
+                          " expected_pane_id=" + params_.pane2_id +
+                          " expected_tab_id=" + params_.tab2_id);
         return;
       }
       if (state.attached_count != 1)
       {
         Finish(false, "live attached_count expected 1 actual=" +
-                           std::to_string(state.attached_count));
+                          std::to_string(state.attached_count));
         return;
       }
       if (state.attach_generation <= first_attach_generation_)
       {
         Finish(false, "attach generation did not advance first=" +
-                           std::to_string(first_attach_generation_) +
-                           " current=" + std::to_string(state.attach_generation));
+                          std::to_string(first_attach_generation_) +
+                          " current=" + std::to_string(state.attach_generation));
         return;
       }
 
@@ -6388,8 +6389,7 @@ namespace aw::runner
         params, [&](const LivePaneSelfcheck::Result &r)
         {
           result = r;
-          CefQuitMessageLoop();
-        });
+          CefQuitMessageLoop(); });
 
     CefPostTask(TID_UI, new LambdaTask([selfcheck]()
                                        { selfcheck->Start(); }));
@@ -7078,20 +7078,21 @@ namespace aw::runner
 
     auto state = std::make_shared<WaitState>();
     CefPostTask(TID_UI, new LambdaTask([devtools, method, params, state]()
-                                       {
-      devtools->Execute(method, params,
-                        [state](bool ok, const nlohmann::json& payload,
-                                const std::string& error) {
-                          std::lock_guard<std::mutex> lock(state->mu);
-                          if (state->done) {
-                            return;
-                          }
-                          state->result.ok = ok;
-                          state->result.payload = payload;
-                          state->result.error = error;
-                          state->done = true;
-                          state->cv.notify_all();
-                        }); }));
+                                       { devtools->Execute(method, params,
+                                                           [state](bool ok, const nlohmann::json &payload,
+                                                                   const std::string &error)
+                                                           {
+                                                             std::lock_guard<std::mutex> lock(state->mu);
+                                                             if (state->done)
+                                                             {
+                                                               return;
+                                                             }
+                                                             state->result.ok = ok;
+                                                             state->result.payload = payload;
+                                                             state->result.error = error;
+                                                             state->done = true;
+                                                             state->cv.notify_all();
+                                                           }); }));
 
     std::unique_lock<std::mutex> lock(state->mu);
     if (!state->cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
@@ -7909,8 +7910,7 @@ namespace aw::runner
 
       CefPostTask(TID_UI, new LambdaTask([]()
                                          { CefQuitMessageLoop(); }));
-      spdlog::info("QuickResume: orchestrator end ok={}", ok ? "true" : "false");
-    });
+      spdlog::info("QuickResume: orchestrator end ok={}", ok ? "true" : "false"); });
 
     spdlog::info("QuickResume: message loop start");
     CefRunMessageLoop();
