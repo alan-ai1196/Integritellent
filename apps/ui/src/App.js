@@ -266,6 +266,7 @@ export function App() {
     const [addressValue, setAddressValue] = useState("");
     const [workspaceSearch, setWorkspaceSearch] = useState("");
     const [workspaceActionError, setWorkspaceActionError] = useState("");
+    const [workspaceCreating, setWorkspaceCreating] = useState(false);
     const [draggingTabId, setDraggingTabId] = useState(null);
     const [tabDropTargetId, setTabDropTargetId] = useState(null);
     const [sidebarSectionsOpen, setSidebarSectionsOpen] = useState({
@@ -1108,21 +1109,35 @@ export function App() {
         });
     }
     async function createWorkspace() {
-        const name = window.prompt("Workspace name", "New workspace");
-        if (name === null)
+        console.log("ui:create-workspace:click");
+        if (workspaceCreating) {
+            console.log("ui:create-workspace:already-creating");
             return;
+        }
+        setWorkspaceCreating(true);
         setWorkspaceActionError("");
         try {
+            // Auto-generate workspace name
+            const existingCount = workspaces.length;
+            const autoName = existingCount === 0 ? "My Workspace" : `Workspace ${existingCount + 1}`;
+            console.log("ui:create-workspace:calling-ipc name=", autoName);
             const resp = await nativeCall("workspace.create", {
-                name: name.trim() || "Workspace",
+                name: autoName,
                 set_default: workspaces.length === 0
-            });
+            }, { timeoutMs: 15000 });
+            console.log("ui:create-workspace:ipc-success workspace_id=", resp.workspace?.workspace_id);
             const workspace = resp.workspace;
             setWorkspaces((prev) => [...prev, workspace]);
             await switchWorkspace(workspace.workspace_id);
+            console.log("ui:create-workspace:switched");
         }
         catch (e) {
-            setWorkspaceActionError(e.message);
+            const errMsg = e.message || "Failed to create workspace";
+            console.error("ui:create-workspace:error", errMsg);
+            setWorkspaceActionError(errMsg);
+        }
+        finally {
+            setWorkspaceCreating(false);
         }
     }
     async function renameWorkspace(workspace) {
@@ -1459,7 +1474,7 @@ export function App() {
         switch (activeSection) {
             case "Workbench": {
                 const hasWorkspace = Boolean(activeWorkspaceId);
-                return (_jsxs("div", { className: "workbench-shell", children: [workbenchLoading ? (_jsx("div", { className: "workbench-banner", children: "Loading workbench..." })) : null, workbenchError ? (_jsx("div", { className: "workbench-banner error", children: workbenchError })) : null, liveError ? _jsx("div", { className: "workbench-banner error", children: liveError }) : null, !hasWorkspace ? (_jsxs("div", { className: "workbench-empty", children: [_jsx("div", { className: "workbench-empty-title", children: "Create your first workspace" }), _jsx("div", { className: "muted", children: "Workspaces store tabs, panes, and offline cache state." }), _jsx("button", { onClick: () => void createWorkspace(), children: "Create workspace" })] })) : (_jsxs("div", { className: `workbench-canvas ${draggingTabId ? "dragging" : ""}`, ref: canvasRef, onDragOver: handleCanvasDragOver, onDrop: (event) => void handleCanvasDrop(event), children: [sortedWorkbenchPanes.map((pane) => {
+                return (_jsxs("div", { className: "workbench-shell", children: [workbenchLoading ? (_jsx("div", { className: "workbench-banner", children: "Loading workbench..." })) : null, workbenchError ? (_jsx("div", { className: "workbench-banner error", children: workbenchError })) : null, liveError ? _jsx("div", { className: "workbench-banner error", children: liveError }) : null, !hasWorkspace ? (_jsxs("div", { className: "workbench-empty", children: [_jsx("div", { className: "workbench-empty-title", children: "Create your first workspace" }), _jsx("div", { className: "muted", children: "Workspaces store tabs, panes, and offline cache state." }), _jsx("button", { onClick: () => void createWorkspace(), disabled: workspaceCreating, children: workspaceCreating ? "Creating..." : "Create workspace" }), workspaceActionError ? (_jsx("div", { className: "muted", style: { marginTop: 8, color: "#ef4444" }, children: workspaceActionError })) : null] })) : (_jsxs("div", { className: `workbench-canvas ${draggingTabId ? "dragging" : ""}`, ref: canvasRef, onDragOver: handleCanvasDragOver, onDrop: (event) => void handleCanvasDrop(event), children: [sortedWorkbenchPanes.map((pane) => {
                                     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
                                     const resumeState = getEffectiveResumeState(tab);
                                     const isLivePane = liveState.attached && liveState.pane_id === pane.pane_id;
@@ -2671,7 +2686,7 @@ export function App() {
         }
     }
     const contentClassName = activeSection === "Workbench" ? "content workbench-content" : "content";
-    return (_jsxs("div", { className: "app", children: [_jsxs("div", { className: "app-shell", children: [_jsxs("aside", { className: "sidebar", children: [_jsxs("div", { className: "sidebar-header", children: [_jsxs("div", { className: "brand", children: [_jsx("div", { className: "brand-title", children: "Integritellent" }), _jsx("div", { className: "brand-subtitle", children: "Public v0" })] }), effectiveDeveloperMode ? _jsx("span", { className: "dev-pill", children: "Developer" }) : null] }), _jsxs("div", { className: "sidebar-block workspace-switcher", children: [_jsxs("div", { className: "sidebar-block-header", children: [_jsx("div", { className: "sidebar-title", children: "Workspaces" }), _jsx("button", { className: "mini-button", onClick: () => void createWorkspace(), children: "New" })] }), _jsx("input", { value: workspaceSearch, onChange: (e) => setWorkspaceSearch(e.target.value), placeholder: "Search workspaces" }), _jsxs("div", { className: "workspace-list", children: [filteredWorkspaces.map((workspace) => {
+    return (_jsxs("div", { className: "app", children: [_jsxs("div", { className: "app-shell", children: [_jsxs("aside", { className: "sidebar", children: [_jsxs("div", { className: "sidebar-header", children: [_jsxs("div", { className: "brand", children: [_jsx("div", { className: "brand-title", children: "Integritellent" }), _jsx("div", { className: "brand-subtitle", children: "Public v0" })] }), effectiveDeveloperMode ? _jsx("span", { className: "dev-pill", children: "Developer" }) : null] }), _jsxs("div", { className: "sidebar-block workspace-switcher", children: [_jsxs("div", { className: "sidebar-block-header", children: [_jsx("div", { className: "sidebar-title", children: "Workspaces" }), _jsx("button", { className: "mini-button", onClick: () => void createWorkspace(), disabled: workspaceCreating, children: workspaceCreating ? "..." : "New" })] }), _jsx("input", { value: workspaceSearch, onChange: (e) => setWorkspaceSearch(e.target.value), placeholder: "Search workspaces" }), _jsxs("div", { className: "workspace-list", children: [filteredWorkspaces.map((workspace) => {
                                                 const isActive = workspace.workspace_id === activeWorkspaceId;
                                                 const lastOpened = workspace.last_opened_at_ms
                                                     ? formatTs(workspace.last_opened_at_ms)
