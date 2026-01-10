@@ -598,6 +598,31 @@ namespace aw
     ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
   }
 
+  void MainWindow::OnPopupRequested(const std::string &opener_pane_id,
+                                    const std::string &target_url,
+                                    const std::string &disposition,
+                                    bool user_gesture)
+  {
+    if (!ui_browser_ || target_url.empty())
+    {
+      spdlog::warn("OnPopupRequested dropped: ui_browser_ not ready or empty url");
+      return;
+    }
+    // Dispatch a custom event to the UI to create a new tab and pane for this popup
+    nlohmann::json payload;
+    payload["url"] = target_url;
+    payload["opener_pane_id"] = opener_pane_id;
+    payload["disposition"] = disposition;
+    payload["user_gesture"] = user_gesture;
+    const std::string detail = payload.dump();
+    // Use a dedicated event name for popup interception
+    const std::string script =
+        "(function(){ window.dispatchEvent(new CustomEvent('popup-open-url', { detail: " +
+        detail + " })); })();";
+    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    spdlog::info("OnPopupRequested dispatched to UI url={} opener_pane_id={}", target_url, opener_pane_id);
+  }
+
   void MainWindow::PersistExternalOpenUrl(const std::string &url)
   {
     if (url.empty())
@@ -847,7 +872,6 @@ namespace aw
     // Custom request contexts do NOT automatically inherit global scheme handlers.
     CefBrowserHost::CreateBrowser(ui_info, ui_handler_, "app://ui/index.html",
                                   ui_settings, nullptr, nullptr);
-
   }
 
   void MainWindow::ResizeBrowsers()

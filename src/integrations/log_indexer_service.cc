@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <future>
 
 #include "integrations/log_indexer.h"
 #include "spdlog/spdlog.h"
@@ -72,7 +73,16 @@ namespace aw::integrations
     cv_.notify_one();
     if (thread_.joinable())
     {
-      thread_.join();
+      // Bounded wait for thread to stop
+      auto future = std::async(std::launch::async, [this]()
+                               { thread_.join(); });
+      const auto status = future.wait_for(std::chrono::seconds(3));
+      if (status != std::future_status::ready)
+      {
+        spdlog::warn("LOG_INDEXER_SERVICE_STOP_TIMEOUT");
+        // Thread will be left running but we continue shutdown
+        thread_.detach();
+      }
     }
   }
 

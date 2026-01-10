@@ -377,12 +377,42 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
                std::string(instance_cfg.pipe_name.begin(), instance_cfg.pipe_name.end()));
 
   CefRunMessageLoop();
+  spdlog::info("SHUTDOWN_SEQUENCE_START");
   single_instance_server->SetTarget(nullptr);
-  main_window.StopStoreWorker();
-  CefShutdown();
+
+  // Bounded shutdown: stop services with timeout
+  const auto shutdown_start = std::chrono::steady_clock::now();
+  const auto shutdown_timeout = std::chrono::seconds(5);
+
+  auto check_timeout = [&](const char *stage)
+  {
+    const auto elapsed = std::chrono::steady_clock::now() - shutdown_start;
+    if (elapsed > shutdown_timeout)
+    {
+      spdlog::warn("SHUTDOWN_TIMEOUT stage={} elapsed_ms={}",
+                   stage,
+                   std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+      return true;
+    }
+    return false;
+  };
+
+  if (!check_timeout("store_worker"))
+  {
+    main_window.StopStoreWorker();
+  }
+  spdlog::info("SHUTDOWN_STORE_WORKER_DONE");
+
+  if (!check_timeout("cef_shutdown"))
+  {
+    CefShutdown();
+  }
+  spdlog::info("SHUTDOWN_CEF_DONE");
+
   if (instance_mutex)
   {
     CloseHandle(instance_mutex);
   }
+  spdlog::info("SHUTDOWN_SEQUENCE_COMPLETE");
   return 0;
 }

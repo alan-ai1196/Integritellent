@@ -65,6 +65,54 @@ namespace aw
     return false;
   }
 
+  bool ClientHandler::OnBeforePopup(CefRefPtr<CefBrowser> /*browser*/,
+                                    CefRefPtr<CefFrame> /*frame*/,
+                                    int /*popup_id*/,
+                                    const CefString &target_url,
+                                    const CefString & /*target_frame_name*/,
+                                    CefLifeSpanHandler::WindowOpenDisposition target_disposition,
+                                    bool user_gesture,
+                                    const CefPopupFeatures & /*popupFeatures*/,
+                                    CefWindowInfo & /*windowInfo*/,
+                                    CefRefPtr<CefClient> & /*client*/,
+                                    CefBrowserSettings & /*settings*/,
+                                    CefRefPtr<CefDictionaryValue> & /*extra_info*/,
+                                    bool * /*no_javascript_access*/)
+  {
+    // Intercept all popups/new windows from live panes to keep them inside Integritellent.
+    // Forward the URL to UI via a custom event so it can create a new tab.
+    const auto url = target_url.ToString();
+    const char *disposition_name = "unknown";
+    switch (target_disposition)
+    {
+    case WOD_NEW_FOREGROUND_TAB:
+      disposition_name = "new_foreground_tab";
+      break;
+    case WOD_NEW_BACKGROUND_TAB:
+      disposition_name = "new_background_tab";
+      break;
+    case WOD_NEW_POPUP:
+      disposition_name = "new_popup";
+      break;
+    case WOD_NEW_WINDOW:
+      disposition_name = "new_window";
+      break;
+    default:
+      break;
+    }
+    spdlog::info("OnBeforePopup intercepted url={} disposition={} pane_id={} user_gesture={}",
+                 url, disposition_name, pane_id_, user_gesture);
+
+    // Forward to main_window to dispatch to UI for tab creation
+    if (main_window_ && !url.empty())
+    {
+      main_window_->OnPopupRequested(pane_id_, url, disposition_name, user_gesture);
+    }
+
+    // Return true to cancel the popup (we handle it internally)
+    return true;
+  }
+
   void ClientHandler::OnAfterCreated(CefRefPtr<CefBrowser> browser)
   {
     if (main_window_)
@@ -150,8 +198,8 @@ namespace aw
       CefRefPtr<CefRequest> /*request*/,
       bool /*is_navigation*/,
       bool /*is_download*/,
-      const CefString& /*request_initiator*/,
-      bool& /*disable_default_handling*/)
+      const CefString & /*request_initiator*/,
+      bool & /*disable_default_handling*/)
   {
     return this;
   }

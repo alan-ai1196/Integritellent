@@ -47,6 +47,19 @@ namespace aw
                                   CefRefPtr<CefProcessMessage> message) override;
 
     // CefLifeSpanHandler
+    bool OnBeforePopup(CefRefPtr<CefBrowser> browser,
+                       CefRefPtr<CefFrame> frame,
+                       int popup_id,
+                       const CefString &target_url,
+                       const CefString &target_frame_name,
+                       CefLifeSpanHandler::WindowOpenDisposition target_disposition,
+                       bool user_gesture,
+                       const CefPopupFeatures &popupFeatures,
+                       CefWindowInfo &windowInfo,
+                       CefRefPtr<CefClient> &client,
+                       CefBrowserSettings &settings,
+                       CefRefPtr<CefDictionaryValue> &extra_info,
+                       bool *no_javascript_access) override;
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override;
     void OnBeforeClose(CefRefPtr<CefBrowser> browser) override;
     void OnRenderProcessTerminated(CefRefPtr<CefBrowser> browser,
@@ -72,8 +85,8 @@ namespace aw
         CefRefPtr<CefRequest> request,
         bool is_navigation,
         bool is_download,
-        const CefString& request_initiator,
-        bool& disable_default_handling) override;
+        const CefString &request_initiator,
+        bool &disable_default_handling) override;
 
     // CefResourceRequestHandler
     cef_return_value_t OnBeforeResourceLoad(CefRefPtr<CefBrowser> browser,

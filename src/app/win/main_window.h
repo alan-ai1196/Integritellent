@@ -82,6 +82,10 @@ namespace aw
                                   bool can_go_back,
                                   bool can_go_forward,
                                   const std::string &pane_id);
+    void OnPopupRequested(const std::string &opener_pane_id,
+                          const std::string &target_url,
+                          const std::string &disposition,
+                          bool user_gesture);
 
     LiveBrowserManager *live_manager() const { return live_manager_.get(); }
     aw::app::OfflineCacheManager *offline_cache_manager() const

@@ -246,6 +246,12 @@ type PaneTitleEdit = {
   original: string;
 };
 
+type TabTitleEdit = {
+  tab_id: string;
+  value: string;
+  original: string;
+};
+
 type WorkbenchStateResponse = {
   ok: boolean;
   workspaces?: WorkbenchWorkspace[];
@@ -595,6 +601,9 @@ export function App() {
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
   const [paneTitleEdit, setPaneTitleEdit] = useState<PaneTitleEdit | null>(null);
+  const [tabTitleEdit, setTabTitleEdit] = useState<TabTitleEdit | null>(null);
+  const tabTitleEditRef = React.useRef<TabTitleEdit | null>(null);
+  const tabTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
   const [sidebarSectionsOpen, setSidebarSectionsOpen] = useState<Record<string, boolean>>({
     workbench: true,
     tabs: true,
@@ -762,6 +771,27 @@ export function App() {
     };
   }, [workbenchTabs]);
 
+  // Handle popup interception from native (target=_blank, window.open, etc.)
+  useEffect(() => {
+    const handlePopupOpenUrl = async (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        url?: string;
+        opener_pane_id?: string;
+        disposition?: string;
+        user_gesture?: boolean;
+      }>;
+      const { url, opener_pane_id } = customEvent.detail || {};
+      if (!url || typeof url !== "string" || !url.trim()) return;
+      console.debug("ui:popup-open-url", customEvent.detail);
+      // Create new tab + pane for the popup URL
+      await createTabFromPopup(url.trim(), opener_pane_id);
+    };
+    window.addEventListener("popup-open-url", handlePopupOpenUrl);
+    return () => {
+      window.removeEventListener("popup-open-url", handlePopupOpenUrl);
+    };
+  }, [activeWorkspaceId, workbenchPanes, workbenchTabs]);
+
   useEffect(() => {
     const drainQueue = () => {
       const queue = (window as any).__externalOpenUrlQueue;
@@ -824,6 +854,19 @@ export function App() {
       input.select();
     }
   }, [paneTitleEdit?.pane_id]);
+
+  useEffect(() => {
+    tabTitleEditRef.current = tabTitleEdit;
+  }, [tabTitleEdit]);
+
+  useEffect(() => {
+    if (!tabTitleEdit?.tab_id) return;
+    const input = tabTitleEditInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [tabTitleEdit?.tab_id]);
 
   useEffect(() => {
     if (!activeWorkspaceId) return;
@@ -1866,6 +1909,80 @@ export function App() {
   const DEFAULT_PANE_W = 420;
   const DEFAULT_PANE_H = 280;
   const TAB_DRAG_MIME = "application/x-integritellent-tab";
+  const POPUP_PANE_CASCADE_OFFSET = 30;
+
+  // Create a new tab + pane from a popup interception (target=_blank, window.open, etc.)
+  async function createTabFromPopup(url: string, openerPaneId?: string) {
+    console.debug("ui:create-tab-from-popup:start url=", url, "opener=", openerPaneId);
+    if (!activeWorkspaceId) {
+      // Need to create a workspace first
+      try {
+        const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
+          "workspace.create",
+          { name: "New workspace", set_default: workspaces.length === 0 }
+        );
+        await nativeCall("workspace.switch", { workspace_id: resp.workspace.workspace_id });
+        await loadWorkbenchState();
+        // Retry with updated state
+        return;
+      } catch (e) {
+        setWorkspaceActionError((e as Error).message);
+        return;
+      }
+    }
+    setWorkspaceActionError("");
+    try {
+      // Create tab with the popup URL
+      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+        workspace_id: activeWorkspaceId,
+        title_last: "New tab",
+        url_last: url,
+        color: pickTabColor(),
+        resume_state: "live_loading"
+      });
+      const tab = resp.tab;
+      console.debug("ui:create-tab-from-popup:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
+      setWorkbenchTabs((prev) => [...prev, tab]);
+
+      // Compute pane position near the opener pane (cascaded offset)
+      let x = 40;
+      let y = 40;
+      const openerPane = openerPaneId ? workbenchPanes.find((p) => p.pane_id === openerPaneId) : null;
+      if (openerPane && canvasRef.current) {
+        const bounds = canvasRef.current.getBoundingClientRect();
+        x = Math.min(openerPane.x + POPUP_PANE_CASCADE_OFFSET, bounds.width - DEFAULT_PANE_W - 20);
+        y = Math.min(openerPane.y + POPUP_PANE_CASCADE_OFFSET, bounds.height - DEFAULT_PANE_H - 20);
+        x = Math.max(0, x);
+        y = Math.max(0, y);
+      } else if (canvasRef.current) {
+        const bounds = canvasRef.current.getBoundingClientRect();
+        x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
+        y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
+      }
+
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+        workspace_id: activeWorkspaceId,
+        tab_id: tab.tab_id,
+        x,
+        y,
+        w: DEFAULT_PANE_W,
+        h: DEFAULT_PANE_H,
+        is_focused: true
+      });
+      const pane = paneResp.pane;
+      console.debug("ui:create-tab-from-popup:pane-created pane_id=", pane.pane_id);
+      setWorkbenchPanes((prev) => [...prev, pane]);
+
+      // Select the new tab and navigate live
+      await selectTab(tab.tab_id, { skipCache: true });
+      await focusPane(pane.pane_id);
+      await ensureLiveForPane(pane, { url });
+      console.debug("ui:create-tab-from-popup:done activeTabId=", tab.tab_id);
+    } catch (e) {
+      console.error("ui:create-tab-from-popup:error", e);
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
 
   async function createWorkbenchTab() {
     console.debug("ui:create-tab:start");
@@ -2129,12 +2246,58 @@ export function App() {
 
   function isInteractiveTarget(target: EventTarget | null) {
     if (!(target instanceof HTMLElement)) return false;
-    return Boolean(target.closest("button, input, textarea, select"));
+    return Boolean(target.closest("button, input, textarea, select, .pane-title, .tab-title"));
   }
 
   function clearPaneTitleEdit() {
     paneTitleEditRef.current = null;
     setPaneTitleEdit(null);
+  }
+
+  function clearTabTitleEdit() {
+    tabTitleEditRef.current = null;
+    setTabTitleEdit(null);
+  }
+
+  function beginTabTitleEdit(tab: WorkbenchTab) {
+    if (!tab?.tab_id) return;
+    // For tab editing, edit the URL (like pane editing)
+    const initial = tab.url_last || "";
+    const next: TabTitleEdit = {
+      tab_id: tab.tab_id,
+      value: initial,
+      original: initial
+    };
+    tabTitleEditRef.current = next;
+    setTabTitleEdit(next);
+  }
+
+  function updateTabTitleEditValue(value: string) {
+    setTabTitleEdit((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, value };
+      tabTitleEditRef.current = next;
+      return next;
+    });
+  }
+
+  async function commitTabTitleEdit() {
+    const edit = tabTitleEditRef.current;
+    if (!edit) return;
+    const normalized = normalizeUrlInput(edit.value);
+    if (!normalized || normalized === edit.original) {
+      clearTabTitleEdit();
+      return;
+    }
+    clearTabTitleEdit();
+    await updateTabUrl(edit.tab_id, normalized);
+    // If tab is live in any pane, navigate
+    for (const [paneId, state] of Object.entries(liveStatesRef.current)) {
+      if (state?.attached && state.tab_id === edit.tab_id) {
+        await navigateLive(paneId, normalized);
+        break;
+      }
+    }
   }
 
   function beginPaneTitleEdit(pane: WorkbenchPane, tab: WorkbenchTab | null) {
@@ -2566,7 +2729,7 @@ export function App() {
                         </div>
                       </div>
                       <div
-                        className={`pane-body ${showOfflinePreview ? "offline-preview" : ""}`}
+                        className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${isLivePane ? "live-active" : ""}`}
                         onClick={() => {
                           if (canOfflinePreview && !isLivePane) {
                             setPanePreviewModes((prev) => ({
@@ -2576,7 +2739,8 @@ export function App() {
                           }
                         }}
                       >
-                        {showOfflinePreview && tab && activeWorkspaceId ? (
+                        {/* When live is attached, don't render screenshot/preview underneath - native browser overlays this area */}
+                        {isLivePane ? null : showOfflinePreview && tab && activeWorkspaceId ? (
                           <>
                             <iframe
                               className="pane-offline-frame"
@@ -2587,7 +2751,7 @@ export function App() {
                               <span>Offline preview</span>
                             </div>
                           </>
-                        ) : (
+                        ) : !isLivePane ? (
                           <>
                             {screenshotUrl ? (
                               <img
@@ -2599,7 +2763,7 @@ export function App() {
                               <div className="pane-empty muted">No preview yet</div>
                             )}
                           </>
-                        )}
+                        ) : null}
                       </div>
                       <div
                         className="pane-resize"
@@ -5171,25 +5335,55 @@ export function App() {
                   {sortedWorkbenchTabs.map((tab) => {
                     const hasPane = workbenchPanes.some((pane) => pane.tab_id === tab.tab_id);
                     const isMinimized = !hasPane;
+                    const isTabEditing = tabTitleEdit?.tab_id === tab.tab_id;
                     return (
                       <div
                         key={tab.tab_id}
-                        className={`tab-row ${activeTabId === tab.tab_id ? "active" : ""} ${isMinimized ? "minimized" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""
+                        className={`tab-row ${activeTabId === tab.tab_id ? "active" : ""} ${isMinimized ? "minimized" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""} ${isTabEditing ? "editing" : ""
                           }`}
-                        draggable
-                        onDragStart={(event) => handleTabDragStart(tab.tab_id, event)}
+                        draggable={!isTabEditing}
+                        onDragStart={(event) => !isTabEditing && handleTabDragStart(tab.tab_id, event)}
                         onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
                         onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
                         onDragEnd={handleTabDragEnd}
-                        onClick={() => void activateTabFromSidebar(tab.tab_id)}
+                        onClick={() => !isTabEditing && void activateTabFromSidebar(tab.tab_id)}
                       >
                         <span
                           className="tab-color"
                           style={{ background: tab.color || "#94a3b8" }}
                         />
-                        <span className="tab-title">
-                          {tab.title_last || "Untitled tab"}
-                        </span>
+                        {isTabEditing ? (
+                          <input
+                            ref={tabTitleEditInputRef}
+                            className="tab-title-input"
+                            value={tabTitleEdit?.value ?? ""}
+                            onChange={(e) => updateTabTitleEditValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                void commitTabTitleEdit();
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                clearTabTitleEdit();
+                              }
+                            }}
+                            onBlur={() => void commitTabTitleEdit()}
+                            onClick={(e) => e.stopPropagation()}
+                            spellCheck={false}
+                            aria-label="Edit URL"
+                            placeholder="https://example.com"
+                          />
+                        ) : (
+                          <span
+                            className="tab-title"
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              beginTabTitleEdit(tab);
+                            }}
+                          >
+                            {tab.title_last || "Untitled tab"}
+                          </span>
+                        )}
                         {isMinimized ? (
                           <span className="status-dot minimized" title="Minimized (no pane)" />
                         ) : null}

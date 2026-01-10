@@ -316,6 +316,21 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
+  cursor: pointer;
+}
+
+.tab-title-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  padding: 2px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  outline: none;
+}
+
+.tab-row.editing {
+  background: rgba(59, 130, 246, 0.1);
 }
 
 .tab-close {
@@ -581,6 +596,12 @@ textarea {
   background: rgba(255, 255, 255, 0.65);
 }
 
+/* When live browser is attached, hide background and don't intercept events */
+.pane-body.live-active {
+  background: transparent;
+  pointer-events: none;
+}
+
 .pane-screenshot {
   position: absolute;
   inset: 0;
@@ -749,19 +770,19 @@ textarea {
   gap: 16px;
 }
 
-.home-grid > .card {
+.home-grid>.card {
   animation: riseIn 0.4s ease both;
 }
 
-.home-grid > .card:nth-child(2) {
+.home-grid>.card:nth-child(2) {
   animation-delay: 40ms;
 }
 
-.home-grid > .card:nth-child(3) {
+.home-grid>.card:nth-child(3) {
   animation-delay: 80ms;
 }
 
-.home-grid > .card:nth-child(4) {
+.home-grid>.card:nth-child(4) {
   animation-delay: 120ms;
 }
 
@@ -1129,11 +1150,11 @@ textarea {
   gap: 16px;
 }
 
-.templates-grid > .card {
+.templates-grid>.card {
   animation: riseIn 0.4s ease both;
 }
 
-.templates-grid > .card:nth-child(2) {
+.templates-grid>.card:nth-child(2) {
   animation-delay: 60ms;
 }
 
@@ -1324,6 +1345,7 @@ textarea {
     opacity: 0;
     transform: translateY(6px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -1334,6 +1356,7 @@ textarea {
   from {
     transform: rotate(0deg);
   }
+
   to {
     transform: rotate(360deg);
   }
@@ -1344,6 +1367,7 @@ textarea {
     opacity: 0;
     transform: translateY(10px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);
@@ -1401,8 +1425,8 @@ textarea {
     animation: none;
   }
 
-  .home-grid > .card,
-  .templates-grid > .card {
+  .home-grid>.card,
+  .templates-grid>.card {
     animation: none;
   }
 
