@@ -3,6 +3,9 @@ out/
 build/
 .cache/
 
+# CMake user-specific presets (local machine configuration)
+CMakeUserPresets.json
+
 # CEF binary distribution (downloaded)
 third_party/cef/
 third_party/_cef_extract/

@@ -1,0 +1,13 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "vs-x64-debug-local",
+      "displayName": "Visual Studio x64 Debug (Local)",
+      "inherits": "vs-x64-debug",
+      "environment": {
+        "VCPKG_ROOT": "C:/Program Files/Microsoft Visual Studio/18/Community/VC/vcpkg"
+      }
+    }
+  ]
+}

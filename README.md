@@ -64,8 +64,33 @@ Integritellent/
 
 - Windows 11
 - Visual Studio / MSVC（VS2026 或兼容版本），CMake ≥ 3.26
-- vcpkg（建议设置 `VCPKG_ROOT` 环境变量）
+- vcpkg（需设置 `VCPKG_ROOT` 环境变量，见下方配置说明）
 - Node.js ≥ 18 + pnpm
+
+### vcpkg 配置
+
+本项目使用 vcpkg 管理 C++ 依赖。请确保设置了 `VCPKG_ROOT` 环境变量：
+
+**方法 1：使用系统环境变量（推荐）**
+```powershell
+# 如果使用 Visual Studio 自带的 vcpkg
+$env:VCPKG_ROOT = "C:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpkg"
+[System.Environment]::SetEnvironmentVariable('VCPKG_ROOT', $env:VCPKG_ROOT, 'User')
+
+# 如果使用独立安装的 vcpkg
+$env:VCPKG_ROOT = "C:\path\to\your\vcpkg"
+[System.Environment]::SetEnvironmentVariable('VCPKG_ROOT', $env:VCPKG_ROOT, 'User')
+```
+
+**方法 2：使用 CMakeUserPresets.json（适合团队协作）**
+
+复制示例文件并修改为你的本地路径：
+```powershell
+Copy-Item CMakeUserPresets.json.example CMakeUserPresets.json
+# 然后编辑 CMakeUserPresets.json，修改 VCPKG_ROOT 为你的实际路径
+```
+
+`CMakeUserPresets.json` 不会被提交到 Git，适合本地配置。
 
 ## 一键构建运行（推荐路径）
 
