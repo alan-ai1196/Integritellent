@@ -15,6 +15,10 @@ namespace aw
   {
     bool IsHttpUrl(const std::string &url)
     {
+      if (url.empty())
+      {
+        return false;
+      }
       CefURLParts parts;
       if (!CefParseURL(url, parts))
       {
@@ -26,6 +30,10 @@ namespace aw
 
     bool IsOfflineUrl(const std::string &url)
     {
+      if (url.empty())
+      {
+        return false;
+      }
       CefURLParts parts;
       if (!CefParseURL(url, parts))
       {
