@@ -85,16 +85,16 @@ namespace aw
     const char *disposition_name = "unknown";
     switch (target_disposition)
     {
-    case WOD_NEW_FOREGROUND_TAB:
+    case CEF_WOD_NEW_FOREGROUND_TAB:
       disposition_name = "new_foreground_tab";
       break;
-    case WOD_NEW_BACKGROUND_TAB:
+    case CEF_WOD_NEW_BACKGROUND_TAB:
       disposition_name = "new_background_tab";
       break;
-    case WOD_NEW_POPUP:
+    case CEF_WOD_NEW_POPUP:
       disposition_name = "new_popup";
       break;
-    case WOD_NEW_WINDOW:
+    case CEF_WOD_NEW_WINDOW:
       disposition_name = "new_window";
       break;
     default:
