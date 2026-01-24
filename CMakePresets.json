@@ -8,10 +8,26 @@
   "configurePresets": [
     {
       "name": "vs-x64-debug",
-      "displayName": "Visual Studio (default) x64 Debug",
+      "displayName": "Visual Studio x64 Debug",
+      "generator": "Visual Studio 18 2026",
       "binaryDir": "${sourceDir}/out/build",
-      "architecture": "x64",
+      "architecture": {
+        "value": "x64",
+        "strategy": "set"
+      },
       "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "AW_CEF_ROOT": "${sourceDir}/third_party/cef"
+      }
+    },
+    {
+      "name": "ninja-x64-debug",
+      "displayName": "Ninja x64 Debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/build-ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows",
         "AW_CEF_ROOT": "${sourceDir}/third_party/cef"
@@ -28,6 +44,10 @@
       "name": "build-release",
       "configurePreset": "vs-x64-debug",
       "configuration": "Release"
+    },
+    {
+      "name": "ninja-build-debug",
+      "configurePreset": "ninja-x64-debug"
     }
   ]
 }
