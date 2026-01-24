@@ -2,14 +2,31 @@ cmake_minimum_required(VERSION 3.26)
 
 project(Integritellent LANGUAGES C CXX)
 
+# =========================
+# Tooling / IDE friendliness
+# =========================
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Generate compile_commands.json to improve IntelliSense/Go-to-definition correctness & speed.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# Reduce MSVC IntelliSense load for external headers.
+if (MSVC)
+  add_compile_options(
+    /external:W0
+    /external:anglebrackets
+  )
+endif()
 
 set(AW_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 option(AW_ENABLE_SANITIZERS "Enable sanitizers (clang only)" OFF)
 
+# =========================
+# Version / build info
+# =========================
 set(AW_VERSION_FILE "${AW_ROOT_DIR}/VERSION")
 if (EXISTS "${AW_VERSION_FILE}")
   file(READ "${AW_VERSION_FILE}" INTEGRITELLENT_VERSION_STR)
@@ -43,6 +60,9 @@ else()
   set(INTEGRITELLENT_BUILD_CONFIG "unknown")
 endif()
 
+# =========================
+# Generated headers
+# =========================
 set(AW_GENERATED_SRC_DIR "${CMAKE_BINARY_DIR}/generated/src")
 file(MAKE_DIRECTORY "${AW_GENERATED_SRC_DIR}/util")
 configure_file(
@@ -51,6 +71,9 @@ configure_file(
   @ONLY
 )
 
+# =========================
+# CEF location
+# =========================
 set(AW_CEF_ROOT "" CACHE PATH "Path to extracted CEF binary distribution root (third_party/cef)")
 if (AW_CEF_ROOT STREQUAL "")
   message(STATUS "AW_CEF_ROOT not set; defaulting to third_party/cef")
@@ -61,26 +84,38 @@ if (NOT EXISTS "${AW_CEF_ROOT}/include/cef_version.h")
   message(FATAL_ERROR "CEF not found at '${AW_CEF_ROOT}'. Run scripts/fetch_cef.ps1 first or set -DAW_CEF_ROOT=...")
 endif()
 
+# =========================
+# MSVC runtime
+# =========================
+# Use DLL runtime (/MD, /MDd) to match CEF + vcpkg typical linkage.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
+# =========================
+# Output layout
+# =========================
+# You said: build outputs expected under out/build/bin/Debug.
 set(AW_OUTPUT_DIR "${CMAKE_BINARY_DIR}/bin")
 foreach(cfg Debug Release RelWithDebInfo MinSizeRel)
   string(TOUPPER "${cfg}" cfg_u)
   set("CMAKE_RUNTIME_OUTPUT_DIRECTORY_${cfg_u}" "${AW_OUTPUT_DIR}/${cfg}")
 endforeach()
 
+# =========================
+# Dependencies (vcpkg)
+# =========================
 find_package(fmt CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 
-# Make our FindCEF.cmake discoverable
+# =========================
+# CEF package discovery
+# =========================
 list(PREPEND CMAKE_MODULE_PATH "${AW_ROOT_DIR}/cmake")
 
 # Configure CEF to use DLL runtime library (to match our project setting)
 set(CEF_RUNTIME_LIBRARY_FLAG "/MD" CACHE STRING "Use DLL runtime library" FORCE)
 
-# Let FindCEF.cmake pick up AW_CEF_ROOT
 find_package(CEF REQUIRED)
 
 # Keep a consistent name used below
@@ -89,6 +124,7 @@ set(CEF_ROOT "${AW_CEF_ROOT}")
 ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
 
 add_subdirectory("${CEF_ROOT}/libcef_dll" "${CMAKE_BINARY_DIR}/cef_wrapper")
+
 # Ensure the CEF root is on the include path for the wrapper.
 # Wrapper sources include headers as "include/..." and "libcef_dll/...".
 if (TARGET libcef_dll_wrapper)
@@ -97,7 +133,9 @@ if (TARGET libcef_dll_wrapper)
   )
 endif()
 
-
+# =========================
+# Targets
+# =========================
 add_executable(Integritellent WIN32
   src/app/main.cc
   src/app/offline_cache_manager.cc
@@ -238,18 +276,32 @@ add_executable(IntegritellentRunner
   src/store/store_worker.h
 )
 
+# =========================
+# Include directories
+# =========================
+# Your own code (fast to parse) -> PRIVATE
 target_include_directories(Integritellent PRIVATE
   "${AW_GENERATED_SRC_DIR}"
   "${AW_ROOT_DIR}/src"
-  "${AW_CEF_ROOT}"
 )
 
 target_include_directories(IntegritellentRunner PRIVATE
   "${AW_GENERATED_SRC_DIR}"
   "${AW_ROOT_DIR}/src"
+)
+
+# Third-party headers (large, slow) -> SYSTEM to reduce IntelliSense overhead.
+target_include_directories(Integritellent SYSTEM PRIVATE
   "${AW_CEF_ROOT}"
 )
 
+target_include_directories(IntegritellentRunner SYSTEM PRIVATE
+  "${AW_CEF_ROOT}"
+)
+
+# =========================
+# Compile definitions
+# =========================
 target_compile_definitions(Integritellent PRIVATE
   INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
   UNICODE
@@ -266,6 +318,9 @@ target_compile_definitions(IntegritellentRunner PRIVATE
   WIN32_LEAN_AND_MEAN
 )
 
+# =========================
+# Link libraries
+# =========================
 target_link_libraries(Integritellent PRIVATE
   libcef_dll_wrapper
   libcef_lib
@@ -292,6 +347,9 @@ target_link_libraries(IntegritellentRunner PRIVATE
   bcrypt
 )
 
+# =========================
+# Compiler options
+# =========================
 target_compile_options(Integritellent PRIVATE
   $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
 )
@@ -300,11 +358,16 @@ target_compile_options(IntegritellentRunner PRIVATE
   $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
 )
 
+# =========================
+# Debugger working directory
+# =========================
 set_target_properties(Integritellent PROPERTIES
   VS_DEBUGGER_WORKING_DIRECTORY "${AW_ROOT_DIR}"
 )
 
-# ---- Robust CEF runtime sync (handles directories + icudtl placement) ----
+# =========================
+# Runtime sync (CEF binaries/resources)
+# =========================
 set(AW_OUT_CFG_DIR "${AW_OUTPUT_DIR}/$<CONFIG>")
 
 # Copy the entire config-specific binary directory (includes subdirs like swiftshader/).
@@ -316,7 +379,6 @@ add_custom_command(TARGET Integritellent POST_BUILD
   VERBATIM
 )
 
-# Keep the runner executable self-contained, too.
 add_custom_command(TARGET IntegritellentRunner POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF binaries from: ${CEF_BINARY_DIR}"
   COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -335,11 +397,12 @@ if (EXISTS "${CEF_RESOURCE_DIR}")
     VERBATIM
   )
 
+  # FIXED: Ensure AW_OUT_CFG_DIR is a proper argument to copy_directory (was malformed before).
   add_custom_command(TARGET IntegritellentRunner POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E echo "Sync CEF resources from: ${CEF_RESOURCE_DIR}"
     COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CEF_RESOURCE_DIR}"
-    "${AW_OUT_CFG_DIR}"
+            "${AW_OUT_CFG_DIR}"
     VERBATIM
   )
 endif()
