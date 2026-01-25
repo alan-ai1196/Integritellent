@@ -263,6 +263,17 @@ type WorkbenchStateResponse = {
   live?: LivePaneState[] | null;
 };
 
+type RenderBackend = "auto" | "gl" | "d3d11" | "d3d11on12";
+
+function isRenderBackend(value: any): value is RenderBackend {
+  return (
+    value === "auto" ||
+    value === "gl" ||
+    value === "d3d11" ||
+    value === "d3d11on12"
+  );
+}
+
 type UiSettingsResponse = {
   ok: boolean;
   developer_mode?: boolean;
@@ -270,7 +281,17 @@ type UiSettingsResponse = {
   offline_cache_max_mhtml_mb?: number;
   share_defaults?: ShareDefaults;
   share_sensitive_prompt_ack?: boolean;
+
+  // Graphics / rendering
+  render_backend?: RenderBackend;            // persisted preference
+  render_auto_fallback?: boolean;            // persisted toggle
+  render_effective?: string;                 // effective backend this run
+  render_recommended?: string;               // what native thinks is best on this machine
+  render_dx12_available?: boolean;           // capability probe
+  render_fallback_applied?: boolean;         // whether fallback happened
+  render_fallback_reason?: string;           // why fallback happened
 };
+
 
 type PanePreviewMode = "screenshot" | "offline";
 
@@ -618,6 +639,16 @@ export function App() {
   const [offlineCacheMaxMb, setOfflineCacheMaxMb] = useState<number>(50);
   const [offlineCacheMaxMbDraft, setOfflineCacheMaxMbDraft] =
     useState<string>("50");
+  // Graphics / rendering settings (persisted) + runtime status
+  const [renderBackend, setRenderBackend] = useState<RenderBackend>("auto");
+  const [renderAutoFallback, setRenderAutoFallback] = useState<boolean>(true);
+  const [renderEffective, setRenderEffective] = useState<string>("");
+  const [renderRecommended, setRenderRecommended] = useState<string>("");
+  const [renderDx12Available, setRenderDx12Available] = useState<boolean | null>(null);
+  const [renderFallbackApplied, setRenderFallbackApplied] = useState<boolean>(false);
+  const [renderFallbackReason, setRenderFallbackReason] = useState<string>("");
+  const [renderRestartNeeded, setRenderRestartNeeded] = useState<boolean>(false);
+
   const [panePreviewModes, setPanePreviewModes] = useState<
     Record<string, PanePreviewMode>
   >({});
@@ -725,29 +756,66 @@ export function App() {
     })();
   }, []);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const resp = await nativeCall<UiSettingsResponse>("app.getUiSettings");
-        const forced = Boolean(resp.dev_ui_forced);
-        setDeveloperMode(Boolean(resp.developer_mode) || forced);
-        setDeveloperModeForced(forced);
-        if (typeof resp.offline_cache_max_mhtml_mb === "number") {
-          setOfflineCacheMaxMb(resp.offline_cache_max_mhtml_mb);
-          setOfflineCacheMaxMbDraft(String(resp.offline_cache_max_mhtml_mb));
-        }
-        if (resp.share_defaults) {
-          setShareIncludeUrls(Boolean(resp.share_defaults.include_urls));
-          setShareIncludeScroll(Boolean(resp.share_defaults.include_scroll));
-          setShareIncludeScreenshot(Boolean(resp.share_defaults.include_screenshot));
-          setShareIncludeMhtml(Boolean(resp.share_defaults.include_mhtml));
-        }
-        setShareSensitivePromptAck(Boolean(resp.share_sensitive_prompt_ack));
-      } catch {
-        setDeveloperMode(false);
-        setDeveloperModeForced(false);
+  async function loadUiSettings() {
+    try {
+      const resp = await nativeCall<UiSettingsResponse>("app.getUiSettings");
+
+      const forced = Boolean(resp.dev_ui_forced);
+      setDeveloperMode(Boolean(resp.developer_mode) || forced);
+      setDeveloperModeForced(forced);
+
+      if (typeof resp.offline_cache_max_mhtml_mb === "number") {
+        setOfflineCacheMaxMb(resp.offline_cache_max_mhtml_mb);
+        setOfflineCacheMaxMbDraft(String(resp.offline_cache_max_mhtml_mb));
       }
-    })();
+
+      if (resp.share_defaults) {
+        setShareIncludeUrls(Boolean(resp.share_defaults.include_urls));
+        setShareIncludeScroll(Boolean(resp.share_defaults.include_scroll));
+        setShareIncludeScreenshot(Boolean(resp.share_defaults.include_screenshot));
+        setShareIncludeMhtml(Boolean(resp.share_defaults.include_mhtml));
+      }
+      setShareSensitivePromptAck(Boolean(resp.share_sensitive_prompt_ack));
+
+      // ---- Graphics / rendering ----
+      if (isRenderBackend(resp.render_backend)) {
+        setRenderBackend(resp.render_backend);
+      }
+      if (typeof resp.render_auto_fallback === "boolean") {
+        setRenderAutoFallback(resp.render_auto_fallback);
+      }
+      if (typeof resp.render_effective === "string") {
+        setRenderEffective(resp.render_effective);
+      }
+      if (typeof resp.render_recommended === "string") {
+        setRenderRecommended(resp.render_recommended);
+      }
+      if (typeof resp.render_dx12_available === "boolean") {
+        setRenderDx12Available(resp.render_dx12_available);
+      } else {
+        setRenderDx12Available(null);
+      }
+      if (typeof resp.render_fallback_applied === "boolean") {
+        setRenderFallbackApplied(resp.render_fallback_applied);
+      } else {
+        setRenderFallbackApplied(false);
+      }
+      if (typeof resp.render_fallback_reason === "string") {
+        setRenderFallbackReason(resp.render_fallback_reason);
+      } else {
+        setRenderFallbackReason("");
+      }
+
+      // loaded from native => not “pending restart”
+      setRenderRestartNeeded(false);
+    } catch {
+      setDeveloperMode(false);
+      setDeveloperModeForced(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadUiSettings();
   }, []);
 
   useEffect(() => {
@@ -3870,7 +3938,13 @@ export function App() {
                   <div className="workspace-header">
                     <div>About</div>
                     <div className="spacer" />
-                    <button onClick={() => void refreshBuildInfo()} disabled={buildInfoLoading}>
+                    <button
+                      onClick={() => {
+                        void refreshBuildInfo();
+                        void loadUiSettings();
+                      }}
+                      disabled={buildInfoLoading}
+                    >
                       Refresh
                     </button>
                   </div>
@@ -3893,8 +3967,44 @@ export function App() {
                           <span className="mono about-value">{row.value || "-"}</span>
                         </div>
                       ))}
+
+                      {/* Render: show effective + allow switching preferred backend */}
+                      <div className="about-row">
+                        <span className="muted">Render</span>
+                        <span
+                          className="about-value"
+                          style={{
+                            display: "flex",
+                            justifyContent: "flex-end",
+                            alignItems: "center",
+                            gap: 10,
+                            flexWrap: "wrap"
+                          }}
+                        >
+                          <span className="mono" title="Effective backend for this run">
+                            {renderEffective || "-"}
+                          </span>
+
+                          <select
+                            value={renderBackend}
+                            onChange={(e) => void updateRenderBackend(e.target.value as RenderBackend)}
+                            title="Preferred backend (takes effect after restart)"
+                            style={{ width: 220 }}
+                          >
+                            <option value="auto">auto</option>
+                            <option value="d3d11on12">d3d11on12</option>
+                            <option value="gl">gl</option>
+                            <option value="d3d11">d3d11</option>
+                          </select>
+
+                          <span className="muted" style={{ whiteSpace: "nowrap" }}>
+                            {renderRestartNeeded ? "已保存，需重启生效" : "重启生效"}
+                          </span>
+                        </span>
+                      </div>
                     </div>
                   ) : null}
+
                   <div className="about-actions">
                     <button onClick={() => void copyBuildInfo()} disabled={!info}>
                       Copy Info
@@ -4563,6 +4673,29 @@ export function App() {
       include_screenshot: shareIncludeScreenshot,
       include_mhtml: shareIncludeMhtml
     };
+  }
+  async function updateRenderBackend(next: RenderBackend) {
+    const prev = renderBackend;
+    setRenderBackend(next);
+    setRenderRestartNeeded(true);
+    try {
+      await nativeCall("app.setUiSettings", { render_backend: next });
+    } catch {
+      setRenderBackend(prev);
+      setRenderRestartNeeded(false);
+    }
+  }
+
+  async function updateRenderAutoFallback(next: boolean) {
+    const prev = renderAutoFallback;
+    setRenderAutoFallback(next);
+    setRenderRestartNeeded(true);
+    try {
+      await nativeCall("app.setUiSettings", { render_auto_fallback: next });
+    } catch {
+      setRenderAutoFallback(prev);
+      setRenderRestartNeeded(false);
+    }
   }
 
   async function applyShareDefaults(next: ShareDefaults) {

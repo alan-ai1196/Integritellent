@@ -29,6 +29,7 @@
 #include "bridge/devtools_client.h"
 #include "bridge/snapshot.h"
 #include "include/cef_task.h"
+#include "include/cef_command_line.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
 #include "integrations/snapshot_payload.h"
@@ -246,6 +247,71 @@ namespace aw
       }
       out << util::DumpCanonical(settings);
       return static_cast<bool>(out);
+    }
+    // ---------------- Render backend settings ----------------
+
+    std::string NormalizeRenderBackend(std::string v)
+    {
+      v = util::ToLowerAscii(std::move(v));
+      v = TrimWhitespace(std::move(v));
+      return v;
+    }
+
+    bool IsValidRenderBackend(const std::string& v)
+    {
+      // Supported values exposed to UI.
+      return v == "auto" || v == "d3d11on12" || v == "gl" || v == "safe";
+    }
+
+    std::string GetEffectiveRenderBackendFromCommandLine()
+    {
+      auto cmd = CefCommandLine::GetGlobalCommandLine();
+      if (!cmd)
+      {
+        return "unknown";
+      }
+      // Safe mode has priority.
+      if (cmd->HasSwitch("disable-gpu") || cmd->HasSwitch("disable-gpu-compositing"))
+      {
+        return "safe";
+      }
+      if (cmd->HasSwitch("use-angle"))
+      {
+        auto v = cmd->GetSwitchValue("use-angle").ToString();
+        v = NormalizeRenderBackend(std::move(v));
+        if (v.empty())
+        {
+          return "default";
+        }
+        return v;
+      }
+      return "default";
+    }
+
+    bool Dx12RuntimePresent()
+    {
+#ifdef _WIN32
+      // Lightweight check: DX12 runtime DLL + entrypoint present.
+      HMODULE mod = ::LoadLibraryW(L"d3d12.dll");
+      if (!mod)
+      {
+        return false;
+      }
+      const auto proc = ::GetProcAddress(mod, "D3D12CreateDevice");
+      ::FreeLibrary(mod);
+      return proc != nullptr;
+#else
+      return false;
+#endif
+    }
+
+    std::string GetRecommendedRenderBackend()
+    {
+      // Based on your empirical results:
+      // - d3d11 is bad
+      // - gl is good
+      // - d3d11on12 is good (when DX12 runtime exists)
+      return Dx12RuntimePresent() ? "d3d11on12" : "gl";
     }
 
     bool EndsWith(const std::string &value, const std::string &suffix)
@@ -2157,20 +2223,45 @@ namespace aw
         share_defaults_out["include_urls"] = share_defaults.value("include_urls", false);
         share_defaults_out["include_scroll"] = share_defaults.value("include_scroll", false);
         share_defaults_out["include_screenshot"] =
-            share_defaults.value("include_screenshot", false);
+          share_defaults.value("include_screenshot", false);
         share_defaults_out["include_mhtml"] = share_defaults.value("include_mhtml", false);
+
+        // Render settings (stored preference)
+        std::string render_backend = NormalizeRenderBackend(
+          settings.value("render_backend", std::string("auto")));
+        if (!IsValidRenderBackend(render_backend))
+        {
+          render_backend = "auto";
+        }
+        const bool render_auto_fallback =
+          settings.value("render_auto_fallback", true);
+
+        // Runtime introspection (what is actually active this run)
+        const std::string render_effective = GetEffectiveRenderBackendFromCommandLine();
+        const bool dx12_present = Dx12RuntimePresent();
+        const std::string render_recommended = GetRecommendedRenderBackend();
+
         nlohmann::json resp;
         resp["ok"] = true;
         resp["developer_mode"] = settings.value("developer_mode", false);
         resp["offline_cache_max_mhtml_mb"] =
-            settings.value("offline_cache_max_mhtml_mb", 50);
+          settings.value("offline_cache_max_mhtml_mb", 50);
         resp["share_defaults"] = share_defaults_out;
         resp["share_sensitive_prompt_ack"] =
-            settings.value("share_sensitive_prompt_ack", false);
+          settings.value("share_sensitive_prompt_ack", false);
         resp["dev_ui_forced"] = util::IsDevUiForced();
+
+        // New fields
+        resp["render_backend"] = render_backend;
+        resp["render_auto_fallback"] = render_auto_fallback;
+        resp["render_effective"] = render_effective;
+        resp["render_dx12_present"] = dx12_present;
+        resp["render_recommended"] = render_recommended;
+
         callback->Success(resp.dump());
         return true;
       }
+
 
       if (method == "app.setUiSettings")
       {
@@ -2178,22 +2269,32 @@ namespace aw
         const bool has_cache_cap = params.contains("offline_cache_max_mhtml_mb");
         const bool has_share_defaults = params.contains("share_defaults");
         const bool has_share_ack = params.contains("share_sensitive_prompt_ack");
-        if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack)
+
+        // New: render settings
+        const bool has_render_backend = params.contains("render_backend");
+        const bool has_render_auto_fallback = params.contains("render_auto_fallback");
+
+        if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack &&
+          !has_render_backend && !has_render_auto_fallback)
         {
           callback->Failure(400, "app.setUiSettings: no settings provided");
           return true;
         }
+
         auto settings = LoadUiSettings();
+
         if (has_dev_mode)
         {
           const bool developer_mode = params.value("developer_mode", false);
           settings["developer_mode"] = developer_mode;
         }
+
         if (has_cache_cap)
         {
           const int cap_mb = params.value("offline_cache_max_mhtml_mb", 50);
           settings["offline_cache_max_mhtml_mb"] = std::max(1, cap_mb);
         }
+
         if (has_share_defaults)
         {
           if (!params.at("share_defaults").is_object())
@@ -2201,7 +2302,7 @@ namespace aw
             callback->Failure(400, "app.setUiSettings: share_defaults must be object");
             return true;
           }
-          const auto &defaults = params.at("share_defaults");
+          const auto& defaults = params.at("share_defaults");
           nlohmann::json stored;
           stored["include_urls"] = defaults.value("include_urls", false);
           stored["include_scroll"] = defaults.value("include_scroll", false);
@@ -2209,19 +2310,41 @@ namespace aw
           stored["include_mhtml"] = defaults.value("include_mhtml", false);
           settings["share_defaults"] = stored;
         }
+
         if (has_share_ack)
         {
           const bool ack = params.value("share_sensitive_prompt_ack", false);
           settings["share_sensitive_prompt_ack"] = ack;
         }
+
+        if (has_render_backend)
+        {
+          std::string backend = NormalizeRenderBackend(
+            params.value("render_backend", std::string("auto")));
+          if (!IsValidRenderBackend(backend))
+          {
+            callback->Failure(400, "app.setUiSettings: render_backend invalid");
+            return true;
+          }
+          settings["render_backend"] = backend;
+        }
+
+        if (has_render_auto_fallback)
+        {
+          const bool enabled = params.value("render_auto_fallback", true);
+          settings["render_auto_fallback"] = enabled;
+        }
+
         std::string err;
         if (!WriteUiSettings(settings, &err))
         {
           callback->Failure(500, err.empty() ? "failed to write ui settings" : err);
           return true;
         }
+
         nlohmann::json resp;
         resp["ok"] = true;
+
         if (has_dev_mode)
         {
           resp["developer_mode"] = settings.value("developer_mode", false);
@@ -2229,7 +2352,7 @@ namespace aw
         if (has_cache_cap)
         {
           resp["offline_cache_max_mhtml_mb"] =
-              settings.value("offline_cache_max_mhtml_mb", 50);
+            settings.value("offline_cache_max_mhtml_mb", 50);
         }
         if (has_share_defaults)
         {
@@ -2238,11 +2361,22 @@ namespace aw
         if (has_share_ack)
         {
           resp["share_sensitive_prompt_ack"] =
-              settings.value("share_sensitive_prompt_ack", false);
+            settings.value("share_sensitive_prompt_ack", false);
         }
+
+        if (has_render_backend)
+        {
+          resp["render_backend"] = settings.value("render_backend", "auto");
+        }
+        if (has_render_auto_fallback)
+        {
+          resp["render_auto_fallback"] = settings.value("render_auto_fallback", true);
+        }
+
         callback->Success(resp.dump());
         return true;
       }
+
 
       if (method == "app.requestExit")
       {

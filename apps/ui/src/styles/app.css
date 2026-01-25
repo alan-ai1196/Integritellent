@@ -50,15 +50,17 @@ button:disabled {
 }
 
 input,
-textarea {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.95);
-  color: var(--ink);
-  outline: none;
+textarea,
+select {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.95);
+    color: var(--ink);
+    outline: none;
 }
+
 
 textarea {
   resize: vertical;

@@ -21,6 +21,9 @@ class ClientApp final : public CefApp,
   void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override;
   CefRefPtr<CefBrowserProcessHandler> GetBrowserProcessHandler() override;
   CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override;
+  void OnBeforeCommandLineProcessing(const CefString& process_type,
+    CefRefPtr<CefCommandLine> command_line) override;
+
 
   // CefRenderProcessHandler
   void OnContextCreated(CefRefPtr<CefBrowser> browser,
