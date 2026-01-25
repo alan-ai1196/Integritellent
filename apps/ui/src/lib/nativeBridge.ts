@@ -23,12 +23,48 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
 
 export async function nativeCall<T = unknown>(
   method: string,
-  params?: unknown,
-  opts?: NativeCallOptions
-): Promise<NativeResult<T>> {
-  if (!window.nativeBridge?.call) {
-    throw new Error("nativeBridge.call is not available (UI must be loaded from app://ui/)");
+  params: any = {},
+  opts?: { timeoutMs?: number }
+): Promise<T> {
+  const safeParams = params ?? {};
+  const timeoutMs = opts?.timeoutMs ?? 10_000;
+
+  // -------- DEBUG + GUARD BEGIN --------
+  const w = window as any;
+
+  const trace = !!w.__LIVE_TRACE;
+  const tracePane: string | undefined = w.__LIVE_TRACE_PANE;
+  const blockPanes: Set<string> | undefined = w.__LIVE_BLOCK_PANES;
+
+  const paneId: string | undefined = safeParams?.pane_id;
+
+  const isLive = typeof method === "string" && method.startsWith("live.");
+  const isLifecycle =
+    method === "pane.delete" || method === "tab.delete" || method === "pane.focus";
+
+  if (isLive && paneId && blockPanes?.has(paneId)) {
+    if (trace && (!tracePane || tracePane === paneId)) {
+      console.debug("[IPC][BLOCK]", method, safeParams, "\nSTACK:\n", new Error().stack);
+    }
+    return ({ ok: false, blocked: true } as unknown) as T;
   }
-  const timeoutMs = opts?.timeoutMs ?? 30_000;
-  return withTimeout(window.nativeBridge.call(method, params) as Promise<T>, timeoutMs, method);
+
+  if (trace && (isLive || isLifecycle)) {
+    if (!tracePane || !paneId || tracePane === paneId) {
+      console.debug("[IPC]", method, safeParams, "\nSTACK:\n", new Error().stack);
+    }
+  }
+  // -------- DEBUG + GUARD END --------
+
+  if (!window.nativeBridge?.call) {
+    throw new Error(
+      "nativeBridge.call is not available (UI must be loaded from app://ui/)"
+    );
+  }
+
+  return withTimeout(
+    window.nativeBridge.call(method, safeParams) as Promise<T>,
+    timeoutMs,
+    method
+  );
 }

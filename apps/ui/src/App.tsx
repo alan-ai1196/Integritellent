@@ -706,6 +706,13 @@ export function App() {
   const liveBoundsRafRef = React.useRef<number | null>(null);
   const liveStatesRef = React.useRef<Record<string, LivePaneState>>({});
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
+  // Guardrails against ghost re-attachment during pane/tab deletion.
+  const closingPanesRef = React.useRef<Set<string>>(new Set());
+  const closingTabsRef = React.useRef<Set<string>>(new Set());
+
+  // Reduce setBounds spam / overlapping inflight calls.
+  const liveBoundsInFlightRef = React.useRef<Set<string>>(new Set());
+  const liveBoundsLastSentKeyRef = React.useRef<Record<string, string>>({});
 
   useEffect(() => {
     (async () => {
@@ -872,10 +879,18 @@ export function App() {
     if (!activeWorkspaceId) return;
     for (const pane of workbenchPanes) {
       if (panePreviewModes[pane.pane_id] === "offline") continue;
+
+      // prevent attach during pane/tab closing
+      if (closingPanesRef.current.has(pane.pane_id)) continue;
+      if (pane.tab_id && closingTabsRef.current.has(pane.tab_id)) continue;
+
+      // prevent attach if tab doesn't exist (avoid window where tab is deleted but pane is not yet removed from array)
       const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
-      void ensureLiveForPane(pane, { url: tab?.url_last });
+      if (!tab) continue;
+
+      void ensureLiveForPane(pane, { url: tab.url_last });
     }
-  }, [activeWorkspaceId, panePreviewModes, workbenchPanes, workbenchTabs]);
+  }, [activeWorkspaceId, workbenchPanes, workbenchTabs, panePreviewModes, liveStates]);
 
   useEffect(() => {
     setPanePreviewModes((prev) => {
@@ -1597,16 +1612,32 @@ export function App() {
   }
 
   async function syncLiveBounds(paneId: string) {
+    if (!paneId) return;
+    if (closingPanesRef.current.has(paneId)) return;
+
     const state = liveStatesRef.current[paneId];
     if (!state?.attached) return;
+
     const bounds = getPaneBounds(paneId);
     if (!bounds) return;
-    await callLive(
-      "live.setBounds",
-      { pane_id: paneId, bounds },
-      { timeoutMs: 2000, silent: true }
-    );
+
+    const key = `${bounds.x},${bounds.y},${bounds.w},${bounds.h}`;
+    if (liveBoundsLastSentKeyRef.current[paneId] === key) return;
+    if (liveBoundsInFlightRef.current.has(paneId)) return;
+
+    liveBoundsInFlightRef.current.add(paneId);
+    try {
+      await callLive(
+        "live.setBounds",
+        { pane_id: paneId, bounds },
+        { timeoutMs: 2000, silent: true }
+      );
+      liveBoundsLastSentKeyRef.current[paneId] = key;
+    } finally {
+      liveBoundsInFlightRef.current.delete(paneId);
+    }
   }
+
 
   function queueLiveBoundsSync(paneId: string) {
     liveBoundsPendingRef.current.add(paneId);
@@ -1624,6 +1655,7 @@ export function App() {
   function queueAllLiveBoundsSync() {
     for (const [paneId, state] of Object.entries(liveStatesRef.current)) {
       if (state?.attached) {
+        if (closingPanesRef.current.has(paneId)) return;
         queueLiveBoundsSync(paneId);
       }
     }
@@ -1640,11 +1672,16 @@ export function App() {
   }
 
   async function attachLive(pane: WorkbenchPane, opts?: { url?: string; silent?: boolean }) {
+    if (!pane?.pane_id || !pane?.tab_id) return;
+    if (closingPanesRef.current.has(pane.pane_id)) return;
+    if (closingTabsRef.current.has(pane.tab_id)) return;
     console.debug("ui:attach-live:start pane_id=", pane.pane_id, "tab_id=", pane.tab_id);
     if (!opts?.silent) {
       setLiveError("");
     }
     const bounds = await waitForPaneBounds(pane.pane_id);
+    if (closingPanesRef.current.has(pane.pane_id)) return;
+    if (closingTabsRef.current.has(pane.tab_id)) return;
     if (!bounds) {
       if (!opts?.silent) {
         setLiveError("Live attach failed: pane bounds unavailable.");
@@ -2108,31 +2145,75 @@ export function App() {
 
   async function deleteTab(tabId: string) {
     if (!tabId) return;
-    const target = workbenchTabs.find((tab) => tab.tab_id === tabId);
+
+    const target = workbenchTabs.find((t) => t.tab_id === tabId);
     if (target && !window.confirm(`Close tab "${target.title_last || "Untitled"}"?`)) return;
+
     setWorkspaceActionError("");
+
+    const wasActive = activeTabId === tabId;
+    const panesToDelete = workbenchPanes.filter((p) => p.tab_id === tabId);
+
+    // choose next active tab if needed
+    const nextTab = workbenchTabs.find((t) => t.tab_id !== tabId);
+    const nextTabId = wasActive ? (nextTab?.tab_id ?? "") : activeTabId;
+
+    // 1) first, mark tab and panes as closing
+    closingTabsRef.current.add(tabId);
+    for (const p of panesToDelete) {
+      closingPanesRef.current.add(p.pane_id);
+      liveAttachPendingRef.current.delete(p.pane_id);
+      liveBoundsPendingRef.current.delete(p.pane_id);
+      liveBoundsInFlightRef.current.delete(p.pane_id);
+      delete liveBoundsLastSentKeyRef.current[p.pane_id];
+    }
+
+    // 2) remove from UI state immediately
+    setWorkbenchPanes((prev) => prev.filter((p) => p.tab_id !== tabId));
+    setWorkbenchTabs((prev) => prev.filter((t) => t.tab_id !== tabId));
+
+    setPanePreviewModes((prev) => {
+      if (panesToDelete.length === 0) return prev;
+      const next = { ...prev };
+      for (const p of panesToDelete) delete next[p.pane_id];
+      return next;
+    });
+
+    setLiveStates((prev) => {
+      if (panesToDelete.length === 0) return prev;
+      const next = { ...prev };
+      for (const p of panesToDelete) delete next[p.pane_id];
+      return next;
+    });
+
+    setMaximizedPanes((prev) => {
+      if (panesToDelete.length === 0) return prev;
+      const next = { ...prev };
+      for (const p of panesToDelete) delete next[p.pane_id];
+      return next;
+    });
+
+    if (wasActive) {
+      setActiveTabId(nextTabId);
+      // switch active tab in native as well
+      if (nextTabId && activeWorkspaceId) {
+        void nativeCall("tab.setActive", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
+          () => { }
+        );
+      }
+    }
+
+    // 3) finally, call native to delete panes and tab
     try {
-      const panesToDelete = workbenchPanes.filter((pane) => pane.tab_id === tabId);
-      for (const pane of panesToDelete) {
-        await nativeCall("pane.delete", { pane_id: pane.pane_id });
-      }
+      await Promise.all(
+        panesToDelete.map((p) => nativeCall("pane.delete", { pane_id: p.pane_id }).catch(() => { }))
+      );
       await nativeCall("tab.delete", { tab_id: tabId });
-      setWorkbenchTabs((prev) => prev.filter((tab) => tab.tab_id !== tabId));
-      setWorkbenchPanes((prev) => prev.filter((pane) => pane.tab_id !== tabId));
-      if (activeTabId === tabId) {
-        const nextTab = workbenchTabs.find((tab) => tab.tab_id !== tabId);
-        setActiveTabId(nextTab?.tab_id ?? "");
-        if (nextTab?.tab_id && activeWorkspaceId) {
-          await nativeCall("tab.setActive", {
-            workspace_id: activeWorkspaceId,
-            tab_id: nextTab.tab_id
-          });
-        }
-      }
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
   }
+
 
   async function reorderTabs(sourceId: string, targetId: string) {
     if (!activeWorkspaceId) return;
@@ -2410,13 +2491,45 @@ export function App() {
   async function deletePane(paneId: string) {
     if (!paneId) return;
     setWorkspaceActionError("");
+
+    // 1)first marking as closing，block ensure/attach/bounds
+    closingPanesRef.current.add(paneId);
+
+    // 2) clean local pending（to avoid attach/bounds）
+    liveAttachPendingRef.current.delete(paneId);
+    liveBoundsPendingRef.current.delete(paneId);
+    liveBoundsInFlightRef.current.delete(paneId);
+    delete liveBoundsLastSentKeyRef.current[paneId];
+
+    // 3) remove from UI state
+    setWorkbenchPanes((prev) => prev.filter((p) => p.pane_id !== paneId));
+    setPanePreviewModes((prev) => {
+      if (!(paneId in prev)) return prev;
+      const next = { ...prev };
+      delete next[paneId];
+      return next;
+    });
+    setLiveStates((prev) => {
+      if (!(paneId in prev)) return prev;
+      const next = { ...prev };
+      delete next[paneId];
+      return next;
+    });
+    setMaximizedPanes((prev) => {
+      if (!(paneId in prev)) return prev;
+      const next = { ...prev };
+      delete next[paneId];
+      return next;
+    });
+
+    // 4) finally call native to delete
     try {
       await nativeCall("pane.delete", { pane_id: paneId });
-      setWorkbenchPanes((prev) => prev.filter((pane) => pane.pane_id !== paneId));
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
   }
+
 
   async function minimizePane(pane: WorkbenchPane) {
     await deletePane(pane.pane_id);

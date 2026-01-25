@@ -44,6 +44,10 @@
 #include "util/json.h"
 #include "util/json_canon.h"
 #include "util/runtime_paths.h"
+#include <atomic>
+#include <unordered_set>
+
+
 
 namespace aw
 {
@@ -2020,6 +2024,53 @@ namespace aw
       const auto method = req.value("method", "");
       const auto params = req.value("params", nlohmann::json::object());
 
+      using Clock = std::chrono::steady_clock;
+
+      // permanent storage for deleted panes/tabs
+      static std::unordered_set<std::string> g_deleted_panes;
+      static std::unordered_set<std::string> g_deleted_tabs;
+
+      // temporary storage for recently detached panes
+      static std::unordered_map<std::string, Clock::time_point> g_detach_block_until;
+
+      auto Now = []() { return Clock::now(); };
+
+      auto CleanupDetachBlocks = [&](Clock::time_point now) {
+        for (auto it = g_detach_block_until.begin(); it != g_detach_block_until.end();) {
+          if (it->second <= now) it = g_detach_block_until.erase(it);
+          else ++it;
+        }
+        };
+
+      auto IsDetachBlocked = [&](const std::string& pane_id) -> bool {
+        auto it = g_detach_block_until.find(pane_id);
+        return it != g_detach_block_until.end() && it->second > Now();
+        };
+
+      CleanupDetachBlocks(Now());
+
+
+      static std::atomic<uint64_t> g_ipc_seq{ 0 };
+      const uint64_t ipc_seq = ++g_ipc_seq;
+
+      auto GetStrParam = [&](const char* key) -> std::string {
+        auto it = params.find(key);
+        if (it != params.end() && it->is_string()) {
+          return it->get<std::string>();
+        }
+        return "";
+        };
+
+      const std::string pane_id = GetStrParam("pane_id");
+      const std::string tab_id = GetStrParam("tab_id");
+
+      if (method == "live.attach" || method == "live.detach" || method == "live.setBounds" ||
+        method == "live.navigate" || method == "pane.delete" || method == "pane.focus" ||
+        method == "tab.delete") {
+        spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, pane_id, tab_id);
+      }
+
+
       if (method == "ping")
       {
         nlohmann::json resp{{"ok", true},
@@ -2401,6 +2452,19 @@ namespace aw
           callback->Failure(400, std::string("live.attach: ") + err);
           return true;
         }
+        if (!pane_id.empty() && g_deleted_panes.count(pane_id)) {
+          callback->Failure(410, "live.attach blocked: pane deleted");
+          return true;
+        }
+        if (!tab_id.empty() && g_deleted_tabs.count(tab_id)) {
+          callback->Failure(410, "live.attach blocked: tab deleted");
+          return true;
+        }
+        if (!pane_id.empty() && IsDetachBlocked(pane_id)) {
+          callback->Failure(409, "live.attach blocked: recently detached");
+          return true;
+        }
+
         if (!main_window_->live_manager()->Attach(pane_id, tab_id, bounds, &err))
         {
           callback->Failure(500, err.empty() ? "live.attach failed" : err);
@@ -2414,6 +2478,7 @@ namespace aw
           resp["state"] = LivePaneStateToJson(*state);
         }
         callback->Success(resp.dump());
+        spdlog::info("ipc#{} SOURCE live.attach pane_id={} tab_id={}", ipc_seq, pane_id, tab_id);
         return true;
       }
 
@@ -2460,12 +2525,18 @@ namespace aw
           return true;
         }
         std::string err;
+        // 2 秒内禁止立即复活（避免 detach 后 UI 又马上 attach）
+        if (!pane_id.empty()) {
+          g_detach_block_until[pane_id] = Now() + std::chrono::seconds(2);
+        }
+
         if (!main_window_->live_manager()->Detach(pane_id, &err))
         {
           callback->Failure(500, err.empty() ? "live.detach failed" : err);
           return true;
         }
         callback->Success(nlohmann::json({{"ok", true}}).dump());
+        spdlog::info("ipc#{} SOURCE live.detach pane_id={}", ipc_seq, pane_id);
         return true;
       }
 
@@ -3780,6 +3851,7 @@ namespace aw
           callback->Failure(400, "tab.delete: missing tab_id");
           return true;
         }
+        if (!tab_id.empty()) g_deleted_tabs.insert(tab_id);
         if (main_window_->live_manager())
         {
           main_window_->live_manager()->DetachByTab(tab_id);
@@ -3792,6 +3864,7 @@ namespace aw
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
         StartAsyncResponse(callback, std::move(future));
+        spdlog::info("ipc#{} SOURCE tab.delete tab_id={}", ipc_seq, tab_id);
         return true;
       }
 
@@ -4049,6 +4122,9 @@ namespace aw
           callback->Failure(400, "pane.delete: missing pane_id");
           return true;
         }
+        g_deleted_panes.insert(pane_id);
+        g_detach_block_until.erase(pane_id);
+
         if (main_window_->live_manager())
         {
           std::string err;
@@ -4062,6 +4138,7 @@ namespace aw
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
         StartAsyncResponse(callback, std::move(future));
+        spdlog::info("ipc#{} SOURCE pane.delete pane_id={}", ipc_seq, pane_id);
         return true;
       }
 
