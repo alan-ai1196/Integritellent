@@ -197,6 +197,7 @@ type WorkbenchPane = {
   pane_id: string;
   workspace_id: string;
   tab_id: string;
+  note?: string | null;
   x: number;
   y: number;
   w: number;
@@ -239,12 +240,10 @@ type PaneDragState = {
   lastH: number;
 };
 
-type PaneTitleEdit = {
-  pane_id: string;
-  tab_id: string;
-  value: string;
-  original: string;
-};
+type PaneHeaderEdit =
+  | { kind: "none" }
+  | { kind: "address"; pane_id: string; value: string }
+  | { kind: "note"; pane_id: string; value: string };
 
 type TabTitleEdit = {
   tab_id: string;
@@ -615,7 +614,7 @@ export function App() {
   const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
-  const [paneTitleEdit, setPaneTitleEdit] = useState<PaneTitleEdit | null>(null);
+  const [paneHeaderEdit, setPaneHeaderEdit] = useState<PaneHeaderEdit>({ kind: "none" });
   const [tabTitleEdit, setTabTitleEdit] = useState<TabTitleEdit | null>(null);
   const tabTitleEditRef = React.useRef<TabTitleEdit | null>(null);
   const tabTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -709,8 +708,9 @@ export function App() {
   const panesRef = React.useRef<WorkbenchPane[]>([]);
   const draggingTabIdRef = React.useRef<string | null>(null);
   const dragStateRef = React.useRef<PaneDragState | null>(null);
-  const paneTitleEditRef = React.useRef<PaneTitleEdit | null>(null);
-  const paneTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
+  const paneHeaderEditRef = React.useRef<PaneHeaderEdit>({ kind: "none" });
+  const paneHeaderEditInputRef = React.useRef<HTMLInputElement | null>(null);
+  const paneHeaderClickTimerRef = React.useRef<number | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
   const liveScrollRestoreRef = React.useRef<Record<string, number>>({});
   const liveAttachPendingRef = React.useRef<Set<string>>(new Set());
@@ -899,17 +899,17 @@ export function App() {
   }, [liveStates]);
 
   useEffect(() => {
-    paneTitleEditRef.current = paneTitleEdit;
-  }, [paneTitleEdit]);
+    paneHeaderEditRef.current = paneHeaderEdit;
+  }, [paneHeaderEdit]);
 
   useEffect(() => {
-    if (!paneTitleEdit?.pane_id) return;
-    const input = paneTitleEditInputRef.current;
+    if (paneHeaderEdit.kind === "none") return;
+    const input = paneHeaderEditInputRef.current;
     if (input) {
       input.focus();
       input.select();
     }
-  }, [paneTitleEdit?.pane_id]);
+  }, [paneHeaderEdit]);
 
   useEffect(() => {
     tabTitleEditRef.current = tabTitleEdit;
@@ -2336,9 +2336,22 @@ export function App() {
     return Boolean(target.closest("button, input, textarea, select, .pane-title, .tab-title"));
   }
 
-  function clearPaneTitleEdit() {
-    paneTitleEditRef.current = null;
-    setPaneTitleEdit(null);
+  function clearPaneHeaderClickTimer() {
+    if (paneHeaderClickTimerRef.current !== null) {
+      window.clearTimeout(paneHeaderClickTimerRef.current);
+      paneHeaderClickTimerRef.current = null;
+    }
+  }
+
+  function clearPaneHeaderEdit() {
+    clearPaneHeaderClickTimer();
+    paneHeaderEditRef.current = { kind: "none" };
+    setPaneHeaderEdit({ kind: "none" });
+  }
+
+  function isPaneHeaderEditing(paneId: string) {
+    const edit = paneHeaderEditRef.current;
+    return edit.kind !== "none" && edit.pane_id === paneId;
   }
 
   function clearTabTitleEdit() {
@@ -2387,48 +2400,112 @@ export function App() {
     }
   }
 
-  function beginPaneTitleEdit(pane: WorkbenchPane, tab: WorkbenchTab | null) {
-    if (!tab?.tab_id) return;
-    const liveUrl = liveStatesRef.current[pane.pane_id]?.url;
-    const initial = liveUrl || tab.url_last || "";
-    const next: PaneTitleEdit = {
+  function beginPaneAddressEdit(pane: WorkbenchPane, tab: WorkbenchTab | null) {
+    if (!pane?.pane_id) return;
+    const initial = tab?.url_last || "";
+    const next: PaneHeaderEdit = {
+      kind: "address",
       pane_id: pane.pane_id,
-      tab_id: tab.tab_id,
-      value: initial,
-      original: initial
+      value: initial
     };
-    paneTitleEditRef.current = next;
-    setPaneTitleEdit(next);
+    paneHeaderEditRef.current = next;
+    setPaneHeaderEdit(next);
     void focusPane(pane.pane_id);
   }
 
-  function updatePaneTitleEditValue(value: string) {
-    setPaneTitleEdit((prev) => {
-      if (!prev) return prev;
+  function beginPaneNoteEdit(pane: WorkbenchPane) {
+    if (!pane?.pane_id) return;
+    const initial = typeof pane.note === "string" ? pane.note : "";
+    const next: PaneHeaderEdit = {
+      kind: "note",
+      pane_id: pane.pane_id,
+      value: initial
+    };
+    paneHeaderEditRef.current = next;
+    setPaneHeaderEdit(next);
+    void focusPane(pane.pane_id);
+  }
+
+  function updatePaneHeaderEditValue(value: string) {
+    setPaneHeaderEdit((prev) => {
+      if (prev.kind === "none") return prev;
       const next = { ...prev, value };
-      paneTitleEditRef.current = next;
+      paneHeaderEditRef.current = next;
       return next;
     });
   }
 
-  async function commitPaneTitleEdit() {
-    const edit = paneTitleEditRef.current;
-    if (!edit) return;
-    const normalized = normalizeUrlInput(edit.value);
-    if (!normalized || normalized === edit.original) {
-      clearPaneTitleEdit();
-      return;
-    }
-    clearPaneTitleEdit();
-    await updateTabUrl(edit.tab_id, normalized);
-    const paneLive = liveStatesRef.current[edit.pane_id];
-    if (paneLive?.attached && paneLive.tab_id === edit.tab_id) {
-      await navigateLive(edit.pane_id, normalized);
+  async function commitAddressForPane(paneId: string, rawValue: string) {
+    if (!paneId) return;
+    const normalized = normalizeUrlInput(rawValue);
+    if (!normalized) return;
+    const pane = panesRef.current.find((item) => item.pane_id === paneId);
+    if (!pane?.tab_id) return;
+    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
+    if (tab?.url_last === normalized) return;
+    await updateTabUrl(pane.tab_id, normalized);
+    const paneLive = liveStatesRef.current[paneId];
+    if (paneLive?.attached && paneLive.tab_id === pane.tab_id) {
+      await navigateLive(paneId, normalized);
     }
   }
 
+  async function commitPaneAddressEdit() {
+    const edit = paneHeaderEditRef.current;
+    if (edit.kind !== "address") return;
+    clearPaneHeaderEdit();
+    await commitAddressForPane(edit.pane_id, edit.value);
+  }
+
+  async function updatePaneNote(paneId: string, note: string) {
+    if (!paneId) return;
+    setWorkbenchPanes((prev) =>
+      prev.map((pane) => (pane.pane_id === paneId ? { ...pane, note } : pane))
+    );
+    try {
+      await nativeCall("pane.update", { pane_id: paneId, note });
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function commitPaneNoteEdit() {
+    const edit = paneHeaderEditRef.current;
+    if (edit.kind !== "note") return;
+    const paneId = edit.pane_id;
+    const currentNote =
+      panesRef.current.find((pane) => pane.pane_id === paneId)?.note ?? "";
+    clearPaneHeaderEdit();
+    if (currentNote === edit.value) return;
+    await updatePaneNote(paneId, edit.value);
+  }
+
+  function handlePaneTitleClick(
+    event: React.MouseEvent,
+    pane: WorkbenchPane,
+    tab: WorkbenchTab | null
+  ) {
+    event.stopPropagation();
+    if (paneHeaderEditRef.current.kind !== "none") return;
+    clearPaneHeaderClickTimer();
+    void focusPane(pane.pane_id);
+    // Delay single-click to avoid conflicting with double-click note editing.
+    paneHeaderClickTimerRef.current = window.setTimeout(() => {
+      paneHeaderClickTimerRef.current = null;
+      if (paneHeaderEditRef.current.kind !== "none") return;
+      beginPaneAddressEdit(pane, tab);
+    }, 200);
+  }
+
+  function handlePaneTitleDoubleClick(event: React.MouseEvent, pane: WorkbenchPane) {
+    event.stopPropagation();
+    // Double-click should cancel the pending single-click timer.
+    clearPaneHeaderClickTimer();
+    beginPaneNoteEdit(pane);
+  }
+
   function handlePaneHeaderMouseDown(event: React.MouseEvent, pane: WorkbenchPane) {
-    if (paneTitleEditRef.current?.pane_id === pane.pane_id) return;
+    if (isPaneHeaderEditing(pane.pane_id)) return;
     if (isInteractiveTarget(event.target)) return;
     startPaneDrag(event, pane, "move");
   }
@@ -2651,7 +2728,15 @@ export function App() {
                     previewMode === "offline" &&
                     !isLivePane &&
                     Boolean(activeWorkspaceId);
-                  const isTitleEditing = paneTitleEdit?.pane_id === pane.pane_id;
+                  const paneNote = typeof pane.note === "string" ? pane.note : "";
+                  const paneTitleText = tab?.title_last || "Untitled tab";
+                  const paneDisplayName =
+                    paneNote.trim().length > 0 ? paneNote : paneTitleText;
+                  const isAddressEditing =
+                    paneHeaderEdit.kind === "address" && paneHeaderEdit.pane_id === pane.pane_id;
+                  const isNoteEditing =
+                    paneHeaderEdit.kind === "note" && paneHeaderEdit.pane_id === pane.pane_id;
+                  const isHeaderEditing = isAddressEditing || isNoteEditing;
                   const showLiveAttach = !isLivePane;
                   const showPreviewToggle = Boolean(canOfflinePreview) && !isLivePane;
                   const previewToggleTitle = showOfflinePreview
@@ -2673,51 +2758,81 @@ export function App() {
                       onMouseDown={() => void focusPane(pane.pane_id)}
                     >
                       <div
-                        className={`pane-header ${isTitleEditing ? "editing" : ""}`}
+                        className={`pane-header ${isHeaderEditing ? "editing" : ""}`}
                         onMouseDown={(event) => handlePaneHeaderMouseDown(event, pane)}
                       >
-                        <div className="pane-header-left">
+                        {isAddressEditing ? (
+                          <div className="pane-address-line">
+                            <input
+                              ref={paneHeaderEditInputRef}
+                              className="pane-address-input"
+                              value={
+                                paneHeaderEdit.kind === "address" ? paneHeaderEdit.value : ""
+                              }
+                              onChange={(event) => updatePaneHeaderEditValue(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Enter") {
+                                  event.preventDefault();
+                                  void commitPaneAddressEdit();
+                                } else if (event.key === "Escape") {
+                                  event.preventDefault();
+                                  clearPaneHeaderEdit();
+                                }
+                              }}
+                              onBlur={() => {
+                                // Blur submits to match address editing behavior elsewhere in the app.
+                                void commitPaneAddressEdit();
+                              }}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              spellCheck={false}
+                              aria-label="Enter address"
+                              placeholder="https://example.com"
+                            />
+                          </div>
+                        ) : null}
+                        {!isAddressEditing ? (
+                          <div className="pane-header-left">
                           <span
                             className="pane-color"
                             style={{ background: tab?.color || "#94a3b8" }}
                           />
-                          {isTitleEditing ? (
+                          {isNoteEditing ? (
                             <input
-                              ref={paneTitleEditInputRef}
-                              className="pane-title-input"
-                              value={paneTitleEdit?.value ?? ""}
-                              onChange={(event) => updatePaneTitleEditValue(event.target.value)}
+                              ref={paneHeaderEditInputRef}
+                              className="pane-note-input"
+                              value={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
+                              onChange={(event) => updatePaneHeaderEditValue(event.target.value)}
                               onKeyDown={(event) => {
                                 if (event.key === "Enter") {
                                   event.preventDefault();
-                                  void commitPaneTitleEdit();
+                                  void commitPaneNoteEdit();
                                 } else if (event.key === "Escape") {
                                   event.preventDefault();
-                                  clearPaneTitleEdit();
+                                  clearPaneHeaderEdit();
                                 }
                               }}
                               onBlur={() => {
-                                void commitPaneTitleEdit();
+                                void commitPaneNoteEdit();
                               }}
                               onMouseDown={(event) => event.stopPropagation()}
                               spellCheck={false}
-                              aria-label="Edit URL"
-                              placeholder="https://example.com"
+                              aria-label="Edit pane note"
+                              placeholder="Add note"
                             />
                           ) : (
                             <span
                               className="pane-title"
-                              onDoubleClick={(event) => {
-                                event.stopPropagation();
-                                beginPaneTitleEdit(pane, tab);
-                              }}
-                              title={tab?.title_last || "Untitled tab"}
+                              onClick={(event) => handlePaneTitleClick(event, pane, tab)}
+                              onDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
+                              title={paneDisplayName}
                             >
-                              {tab?.title_last || "Untitled tab"}
+                              {paneDisplayName}
                             </span>
                           )}
-                        </div>
-                        <div className="pane-header-center">
+                          </div>
+                        ) : null}
+                        {!isAddressEditing ? (
+                          <div className="pane-header-center">
                           <span className="pane-nav-wrap" title={backTitle}>
                             <button
                               className="pane-nav-button"
@@ -2766,8 +2881,10 @@ export function App() {
                               <span className="pane-nav-icon" aria-hidden="true">&#8635;</span>
                             </button>
                           </span>
-                        </div>
-                        <div className="pane-header-right">
+                          </div>
+                        ) : null}
+                        {!isAddressEditing ? (
+                          <div className="pane-header-right">
                           {showLiveAttach ? (
                             <button
                               className="pane-control-button"
@@ -2846,6 +2963,7 @@ export function App() {
                             <span className="pane-control-icon" aria-hidden="true">&#10005;</span>
                           </button>
                         </div>
+                        ) : null}
                       </div>
                       <div
                         className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${isLivePane ? "live-active" : ""}`}

@@ -82,6 +82,7 @@ struct PaneRow {
   std::string pane_id;
   std::string workspace_id;
   std::string tab_id;
+  std::string note;
   double x = 0.0;
   double y = 0.0;
   double w = 0.0;

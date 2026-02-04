@@ -184,6 +184,10 @@ CREATE INDEX IF NOT EXISTS idx_panes_tab_id ON panes(tab_id);
 CREATE INDEX IF NOT EXISTS idx_panes_workspace_z ON panes(workspace_id, z_index);
 )sql";
 
+    const char kMigration008[] = R"sql(-- 008_pane_note.sql
+ALTER TABLE panes ADD COLUMN note TEXT;
+)sql";
+
     const MigrationDef kMigrations[] = {
         {1, "001_init", kMigration001},
         {2, "002_indexes", kMigration002},
@@ -192,6 +196,7 @@ CREATE INDEX IF NOT EXISTS idx_panes_workspace_z ON panes(workspace_id, z_index)
         {5, "005_guardrails", kMigration005},
         {6, "006_log_indexer_backfill", kMigration006},
         {7, "007_workbench", kMigration007},
+        {8, "008_pane_note", kMigration008},
     };
 
     bool ExecSql(sqlite3 *db, const std::string &sql, std::string *error)

@@ -1867,6 +1867,7 @@ namespace aw
       out["pane_id"] = row.pane_id;
       out["workspace_id"] = row.workspace_id;
       out["tab_id"] = row.tab_id;
+      out["note"] = row.note;
       out["x"] = row.x;
       out["y"] = row.y;
       out["w"] = row.w;
@@ -4190,6 +4191,7 @@ namespace aw
         std::optional<int64_t> z_index;
         std::optional<bool> is_focused;
         std::optional<std::string> tab_id;
+        std::optional<std::string> note;
 
         if (params.contains("x") && params.at("x").is_number())
           x = params.at("x").get<double>();
@@ -4212,8 +4214,25 @@ namespace aw
           }
           tab_id = params.at("tab_id").get<std::string>();
         }
+        if (params.contains("note"))
+        {
+          const auto &note_param = params.at("note");
+          if (note_param.is_null())
+          {
+            note = std::string();
+          }
+          else if (note_param.is_string())
+          {
+            note = note_param.get<std::string>();
+          }
+          else
+          {
+            callback->Failure(400, "pane.update: note must be a string or null");
+            return true;
+          }
+        }
 
-        auto future = worker->Post([pane_id, x, y, w, h, z_index, is_focused, tab_id](
+        auto future = worker->Post([pane_id, x, y, w, h, z_index, is_focused, tab_id, note](
                                        aw::store::StoreApi &api)
                                    {
         std::string err;
@@ -4231,6 +4250,7 @@ namespace aw
         if (z_index) row->z_index = *z_index;
         if (is_focused) row->is_focused = *is_focused;
         if (tab_id) row->tab_id = *tab_id;
+        if (note) row->note = *note;
         if (!api.UpsertPaneRow(*row, &err)) {
           return ErrorResponse(500, err.empty() ? "UpsertPane failed" : err);
         }

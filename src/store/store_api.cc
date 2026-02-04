@@ -3428,12 +3428,12 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       return false;
     }
     const char *sql =
-        "INSERT INTO panes (pane_id, workspace_id, tab_id, x, y, w, h, z_index, "
-        "is_focused) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "INSERT INTO panes (pane_id, workspace_id, tab_id, note, x, y, w, h, "
+        "z_index, is_focused) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(pane_id) DO UPDATE SET "
         "workspace_id=excluded.workspace_id, tab_id=excluded.tab_id, "
-        "x=excluded.x, y=excluded.y, w=excluded.w, h=excluded.h, "
+        "note=excluded.note, x=excluded.x, y=excluded.y, w=excluded.w, h=excluded.h, "
         "z_index=excluded.z_index, is_focused=excluded.is_focused";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
@@ -3443,12 +3443,13 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
     sqlite3_bind_text(stmt.stmt, 1, row.pane_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt.stmt, 2, row.workspace_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt.stmt, 3, row.tab_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_double(stmt.stmt, 4, row.x);
-    sqlite3_bind_double(stmt.stmt, 5, row.y);
-    sqlite3_bind_double(stmt.stmt, 6, row.w);
-    sqlite3_bind_double(stmt.stmt, 7, row.h);
-    sqlite3_bind_int64(stmt.stmt, 8, static_cast<sqlite3_int64>(row.z_index));
-    sqlite3_bind_int(stmt.stmt, 9, row.is_focused ? 1 : 0);
+    sqlite3_bind_text(stmt.stmt, 4, row.note.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_double(stmt.stmt, 5, row.x);
+    sqlite3_bind_double(stmt.stmt, 6, row.y);
+    sqlite3_bind_double(stmt.stmt, 7, row.w);
+    sqlite3_bind_double(stmt.stmt, 8, row.h);
+    sqlite3_bind_int64(stmt.stmt, 9, static_cast<sqlite3_int64>(row.z_index));
+    sqlite3_bind_int(stmt.stmt, 10, row.is_focused ? 1 : 0);
     return StepDone(db, stmt.stmt, error);
   }
 
@@ -3459,7 +3460,7 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
     if (!db)
       return std::nullopt;
     const char *sql =
-        "SELECT pane_id, workspace_id, tab_id, x, y, w, h, z_index, is_focused "
+        "SELECT pane_id, workspace_id, tab_id, note, x, y, w, h, z_index, is_focused "
         "FROM panes WHERE pane_id=?";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
@@ -3480,12 +3481,13 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
     row.pane_id = ColumnText(stmt.stmt, 0);
     row.workspace_id = ColumnText(stmt.stmt, 1);
     row.tab_id = ColumnText(stmt.stmt, 2);
-    row.x = ColumnDouble(stmt.stmt, 3);
-    row.y = ColumnDouble(stmt.stmt, 4);
-    row.w = ColumnDouble(stmt.stmt, 5);
-    row.h = ColumnDouble(stmt.stmt, 6);
-    row.z_index = ColumnInt64(stmt.stmt, 7);
-    row.is_focused = sqlite3_column_int(stmt.stmt, 8) != 0;
+    row.note = ColumnText(stmt.stmt, 3);
+    row.x = ColumnDouble(stmt.stmt, 4);
+    row.y = ColumnDouble(stmt.stmt, 5);
+    row.w = ColumnDouble(stmt.stmt, 6);
+    row.h = ColumnDouble(stmt.stmt, 7);
+    row.z_index = ColumnInt64(stmt.stmt, 8);
+    row.is_focused = sqlite3_column_int(stmt.stmt, 9) != 0;
     return row;
   }
 
@@ -3503,7 +3505,7 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
     }
     out->clear();
     const char *sql =
-        "SELECT pane_id, workspace_id, tab_id, x, y, w, h, z_index, is_focused "
+        "SELECT pane_id, workspace_id, tab_id, note, x, y, w, h, z_index, is_focused "
         "FROM panes WHERE workspace_id=? ORDER BY z_index ASC, pane_id ASC";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
@@ -3520,12 +3522,13 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
         row.pane_id = ColumnText(stmt.stmt, 0);
         row.workspace_id = ColumnText(stmt.stmt, 1);
         row.tab_id = ColumnText(stmt.stmt, 2);
-        row.x = ColumnDouble(stmt.stmt, 3);
-        row.y = ColumnDouble(stmt.stmt, 4);
-        row.w = ColumnDouble(stmt.stmt, 5);
-        row.h = ColumnDouble(stmt.stmt, 6);
-        row.z_index = ColumnInt64(stmt.stmt, 7);
-        row.is_focused = sqlite3_column_int(stmt.stmt, 8) != 0;
+        row.note = ColumnText(stmt.stmt, 3);
+        row.x = ColumnDouble(stmt.stmt, 4);
+        row.y = ColumnDouble(stmt.stmt, 5);
+        row.w = ColumnDouble(stmt.stmt, 6);
+        row.h = ColumnDouble(stmt.stmt, 7);
+        row.z_index = ColumnInt64(stmt.stmt, 8);
+        row.is_focused = sqlite3_column_int(stmt.stmt, 9) != 0;
         out->push_back(std::move(row));
         continue;
       }

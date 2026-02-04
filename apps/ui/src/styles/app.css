@@ -464,6 +464,14 @@ textarea {
   gap: 6px;
 }
 
+.pane-address-line {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
 .pane-color {
   width: 12px;
   height: 12px;
@@ -480,7 +488,9 @@ textarea {
   white-space: nowrap;
 }
 
-.pane-title-input {
+.pane-title-input,
+.pane-note-input,
+.pane-address-input {
   flex: 1;
   min-width: 0;
   font-size: 12px;
