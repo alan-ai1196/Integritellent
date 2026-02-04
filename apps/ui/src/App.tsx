@@ -610,12 +610,6 @@ export function App() {
   const [workbenchTabs, setWorkbenchTabs] = useState<WorkbenchTab[]>([]);
   const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("");
-  const [addressValue, setAddressValue] = useState<string>("");
-  // Address bar draft/committed separation: when editing, addressValue is the draft;
-  // committedValue tracks the last known url from activeTab/live state.
-  // While addressBarEditing is true, poll/refresh won't overwrite addressValue.
-  const [addressBarEditing, setAddressBarEditing] = useState<boolean>(false);
-  const addressBarEditingRef = React.useRef<boolean>(false);
   const [workspaceSearch, setWorkspaceSearch] = useState<string>("");
   const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
   const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
@@ -694,19 +688,6 @@ export function App() {
     : undefined;
   const activePaneIsOfflinePreview =
     Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
-  const freezeBusy = offlineCacheState?.state === "running";
-  const canFreeze =
-    Boolean(activeTabId) &&
-    Boolean(activePane) &&
-    Boolean(activeLiveState?.attached) &&
-    activeLiveState?.tab_id === activeTabId &&
-    !activePaneIsOfflinePreview &&
-    !freezeBusy;
-  const freezeTitle = freezeBusy
-    ? "Freeze in progress"
-    : canFreeze
-      ? "Freeze active tab"
-      : "Freeze requires a live pane";
   const liveTabIds = new Set(
     Object.values(liveStates)
       .filter((state) => state.attached && state.tab_id)
@@ -1138,29 +1119,6 @@ export function App() {
       window.removeEventListener("mouseup", handleUp);
     };
   }, []);
-
-  useEffect(() => {
-    // Address bar draft/committed separation: do NOT overwrite when user is editing.
-    // Only sync when focus is outside the address bar (addressBarEditing=false).
-    if (addressBarEditingRef.current) {
-      console.debug("ui:addressbar:skip-sync editing=true");
-      return;
-    }
-    if (!activeTabId) {
-      setAddressValue("");
-      return;
-    }
-    if (activePaneIsOfflinePreview) {
-      setAddressValue(`offline://${activeTabId}`);
-      return;
-    }
-    if (activeLiveState?.attached) {
-      setAddressValue(activeLiveState.url ?? "");
-      return;
-    }
-    const tab = workbenchTabs.find((row) => row.tab_id === activeTabId);
-    setAddressValue(tab?.url_last ?? "");
-  }, [activeTabId, activeLiveState, activePaneIsOfflinePreview, workbenchTabs]);
 
   useEffect(() => {
     for (const state of Object.values(liveStates)) {
@@ -1844,26 +1802,6 @@ export function App() {
     });
     if (!resp) return;
     await refreshLiveState({ silent: true });
-  }
-
-  async function commitAddress() {
-    console.debug("ui:commit-address:start");
-    const nextUrl = addressValue.trim();
-    // Clear editing state on commit (Enter/Set pressed)
-    setAddressBarEditing(false);
-    addressBarEditingRef.current = false;
-    if (!activeTabId) return;
-    if (activePaneIsOfflinePreview) {
-      setLiveError("Exit offline preview to edit the address.");
-      return;
-    }
-    await updateTabUrl(activeTabId, nextUrl);
-    if (!activePane || !nextUrl) return;
-    if (!activeLiveState?.attached) {
-      await attachLive(activePane, { url: nextUrl });
-      return;
-    }
-    await navigateLive(activePane.pane_id, nextUrl);
   }
 
   async function updateWorkspacePrefs(nextPrefs: Record<string, any>) {
@@ -5737,47 +5675,6 @@ export function App() {
           </div>
         </aside>
         <div className="main">
-          <div className="topbar">
-            <div className="address-bar">
-              <input
-                value={addressValue}
-                onChange={(event) => setAddressValue(event.target.value)}
-                onFocus={() => {
-                  // Address bar draft/committed separation: mark as editing to prevent poll overwrite
-                  setAddressBarEditing(true);
-                  addressBarEditingRef.current = true;
-                  console.debug("ui:addressbar:focus editing=true");
-                }}
-                onBlur={() => {
-                  // Clear editing state on blur; next poll will sync committed value
-                  setAddressBarEditing(false);
-                  addressBarEditingRef.current = false;
-                  console.debug("ui:addressbar:blur editing=false");
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    void commitAddress();
-                  }
-                }}
-                placeholder="Search or enter URL"
-                disabled={!activeTabId || activePaneIsOfflinePreview}
-              />
-              <button
-                className={`omnibox-freeze ${freezeBusy ? "busy" : ""}`}
-                aria-label="Freeze"
-                title={freezeTitle}
-                disabled={!canFreeze}
-                onClick={() => {
-                  if (!activeTab) return;
-                  void startOfflineCache(activeTab, "manual", {
-                    paneId: activePane?.pane_id
-                  });
-                }}
-              >
-                <span className="omnibox-freeze-icon" aria-hidden="true">&#10052;</span>
-              </button>
-            </div>
-          </div>
           <div className={contentClassName}>{tabContent}</div>
         </div>
       </div>
