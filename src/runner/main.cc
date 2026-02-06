@@ -208,6 +208,7 @@ namespace aw::runner
     bool workspace_selfcheck = false;
     bool node_migration_selfcheck = false;
     bool desktop_camera_selfcheck = false;
+    bool icon_state_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
@@ -313,6 +314,11 @@ namespace aw::runner
       if (a == L"--desktop-camera-selfcheck")
       {
         out.desktop_camera_selfcheck = true;
+        continue;
+      }
+      if (a == L"--icon-state-selfcheck")
+      {
+        out.icon_state_selfcheck = true;
         continue;
       }
       if (a == L"--snapshot-selfcheck")
@@ -664,6 +670,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
     printf("  IntegritellentRunner.exe --node-migration-selfcheck\n");
     printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
+    printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
@@ -5298,6 +5305,215 @@ namespace aw::runner
     return ok;
   }
 
+  bool RunIconStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                             std::string *report,
+                             std::string *error)
+  {
+    const auto run_id =
+        "icon_state_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+      Output out;
+      std::vector<std::string> lines;
+      auto fail = [&](const std::string &msg) { throw std::runtime_error(msg); };
+
+      try
+      {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          fail(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow ws;
+        if (!api.CreateWorkspace("Icon State Selfcheck", std::nullopt, std::nullopt,
+                                 false, &ws, &err))
+        {
+          fail(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        aw::store::TabRow tab;
+        if (!api.CreateTab(ws.workspace_id, "Icon Tab", "https://example.com/icon",
+                           "#0f766e", "offline_ready", std::nullopt, std::nullopt,
+                           &tab, &err))
+        {
+          fail(err.empty() ? "CreateTab failed" : err);
+        }
+
+        aw::store::PaneRow pane;
+        if (!api.CreatePane(ws.workspace_id, tab.tab_id, 120.0, 80.0, 420.0, 280.0,
+                            std::nullopt, true, &pane, &err))
+        {
+          fail(err.empty() ? "CreatePane failed" : err);
+        }
+
+        const auto now_ms = NowUnixMs();
+        aw::store::DesktopNodeRow node;
+        node.node_id = pane.pane_id;
+        node.workspace_id = ws.workspace_id;
+        node.node_type = "pane";
+        node.state = "open";
+        node.title = tab.title_last;
+        node.url = tab.url_last;
+        node.note = pane.note;
+        node.color = tab.color;
+        node.resume_state = tab.resume_state;
+        node.last_scroll_json = tab.last_scroll_json;
+        node.offline_artifacts_json = tab.offline_artifacts_json;
+        node.parent_node_id = std::nullopt;
+        node.x = pane.x;
+        node.y = pane.y;
+        node.w = pane.w;
+        node.h = pane.h;
+        node.z_index = pane.z_index;
+        node.is_focused = pane.is_focused;
+        node.source_tab_id = tab.tab_id;
+        node.created_at_ms = now_ms;
+        node.updated_at_ms = now_ms;
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(open) failed" : err);
+        }
+        lines.push_back("node_open=true");
+
+        node.state = "minimized";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(minimized) failed" : err);
+        }
+        auto minimized = api.GetDesktopNode(node.node_id, &err);
+        if (!minimized || minimized->state != "minimized")
+        {
+          fail("node did not persist minimized state");
+        }
+        lines.push_back("node_minimized=true");
+
+        node.state = "closed";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(closed) failed" : err);
+        }
+        auto closed = api.GetDesktopNode(node.node_id, &err);
+        if (!closed || closed->state != "closed")
+        {
+          fail("node did not persist closed state");
+        }
+        auto pane_after_close = api.GetPane(pane.pane_id, &err);
+        if (!pane_after_close)
+        {
+          fail("pane row missing after closed state");
+        }
+        lines.push_back("node_closed=true");
+
+        node.state = "open";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(reopen) failed" : err);
+        }
+        auto reopened = api.GetDesktopNode(node.node_id, &err);
+        if (!reopened || reopened->state != "open")
+        {
+          fail("node did not reopen");
+        }
+        lines.push_back("node_reopen=true");
+
+        if (!api.DeletePane(pane.pane_id, &err))
+        {
+          fail(err.empty() ? "DeletePane failed" : err);
+        }
+        if (!api.DeleteDesktopNode(node.node_id, &err))
+        {
+          fail(err.empty() ? "DeleteDesktopNode failed" : err);
+        }
+        lines.push_back("permanent_delete=true");
+
+        out.ok = true;
+      }
+      catch (const std::exception &e)
+      {
+        out.ok = false;
+        out.error = e.what();
+      }
+
+      if (lines.empty())
+      {
+        lines.push_back(out.ok ? "icon_state_selfcheck=PASS" : "icon_state_selfcheck=FAIL");
+      }
+      else
+      {
+        lines.insert(lines.begin(), out.ok ? "icon_state_selfcheck=PASS" : "icon_state_selfcheck=FAIL");
+      }
+      for (size_t i = 0; i < lines.size(); ++i)
+      {
+        if (i > 0)
+          out.report.push_back('\n');
+        out.report.append(lines[i]);
+      }
+      return out; });
+
+    Output result;
+    try
+    {
+      result = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker.StopAndJoin();
+      return false;
+    }
+    worker.StopAndJoin();
+
+    if (report)
+    {
+      *report = result.report;
+    }
+    if (!result.ok && error)
+    {
+      *error = result.error.empty() ? "icon state selfcheck failed" : result.error;
+    }
+
+    if (out_dir && report && !report->empty())
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "icon_state_selfcheck.txt", *report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return result.ok;
+  }
+
   bool RunNodeMigrationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                                  std::string *report,
                                  std::string *error)
@@ -9127,7 +9343,7 @@ int wmain(int argc, wchar_t *argv[])
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.quick_resume_selfcheck ||
+        args.icon_state_selfcheck || args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9157,7 +9373,8 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.desktop_camera_selfcheck || args.quick_resume_selfcheck ||
+        args.desktop_camera_selfcheck || args.icon_state_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9188,7 +9405,8 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.quick_resume_selfcheck ||
+        args.node_migration_selfcheck || args.icon_state_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9210,6 +9428,37 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("DESKTOP CAMERA SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.icon_state_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunIconStateSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("ICON STATE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("ICON STATE SELFCHECK OK\n");
     return 0;
   }
   if (args.snapshot_selfcheck)
@@ -9605,6 +9854,7 @@ int wmain(int argc, wchar_t *argv[])
       !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck &&
       !args.livepane_selfcheck && !args.node_migration_selfcheck &&
       !args.desktop_camera_selfcheck &&
+      !args.icon_state_selfcheck &&
       !args.quick_resume_selfcheck &&
       !args.single_instance_selfcheck)
   {

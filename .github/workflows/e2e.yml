@@ -144,6 +144,25 @@ jobs:
             throw "desktop camera selfcheck failed"
           }
 
+      - name: Run icon state selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $iconRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "icon_state_selfcheck"
+          New-Item -ItemType Directory -Force -Path $iconRoot | Out-Null
+          $stdoutPath = Join-Path $iconRoot "icon_state_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --icon-state-selfcheck --out-dir="$iconRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_ICON_STATE_ROOT=$iconRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "icon state selfcheck failed"
+          }
+
       - name: Run share selfcheck
         shell: pwsh
         env:
@@ -294,6 +313,15 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_DESKTOP_CAMERA_ROOT }}
+
+      - name: Upload icon state selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_ICON_STATE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-icon-state-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_ICON_STATE_ROOT }}
 
       - name: Upload quick-resume selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_QUICK_RESUME_ROOT != ''

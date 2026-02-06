@@ -345,6 +345,10 @@ textarea {
   background: #22c55e;
 }
 
+.status-dot.closed {
+  background: #f97316;
+}
+
 .content {
   padding: 20px 24px 32px;
   flex: 1;
@@ -440,6 +444,71 @@ textarea {
 .workbench-empty-title {
   font-size: 16px;
   font-weight: 600;
+}
+
+.pane-icon {
+  position: absolute;
+  width: 188px;
+  min-height: 34px;
+  border-radius: 10px;
+  border: 1px solid rgba(31, 41, 55, 0.35);
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 8px 18px rgba(15, 23, 42, 0.12);
+  padding: 6px 10px;
+  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pane-icon.minimized {
+  border-style: dashed;
+  animation: paneIconBounce 1.9s ease-in-out infinite;
+}
+
+.pane-icon.closed {
+  border-style: solid;
+}
+
+.pane-icon-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pane-icon-menu {
+  position: fixed;
+  z-index: 6000;
+  min-width: 180px;
+  padding: 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(31, 41, 55, 0.18);
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pane-icon-menu button {
+  text-align: left;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  padding: 8px 10px;
+}
+
+.pane-icon-menu button:hover {
+  background: rgba(15, 118, 110, 0.12);
+  box-shadow: none;
+  transform: none;
+}
+
+.pane-icon-menu button.danger {
+  color: #991b1b;
 }
 
 .pane {
@@ -644,6 +713,18 @@ textarea {
   border-right: 2px solid rgba(31, 41, 55, 0.4);
   border-bottom: 2px solid rgba(31, 41, 55, 0.4);
   cursor: se-resize;
+}
+
+@keyframes paneIconBounce {
+  0% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+  100% {
+    transform: translateY(0);
+  }
 }
 
 .app-header {

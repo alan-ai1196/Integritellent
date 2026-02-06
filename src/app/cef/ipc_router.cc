@@ -2714,7 +2714,8 @@ namespace aw
           callback->Failure(400, std::string("live.setBounds: ") + err);
           return true;
         }
-        if (!main_window_->live_manager()->SetBounds(pane_id, bounds, &err))
+        const bool visible = params.value("visible", true);
+        if (!main_window_->live_manager()->SetBounds(pane_id, bounds, visible, &err))
         {
           callback->Failure(500, err.empty() ? "live.setBounds failed" : err);
           return true;

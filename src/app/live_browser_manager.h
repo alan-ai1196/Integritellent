@@ -62,7 +62,10 @@ namespace aw
     bool Forward(const std::string &pane_id, std::string *error);
     bool Reload(const std::string &pane_id, std::string *error);
     bool Stop(const std::string &pane_id, std::string *error);
-    bool SetBounds(const std::string &pane_id, const CefRect &bounds, std::string *error);
+    bool SetBounds(const std::string &pane_id,
+                   const CefRect &bounds,
+                   bool visible,
+                   std::string *error);
 
     void FocusPane(const std::string &pane_id);
     std::string focused_pane_id() const { return focused_pane_id_; }

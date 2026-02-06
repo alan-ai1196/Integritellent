@@ -430,6 +430,7 @@ namespace aw
 
   bool LiveBrowserManager::SetBounds(const std::string &pane_id,
                                      const CefRect &bounds,
+                                     bool visible,
                                      std::string *error)
   {
     auto *entry = GetEntry(pane_id);
@@ -443,7 +444,7 @@ namespace aw
     entry->last_bounds = normalized;
     if (host_ && entry->browser)
     {
-      host_->SetLiveBrowserBounds(entry->browser, normalized, true);
+      host_->SetLiveBrowserBounds(entry->browser, normalized, visible);
     }
     return true;
   }
