@@ -703,7 +703,7 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
         const char *sql = R"sql(
 INSERT INTO desktop_nodes (
   node_id, workspace_id, node_type, state, title, url, note, color,
-  resume_state, last_scroll, offline_artifacts, parent_node_id,
+  quick_resume_enabled, resume_state, last_scroll, offline_artifacts, parent_node_id,
   x, y, w, h, z_index, is_focused, source_tab_id, created_at_ms, updated_at_ms
 )
 SELECT
@@ -715,6 +715,7 @@ SELECT
   NULLIF(t.url_last, ''),
   NULLIF(p.note, ''),
   NULLIF(t.color, ''),
+  0,
   NULLIF(t.resume_state, ''),
   t.last_scroll,
   t.offline_artifacts,
@@ -751,7 +752,7 @@ WHERE p.workspace_id = ?1
         const char *sql = R"sql(
 INSERT INTO desktop_nodes (
   node_id, workspace_id, node_type, state, title, url, note, color,
-  resume_state, last_scroll, offline_artifacts, parent_node_id,
+  quick_resume_enabled, resume_state, last_scroll, offline_artifacts, parent_node_id,
   x, y, w, h, z_index, is_focused, source_tab_id, created_at_ms, updated_at_ms
 )
 SELECT
@@ -763,6 +764,7 @@ SELECT
   NULLIF(t.url_last, ''),
   NULL,
   NULLIF(t.color, ''),
+  0,
   NULLIF(t.resume_state, ''),
   t.last_scroll,
   t.offline_artifacts,
@@ -3971,6 +3973,7 @@ WHERE t.workspace_id = ?1;
                                    const std::optional<std::string> &url,
                                    const std::optional<std::string> &note,
                                    const std::optional<std::string> &color,
+                                   bool quick_resume_enabled,
                                    const std::optional<std::string> &resume_state,
                                    const std::optional<std::string> &last_scroll_json,
                                    const std::optional<std::string> &offline_artifacts_json,
@@ -4041,6 +4044,7 @@ WHERE t.workspace_id = ?1;
     row.url = url;
     row.note = note;
     row.color = color;
+    row.quick_resume_enabled = quick_resume_enabled;
     row.resume_state = resume_state;
     row.last_scroll_json = last_scroll_json;
     row.offline_artifacts_json = offline_artifacts_json;
@@ -4111,14 +4115,15 @@ WHERE t.workspace_id = ?1;
     }
     const char *sql =
         "INSERT INTO desktop_nodes ("
-        "node_id, workspace_id, node_type, state, title, url, note, color, "
+        "node_id, workspace_id, node_type, state, title, url, note, color, quick_resume_enabled, "
         "resume_state, last_scroll, offline_artifacts, parent_node_id, "
         "x, y, w, h, z_index, is_focused, source_tab_id, created_at_ms, updated_at_ms"
-        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
         "ON CONFLICT(node_id) DO UPDATE SET "
         "workspace_id=excluded.workspace_id, node_type=excluded.node_type, "
         "state=excluded.state, title=excluded.title, url=excluded.url, note=excluded.note, "
-        "color=excluded.color, resume_state=excluded.resume_state, "
+        "color=excluded.color, quick_resume_enabled=excluded.quick_resume_enabled, "
+        "resume_state=excluded.resume_state, "
         "last_scroll=excluded.last_scroll, offline_artifacts=excluded.offline_artifacts, "
         "parent_node_id=excluded.parent_node_id, x=excluded.x, y=excluded.y, "
         "w=excluded.w, h=excluded.h, z_index=excluded.z_index, "
@@ -4136,30 +4141,36 @@ WHERE t.workspace_id = ?1;
     if (!BindOptionalText(stmt.stmt, 5, row.title) ||
         !BindOptionalText(stmt.stmt, 6, row.url) ||
         !BindOptionalText(stmt.stmt, 7, row.note) ||
-        !BindOptionalText(stmt.stmt, 8, row.color) ||
-        !BindOptionalText(stmt.stmt, 9, row.resume_state) ||
-        !BindOptionalText(stmt.stmt, 10, row.last_scroll_json) ||
-        !BindOptionalText(stmt.stmt, 11, row.offline_artifacts_json) ||
-        !BindOptionalText(stmt.stmt, 12, row.parent_node_id))
+        !BindOptionalText(stmt.stmt, 8, row.color))
     {
       if (error)
         *error = sqlite3_errmsg(db);
       return false;
     }
-    sqlite3_bind_double(stmt.stmt, 13, row.x);
-    sqlite3_bind_double(stmt.stmt, 14, row.y);
-    sqlite3_bind_double(stmt.stmt, 15, row.w);
-    sqlite3_bind_double(stmt.stmt, 16, row.h);
-    sqlite3_bind_int64(stmt.stmt, 17, static_cast<sqlite3_int64>(row.z_index));
-    sqlite3_bind_int(stmt.stmt, 18, row.is_focused ? 1 : 0);
-    if (!BindOptionalText(stmt.stmt, 19, row.source_tab_id))
+    sqlite3_bind_int(stmt.stmt, 9, row.quick_resume_enabled ? 1 : 0);
+    if (!BindOptionalText(stmt.stmt, 10, row.resume_state) ||
+        !BindOptionalText(stmt.stmt, 11, row.last_scroll_json) ||
+        !BindOptionalText(stmt.stmt, 12, row.offline_artifacts_json) ||
+        !BindOptionalText(stmt.stmt, 13, row.parent_node_id))
     {
       if (error)
         *error = sqlite3_errmsg(db);
       return false;
     }
-    sqlite3_bind_int64(stmt.stmt, 20, static_cast<sqlite3_int64>(row.created_at_ms));
-    sqlite3_bind_int64(stmt.stmt, 21, static_cast<sqlite3_int64>(row.updated_at_ms));
+    sqlite3_bind_double(stmt.stmt, 14, row.x);
+    sqlite3_bind_double(stmt.stmt, 15, row.y);
+    sqlite3_bind_double(stmt.stmt, 16, row.w);
+    sqlite3_bind_double(stmt.stmt, 17, row.h);
+    sqlite3_bind_int64(stmt.stmt, 18, static_cast<sqlite3_int64>(row.z_index));
+    sqlite3_bind_int(stmt.stmt, 19, row.is_focused ? 1 : 0);
+    if (!BindOptionalText(stmt.stmt, 20, row.source_tab_id))
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    sqlite3_bind_int64(stmt.stmt, 21, static_cast<sqlite3_int64>(row.created_at_ms));
+    sqlite3_bind_int64(stmt.stmt, 22, static_cast<sqlite3_int64>(row.updated_at_ms));
     return StepDone(db, stmt.stmt, error);
   }
 
@@ -4171,7 +4182,7 @@ WHERE t.workspace_id = ?1;
       return std::nullopt;
     const char *sql =
         "SELECT node_id, workspace_id, node_type, state, title, url, note, color, "
-        "resume_state, last_scroll, offline_artifacts, parent_node_id, "
+        "quick_resume_enabled, resume_state, last_scroll, offline_artifacts, parent_node_id, "
         "x, y, w, h, z_index, is_focused, source_tab_id, created_at_ms, updated_at_ms "
         "FROM desktop_nodes WHERE node_id=?";
     ScopedStmt stmt;
@@ -4200,19 +4211,20 @@ WHERE t.workspace_id = ?1;
     row.url = ColumnTextOptional(stmt.stmt, 5);
     row.note = ColumnTextOptional(stmt.stmt, 6);
     row.color = ColumnTextOptional(stmt.stmt, 7);
-    row.resume_state = ColumnTextOptional(stmt.stmt, 8);
-    row.last_scroll_json = ColumnTextOptional(stmt.stmt, 9);
-    row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 10);
-    row.parent_node_id = ColumnTextOptional(stmt.stmt, 11);
-    row.x = ColumnDouble(stmt.stmt, 12);
-    row.y = ColumnDouble(stmt.stmt, 13);
-    row.w = ColumnDouble(stmt.stmt, 14);
-    row.h = ColumnDouble(stmt.stmt, 15);
-    row.z_index = ColumnInt64(stmt.stmt, 16);
-    row.is_focused = sqlite3_column_int(stmt.stmt, 17) != 0;
-    row.source_tab_id = ColumnTextOptional(stmt.stmt, 18);
-    row.created_at_ms = ColumnInt64(stmt.stmt, 19);
-    row.updated_at_ms = ColumnInt64(stmt.stmt, 20);
+    row.quick_resume_enabled = sqlite3_column_int(stmt.stmt, 8) != 0;
+    row.resume_state = ColumnTextOptional(stmt.stmt, 9);
+    row.last_scroll_json = ColumnTextOptional(stmt.stmt, 10);
+    row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 11);
+    row.parent_node_id = ColumnTextOptional(stmt.stmt, 12);
+    row.x = ColumnDouble(stmt.stmt, 13);
+    row.y = ColumnDouble(stmt.stmt, 14);
+    row.w = ColumnDouble(stmt.stmt, 15);
+    row.h = ColumnDouble(stmt.stmt, 16);
+    row.z_index = ColumnInt64(stmt.stmt, 17);
+    row.is_focused = sqlite3_column_int(stmt.stmt, 18) != 0;
+    row.source_tab_id = ColumnTextOptional(stmt.stmt, 19);
+    row.created_at_ms = ColumnInt64(stmt.stmt, 20);
+    row.updated_at_ms = ColumnInt64(stmt.stmt, 21);
     return row;
   }
 
@@ -4236,7 +4248,7 @@ WHERE t.workspace_id = ?1;
     out->clear();
     const char *sql =
         "SELECT node_id, workspace_id, node_type, state, title, url, note, color, "
-        "resume_state, last_scroll, offline_artifacts, parent_node_id, "
+        "quick_resume_enabled, resume_state, last_scroll, offline_artifacts, parent_node_id, "
         "x, y, w, h, z_index, is_focused, source_tab_id, created_at_ms, updated_at_ms "
         "FROM desktop_nodes WHERE workspace_id=? ORDER BY z_index ASC, node_id ASC";
     ScopedStmt stmt;
@@ -4259,19 +4271,20 @@ WHERE t.workspace_id = ?1;
         row.url = ColumnTextOptional(stmt.stmt, 5);
         row.note = ColumnTextOptional(stmt.stmt, 6);
         row.color = ColumnTextOptional(stmt.stmt, 7);
-        row.resume_state = ColumnTextOptional(stmt.stmt, 8);
-        row.last_scroll_json = ColumnTextOptional(stmt.stmt, 9);
-        row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 10);
-        row.parent_node_id = ColumnTextOptional(stmt.stmt, 11);
-        row.x = ColumnDouble(stmt.stmt, 12);
-        row.y = ColumnDouble(stmt.stmt, 13);
-        row.w = ColumnDouble(stmt.stmt, 14);
-        row.h = ColumnDouble(stmt.stmt, 15);
-        row.z_index = ColumnInt64(stmt.stmt, 16);
-        row.is_focused = sqlite3_column_int(stmt.stmt, 17) != 0;
-        row.source_tab_id = ColumnTextOptional(stmt.stmt, 18);
-        row.created_at_ms = ColumnInt64(stmt.stmt, 19);
-        row.updated_at_ms = ColumnInt64(stmt.stmt, 20);
+        row.quick_resume_enabled = sqlite3_column_int(stmt.stmt, 8) != 0;
+        row.resume_state = ColumnTextOptional(stmt.stmt, 9);
+        row.last_scroll_json = ColumnTextOptional(stmt.stmt, 10);
+        row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 11);
+        row.parent_node_id = ColumnTextOptional(stmt.stmt, 12);
+        row.x = ColumnDouble(stmt.stmt, 13);
+        row.y = ColumnDouble(stmt.stmt, 14);
+        row.w = ColumnDouble(stmt.stmt, 15);
+        row.h = ColumnDouble(stmt.stmt, 16);
+        row.z_index = ColumnInt64(stmt.stmt, 17);
+        row.is_focused = sqlite3_column_int(stmt.stmt, 18) != 0;
+        row.source_tab_id = ColumnTextOptional(stmt.stmt, 19);
+        row.created_at_ms = ColumnInt64(stmt.stmt, 20);
+        row.updated_at_ms = ColumnInt64(stmt.stmt, 21);
         out->push_back(std::move(row));
         continue;
       }

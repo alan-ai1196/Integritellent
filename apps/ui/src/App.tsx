@@ -286,6 +286,7 @@ type DesktopNode = {
   url?: string | null;
   note?: string | null;
   color?: string | null;
+  quick_resume_enabled?: boolean;
   resume_state?: string | null;
   last_scroll?: Record<string, any> | null;
   offline_artifacts?: Record<string, any> | null;
@@ -1104,6 +1105,62 @@ export function App() {
         await createTabFromPopup("app://env/select");
       },
     },
+    {
+      id: "active-pane-go-online",
+      label: "Go Online (Active Pane)",
+      matchText: "go online active pane",
+      run: async () => {
+        if (!activePane) return;
+        setPaneAutoLiveDisabled((prev) => ({ ...prev, [activePane.pane_id]: false }));
+        await attachLive(activePane);
+      },
+    },
+    {
+      id: "active-pane-go-offline",
+      label: "Go Offline (Active Pane)",
+      matchText: "go offline active pane",
+      run: async () => {
+        if (!activePane) return;
+        await detachLive(activePane.pane_id, {
+          skipCache: !isPaneQuickResumeEnabled(activePane),
+        });
+        setPaneAutoLiveDisabled((prev) => ({ ...prev, [activePane.pane_id]: true }));
+        setPanePreviewModes((prev) => ({ ...prev, [activePane.pane_id]: "offline" }));
+      },
+    },
+    {
+      id: "active-pane-toggle-quick-resume",
+      label: "Toggle Quick Resume (Active Pane)",
+      matchText: "toggle quick resume active pane",
+      run: async () => {
+        if (!activePane) return;
+        const enabled = !isPaneQuickResumeEnabled(activePane);
+        await setPaneQuickResumeEnabled(activePane, enabled);
+        setDockNotice(
+          enabled
+            ? "Quick Resume enabled for active pane."
+            : "Quick Resume disabled for active pane."
+        );
+      },
+    },
+    {
+      id: "active-pane-snapshot-create",
+      label: "Create Pane Snapshot (Active Pane)",
+      matchText: "create pane snapshot active pane",
+      run: async () => {
+        if (!activePane) return;
+        await createPaneSnapshot(activePane);
+      },
+    },
+    {
+      id: "active-pane-snapshot-restore-latest",
+      label: "Restore Latest Pane Snapshot (Active Pane)",
+      matchText: "restore latest pane snapshot active pane",
+      run: async () => {
+        if (!activePane) return;
+        await restoreLatestPaneSnapshot(activePane);
+      },
+    },
   ];
   const rankedDockCommands = rankDockMatches(dockCommands, dockQuery, dockMru);
   const liveTabIds = new Set(
@@ -1543,6 +1600,29 @@ export function App() {
       input.select();
     }
   }, [tabTitleEdit?.tab_id]);
+
+  useEffect(() => {
+    if (!desktopNodes.length || !workbenchPanes.length) return;
+    const quickResumePaneIds = new Set<string>();
+    for (const pane of workbenchPanes) {
+      const node = findDesktopNodeForPane(pane);
+      if (node?.quick_resume_enabled) {
+        quickResumePaneIds.add(pane.pane_id);
+      }
+    }
+    if (!quickResumePaneIds.size) return;
+    setPanePreviewModes((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const paneId of quickResumePaneIds) {
+        if (next[paneId] !== "offline") {
+          next[paneId] = "offline";
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [desktopNodes, workbenchPanes]);
 
   useEffect(() => {
     if (!activeWorkspaceId) return;
@@ -2301,7 +2381,7 @@ export function App() {
       const disabled: Record<string, boolean> = {};
       for (const node of nodes) {
         if (node.node_type !== "pane") continue;
-        if (node.state === "closed") {
+        if (node.state === "closed" || node.quick_resume_enabled) {
           disabled[node.node_id] = true;
           if (node.source_tab_id) {
             disabled[node.source_tab_id] = true;
@@ -2643,7 +2723,8 @@ export function App() {
     setLiveError("");
     if (!paneId) return;
     const prevState = liveStates[paneId];
-    if (!opts?.skipCache && prevState?.attached && prevState.tab_id) {
+    const quickResumeEnabled = isPaneQuickResumeEnabledById(paneId);
+    if (!opts?.skipCache && quickResumeEnabled && prevState?.attached && prevState.tab_id) {
       const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
       if (tab) {
         await startOfflineCache(tab, "live_detach", { paneId });
@@ -2655,10 +2736,12 @@ export function App() {
       const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
       const artifacts = getOfflineArtifacts(tab);
       let nextState = "unloaded";
-      if (hasOfflineMhtml(tab)) {
-        nextState = "offline_ready";
-      } else if (artifacts) {
-        nextState = "offline_unavailable";
+      if (quickResumeEnabled) {
+        if (hasOfflineMhtml(tab)) {
+          nextState = "offline_ready";
+        } else if (artifacts) {
+          nextState = "offline_unavailable";
+        }
       }
       await updateTabResumeState(prevState.tab_id, nextState);
     }
@@ -2846,6 +2929,17 @@ export function App() {
     return null;
   }
 
+  function isPaneQuickResumeEnabled(pane: WorkbenchPane): boolean {
+    const node = findDesktopNodeForPane(pane);
+    return Boolean(node?.quick_resume_enabled);
+  }
+
+  function isPaneQuickResumeEnabledById(paneId: string): boolean {
+    const pane = panesRef.current.find((row) => row.pane_id === paneId);
+    if (!pane) return false;
+    return isPaneQuickResumeEnabled(pane);
+  }
+
   function mergeDesktopNode(row: DesktopNode) {
     setDesktopNodes((prev) => {
       const byId = new Map(prev.map((node) => [node.node_id, node]));
@@ -2978,6 +3072,7 @@ export function App() {
       url: tab?.url_last || null,
       note: pane.note || null,
       color: tab?.color || null,
+      quick_resume_enabled: false,
       resume_state: tab?.resume_state || null,
       last_scroll: tab?.last_scroll || null,
       offline_artifacts: tab?.offline_artifacts || null,
@@ -3023,6 +3118,33 @@ export function App() {
     if (resp?.ok && resp.node) {
       mergeDesktopNode(resp.node);
     }
+  }
+
+  async function setPaneQuickResumeEnabled(pane: WorkbenchPane, enabled: boolean) {
+    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
+    const node = await ensureDesktopNodeForPane(pane, tab);
+    if (!node) return;
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("vnext.applyAction", {
+      action: {
+        type: "node.update",
+        node_id: node.node_id,
+        quick_resume_enabled: enabled,
+      },
+    });
+    if (resp?.ok && resp.node) {
+      mergeDesktopNode(resp.node);
+    } else {
+      mergeDesktopNode({ ...node, quick_resume_enabled: enabled, updated_at_ms: Date.now() });
+    }
+    if (enabled) {
+      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: true }));
+      setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "offline" }));
+      if (liveStatesRef.current[pane.pane_id]?.attached) {
+        await detachLive(pane.pane_id);
+      }
+      return;
+    }
+    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
   }
 
   async function restorePaneFromIcon(
@@ -3889,7 +4011,7 @@ export function App() {
 
   async function closePaneToIcon(pane: WorkbenchPane) {
     setPaneIconMenu(null);
-    await detachLive(pane.pane_id);
+    await detachLive(pane.pane_id, { skipCache: !isPaneQuickResumeEnabled(pane) });
     setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: true }));
     setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "offline" }));
     await setPaneLifecycleState(pane, "closed");
@@ -4087,6 +4209,10 @@ export function App() {
                   const isNoteEditing =
                     paneHeaderEdit.kind === "note" && paneHeaderEdit.pane_id === pane.pane_id;
                   const isHeaderEditing = isAddressEditing || isNoteEditing;
+                  const quickResumeEnabled = isPaneQuickResumeEnabled(pane);
+                  const quickResumeTitle = quickResumeEnabled
+                    ? "Quick Resume enabled (click to disable)"
+                    : "Quick Resume disabled (click to enable)";
                   const showLiveAttach = isWebRoute && !isLivePane;
                   const showPreviewToggle = Boolean(canOfflinePreview) && !isLivePane;
                   const previewToggleTitle = showOfflinePreview
@@ -4235,6 +4361,21 @@ export function App() {
                         ) : null}
                         {!isAddressEditing ? (
                           <div className="pane-header-right">
+                          {isWebRoute ? (
+                            <button
+                              className={`pane-control-button ${quickResumeEnabled ? "active" : ""}`}
+                              aria-label="Toggle Quick Resume"
+                              title={quickResumeTitle}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void focusPane(pane.pane_id);
+                                void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
+                              }}
+                            >
+                              <span className="pane-control-icon" aria-hidden="true">QR</span>
+                            </button>
+                          ) : null}
                           {showLiveAttach ? (
                             <button
                               className="pane-control-button"
@@ -6223,9 +6364,17 @@ export function App() {
         "Import environment metadata?\nOK = import env metadata\nCancel = skip env metadata"
       );
       let importOfflineAssets = false;
+      let importWorkspaceSnapshots = false;
+      let importPaneSnapshots = false;
       if (importWorkspaceLayout) {
         importOfflineAssets = window.confirm(
           "Import offline assets (MHTML/screenshots) with workspace layout?\nOK = import\nCancel = skip"
+        );
+        importWorkspaceSnapshots = window.confirm(
+          "Import workspace snapshots?\nOK = import\nCancel = skip"
+        );
+        importPaneSnapshots = window.confirm(
+          "Import pane snapshots?\nOK = import\nCancel = skip"
         );
       }
 
@@ -6233,6 +6382,8 @@ export function App() {
       if (importWorkspaceLayout) selectedContentTypes.push("workspace_layout");
       if (importEnvMetadata) selectedContentTypes.push("env_metadata");
       if (importOfflineAssets) selectedContentTypes.push("offline_assets");
+      if (importWorkspaceSnapshots) selectedContentTypes.push("snapshots_workspace");
+      if (importPaneSnapshots) selectedContentTypes.push("snapshots_pane");
 
       if (!selectedContentTypes.length) {
         setShareImportError("Import canceled: no content type selected.");
@@ -6901,6 +7052,65 @@ export function App() {
       if (freezeRunRef.current === runToken) {
         setSnapshotBusy(false);
       }
+    }
+  }
+
+  async function createPaneSnapshot(pane: WorkbenchPane, note = "") {
+    try {
+      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>("pane.createSnapshot", {
+        pane_id: pane.pane_id,
+        note: note || undefined
+      });
+      const snapshotId = resp?.snapshot_id ?? "";
+      if (snapshotId) {
+        setDockNotice(`Pane snapshot created: ${shortText(snapshotId, 12)}`);
+      } else {
+        setDockNotice("Pane snapshot created.");
+      }
+      return snapshotId;
+    } catch (e) {
+      const message = (e as Error).message;
+      setDockNotice(`Pane snapshot failed: ${message}`);
+      throw e;
+    }
+  }
+
+  async function restoreLatestPaneSnapshot(pane: WorkbenchPane) {
+    try {
+      const listResp = await nativeCall<{
+        ok: boolean;
+        rows?: Array<{
+          snapshot_id?: string;
+          created_at_ms?: number;
+          updated_at_ms?: number;
+        }>;
+      }>("pane.listSnapshots", {
+        pane_id: pane.pane_id
+      });
+      const rows = Array.isArray(listResp.rows) ? listResp.rows : [];
+      if (!rows.length) {
+        setDockNotice("No pane snapshots found for active pane.");
+        return;
+      }
+      rows.sort((a, b) => {
+        const aTs = a.updated_at_ms ?? a.created_at_ms ?? 0;
+        const bTs = b.updated_at_ms ?? b.created_at_ms ?? 0;
+        return bTs - aTs;
+      });
+      const latestId = rows[0]?.snapshot_id ?? "";
+      if (!latestId) {
+        setDockNotice("No valid pane snapshot id found.");
+        return;
+      }
+      await nativeCall("pane.restoreSnapshot", {
+        pane_id: pane.pane_id,
+        snapshot_id: latestId
+      });
+      await loadWorkbenchState();
+      setDockNotice(`Restored pane snapshot: ${shortText(latestId, 12)}`);
+    } catch (e) {
+      setDockNotice(`Pane snapshot restore failed: ${(e as Error).message}`);
+      throw e;
     }
   }
 

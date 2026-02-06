@@ -2492,6 +2492,40 @@ namespace aw::runner
     return payload;
   }
 
+  nlohmann::json BuildPaneSelfcheckPayload(const aw::store::PaneRow &pane,
+                                           const aw::store::TabRow &tab)
+  {
+    nlohmann::json payload;
+    payload["snapshot_version"] = "0.2";
+    payload["created_at_ms"] = NowUnixMs();
+    payload["kind"] = "manual";
+    payload["reason"] = "manual_freeze";
+    payload["scope"] = "pane";
+    payload["scope_id"] = pane.pane_id;
+    payload["pane"] = nlohmann::json{
+        {"pane_id", pane.pane_id},
+        {"workspace_id", pane.workspace_id},
+        {"tab_id", pane.tab_id},
+        {"x", pane.x},
+        {"y", pane.y},
+        {"w", pane.w},
+        {"h", pane.h},
+        {"z_index", pane.z_index},
+        {"is_focused", pane.is_focused}};
+    payload["tab"] = nlohmann::json{
+        {"tab_id", tab.tab_id},
+        {"title_last", tab.title_last},
+        {"url_last", tab.url_last},
+        {"color", tab.color},
+        {"resume_state", tab.resume_state},
+        {"last_scroll", tab.last_scroll_json ? aw::util::ParseJsonStrict(*tab.last_scroll_json)
+                                             : nlohmann::json::object()},
+        {"offline_artifacts", tab.offline_artifacts_json
+                                  ? aw::util::ParseJsonStrict(*tab.offline_artifacts_json)
+                                  : nlohmann::json::object()}};
+    return payload;
+  }
+
   std::optional<std::string> MapEventTypeToReason(const std::string &event_type)
   {
     if (event_type == "adapter_run_start" || event_type == "run_start")
@@ -3119,9 +3153,14 @@ namespace aw::runner
     std::string selfcheck_snapshot_id;
     std::string selfcheck_payload_ref;
     bool selfcheck_deleted = false;
+    std::string selfcheck_pane_snapshot_id;
+    bool selfcheck_pane_snapshot_deleted = false;
     auto cleanup = [&]() {
       if (!selfcheck_snapshot_id.empty() && !selfcheck_deleted) {
         aw::integrations::DeleteSnapshot(api, selfcheck_snapshot_id, nullptr);
+      }
+      if (!selfcheck_pane_snapshot_id.empty() && !selfcheck_pane_snapshot_deleted) {
+        aw::integrations::DeleteSnapshot(api, selfcheck_pane_snapshot_id, nullptr);
       }
     };
 
@@ -3183,6 +3222,97 @@ namespace aw::runner
       }
       selfcheck_snapshot_id = manual_record.snapshot_id;
       selfcheck_payload_ref = manual_record.payload_info.payload_ref;
+
+      aw::store::WorkspaceRow pane_workspace;
+      if (!api.CreateWorkspace("Pane Snapshot Selfcheck", std::nullopt, std::nullopt, false,
+                               &pane_workspace, &err)) {
+        fail(err.empty() ? "CreateWorkspace pane selfcheck failed" : err);
+      }
+      aw::store::TabRow pane_tab;
+      if (!api.CreateTab(pane_workspace.workspace_id, "Pane Snapshot Tab",
+                         "https://example.com/pane-snapshot", "#0ea5e9",
+                         "unloaded", std::nullopt, std::nullopt, &pane_tab, &err)) {
+        fail(err.empty() ? "CreateTab pane selfcheck failed" : err);
+      }
+      aw::store::PaneRow pane_row;
+      if (!api.CreatePane(pane_workspace.workspace_id, pane_tab.tab_id, 64.0, 88.0, 900.0, 620.0,
+                          std::nullopt, true, &pane_row, &err)) {
+        fail(err.empty() ? "CreatePane pane selfcheck failed" : err);
+      }
+
+      aw::integrations::SnapshotCreateParams pane_snapshot_params;
+      pane_snapshot_params.title = "Pane Snapshot";
+      pane_snapshot_params.kind = "manual";
+      pane_snapshot_params.reason = "manual_freeze";
+      pane_snapshot_params.note = "pane-selfcheck";
+      pane_snapshot_params.scope = "pane";
+      pane_snapshot_params.scope_id = pane_row.pane_id;
+      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane_row, pane_tab);
+      aw::integrations::SnapshotRecord pane_snapshot_record;
+      if (!aw::integrations::CreateSnapshotBlock(api, pane_snapshot_params,
+                                                 &pane_snapshot_record, &err)) {
+        fail(err.empty() ? "CreateSnapshotBlock pane failed" : err);
+      }
+      selfcheck_pane_snapshot_id = pane_snapshot_record.snapshot_id;
+
+      std::vector<aw::store::RelationRow> pane_rels;
+      if (!api.ListRelationsFrom(pane_row.pane_id,
+                                 aw::integrations::kPaneSnapshotRelation,
+                                 &pane_rels, &err)) {
+        fail(err.empty() ? "ListRelationsFrom pane snapshot failed" : err);
+      }
+      bool pane_rel_found = false;
+      for (const auto &rel : pane_rels) {
+        if (rel.to_id == selfcheck_pane_snapshot_id) {
+          pane_rel_found = true;
+          break;
+        }
+      }
+      if (!pane_rel_found) {
+        fail("pane snapshot relation missing");
+      }
+
+      auto pane_block = api.GetBlock(selfcheck_pane_snapshot_id, &err);
+      if (!pane_block || pane_block->block.type != "snapshot") {
+        fail(err.empty() ? "pane snapshot block missing" : err);
+      }
+      const auto pane_scope =
+          ReadPropText(pane_block->properties, "_scope").value_or("");
+      const auto pane_scope_id =
+          ReadPropText(pane_block->properties, "_scope_id").value_or("");
+      if (pane_scope != "pane") {
+        fail("pane snapshot _scope mismatch");
+      }
+      if (pane_scope_id != pane_row.pane_id) {
+        fail("pane snapshot _scope_id mismatch");
+      }
+
+      std::string pane_payload_text;
+      if (!aw::integrations::ReadSnapshotPayloadFile(
+              pane_snapshot_record.payload_info.payload_ref,
+              &pane_payload_text, &err)) {
+        fail(err.empty() ? "pane snapshot payload read failed" : err);
+      }
+      nlohmann::json pane_payload;
+      try {
+        pane_payload = aw::util::ParseJsonStrict(pane_payload_text);
+      } catch (const std::exception &e) {
+        fail(std::string("pane snapshot payload parse failed: ") + e.what());
+      }
+      if (!pane_payload.is_object()) {
+        fail("pane snapshot payload invalid");
+      }
+      if (pane_payload.value("scope", "") != "pane") {
+        fail("pane snapshot payload scope mismatch");
+      }
+      if (pane_payload.value("scope_id", "") != pane_row.pane_id) {
+        fail("pane snapshot payload scope_id mismatch");
+      }
+      const auto pane_payload_tab = pane_payload.value("tab", nlohmann::json::object());
+      if (!pane_payload_tab.is_object() ||
+          pane_payload_tab.value("tab_id", "") != pane_tab.tab_id) {
+        fail("pane snapshot payload tab mismatch");
+      }
 
       std::vector<ParsedLogEvent> events;
       if (!ParseLogEventsForSelfcheck(actions_path, &events, &err)) {
@@ -3340,6 +3470,7 @@ namespace aw::runner
                              std::to_string(validation.auto_count));
       report_lines.push_back("auto_unpinned=" +
                              std::to_string(validation.auto_unpinned));
+      report_lines.push_back("pane_snapshot_id=" + selfcheck_pane_snapshot_id);
 
       out.ok = true;
     } catch (const std::exception& e) {
@@ -3859,6 +3990,8 @@ namespace aw::runner
     std::string imported_workspace_id;
     size_t expected_tabs = 0;
     size_t expected_panes = 0;
+    size_t expected_workspace_snapshots = 0;
+    size_t expected_pane_snapshots = 0;
 
     auto fail = [&](const std::string &msg)
     { throw std::runtime_error(msg); };
@@ -3935,6 +4068,28 @@ namespace aw::runner
         }
       }
       return true;
+    };
+
+    auto manifest_has_content_type = [&](const nlohmann::json &manifest,
+                                         const std::string &type) -> bool
+    {
+      if (!manifest.is_object() || !manifest.contains("contents") ||
+          !manifest.at("contents").is_array())
+      {
+        return false;
+      }
+      for (const auto &entry : manifest.at("contents"))
+      {
+        if (!entry.is_object())
+        {
+          continue;
+        }
+        if (entry.value("type", "") == type)
+        {
+          return true;
+        }
+      }
+      return false;
     };
 
     try
@@ -4048,6 +4203,36 @@ namespace aw::runner
         fail(err.empty() ? "UpsertTabRow failed" : err);
       }
 
+      aw::integrations::SnapshotCreateParams workspace_snapshot_params;
+      workspace_snapshot_params.title = "Share Workspace Snapshot";
+      workspace_snapshot_params.kind = "manual";
+      workspace_snapshot_params.reason = "manual_freeze";
+      workspace_snapshot_params.scope = "workspace";
+      workspace_snapshot_params.scope_id = aw::integrations::kWorkspaceRootBlockId;
+      workspace_snapshot_params.payload = BuildSelfcheckPayload("manual", "manual_freeze");
+      aw::integrations::SnapshotRecord workspace_snapshot_record;
+      if (!aw::integrations::CreateSnapshotBlock(api, workspace_snapshot_params,
+                                                 &workspace_snapshot_record, &err))
+      {
+        fail(err.empty() ? "CreateSnapshotBlock workspace failed" : err);
+      }
+      expected_workspace_snapshots = 1;
+
+      aw::integrations::SnapshotCreateParams pane_snapshot_params;
+      pane_snapshot_params.title = "Share Pane Snapshot";
+      pane_snapshot_params.kind = "manual";
+      pane_snapshot_params.reason = "manual_freeze";
+      pane_snapshot_params.scope = "pane";
+      pane_snapshot_params.scope_id = pane1.pane_id;
+      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane1, tab1);
+      aw::integrations::SnapshotRecord pane_snapshot_record;
+      if (!aw::integrations::CreateSnapshotBlock(api, pane_snapshot_params,
+                                                 &pane_snapshot_record, &err))
+      {
+        fail(err.empty() ? "CreateSnapshotBlock pane failed" : err);
+      }
+      expected_pane_snapshots = 1;
+
       const auto export_default_root = export_root / "export_default";
       aw::util::EnsureDir(export_default_root);
       aw::integrations::TemplateExportParams export_params;
@@ -4088,6 +4273,10 @@ namespace aw::runner
       record_check("zip_contains_env_metadata",
                    ShareZipContainsEntry(export_zip, "contents/env/metadata.json", &zip_err),
                    zip_err.empty() ? "contents/env/metadata.json" : zip_err);
+      zip_err.clear();
+      record_check("zip_contains_snapshots_index",
+                   ShareZipContainsEntry(export_zip, "contents/snapshots/index.json", &zip_err),
+                   zip_err.empty() ? "contents/snapshots/index.json" : zip_err);
       zip_err.clear();
       record_check("zip_excludes_template_db",
                    !ShareZipContainsEntry(export_zip, "template.db", &zip_err),
@@ -4161,6 +4350,12 @@ namespace aw::runner
       record_check("manifest_full_includes",
                    ShareValidateManifest(export_full.manifest, expected_full, &manifest_err),
                    manifest_err);
+      record_check("manifest_has_workspace_snapshots",
+                   manifest_has_content_type(export_full.manifest, "snapshots_workspace"),
+                   "snapshots_workspace");
+      record_check("manifest_has_pane_snapshots",
+                   manifest_has_content_type(export_full.manifest, "snapshots_pane"),
+                   "snapshots_pane");
 
       nlohmann::json layout_full;
       write_err.clear();
@@ -4178,6 +4373,11 @@ namespace aw::runner
                                      &zip_err) &&
                        full_zip_has_offline,
                    zip_err);
+      zip_err.clear();
+      record_check("full_zip_has_snapshots_index",
+                   ShareZipContainsEntry(export_full.zip_path, "contents/snapshots/index.json",
+                                         &zip_err),
+                   zip_err.empty() ? "contents/snapshots/index.json" : zip_err);
 
       std::string first_tab_id;
       if (layout_full.contains("tabs") && layout_full.at("tabs").is_array() &&
@@ -4213,6 +4413,8 @@ namespace aw::runner
           "workspace_layout",
           "env_metadata",
           "offline_assets",
+          "snapshots_workspace",
+          "snapshots_pane",
       };
       import_params.workspace_conflict_policy = "copy";
       import_params.env_conflict_policy = "copy";
@@ -4237,6 +4439,13 @@ namespace aw::runner
       record_check("import_result_offline_assets",
                    has_imported_type(import_result.imported_content_types, "offline_assets"),
                    "offline_assets");
+      record_check("import_result_snapshots_workspace",
+                   has_imported_type(import_result.imported_content_types,
+                                     "snapshots_workspace"),
+                   "snapshots_workspace");
+      record_check("import_result_snapshots_pane",
+                   has_imported_type(import_result.imported_content_types, "snapshots_pane"),
+                   "snapshots_pane");
 
       aw::store::StoreDbConfig import_cfg;
       import_cfg.db_path = import_appdata_dir / "workspace" / "integritellent.db";
@@ -4267,6 +4476,69 @@ namespace aw::runner
       }
       record_check("import_pane_count", import_panes.size() == expected_panes,
                    "count=" + std::to_string(import_panes.size()));
+
+      std::vector<aw::store::RelationRow> imported_workspace_snapshot_rels;
+      if (!import_api.ListRelationsFrom(aw::integrations::kWorkspaceRootBlockId,
+                                        aw::integrations::kWorkspaceSnapshotRelation,
+                                        &imported_workspace_snapshot_rels, &err))
+      {
+        fail(err.empty() ? "ListRelationsFrom workspace snapshots failed" : err);
+      }
+      record_check("import_workspace_snapshots_present",
+                   imported_workspace_snapshot_rels.size() >= expected_workspace_snapshots,
+                   "count=" + std::to_string(imported_workspace_snapshot_rels.size()));
+
+      size_t imported_pane_snapshot_rel_count = 0;
+      for (const auto &pane : import_panes)
+      {
+        std::vector<aw::store::RelationRow> pane_rels;
+        if (!import_api.ListRelationsFrom(pane.pane_id,
+                                          aw::integrations::kPaneSnapshotRelation,
+                                          &pane_rels, &err))
+        {
+          fail(err.empty() ? "ListRelationsFrom pane snapshots failed" : err);
+        }
+        imported_pane_snapshot_rel_count += pane_rels.size();
+      }
+      record_check("import_pane_snapshots_present",
+                   imported_pane_snapshot_rel_count >= expected_pane_snapshots,
+                   "count=" + std::to_string(imported_pane_snapshot_rel_count));
+
+      bool imported_snapshot_payload_found = false;
+      const auto import_workspace_data_root = import_appdata_dir / "workspace";
+      const auto runtime_workspace_data_root = aw::util::GetAppDataDir() / "workspace";
+      for (const auto &rel : imported_workspace_snapshot_rels)
+      {
+        auto block = import_api.GetBlock(rel.to_id, &err);
+        if (!block || block->block.type != "snapshot")
+        {
+          continue;
+        }
+        const auto payload_ref =
+            ReadPropText(block->properties, "_payload_ref").value_or("");
+        if (payload_ref.empty())
+        {
+          continue;
+        }
+        std::error_code payload_ec;
+        const auto payload_path = import_workspace_data_root / aw::util::Utf8ToPath(payload_ref);
+        if (std::filesystem::exists(payload_path, payload_ec) && !payload_ec)
+        {
+          imported_snapshot_payload_found = true;
+          break;
+        }
+        payload_ec.clear();
+        const auto runtime_payload_path =
+            runtime_workspace_data_root / aw::util::Utf8ToPath(payload_ref);
+        if (std::filesystem::exists(runtime_payload_path, payload_ec) && !payload_ec)
+        {
+          imported_snapshot_payload_found = true;
+          break;
+        }
+      }
+      record_check("import_snapshot_payload_files",
+                   imported_snapshot_payload_found,
+                   imported_snapshot_payload_found ? "" : "missing snapshot payload files");
 
       bool import_urls_ok = true;
       std::string import_bad_url;
@@ -5703,6 +5975,7 @@ namespace aw::runner
                                    std::optional<std::string>("Parent"),
                                    std::optional<std::string>(parent_tab.url_last),
                                    std::nullopt, std::nullopt,
+                                   false,
                                    std::nullopt, std::nullopt, std::nullopt, std::nullopt,
                                    parent_pane.x, parent_pane.y, parent_pane.w, parent_pane.h,
                                    std::nullopt, true,
@@ -5717,6 +5990,7 @@ namespace aw::runner
                                    std::optional<std::string>("Child"),
                                    std::optional<std::string>(child_tab.url_last),
                                    std::nullopt, std::nullopt,
+                                   false,
                                    std::nullopt, std::nullopt, std::nullopt, std::nullopt,
                                    child_pane.x, child_pane.y, child_pane.w, child_pane.h,
                                    std::nullopt, false,
@@ -6158,8 +6432,10 @@ namespace aw::runner
       aw::store::DesktopNodeRow folder;
       if (!api.CreateDesktopNode(ws.workspace_id, "folder", "open",
                                  std::optional<std::string>("Folder"),
-                                 std::nullopt, std::nullopt, std::nullopt, std::nullopt,
                                  std::nullopt, std::nullopt, std::nullopt,
+                                 false,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 std::nullopt,
                                  420.0, 260.0, 220.0, 160.0, std::nullopt, false,
                                  std::nullopt, &folder, &err)) {
         fail(err.empty() ? "CreateDesktopNode folder failed" : err);
@@ -6491,6 +6767,7 @@ namespace aw::runner
                                  std::optional<std::string>("Node-only pane"),
                                  std::optional<std::string>("https://example.com/node"),
                                  std::nullopt, std::nullopt,
+                                 false,
                                  std::nullopt, std::nullopt, std::nullopt, std::nullopt,
                                  140.0, 140.0, 420.0, 280.0,
                                  std::nullopt, false, std::nullopt,
@@ -9018,6 +9295,8 @@ namespace aw::runner
       std::string workspace_id;
       std::string tab_id;
       std::string tab_large_id;
+      std::string pane_id;
+      std::string pane_large_id;
     };
 
     auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
@@ -9061,11 +9340,68 @@ namespace aw::runner
         {
           throw std::runtime_error(err.empty() ? "CreatePane failed" : err);
         }
+        aw::store::PaneRow pane2;
+        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 72, 860, 580,
+                            std::nullopt, false, &pane2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
+        }
+
+        const int64_t now_ms = NowUnixMs();
+        aw::store::DesktopNodeRow node1;
+        node1.node_id = pane1.pane_id;
+        node1.workspace_id = workspace.workspace_id;
+        node1.node_type = "pane";
+        node1.state = "open";
+        node1.title = tab1.title_last;
+        node1.url = tab1.url_last;
+        node1.quick_resume_enabled = true;
+        node1.resume_state = tab1.resume_state;
+        node1.parent_node_id = std::nullopt;
+        node1.x = pane1.x;
+        node1.y = pane1.y;
+        node1.w = pane1.w;
+        node1.h = pane1.h;
+        node1.z_index = pane1.z_index;
+        node1.is_focused = pane1.is_focused;
+        node1.source_tab_id = tab1.tab_id;
+        node1.created_at_ms = now_ms;
+        node1.updated_at_ms = now_ms;
+        if (!api.UpsertDesktopNodeRow(node1, &err))
+        {
+          throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow pane1 failed" : err);
+        }
+
+        aw::store::DesktopNodeRow node2;
+        node2.node_id = pane2.pane_id;
+        node2.workspace_id = workspace.workspace_id;
+        node2.node_type = "pane";
+        node2.state = "open";
+        node2.title = tab2.title_last;
+        node2.url = tab2.url_last;
+        node2.quick_resume_enabled = false;
+        node2.resume_state = tab2.resume_state;
+        node2.parent_node_id = std::nullopt;
+        node2.x = pane2.x;
+        node2.y = pane2.y;
+        node2.w = pane2.w;
+        node2.h = pane2.h;
+        node2.z_index = pane2.z_index;
+        node2.is_focused = pane2.is_focused;
+        node2.source_tab_id = tab2.tab_id;
+        node2.created_at_ms = now_ms;
+        node2.updated_at_ms = now_ms;
+        if (!api.UpsertDesktopNodeRow(node2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow pane2 failed" : err);
+        }
 
         QuickIds out;
         out.workspace_id = workspace.workspace_id;
         out.tab_id = tab1.tab_id;
         out.tab_large_id = tab2.tab_id;
+        out.pane_id = pane1.pane_id;
+        out.pane_large_id = pane2.pane_id;
         return out; });
       const auto status = future.wait_for(std::chrono::seconds(10));
       if (status != std::future_status::ready)
@@ -9333,6 +9669,21 @@ namespace aw::runner
           if (!api.UpsertTabRow(*row, &err))
           {
             throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
+          }
+          auto node = api.GetDesktopNode(ids.pane_id, &err);
+          if (!node)
+          {
+            throw std::runtime_error(err.empty() ? "quick resume node not found" : err);
+          }
+          node->resume_state = "offline_ready";
+          node->last_scroll_json = row->last_scroll_json;
+          node->offline_artifacts_json = row->offline_artifacts_json;
+          node->title = row->title_last;
+          node->url = row->url_last;
+          node->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*node, &err))
+          {
+            throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow failed" : err);
           }
           return row->last_scroll_json.value_or(std::string()); });
         const auto status = future.wait_for(std::chrono::seconds(10));
@@ -9622,12 +9973,100 @@ namespace aw::runner
       const bool screenshot_exists = std::filesystem::exists(screenshot_path);
       const bool mhtml_large_exists = std::filesystem::exists(mhtml_large_path);
       const bool screenshot_large_exists = std::filesystem::exists(screenshot_large_path);
+      nlohmann::json node_state = nlohmann::json::object();
+
+      try
+      {
+        auto future = worker->Post([&](aw::store::StoreApi &api)
+                                   {
+          std::string err;
+          auto quick_node = api.GetDesktopNode(ids.pane_id, &err);
+          if (!quick_node)
+          {
+            throw std::runtime_error(err.empty() ? "quick resume node missing" : err);
+          }
+          auto default_node = api.GetDesktopNode(ids.pane_large_id, &err);
+          if (!default_node)
+          {
+            throw std::runtime_error(err.empty() ? "default node missing" : err);
+          }
+          nlohmann::json state = nlohmann::json::object();
+          state["quick_resume_enabled"] = quick_node->quick_resume_enabled;
+          state["quick_resume_resume_state"] =
+              quick_node->resume_state.value_or("");
+          state["quick_resume_has_offline"] =
+              quick_node->offline_artifacts_json.has_value();
+          state["default_resume_enabled"] = default_node->quick_resume_enabled;
+          state["default_resume_state"] = default_node->resume_state.value_or("");
+          return state; });
+        const auto status = future.wait_for(std::chrono::seconds(10));
+        if (status != std::future_status::ready)
+        {
+          failure = "timeout waiting for quick resume node verification";
+          ok = false;
+          CefPostTask(TID_UI, new LambdaTask([]()
+                                             { CefQuitMessageLoop(); }));
+          return;
+        }
+        node_state = future.get();
+      }
+      catch (const std::exception &e)
+      {
+        failure = e.what();
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+
+      if (!node_state.value("quick_resume_enabled", false))
+      {
+        failure = "quick resume pane should be enabled";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (node_state.value("quick_resume_resume_state", "") != "offline_ready")
+      {
+        failure = "quick resume pane did not persist offline_ready state";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (!node_state.value("quick_resume_has_offline", false))
+      {
+        failure = "quick resume pane missing offline artifacts";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (node_state.value("default_resume_enabled", true))
+      {
+        failure = "default pane should have quick resume disabled";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (node_state.value("default_resume_state", "") != "unloaded")
+      {
+        failure = "non quick-resume pane should stay unloaded";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
 
       report_text += "quick_resume_selfcheck=";
       report_text += ok ? "PASS\n" : "FAIL\n";
       report_text += "workspace_id=" + ids.workspace_id + "\n";
       report_text += "tab_id=" + ids.tab_id + "\n";
       report_text += "tab_large_id=" + ids.tab_large_id + "\n";
+      report_text += "pane_id=" + ids.pane_id + "\n";
+      report_text += "pane_large_id=" + ids.pane_large_id + "\n";
       report_text += "offline_mhtml=" + mhtml_path.string() + "\n";
       report_text += "offline_png=" + screenshot_path.string() + "\n";
       report_text += "offline_large_png=" + screenshot_large_path.string() + "\n";
@@ -9637,6 +10076,17 @@ namespace aw::runner
                      (mhtml_large_exists ? "true" : "false") + "\n";
       report_text += std::string("png_large_exists=") +
                      (screenshot_large_exists ? "true" : "false") + "\n";
+      report_text += std::string("quick_resume_enabled=") +
+                     (node_state.value("quick_resume_enabled", false) ? "true" : "false") + "\n";
+      report_text += "quick_resume_state=" +
+                     node_state.value("quick_resume_resume_state", std::string()) + "\n";
+      report_text += std::string("quick_resume_has_offline=") +
+                     (node_state.value("quick_resume_has_offline", false) ? "true" : "false") +
+                     "\n";
+      report_text += std::string("default_resume_enabled=") +
+                     (node_state.value("default_resume_enabled", false) ? "true" : "false") + "\n";
+      report_text += "default_resume_state=" +
+                     node_state.value("default_resume_state", std::string()) + "\n";
 
       CefPostTask(TID_UI, new LambdaTask([]()
                                          { CefQuitMessageLoop(); }));

@@ -14,6 +14,7 @@
 #include "include/cef_file_util.h"
 #include "include/cef_stream.h"
 #include "include/cef_zip_reader.h"
+#include "integrations/workspace_snapshot.h"
 #include "nlohmann/json.hpp"
 #include "store/store_api.h"
 #include "store/store_db.h"
@@ -283,6 +284,51 @@ namespace aw::integrations
         return false;
       }
       return true;
+    }
+
+    std::optional<std::string> ReadPropText(const store::PropertyMap &props,
+                                            const std::string &key)
+    {
+      const auto it = props.find(key);
+      if (it == props.end())
+      {
+        return std::nullopt;
+      }
+      try
+      {
+        const auto parsed = aw::util::ParseJsonStrict(it->second.value_json);
+        if (parsed.is_string())
+        {
+          return parsed.get<std::string>();
+        }
+      }
+      catch (...)
+      {
+      }
+      return std::nullopt;
+    }
+
+    bool ReadPropBool(const store::PropertyMap &props,
+                      const std::string &key,
+                      bool fallback)
+    {
+      const auto it = props.find(key);
+      if (it == props.end())
+      {
+        return fallback;
+      }
+      try
+      {
+        const auto parsed = aw::util::ParseJsonStrict(it->second.value_json);
+        if (parsed.is_boolean())
+        {
+          return parsed.get<bool>();
+        }
+      }
+      catch (...)
+      {
+      }
+      return fallback;
     }
 
     bool IsSafeRelPath(const std::filesystem::path &rel)
@@ -649,6 +695,73 @@ namespace aw::integrations
       std::sort(panes.begin(), panes.end(), [](const store::PaneRow &a, const store::PaneRow &b)
                 { return a.z_index < b.z_index; });
 
+      struct SnapshotExportItem
+      {
+        std::string snapshot_id;
+        std::string scope;
+        std::string scope_id;
+        std::string title;
+        std::string kind;
+        std::string reason;
+        bool pinned = false;
+        int64_t created_at_ms = 0;
+        std::string payload_ref;
+      };
+      std::vector<SnapshotExportItem> snapshot_items;
+      std::unordered_set<std::string> seen_snapshot_ids;
+      auto collect_snapshots = [&](const std::string &scope,
+                                   const std::string &scope_id,
+                                   const std::string &relation_type) -> bool
+      {
+        std::vector<store::RelationRow> rels;
+        if (!api.ListRelationsFrom(scope_id, relation_type, &rels, &err))
+        {
+          result.error = err.empty() ? "failed to list snapshot relations" : err;
+          return false;
+        }
+        for (const auto &rel : rels)
+        {
+          if (!seen_snapshot_ids.insert(rel.to_id).second)
+          {
+            continue;
+          }
+          const auto block = api.GetBlock(rel.to_id, &err);
+          if (!block || block->block.type != "snapshot")
+          {
+            continue;
+          }
+          SnapshotExportItem item;
+          item.snapshot_id = block->block.id;
+          item.scope = scope;
+          item.scope_id = scope_id;
+          item.title = ReadPropText(block->properties, "_title").value_or("");
+          item.kind = ReadPropText(block->properties, "_kind").value_or("manual");
+          item.reason = ReadPropText(block->properties, "_reason").value_or("manual_freeze");
+          item.pinned = ReadPropBool(block->properties, "_pinned", false);
+          item.created_at_ms = block->block.created_at_ms;
+          item.payload_ref = ReadPropText(block->properties, "_payload_ref").value_or("");
+          if (item.payload_ref.empty())
+          {
+            continue;
+          }
+          snapshot_items.push_back(std::move(item));
+        }
+        return true;
+      };
+      if (!collect_snapshots("workspace",
+                             integrations::kWorkspaceRootBlockId,
+                             integrations::kWorkspaceSnapshotRelation))
+      {
+        return result;
+      }
+      for (const auto &pane : panes)
+      {
+        if (!collect_snapshots("pane", pane.pane_id, integrations::kPaneSnapshotRelation))
+        {
+          return result;
+        }
+      }
+
       json layout = json::object();
       layout["layout_version"] = kLayoutVersion;
       layout["exported_at_ms"] = NowUnixMs();
@@ -848,6 +961,7 @@ namespace aw::integrations
       const auto workspace_contents_dir = contents_dir / "workspace";
       const auto env_contents_dir = contents_dir / "env";
       const auto offline_contents_dir = contents_dir / "offline";
+      const auto snapshots_contents_dir = contents_dir / "snapshots";
       util::EnsureDir(staging_dir);
       util::EnsureDir(workspace_contents_dir);
       util::EnsureDir(env_contents_dir);
@@ -964,6 +1078,96 @@ namespace aw::integrations
         });
       }
 
+      size_t workspace_snapshot_count = 0;
+      size_t pane_snapshot_count = 0;
+      if (!snapshot_items.empty())
+      {
+        util::EnsureDir(snapshots_contents_dir);
+        json snapshot_index = json::array();
+        std::unordered_set<std::string> snapshot_manifest_paths;
+        for (const auto &item : snapshot_items)
+        {
+          if (item.payload_ref.empty())
+          {
+            continue;
+          }
+          const auto payload_rel = std::filesystem::path("contents") / "snapshots" /
+                                   (item.snapshot_id + ".json");
+          const auto src = util::GetAppDataDir() / "workspace" / aw::util::Utf8ToPath(item.payload_ref);
+          const auto dst = staging_dir / payload_rel;
+          std::string copy_err;
+          if (!CopyFileIfPresent(src, dst, &copy_err))
+          {
+            continue;
+          }
+          json row = json::object();
+          row["snapshot_id"] = item.snapshot_id;
+          row["scope"] = item.scope;
+          row["scope_id"] = item.scope_id;
+          row["title"] = item.title;
+          row["kind"] = item.kind;
+          row["reason"] = item.reason;
+          row["pinned"] = item.pinned;
+          row["created_at_ms"] = item.created_at_ms;
+          row["path"] = payload_rel.generic_string();
+          snapshot_index.push_back(std::move(row));
+
+          const auto payload_manifest_path = payload_rel.generic_string();
+          if (snapshot_manifest_paths.insert(payload_manifest_path).second)
+          {
+            std::string hash_err;
+            const auto file_hash = FileSha256Hex(dst, &hash_err);
+            if (file_hash)
+            {
+              manifest["hashes"][payload_manifest_path] = "sha256:" + *file_hash;
+            }
+          }
+          if (item.scope == "workspace")
+          {
+            workspace_snapshot_count++;
+          }
+          else if (item.scope == "pane")
+          {
+            pane_snapshot_count++;
+          }
+        }
+
+        if (!snapshot_index.empty())
+        {
+          const auto index_rel = std::filesystem::path("contents") / "snapshots" / "index.json";
+          const std::string index_text = DumpJsonOrEmpty(snapshot_index, &json_err);
+          if (index_text.empty())
+          {
+            result.error = json_err.empty() ? "failed to serialize snapshots index" : json_err;
+            return result;
+          }
+          if (!WriteTextFile(staging_dir / index_rel, index_text, &result.error))
+          {
+            return result;
+          }
+          const auto index_hash = aw::util::Sha256Hex(index_text);
+          manifest["hashes"][index_rel.generic_string()] = "sha256:" + index_hash;
+          if (workspace_snapshot_count > 0)
+          {
+            manifest["contents"].push_back(json{
+                {"type", "snapshots_workspace"},
+                {"path", index_rel.generic_string()},
+                {"hash", "sha256:" + index_hash},
+                {"count", static_cast<int>(workspace_snapshot_count)},
+            });
+          }
+          if (pane_snapshot_count > 0)
+          {
+            manifest["contents"].push_back(json{
+                {"type", "snapshots_pane"},
+                {"path", index_rel.generic_string()},
+                {"hash", "sha256:" + index_hash},
+                {"count", static_cast<int>(pane_snapshot_count)},
+            });
+          }
+        }
+      }
+
       const std::string manifest_text = DumpJsonOrEmpty(manifest, &json_err);
       if (manifest_text.empty())
       {
@@ -1036,6 +1240,7 @@ namespace aw::integrations
       const auto layout_v2_path = temp_dir / "contents" / "workspace" / "layout.json";
       const auto layout_legacy_path = temp_dir / "layout.json";
       const auto env_v2_path = temp_dir / "contents" / "env" / "metadata.json";
+      const auto snapshots_index_v2_path = temp_dir / "contents" / "snapshots" / "index.json";
       std::error_code ec;
       if (!std::filesystem::exists(manifest_path, ec))
       {
@@ -1097,6 +1302,20 @@ namespace aw::integrations
         env_metadata = layout.at("env");
       }
 
+      json snapshots_index = json::array();
+      if (std::filesystem::exists(snapshots_index_v2_path, ec))
+      {
+        if (!ReadJsonFile(snapshots_index_v2_path, &snapshots_index, &result.error))
+        {
+          return result;
+        }
+        if (!snapshots_index.is_array())
+        {
+          result.error = "snapshots index is not an array";
+          return result;
+        }
+      }
+
       auto path_exists = [&](const std::filesystem::path &path) -> bool
       {
         std::error_code exists_ec;
@@ -1131,6 +1350,35 @@ namespace aw::integrations
       {
         available_content_types.insert("offline_assets");
       }
+      if (path_exists(snapshots_index_v2_path))
+      {
+        bool has_workspace = false;
+        bool has_pane = false;
+        for (const auto &entry : snapshots_index)
+        {
+          if (!entry.is_object())
+          {
+            continue;
+          }
+          const auto scope = aw::util::ToLowerAscii(entry.value("scope", ""));
+          if (scope == "pane")
+          {
+            has_pane = true;
+          }
+          else
+          {
+            has_workspace = true;
+          }
+        }
+        if (has_workspace)
+        {
+          available_content_types.insert("snapshots_workspace");
+        }
+        if (has_pane)
+        {
+          available_content_types.insert("snapshots_pane");
+        }
+      }
 
       std::unordered_set<std::string> selected_content_types;
       for (const auto &entry : params.selected_content_types)
@@ -1155,15 +1403,28 @@ namespace aw::integrations
       bool import_offline_assets =
           IsContentSelected(selected_content_types, "offline_assets") &&
           available_content_types.count("offline_assets") > 0;
+      bool import_snapshots_workspace =
+          IsContentSelected(selected_content_types, "snapshots_workspace") &&
+          available_content_types.count("snapshots_workspace") > 0;
+      bool import_snapshots_pane =
+          IsContentSelected(selected_content_types, "snapshots_pane") &&
+          available_content_types.count("snapshots_pane") > 0;
 
       if (import_offline_assets && !import_workspace_layout)
       {
         result.error = "offline_assets import requires workspace_layout import";
         return result;
       }
+      if ((import_snapshots_workspace || import_snapshots_pane) && !import_workspace_layout)
+      {
+        result.error = "snapshot import requires workspace_layout import";
+        return result;
+      }
       if (!import_workspace_layout)
       {
         import_offline_assets = false;
+        import_snapshots_workspace = false;
+        import_snapshots_pane = false;
       }
 
       std::vector<TemplateTab> tabs;
@@ -1193,6 +1454,7 @@ namespace aw::integrations
 
       std::string workspace_id;
       std::unordered_map<std::string, std::string> tab_id_map;
+      std::unordered_map<std::string, std::string> pane_id_map;
       auto unique_copy_name = [](const std::string &base,
                                  const std::unordered_set<std::string> &taken) -> std::string
       {
@@ -1524,6 +1786,10 @@ namespace aw::integrations
               }
               return false;
             }
+            if (!pane.template_id.empty())
+            {
+              pane_id_map[pane.template_id] = row.pane_id;
+            }
 
             std::string target_env_id;
             if (!pane.env_id.empty())
@@ -1690,6 +1956,106 @@ namespace aw::integrations
         if (copied_any_offline)
         {
           add_imported_type("offline_assets");
+        }
+      }
+
+      if (!workspace_id.empty() && (import_snapshots_workspace || import_snapshots_pane) &&
+          snapshots_index.is_array())
+      {
+        bool imported_workspace_snapshots = false;
+        bool imported_pane_snapshots = false;
+        for (const auto &entry : snapshots_index)
+        {
+          if (!entry.is_object())
+          {
+            continue;
+          }
+          const auto scope = aw::util::ToLowerAscii(entry.value("scope", "workspace"));
+          if (scope == "pane" && !import_snapshots_pane)
+          {
+            continue;
+          }
+          if (scope != "pane" && !import_snapshots_workspace)
+          {
+            continue;
+          }
+          const auto path_utf8 = entry.value("path", "");
+          if (path_utf8.empty())
+          {
+            continue;
+          }
+          const auto rel = std::filesystem::path(aw::util::Utf8ToPath(path_utf8));
+          if (!IsSafeRelPath(rel))
+          {
+            continue;
+          }
+          const auto payload_path = temp_dir / rel;
+          if (!path_exists(payload_path))
+          {
+            continue;
+          }
+          json payload;
+          std::string payload_err;
+          if (!ReadJsonFile(payload_path, &payload, &payload_err))
+          {
+            continue;
+          }
+
+          integrations::SnapshotCreateParams create_params;
+          create_params.title = entry.value("title", "Imported Snapshot");
+          create_params.kind = entry.value("kind", "manual");
+          create_params.reason = entry.value("reason", "manual_freeze");
+          create_params.pinned = entry.value("pinned", false);
+          create_params.payload = std::move(payload);
+
+          if (scope == "pane")
+          {
+            std::string target_pane_id;
+            const auto source_scope_id = entry.value("scope_id", "");
+            if (!source_scope_id.empty())
+            {
+              const auto it = pane_id_map.find(source_scope_id);
+              if (it != pane_id_map.end())
+              {
+                target_pane_id = it->second;
+              }
+            }
+            if (target_pane_id.empty())
+            {
+              continue;
+            }
+            create_params.scope = "pane";
+            create_params.scope_id = target_pane_id;
+          }
+          else
+          {
+            create_params.scope = "workspace";
+            create_params.scope_id = integrations::kWorkspaceRootBlockId;
+          }
+
+          integrations::SnapshotRecord snapshot_record;
+          std::string create_err;
+          if (!integrations::CreateSnapshotBlock(api, create_params, &snapshot_record, &create_err))
+          {
+            result.error = create_err.empty() ? "failed to import snapshot" : create_err;
+            return result;
+          }
+          if (scope == "pane")
+          {
+            imported_pane_snapshots = true;
+          }
+          else
+          {
+            imported_workspace_snapshots = true;
+          }
+        }
+        if (imported_workspace_snapshots)
+        {
+          add_imported_type("snapshots_workspace");
+        }
+        if (imported_pane_snapshots)
+        {
+          add_imported_type("snapshots_pane");
         }
       }
 

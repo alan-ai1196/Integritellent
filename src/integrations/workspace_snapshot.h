@@ -16,6 +16,7 @@ namespace integrations {
 
 constexpr const char kWorkspaceRootBlockId[] = "page_home";
 constexpr const char kWorkspaceSnapshotRelation[] = "workspace->snapshot";
+constexpr const char kPaneSnapshotRelation[] = "pane->snapshot";
 constexpr int kAutoSnapshotRetentionMax = 100;
 
 struct SnapshotCreateParams {
@@ -25,6 +26,8 @@ struct SnapshotCreateParams {
   std::optional<std::string> note;
   bool pinned = false;
   std::optional<std::string> idem;
+  std::string scope = "workspace";  // workspace | pane
+  std::optional<std::string> scope_id;
   nlohmann::json payload;
 };
 

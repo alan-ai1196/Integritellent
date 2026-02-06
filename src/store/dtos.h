@@ -100,6 +100,7 @@ struct DesktopNodeRow {
   std::optional<std::string> url;
   std::optional<std::string> note;
   std::optional<std::string> color;
+  bool quick_resume_enabled = false;
   std::optional<std::string> resume_state;
   std::optional<std::string> last_scroll_json;
   std::optional<std::string> offline_artifacts_json;

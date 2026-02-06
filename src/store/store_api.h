@@ -137,6 +137,7 @@ class StoreApi {
                          const std::optional<std::string>& url,
                          const std::optional<std::string>& note,
                          const std::optional<std::string>& color,
+                         bool quick_resume_enabled,
                          const std::optional<std::string>& resume_state,
                          const std::optional<std::string>& last_scroll_json,
                          const std::optional<std::string>& offline_artifacts_json,

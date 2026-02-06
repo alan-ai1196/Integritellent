@@ -425,6 +425,10 @@ FROM desktop_nodes dn
 WHERE dn.node_type = 'pane';
 )sql";
 
+    const char kMigration011[] = R"sql(-- 011_quick_resume_pane_snapshot.sql
+ALTER TABLE desktop_nodes ADD COLUMN quick_resume_enabled INTEGER NOT NULL DEFAULT 0;
+)sql";
+
     const MigrationDef kMigrations[] = {
         {1, "001_init", kMigration001},
         {2, "002_indexes", kMigration002},
@@ -436,6 +440,7 @@ WHERE dn.node_type = 'pane';
         {8, "008_pane_note", kMigration008},
         {9, "009_unified_nodes", kMigration009},
         {10, "010_env_request_context", kMigration010},
+        {11, "011_quick_resume_pane_snapshot", kMigration011},
     };
 
     bool ExecSql(sqlite3 *db, const std::string &sql, std::string *error)

@@ -605,11 +605,13 @@ namespace aw::app
       const auto title = page_title;
       const auto url = params.url;
       const auto tab_id = params.tab_id;
+      const auto pane_id = params.pane_id;
       auto worker_copy = worker;
       auto weak = weak_from_this();
       std::thread([weak,
                    worker_copy,
                    tab_id,
+                   pane_id,
                    resume_state,
                    scroll_payload,
                    artifacts,
@@ -620,6 +622,7 @@ namespace aw::app
         std::string err_msg;
         try {
           auto resp = worker_copy->Post([tab_id,
+                                          pane_id,
                                           resume_state,
                                           scroll_payload,
                                           artifacts,
@@ -647,6 +650,29 @@ namespace aw::app
             if (!api.UpsertTabRow(*row, &inner_err)) {
               return std::make_pair(false,
                                     inner_err.empty() ? "UpsertTabRow failed" : inner_err);
+            }
+            if (!pane_id.empty()) {
+              auto node = api.GetDesktopNode(pane_id, &inner_err);
+              if (node) {
+                node->resume_state = resume_state;
+                if (scroll_payload.has_value()) {
+                  node->last_scroll_json = aw::util::DumpCanonical(scroll_payload.value());
+                }
+                node->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+                if (!title.empty()) {
+                  node->title = title;
+                }
+                if (!url.empty()) {
+                  node->url = url;
+                }
+                node->updated_at_ms = NowUnixMs();
+                if (!api.UpsertDesktopNodeRow(*node, &inner_err)) {
+                  return std::make_pair(false,
+                                        inner_err.empty() ? "UpsertDesktopNodeRow failed"
+                                                          : inner_err);
+                }
+              }
+              inner_err.clear();
             }
             return std::make_pair(true, std::string());
           });
