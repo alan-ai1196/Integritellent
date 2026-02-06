@@ -402,6 +402,42 @@ type UiSettingsResponse = {
   render_dx12_available?: boolean;           // capability probe
   render_fallback_applied?: boolean;         // whether fallback happened
   render_fallback_reason?: string;           // why fallback happened
+  storage_governance?: StorageGovernanceSettings;
+  storage_usage?: StorageUsageState;
+};
+
+type StorageGovernanceSettings = {
+  global_limit_bytes?: number;
+  gc_interval_hours?: number;
+  silent_gc?: boolean;
+  degraded_mode?: boolean;
+  limits?: Record<string, number>;
+  scopes?: Record<string, number>;
+};
+
+type StorageUsageState = {
+  total_bytes?: number;
+  categories?: Record<string, number>;
+};
+
+type StorageGcCandidate = {
+  category: string;
+  path: string;
+  bytes: number;
+};
+
+type StorageGovernanceResponse = {
+  ok: boolean;
+  storage_governance?: StorageGovernanceSettings;
+  usage?: StorageUsageState;
+  over_quota?: boolean;
+  bytes_to_free?: number;
+  degraded_mode?: boolean;
+  candidates?: StorageGcCandidate[];
+  applied?: boolean;
+  ignored?: boolean;
+  deleted_entries?: number;
+  freed_bytes?: number;
 };
 
 
@@ -457,6 +493,19 @@ function parseValueJson(valueJson?: string) {
   } catch {
     return null;
   }
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value;
+  let idx = 0;
+  while (size >= 1024 && idx < units.length - 1) {
+    size /= 1024;
+    idx += 1;
+  }
+  const rounded = size >= 10 || idx === 0 ? size.toFixed(0) : size.toFixed(1);
+  return `${rounded} ${units[idx]}`;
 }
 
 function propString(props: Record<string, PropertyValue>, key: string) {
@@ -812,6 +861,14 @@ export function App() {
   const [dockActiveIndex, setDockActiveIndex] = useState<number>(0);
   const [dockNotice, setDockNotice] = useState<string>("");
   const [dockTruncateNoticeShown, setDockTruncateNoticeShown] = useState<boolean>(false);
+  const [storageGovernance, setStorageGovernance] = useState<StorageGovernanceSettings | null>(null);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageState | null>(null);
+  const [storageCandidates, setStorageCandidates] = useState<StorageGcCandidate[]>([]);
+  const [storageOverQuota, setStorageOverQuota] = useState<boolean>(false);
+  const [storageBusy, setStorageBusy] = useState<boolean>(false);
+  const [storageError, setStorageError] = useState<string>("");
+  const [storageGlobalLimitMbDraft, setStorageGlobalLimitMbDraft] = useState<string>("2048");
+  const [storageGcIntervalHoursDraft, setStorageGcIntervalHoursDraft] = useState<string>("24");
 
   const [panePreviewModes, setPanePreviewModes] = useState<
     Record<string, PanePreviewMode>
@@ -835,6 +892,40 @@ export function App() {
     Privacy: "Privacy",
     Developer: "Developer"
   };
+  const storageCategoryUsage = storageUsage?.categories ?? {};
+  const storageTotalBytes =
+    typeof storageUsage?.total_bytes === "number" ? storageUsage.total_bytes : 0;
+  const storageCategoryEntries = Object.entries(storageCategoryUsage).sort(
+    (a, b) => b[1] - a[1]
+  );
+  const storagePieColors = [
+    "#0f766e",
+    "#f59e0b",
+    "#2563eb",
+    "#dc2626",
+    "#7c3aed",
+    "#0891b2",
+    "#84cc16",
+    "#f97316",
+    "#4f46e5",
+    "#16a34a"
+  ];
+  const storagePieSegments: string[] = [];
+  let storagePieCursor = 0;
+  storageCategoryEntries.forEach(([_, bytes], idx) => {
+    if (storageTotalBytes <= 0) return;
+    const pct = Math.max(0, (bytes / storageTotalBytes) * 100);
+    if (pct <= 0) return;
+    const start = storagePieCursor;
+    const end = Math.min(100, storagePieCursor + pct);
+    storagePieCursor = end;
+    storagePieSegments.push(
+      `${storagePieColors[idx % storagePieColors.length]} ${start}% ${end}%`
+    );
+  });
+  const storagePieBackground = storagePieSegments.length
+    ? `conic-gradient(${storagePieSegments.join(", ")})`
+    : "conic-gradient(#d1d5db 0% 100%)";
   const activeWorkspace = workspaces.find(
     (workspace) => workspace.workspace_id === activeWorkspaceId
   );
@@ -1144,6 +1235,25 @@ export function App() {
         setRenderFallbackReason("");
       }
 
+      if (resp.storage_governance && typeof resp.storage_governance === "object") {
+        setStorageGovernance(resp.storage_governance);
+        if (typeof resp.storage_governance.global_limit_bytes === "number") {
+          setStorageGlobalLimitMbDraft(
+            String(Math.max(1, Math.floor(resp.storage_governance.global_limit_bytes / (1024 * 1024))))
+          );
+        }
+        if (typeof resp.storage_governance.gc_interval_hours === "number") {
+          setStorageGcIntervalHoursDraft(String(resp.storage_governance.gc_interval_hours));
+        }
+      } else {
+        setStorageGovernance(null);
+      }
+      if (resp.storage_usage && typeof resp.storage_usage === "object") {
+        setStorageUsage(resp.storage_usage);
+      } else {
+        setStorageUsage(null);
+      }
+
       // loaded from native => not “pending restart”
       setRenderRestartNeeded(false);
     } catch {
@@ -1153,12 +1263,24 @@ export function App() {
       setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
       setLinkOpenMode("child");
       setDockMru([]);
+      setStorageGovernance(null);
+      setStorageUsage(null);
+      setStorageCandidates([]);
+      setStorageOverQuota(false);
+      setStorageError("");
     }
   }
 
   useEffect(() => {
     void loadUiSettings();
+    void refreshStorageGovernance();
   }, []);
+
+  useEffect(() => {
+    if (activeSection === "Settings" && settingsSection === "Privacy") {
+      void refreshStorageGovernance();
+    }
+  }, [activeSection, settingsSection]);
 
   useEffect(() => {
     void loadWorkbenchState();
@@ -5559,13 +5681,113 @@ export function App() {
                 </div>
               ) : null}
               {settingsSection === "Privacy" ? (
-                <div className="card">
-                  <div className="workspace-header">
-                    <div>Privacy</div>
+                <div className="settings-stack">
+                  <div className="card">
+                    <div className="workspace-header">
+                      <div>Privacy</div>
+                    </div>
+                    <div className="muted" style={{ marginTop: 6 }}>
+                      Template exports default to privacy-safe settings. Enable URLs, scroll,
+                      screenshots, or MHTML in Share Defaults only when you intend to share them.
+                    </div>
                   </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Template exports default to privacy-safe settings. Enable URLs, scroll,
-                    screenshots, or MHTML in Share Defaults only when you intend to share them.
+                  <div className="card">
+                    <div className="workspace-header">
+                      <div>Storage Governance</div>
+                      <div className="spacer" />
+                      <span className="muted">
+                        {storageGovernance?.degraded_mode ? "Degraded mode active" : "Normal"}
+                      </span>
+                    </div>
+                    <div className="field-row" style={{ marginTop: 10 }}>
+                      <label className="field" style={{ minWidth: 220 }}>
+                        <span className="muted">Global quota (MB)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={storageGlobalLimitMbDraft}
+                          onChange={(e) => setStorageGlobalLimitMbDraft(e.target.value)}
+                        />
+                      </label>
+                      <label className="field" style={{ minWidth: 220 }}>
+                        <span className="muted">GC interval (hours)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={storageGcIntervalHoursDraft}
+                          onChange={(e) => setStorageGcIntervalHoursDraft(e.target.value)}
+                        />
+                      </label>
+                      <button onClick={() => void applyStorageGovernanceSettings()} disabled={storageBusy}>
+                        Apply
+                      </button>
+                    </div>
+                    <div className="field-row" style={{ marginTop: 10, alignItems: "flex-start" }}>
+                      <div
+                        style={{
+                          width: 120,
+                          height: 120,
+                          borderRadius: "50%",
+                          border: "1px solid rgba(15, 23, 42, 0.18)",
+                          background: storagePieBackground,
+                          flexShrink: 0
+                        }}
+                      />
+                      <div style={{ flex: 1 }}>
+                        <div className="muted">
+                          Used: {formatBytes(storageTotalBytes)} /{" "}
+                          {formatBytes(storageGovernance?.global_limit_bytes ?? 0)}
+                        </div>
+                        <div className="muted" style={{ marginTop: 4 }}>
+                          Over quota: {storageOverQuota ? "yes" : "no"}
+                        </div>
+                        <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
+                          {storageCategoryEntries.map(([category, bytes], idx) => (
+                            <div key={category} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                              <span
+                                style={{
+                                  width: 10,
+                                  height: 10,
+                                  borderRadius: 999,
+                                  background: storagePieColors[idx % storagePieColors.length],
+                                  display: "inline-block"
+                                }}
+                              />
+                              <span className="mono" style={{ minWidth: 180 }}>
+                                {category}
+                              </span>
+                              <span>{formatBytes(bytes)}</span>
+                            </div>
+                          ))}
+                          {!storageCategoryEntries.length ? (
+                            <div className="muted">No tracked storage yet.</div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="field-row" style={{ marginTop: 12 }}>
+                      <button onClick={() => void runStorageGc(true, false)} disabled={storageBusy}>
+                        Run GC Now
+                      </button>
+                      <button
+                        className="danger"
+                        onClick={() => void runStorageGc(false, true)}
+                        disabled={storageBusy}
+                      >
+                        Ignore GC (enter degraded)
+                      </button>
+                      <button onClick={() => void refreshStorageGovernance()} disabled={storageBusy}>
+                        Refresh
+                      </button>
+                    </div>
+                    {storageCandidates.length ? (
+                      <div className="muted" style={{ marginTop: 10 }}>
+                        GC candidates:{" "}
+                        {storageCandidates.slice(0, 4).map((item) => item.category).join(", ")}
+                        {storageCandidates.length > 4 ? "..." : ""}
+                      </div>
+                    ) : null}
+                    {storageError ? <div className="muted" style={{ marginTop: 8 }}>{storageError}</div> : null}
                   </div>
                 </div>
               ) : null}
@@ -6129,6 +6351,59 @@ export function App() {
       await nativeCall("app.setUiSettings", { dock_mru: normalized });
     } catch {
       // Ignore persistence failures; the in-memory MRU still improves ranking this session.
+    }
+  }
+
+  async function refreshStorageGovernance() {
+    try {
+      const resp = await nativeCall<StorageGovernanceResponse>("storage.getGovernance");
+      if (resp.storage_governance) {
+        setStorageGovernance(resp.storage_governance);
+      }
+      if (resp.usage) {
+        setStorageUsage(resp.usage);
+      }
+      setStorageOverQuota(Boolean(resp.over_quota));
+      setStorageCandidates(Array.isArray(resp.candidates) ? resp.candidates : []);
+    } catch (e) {
+      setStorageError((e as Error).message);
+    }
+  }
+
+  async function applyStorageGovernanceSettings() {
+    setStorageBusy(true);
+    setStorageError("");
+    try {
+      const globalLimitMb = Math.max(1, parseInt(storageGlobalLimitMbDraft || "0", 10) || 2048);
+      const gcIntervalHours = Math.max(1, parseInt(storageGcIntervalHoursDraft || "0", 10) || 24);
+      const next: StorageGovernanceSettings = {
+        ...(storageGovernance ?? {}),
+        global_limit_bytes: globalLimitMb * 1024 * 1024,
+        gc_interval_hours: gcIntervalHours
+      };
+      await nativeCall("app.setUiSettings", { storage_governance: next });
+      await refreshStorageGovernance();
+    } catch (e) {
+      setStorageError((e as Error).message);
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function runStorageGc(approve: boolean, ignore: boolean) {
+    setStorageBusy(true);
+    setStorageError("");
+    try {
+      await nativeCall<StorageGovernanceResponse>("storage.runGc", {
+        approve,
+        ignore
+      });
+      await refreshStorageGovernance();
+      await loadUiSettings();
+    } catch (e) {
+      setStorageError((e as Error).message);
+    } finally {
+      setStorageBusy(false);
     }
   }
 

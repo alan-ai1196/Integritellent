@@ -171,6 +171,8 @@ add_executable(Integritellent WIN32
   src/integrations/snapshotter.h
   src/integrations/support_bundle.cc
   src/integrations/support_bundle.h
+  src/integrations/storage_governance.cc
+  src/integrations/storage_governance.h
   src/integrations/template_share.cc
   src/integrations/template_share.h
   src/integrations/snapshot_payload.cc
@@ -237,6 +239,8 @@ add_executable(IntegritellentRunner
   src/integrations/snapshotter.h
   src/integrations/snapshot_payload.cc
   src/integrations/snapshot_payload.h
+  src/integrations/storage_governance.cc
+  src/integrations/storage_governance.h
   src/integrations/template_share.cc
   src/integrations/template_share.h
   src/integrations/workspace_snapshot.cc

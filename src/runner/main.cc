@@ -42,6 +42,7 @@
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
 #include "integrations/snapshot_payload.h"
+#include "integrations/storage_governance.h"
 #include "integrations/template_share.h"
 #include "integrations/workspace_snapshot.h"
 #include "include/cef_app.h"
@@ -212,6 +213,7 @@ namespace aw::runner
     bool dock_selfcheck = false;
     bool graph_link_spawn_selfcheck = false;
     bool env_isolation_selfcheck = false;
+    bool storage_gc_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
@@ -337,6 +339,11 @@ namespace aw::runner
       if (a == L"--env-isolation-selfcheck")
       {
         out.env_isolation_selfcheck = true;
+        continue;
+      }
+      if (a == L"--storage-gc-selfcheck")
+      {
+        out.storage_gc_selfcheck = true;
         continue;
       }
       if (a == L"--snapshot-selfcheck")
@@ -692,6 +699,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --dock-selfcheck\n");
     printf("  IntegritellentRunner.exe --graph-link-spawn-selfcheck\n");
     printf("  IntegritellentRunner.exe --env-isolation-selfcheck\n");
+    printf("  IntegritellentRunner.exe --storage-gc-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
@@ -6588,6 +6596,180 @@ namespace aw::runner
     return result.ok;
   }
 
+  bool RunStorageGcSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                             std::string *report,
+                             std::string *error)
+  {
+    const auto run_id =
+        "storage_gc_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    auto make_blob = [](const std::filesystem::path &path, size_t size_bytes, std::string *err) -> bool
+    {
+      aw::util::EnsureDir(path.parent_path());
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      if (!out.is_open())
+      {
+        if (err)
+          *err = "failed to open blob path: " + path.string();
+        return false;
+      }
+      std::string chunk(4096, 'x');
+      size_t written = 0;
+      while (written < size_bytes)
+      {
+        const size_t remaining = size_bytes - written;
+        const size_t n = std::min(chunk.size(), remaining);
+        out.write(chunk.data(), static_cast<std::streamsize>(n));
+        if (!out)
+        {
+          if (err)
+            *err = "failed to write blob: " + path.string();
+          return false;
+        }
+        written += n;
+      }
+      return true;
+    };
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    } out;
+    std::vector<std::string> lines;
+
+    auto fail = [&](const std::string &msg)
+    { throw std::runtime_error(msg); };
+
+    try
+    {
+      const auto appdata_dir = aw::util::GetAppDataDir();
+      aw::util::EnsureDir(appdata_dir);
+
+      std::string io_err;
+      if (!make_blob(appdata_dir / "temp_cache" / "temp.bin", 700 * 1024, &io_err))
+      {
+        fail(io_err);
+      }
+      if (!make_blob(appdata_dir / "collab_cache" / "collab.bin", 500 * 1024, &io_err))
+      {
+        fail(io_err);
+      }
+      if (!make_blob(appdata_dir / "workspaces" / "ws_1" / "offline" / "offline.mhtml",
+                     400 * 1024, &io_err))
+      {
+        fail(io_err);
+      }
+      if (!make_blob(appdata_dir / "workspace" / "snapshots" / "snap.json", 300 * 1024, &io_err))
+      {
+        fail(io_err);
+      }
+
+      nlohmann::json settings = nlohmann::json::object();
+      auto cfg = integrations::DefaultStorageQuotaConfig();
+      cfg.global_limit_bytes = 512 * 1024;
+      cfg.gc_interval_hours = 24;
+      cfg.silent_gc = false;
+      cfg.degraded_mode = false;
+      settings["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+
+      auto parsed_cfg = integrations::ParseStorageQuotaConfig(settings);
+      auto before = integrations::ComputeStorageUsage(appdata_dir);
+      lines.push_back("before_total_bytes=" + std::to_string(before.total_bytes));
+
+      auto plan = integrations::BuildStorageGcPlan(appdata_dir, parsed_cfg);
+      if (!plan.over_quota)
+      {
+        fail("expected over-quota plan");
+      }
+      if (plan.candidates.empty())
+      {
+        fail("gc plan produced no candidates");
+      }
+      lines.push_back("over_quota=true");
+      lines.push_back("gc_candidates=" + std::to_string(plan.candidates.size()));
+      lines.push_back("gc_first_category=" + plan.candidates.front().category);
+
+      size_t deleted_entries = 0;
+      uint64_t freed_bytes = 0;
+      std::string gc_err;
+      if (!integrations::ApplyStorageGcPlan(plan, false, &deleted_entries, &freed_bytes, &gc_err))
+      {
+        fail(gc_err.empty() ? "ApplyStorageGcPlan failed" : gc_err);
+      }
+      auto after = integrations::ComputeStorageUsage(appdata_dir);
+      lines.push_back("after_total_bytes=" + std::to_string(after.total_bytes));
+      lines.push_back("deleted_entries=" + std::to_string(deleted_entries));
+      lines.push_back("freed_bytes=" + std::to_string(freed_bytes));
+      if (after.total_bytes >= before.total_bytes)
+      {
+        fail("gc did not reduce usage");
+      }
+
+      // Ignore GC path: enter degraded mode and block persistent asset generation.
+      parsed_cfg.degraded_mode = true;
+      if (!integrations::ShouldBlockNewPersistentAssets(parsed_cfg))
+      {
+        fail("degraded mode did not block persistent assets");
+      }
+      lines.push_back("degraded_mode=true");
+      lines.push_back("persistent_assets_blocked=true");
+      lines.push_back("status=ok");
+      out.ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      out.ok = false;
+      out.error = e.what();
+      lines.push_back("status=fail");
+      lines.push_back("error=" + out.error);
+    }
+
+    out.report = std::string("storage_gc_selfcheck=") + (out.ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      out.report.push_back('\n');
+      out.report.append(line);
+    }
+
+    if (report)
+    {
+      *report = out.report;
+    }
+    if (!out.ok && error)
+    {
+      *error = out.error.empty() ? "storage gc selfcheck failed" : out.error;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "storage_gc_selfcheck.txt", out.report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return out.ok;
+  }
+
   bool SetAppDataForRun(const std::filesystem::path &run_root)
   {
     return _wputenv_s(L"APPDATA", run_root.wstring().c_str()) == 0;
@@ -10391,6 +10573,40 @@ int wmain(int argc, wchar_t *argv[])
     printf("ENV ISOLATION SELFCHECK OK\n");
     return 0;
   }
+  if (args.storage_gc_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.snapshot_selfcheck ||
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck ||
+        args.env_isolation_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunStorageGcSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("STORAGE GC SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("STORAGE GC SELFCHECK OK\n");
+    return 0;
+  }
   if (args.snapshot_selfcheck)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
@@ -10820,6 +11036,7 @@ int wmain(int argc, wchar_t *argv[])
       !args.dock_selfcheck &&
       !args.graph_link_spawn_selfcheck &&
       !args.env_isolation_selfcheck &&
+      !args.storage_gc_selfcheck &&
       !args.quick_resume_selfcheck &&
       !args.single_instance_selfcheck)
   {

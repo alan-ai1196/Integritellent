@@ -33,6 +33,7 @@
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
 #include "integrations/snapshot_payload.h"
+#include "integrations/storage_governance.h"
 #include "integrations/support_bundle.h"
 #include "integrations/template_share.h"
 #include "integrations/workspace_snapshot.h"
@@ -247,6 +248,33 @@ namespace aw
       }
       out << util::DumpCanonical(settings);
       return static_cast<bool>(out);
+    }
+
+    nlohmann::json BuildStorageGovernanceJson(const nlohmann::json& settings)
+    {
+      const auto parsed = integrations::ParseStorageQuotaConfig(settings);
+      return integrations::SerializeStorageQuotaConfig(parsed);
+    }
+
+    bool IsStorageDegradedMode(const nlohmann::json& settings)
+    {
+      return integrations::ShouldBlockNewPersistentAssets(
+          integrations::ParseStorageQuotaConfig(settings));
+    }
+
+    nlohmann::json BuildStorageUsageJson(const std::filesystem::path& appdata_dir)
+    {
+      const auto usage = integrations::ComputeStorageUsage(appdata_dir);
+      nlohmann::json out = nlohmann::json::object();
+      out["total_bytes"] = static_cast<int64_t>(usage.total_bytes);
+      out["categories"] = nlohmann::json::object();
+      for (const auto& category : integrations::StorageCategories())
+      {
+        const auto it = usage.by_category_bytes.find(category);
+        const uint64_t bytes = it == usage.by_category_bytes.end() ? 0 : it->second;
+        out["categories"][category] = static_cast<int64_t>(bytes);
+      }
+      return out;
     }
     // ---------------- Render backend settings ----------------
 
@@ -2373,6 +2401,8 @@ namespace aw
             }
           }
         }
+        resp["storage_governance"] = BuildStorageGovernanceJson(settings);
+        resp["storage_usage"] = BuildStorageUsageJson(util::GetAppDataDir());
 
         callback->Success(resp.dump());
         return true;
@@ -2393,11 +2423,13 @@ namespace aw
         const bool has_max_query_chars = params.contains("max_query_chars");
         const bool has_link_open_mode = params.contains("link_open_mode");
         const bool has_dock_mru = params.contains("dock_mru");
+        const bool has_storage_governance = params.contains("storage_governance");
 
         if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack &&
           !has_render_backend && !has_render_auto_fallback &&
           !has_search_engine_template && !has_max_query_chars &&
-          !has_link_open_mode && !has_dock_mru)
+          !has_link_open_mode && !has_dock_mru &&
+          !has_storage_governance)
         {
           callback->Failure(400, "app.setUiSettings: no settings provided");
           return true;
@@ -2513,6 +2545,27 @@ namespace aw
           settings["dock_mru"] = stored;
         }
 
+        if (has_storage_governance)
+        {
+          if (!params.at("storage_governance").is_object())
+          {
+            callback->Failure(400, "app.setUiSettings: storage_governance must be object");
+            return true;
+          }
+          auto storage = params.at("storage_governance");
+          std::string hierarchy_err;
+          if (storage.contains("scopes") &&
+              !integrations::ValidateStorageQuotaHierarchy(storage.at("scopes"), &hierarchy_err))
+          {
+            callback->Failure(400, hierarchy_err.empty()
+                                       ? "app.setUiSettings: invalid storage scopes"
+                                       : hierarchy_err.c_str());
+            return true;
+          }
+          settings["storage_governance"] = storage;
+          settings["storage_governance"] = BuildStorageGovernanceJson(settings);
+        }
+
         std::string err;
         if (!WriteUiSettings(settings, &err))
         {
@@ -2567,7 +2620,113 @@ namespace aw
         {
           resp["dock_mru"] = settings.value("dock_mru", nlohmann::json::array());
         }
+        if (has_storage_governance)
+        {
+          resp["storage_governance"] = BuildStorageGovernanceJson(settings);
+        }
 
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "storage.getGovernance")
+      {
+        const auto settings = LoadUiSettings();
+        const auto cfg = integrations::ParseStorageQuotaConfig(settings);
+        const auto appdata_dir = util::GetAppDataDir();
+        const auto plan = integrations::BuildStorageGcPlan(appdata_dir, cfg);
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+        resp["usage"] = BuildStorageUsageJson(appdata_dir);
+        resp["over_quota"] = plan.over_quota;
+        resp["bytes_to_free"] = static_cast<int64_t>(plan.bytes_to_free);
+        resp["degraded_mode"] = cfg.degraded_mode;
+        resp["candidates"] = nlohmann::json::array();
+        for (const auto &candidate : plan.candidates)
+        {
+          resp["candidates"].push_back(nlohmann::json{
+              {"category", candidate.category},
+              {"path", candidate.path.string()},
+              {"bytes", static_cast<int64_t>(candidate.bytes)},
+          });
+        }
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "storage.runGc")
+      {
+        const bool approve = params.value("approve", false);
+        const bool ignore = params.value("ignore", false);
+        auto settings = LoadUiSettings();
+        auto cfg = integrations::ParseStorageQuotaConfig(settings);
+        const auto appdata_dir = util::GetAppDataDir();
+        const auto plan = integrations::BuildStorageGcPlan(appdata_dir, cfg);
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["over_quota"] = plan.over_quota;
+        resp["bytes_to_free"] = static_cast<int64_t>(plan.bytes_to_free);
+        resp["applied"] = false;
+        resp["ignored"] = false;
+
+        if (ignore)
+        {
+          cfg.degraded_mode = true;
+          settings["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+          std::string write_err;
+          if (!WriteUiSettings(settings, &write_err))
+          {
+            callback->Failure(500, write_err.empty() ? "failed to persist storage settings"
+                                                     : write_err.c_str());
+            return true;
+          }
+          resp["ignored"] = true;
+          resp["degraded_mode"] = true;
+          callback->Success(resp.dump());
+          return true;
+        }
+
+        if (approve && plan.over_quota)
+        {
+          size_t deleted_entries = 0;
+          uint64_t freed_bytes = 0;
+          std::string gc_err;
+          const bool prefer_recycle_bin =
+#ifdef _WIN32
+              true;
+#else
+              false;
+#endif
+          if (!integrations::ApplyStorageGcPlan(plan, prefer_recycle_bin,
+                                                &deleted_entries, &freed_bytes, &gc_err))
+          {
+            callback->Failure(500, gc_err.empty() ? "gc failed" : gc_err.c_str());
+            return true;
+          }
+          resp["applied"] = true;
+          resp["deleted_entries"] = static_cast<int64_t>(deleted_entries);
+          resp["freed_bytes"] = static_cast<int64_t>(freed_bytes);
+        }
+
+        const auto usage_after = integrations::ComputeStorageUsage(appdata_dir);
+        const bool still_over = usage_after.total_bytes > cfg.global_limit_bytes;
+        if (still_over)
+        {
+          cfg.degraded_mode = true;
+        }
+        settings["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+        std::string write_err;
+        if (!WriteUiSettings(settings, &write_err))
+        {
+          callback->Failure(500, write_err.empty() ? "failed to persist storage settings"
+                                                   : write_err.c_str());
+          return true;
+        }
+        resp["degraded_mode"] = cfg.degraded_mode;
+        resp["usage"] = BuildStorageUsageJson(appdata_dir);
         callback->Success(resp.dump());
         return true;
       }
@@ -3082,6 +3241,11 @@ namespace aw
 
       if (method == "offline.cacheNow")
       {
+        if (IsStorageDegradedMode(LoadUiSettings()))
+        {
+          callback->Failure(409, "offline.cacheNow blocked: storage governance degraded mode");
+          return true;
+        }
         auto manager = main_window_->offline_cache_manager();
         if (!manager)
         {
@@ -5076,6 +5240,11 @@ namespace aw
 
       if (method == "workspace.createSnapshot")
       {
+        if (IsStorageDegradedMode(LoadUiSettings()))
+        {
+          callback->Failure(409, "workspace.createSnapshot blocked: storage governance degraded mode");
+          return true;
+        }
         auto worker = main_window_->store_worker();
         if (!worker)
         {
@@ -5094,6 +5263,11 @@ namespace aw
 
       if (method == "workspace.freezeNow")
       {
+        if (IsStorageDegradedMode(LoadUiSettings()))
+        {
+          callback->Failure(409, "workspace.freezeNow blocked: storage governance degraded mode");
+          return true;
+        }
         auto worker = main_window_->store_worker();
         const auto note = params.value("note", "");
 
