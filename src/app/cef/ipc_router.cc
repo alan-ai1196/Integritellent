@@ -2669,6 +2669,20 @@ namespace aw
         integrations::TemplateImportParams opts;
         opts.zip_path = util::Utf8ToPath(zip_path);
         opts.appdata_dir = util::GetAppDataDir();
+        if (params.contains("selected_content_types") &&
+            params.at("selected_content_types").is_array())
+        {
+          for (const auto &entry : params.at("selected_content_types"))
+          {
+            if (entry.is_string())
+            {
+              opts.selected_content_types.push_back(entry.get<std::string>());
+            }
+          }
+        }
+        opts.workspace_conflict_policy =
+            params.value("workspace_conflict_policy", "copy");
+        opts.env_conflict_policy = params.value("env_conflict_policy", "copy");
         std::thread([callback, opts, main_window = main_window_]() mutable
                     {
         auto result = integrations::ImportTemplateSafe(opts);
@@ -2685,6 +2699,7 @@ namespace aw
           resp["ok"] = true;
           resp["workspace_id"] = result.workspace_id;
           resp["workspace_root"] = result.workspace_root.string();
+          resp["imported_content_types"] = result.imported_content_types;
           callback->Success(resp.dump());
         }); })
             .detach();

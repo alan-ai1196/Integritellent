@@ -166,6 +166,13 @@ type ShareImportResponse = {
   ok: boolean;
   workspace_id?: string;
   workspace_root?: string;
+  imported_content_types?: string[];
+};
+
+type ShareImportOptions = {
+  selectedContentTypes: string[];
+  workspaceConflictPolicy: "copy" | "overwrite";
+  envConflictPolicy: "copy" | "overwrite";
 };
 
 type BuildInfoResponse = {
@@ -5980,14 +5987,54 @@ export function App() {
     setShareImportError("");
     try {
       const pick = await nativeCall<PickPathResponse>("shell.pickFile", {
-        title: "Select Template Zip",
-        filter_name: "Integritellent Template",
-        filter_pattern: "*.integritellent-template.zip"
+        title: "Select Integritellent Share",
+        filter_name: "Integritellent Share",
+        filter_pattern: "*.integrishare;*.integritellent-template.zip"
       });
       if (pick.canceled || !pick.path) {
         return;
       }
-      await importTemplateZip(pick.path);
+      const importWorkspaceLayout = window.confirm(
+        "Import workspace layout?\nOK = import workspace layout\nCancel = skip workspace layout"
+      );
+      const importEnvMetadata = window.confirm(
+        "Import environment metadata?\nOK = import env metadata\nCancel = skip env metadata"
+      );
+      let importOfflineAssets = false;
+      if (importWorkspaceLayout) {
+        importOfflineAssets = window.confirm(
+          "Import offline assets (MHTML/screenshots) with workspace layout?\nOK = import\nCancel = skip"
+        );
+      }
+
+      const selectedContentTypes: string[] = [];
+      if (importWorkspaceLayout) selectedContentTypes.push("workspace_layout");
+      if (importEnvMetadata) selectedContentTypes.push("env_metadata");
+      if (importOfflineAssets) selectedContentTypes.push("offline_assets");
+
+      if (!selectedContentTypes.length) {
+        setShareImportError("Import canceled: no content type selected.");
+        return;
+      }
+
+      const workspaceConflictPolicy: "copy" | "overwrite" = importWorkspaceLayout &&
+          window.confirm(
+            "Workspace name conflict policy:\nOK = overwrite existing workspace with same name\nCancel = import as new copy"
+          )
+        ? "overwrite"
+        : "copy";
+      const envConflictPolicy: "copy" | "overwrite" = importEnvMetadata &&
+          window.confirm(
+            "Environment conflict policy:\nOK = overwrite existing environment with same name/id\nCancel = import as new copy"
+          )
+        ? "overwrite"
+        : "copy";
+
+      await importTemplateZip(pick.path, {
+        selectedContentTypes,
+        workspaceConflictPolicy,
+        envConflictPolicy
+      });
     } catch (e) {
       setShareImportError((e as Error).message);
     } finally {
@@ -5995,12 +6042,20 @@ export function App() {
     }
   }
 
-  async function importTemplateZip(zipPath: string) {
+  async function importTemplateZip(zipPath: string, options?: ShareImportOptions) {
     const resp = await nativeCall<ShareImportResponse>("share.importTemplateSafe", {
-      zip_path: zipPath
+      zip_path: zipPath,
+      selected_content_types: options?.selectedContentTypes ?? [],
+      workspace_conflict_policy: options?.workspaceConflictPolicy ?? "copy",
+      env_conflict_policy: options?.envConflictPolicy ?? "copy"
     });
+    const importedTypes = Array.isArray(resp.imported_content_types)
+      ? resp.imported_content_types
+      : [];
     setShareImportBanner(
-      "Imported template into a new workspace. Privacy defaults were respected."
+      importedTypes.length
+        ? `Imported share contents: ${importedTypes.join(", ")}`
+        : "Imported share."
     );
     if (resp.workspace_id) {
       await nativeCall("workspace.switch", { workspace_id: resp.workspace_id });

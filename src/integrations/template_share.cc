@@ -20,6 +20,7 @@
 #include "util/app_paths.h"
 #include "util/build_info.h"
 #include "util/fs.h"
+#include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
 
@@ -30,6 +31,7 @@ namespace aw::integrations
     using nlohmann::json;
 
     constexpr const char *kTemplateVersion = "0.2";
+    constexpr const char *kShareSchemaVersion = "integrishare.v1";
     constexpr const char *kLayoutVersion = "workbench_v0";
 
     int64_t NowUnixMs()
@@ -46,6 +48,17 @@ namespace aw::integrations
       gmtime_s(&tm, &now_t);
       char buf[32];
       strftime(buf, sizeof(buf), "%Y-%m-%dT%H-%M-%S", &tm);
+      return std::string(buf) + "Z";
+    }
+
+    std::string NowIsoUtcForLog()
+    {
+      const auto now = std::chrono::system_clock::now();
+      const auto now_t = std::chrono::system_clock::to_time_t(now);
+      std::tm tm{};
+      gmtime_s(&tm, &now_t);
+      char buf[32];
+      strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
       return std::string(buf) + "Z";
     }
 
@@ -360,12 +373,37 @@ namespace aw::integrations
           *error = "manifest is not an object";
         return false;
       }
+      const std::string schema_version = manifest.value("schema_version", "");
       const std::string version = manifest.value("template_version", "");
-      if (version != kTemplateVersion)
+      if (!schema_version.empty())
       {
-        if (error)
-          *error = "manifest template_version mismatch";
-        return false;
+        if (schema_version != kShareSchemaVersion)
+        {
+          if (error)
+            *error = "manifest schema_version mismatch";
+          return false;
+        }
+        if (!manifest.contains("contents") || !manifest.at("contents").is_array())
+        {
+          if (error)
+            *error = "manifest contents must be an array";
+          return false;
+        }
+        if (!manifest.contains("hashes") || !manifest.at("hashes").is_object())
+        {
+          if (error)
+            *error = "manifest hashes must be an object";
+          return false;
+        }
+      }
+      else
+      {
+        if (version != kTemplateVersion)
+        {
+          if (error)
+            *error = "manifest template_version mismatch";
+          return false;
+        }
       }
       if (manifest.contains("included") && !manifest.at("included").is_object())
       {
@@ -374,6 +412,36 @@ namespace aw::integrations
         return false;
       }
       return true;
+    }
+
+    std::optional<std::string> FileSha256Hex(const std::filesystem::path &path,
+                                             std::string *error)
+    {
+      auto bytes = aw::util::ReadFileBytes(path);
+      if (!bytes)
+      {
+        if (error)
+          *error = "failed to read: " + path.string();
+        return std::nullopt;
+      }
+      const std::string text(reinterpret_cast<const char *>(bytes->data()), bytes->size());
+      return aw::util::Sha256Hex(text);
+    }
+
+    std::string NormalizePolicy(const std::string &value)
+    {
+      const auto lower = aw::util::ToLowerAscii(value);
+      if (lower == "overwrite")
+      {
+        return "overwrite";
+      }
+      return "copy";
+    }
+
+    bool IsContentSelected(const std::unordered_set<std::string> &selected,
+                           const std::string &content_type)
+    {
+      return selected.empty() || selected.count(content_type) > 0;
     }
 
     std::filesystem::path ResolveAppDataDir(const std::filesystem::path &param)
@@ -401,6 +469,7 @@ namespace aw::integrations
     {
       std::string template_id;
       std::string tab_id;
+      std::string env_id;
       double x = 0.0;
       double y = 0.0;
       double w = 420.0;
@@ -500,6 +569,7 @@ namespace aw::integrations
         TemplatePane pane;
         pane.template_id = entry.value("pane_id", "");
         pane.tab_id = entry.value("tab_id", "");
+        pane.env_id = entry.value("env_id", "");
         if (pane.tab_id.empty())
         {
           if (error)
@@ -722,10 +792,17 @@ namespace aw::integrations
 
       json manifest = json::object();
       manifest["template_version"] = kTemplateVersion;
+      manifest["schema_version"] = kShareSchemaVersion;
       manifest["layout_version"] = kLayoutVersion;
       manifest["created_at_ms"] = NowUnixMs();
+      manifest["created_at"] = NowIsoUtcForLog();
       manifest["app_version"] = util::GetAppVersion();
       manifest["commit"] = util::GetGitCommitShort();
+      manifest["created_by"] = json{
+          {"app", "Integritellent"},
+          {"version", util::GetAppVersion()},
+          {"commit", util::GetGitCommitShort()},
+      };
       const std::string manifest_name =
           params.name.empty() ? workspace->name : params.name;
       manifest["name"] = manifest_name;
@@ -751,6 +828,8 @@ namespace aw::integrations
           {"environment_count", static_cast<int>(environments.size())},
           {"session_blob_encrypted", false},
       };
+      manifest["contents"] = json::array();
+      manifest["hashes"] = json::object();
 
       std::filesystem::path out_dir = params.out_dir;
       if (out_dir.empty())
@@ -760,39 +839,65 @@ namespace aw::integrations
       util::EnsureDir(out_dir);
 
       const std::string base = SanitizeFileName(manifest_name);
-      const auto zip_path = out_dir / (base + ".integritellent-template.zip");
+      const auto zip_path = out_dir / (base + ".integrishare");
       const auto readme_path = out_dir / "README_share.md";
       const auto share_card_path = out_dir / "share_card.txt";
 
-      const auto staging_dir = out_dir / "template_staging";
+      const auto staging_dir = out_dir / "share_staging";
+      const auto contents_dir = staging_dir / "contents";
+      const auto workspace_contents_dir = contents_dir / "workspace";
+      const auto env_contents_dir = contents_dir / "env";
+      const auto offline_contents_dir = contents_dir / "offline";
       util::EnsureDir(staging_dir);
+      util::EnsureDir(workspace_contents_dir);
+      util::EnsureDir(env_contents_dir);
 
       std::string json_err;
-      const std::string manifest_text = DumpJsonOrEmpty(manifest, &json_err);
-      if (manifest_text.empty())
-      {
-        result.error = json_err.empty() ? "failed to serialize manifest" : json_err;
-        return result;
-      }
       const std::string layout_text = DumpJsonOrEmpty(layout, &json_err);
       if (layout_text.empty())
       {
         result.error = json_err.empty() ? "failed to serialize layout" : json_err;
         return result;
       }
-
-      if (!WriteTextFile(staging_dir / "manifest.json", manifest_text, &result.error))
+      const json env_metadata = layout.value("env", json::object());
+      const std::string env_text = DumpJsonOrEmpty(env_metadata, &json_err);
+      if (env_text.empty())
       {
-        return result;
-      }
-      if (!WriteTextFile(staging_dir / "layout.json", layout_text, &result.error))
-      {
+        result.error = json_err.empty() ? "failed to serialize env metadata" : json_err;
         return result;
       }
 
+      const std::filesystem::path layout_rel = std::filesystem::path("contents") / "workspace" / "layout.json";
+      const std::filesystem::path env_rel = std::filesystem::path("contents") / "env" / "metadata.json";
+      if (!WriteTextFile(staging_dir / layout_rel, layout_text, &result.error))
+      {
+        return result;
+      }
+      if (!WriteTextFile(staging_dir / env_rel, env_text, &result.error))
+      {
+        return result;
+      }
+
+      const auto layout_hash = aw::util::Sha256Hex(layout_text);
+      const auto env_hash = aw::util::Sha256Hex(env_text);
+      manifest["hashes"][layout_rel.generic_string()] = "sha256:" + layout_hash;
+      manifest["hashes"][env_rel.generic_string()] = "sha256:" + env_hash;
+      manifest["contents"].push_back(json{
+          {"type", "workspace_layout"},
+          {"path", layout_rel.generic_string()},
+          {"hash", "sha256:" + layout_hash},
+      });
+      manifest["contents"].push_back(json{
+          {"type", "env_metadata"},
+          {"path", env_rel.generic_string()},
+          {"hash", "sha256:" + env_hash},
+      });
+
+      bool copied_offline = false;
+      std::unordered_set<std::string> offline_manifest_paths;
       if (include_offline)
       {
-        const auto staging_offline = staging_dir / "offline";
+        util::EnsureDir(offline_contents_dir);
         for (const auto &tab : tabs)
         {
           if (!tab.offline_artifacts_json)
@@ -814,36 +919,60 @@ namespace aw::integrations
           }
           const std::string mhtml_rel = artifacts.value("mhtml_relpath", "");
           const std::string screenshot_rel = artifacts.value("screenshot_relpath", "");
-          if (params.include_mhtml && !mhtml_rel.empty())
+          auto copy_offline = [&](const std::string &rel_utf8)
           {
-            const auto rel_path = std::filesystem::path(aw::util::Utf8ToPath(mhtml_rel));
-            if (IsSafeRelPath(rel_path) && StartsWith(mhtml_rel, "offline/"))
+            const auto rel_path = std::filesystem::path(aw::util::Utf8ToPath(rel_utf8));
+            if (!IsSafeRelPath(rel_path) || !StartsWith(rel_utf8, "offline/"))
             {
-              std::string copy_err;
-              const auto src = workspace_root / rel_path;
-              const auto dst = staging_dir / rel_path;
-              if (!CopyFileIfPresent(src, dst, &copy_err) && copy_err.empty())
+              return;
+            }
+            std::string copy_err;
+            const auto src = workspace_root / rel_path;
+            const auto dst = contents_dir / rel_path;
+            if (!CopyFileIfPresent(src, dst, &copy_err))
+            {
+              return;
+            }
+            copied_offline = true;
+            const auto manifest_path = (std::filesystem::path("contents") / rel_path).generic_string();
+            if (offline_manifest_paths.insert(manifest_path).second)
+            {
+              std::string hash_err;
+              const auto file_hash = FileSha256Hex(dst, &hash_err);
+              if (file_hash)
               {
-                // missing source is tolerated
+                manifest["hashes"][manifest_path] = "sha256:" + *file_hash;
               }
             }
+          };
+          if (params.include_mhtml && !mhtml_rel.empty())
+          {
+            copy_offline(mhtml_rel);
           }
           if (params.include_screenshot && !screenshot_rel.empty())
           {
-            const auto rel_path = std::filesystem::path(aw::util::Utf8ToPath(screenshot_rel));
-            if (IsSafeRelPath(rel_path) && StartsWith(screenshot_rel, "offline/"))
-            {
-              std::string copy_err;
-              const auto src = workspace_root / rel_path;
-              const auto dst = staging_dir / rel_path;
-              if (!CopyFileIfPresent(src, dst, &copy_err) && copy_err.empty())
-              {
-                // missing source is tolerated
-              }
-            }
+            copy_offline(screenshot_rel);
           }
         }
-        util::EnsureDir(staging_offline);
+      }
+      if (copied_offline)
+      {
+        manifest["contents"].push_back(json{
+            {"type", "offline_assets"},
+            {"path", "contents/offline/"},
+            {"files", static_cast<int>(offline_manifest_paths.size())},
+        });
+      }
+
+      const std::string manifest_text = DumpJsonOrEmpty(manifest, &json_err);
+      if (manifest_text.empty())
+      {
+        result.error = json_err.empty() ? "failed to serialize manifest" : json_err;
+        return result;
+      }
+      if (!WriteTextFile(staging_dir / "manifest.json", manifest_text, &result.error))
+      {
+        return result;
       }
 
       const std::string readme = BuildReadmeText(manifest_name, params.description,
@@ -904,16 +1033,13 @@ namespace aw::integrations
       }
 
       const auto manifest_path = temp_dir / "manifest.json";
-      const auto layout_path = temp_dir / "layout.json";
+      const auto layout_v2_path = temp_dir / "contents" / "workspace" / "layout.json";
+      const auto layout_legacy_path = temp_dir / "layout.json";
+      const auto env_v2_path = temp_dir / "contents" / "env" / "metadata.json";
       std::error_code ec;
       if (!std::filesystem::exists(manifest_path, ec))
       {
         result.error = "manifest.json missing from template zip";
-        return result;
-      }
-      if (!std::filesystem::exists(layout_path, ec))
-      {
-        result.error = "layout.json missing from template zip";
         return result;
       }
 
@@ -924,6 +1050,21 @@ namespace aw::integrations
       }
       if (!ValidateManifest(manifest, &result.error))
       {
+        return result;
+      }
+
+      std::filesystem::path layout_path;
+      if (std::filesystem::exists(layout_v2_path, ec))
+      {
+        layout_path = layout_v2_path;
+      }
+      else if (std::filesystem::exists(layout_legacy_path, ec))
+      {
+        layout_path = layout_legacy_path;
+      }
+      else
+      {
+        result.error = "workspace layout missing from share zip";
         return result;
       }
 
@@ -938,15 +1079,105 @@ namespace aw::integrations
         return result;
       }
 
-      std::vector<TemplateTab> tabs;
-      if (!ParseTemplateTabs(layout, &tabs, &result.error))
+      json env_metadata = json::object();
+      if (std::filesystem::exists(env_v2_path, ec))
       {
+        if (!ReadJsonFile(env_v2_path, &env_metadata, &result.error))
+        {
+          return result;
+        }
+        if (!env_metadata.is_object())
+        {
+          result.error = "env metadata is not an object";
+          return result;
+        }
+      }
+      else if (layout.contains("env") && layout.at("env").is_object())
+      {
+        env_metadata = layout.at("env");
+      }
+
+      auto path_exists = [&](const std::filesystem::path &path) -> bool
+      {
+        std::error_code exists_ec;
+        return std::filesystem::exists(path, exists_ec) && !exists_ec;
+      };
+
+      std::unordered_set<std::string> available_content_types;
+      if (manifest.contains("contents") && manifest.at("contents").is_array())
+      {
+        for (const auto &entry : manifest.at("contents"))
+        {
+          if (!entry.is_object())
+          {
+            continue;
+          }
+          const auto type = aw::util::ToLowerAscii(entry.value("type", ""));
+          if (!type.empty())
+          {
+            available_content_types.insert(type);
+          }
+        }
+      }
+      if (path_exists(layout_path))
+      {
+        available_content_types.insert("workspace_layout");
+      }
+      if (path_exists(env_v2_path) || (layout.contains("env") && layout.at("env").is_object()))
+      {
+        available_content_types.insert("env_metadata");
+      }
+      if (path_exists(temp_dir / "contents" / "offline") || path_exists(temp_dir / "offline"))
+      {
+        available_content_types.insert("offline_assets");
+      }
+
+      std::unordered_set<std::string> selected_content_types;
+      for (const auto &entry : params.selected_content_types)
+      {
+        const auto type = aw::util::ToLowerAscii(entry);
+        if (!type.empty())
+        {
+          selected_content_types.insert(type);
+        }
+      }
+      if (selected_content_types.empty())
+      {
+        selected_content_types = available_content_types;
+      }
+
+      const bool import_workspace_layout =
+          IsContentSelected(selected_content_types, "workspace_layout") &&
+          available_content_types.count("workspace_layout") > 0;
+      const bool import_env_metadata =
+          IsContentSelected(selected_content_types, "env_metadata") &&
+          available_content_types.count("env_metadata") > 0;
+      bool import_offline_assets =
+          IsContentSelected(selected_content_types, "offline_assets") &&
+          available_content_types.count("offline_assets") > 0;
+
+      if (import_offline_assets && !import_workspace_layout)
+      {
+        result.error = "offline_assets import requires workspace_layout import";
         return result;
       }
-      std::vector<TemplatePane> panes;
-      if (!ParseTemplatePanes(layout, &panes, &result.error))
+      if (!import_workspace_layout)
       {
-        return result;
+        import_offline_assets = false;
+      }
+
+      std::vector<TemplateTab> tabs;
+      std::vector<TemplatePane> panes;
+      if (import_workspace_layout)
+      {
+        if (!ParseTemplateTabs(layout, &tabs, &result.error))
+        {
+          return result;
+        }
+        if (!ParseTemplatePanes(layout, &panes, &result.error))
+        {
+          return result;
+        }
       }
 
       store::StoreDbConfig cfg;
@@ -960,15 +1191,267 @@ namespace aw::integrations
       }
       store::StoreApi api(&db);
 
-      const auto workspace_name = manifest.value("name", "Imported Template");
       std::string workspace_id;
       std::unordered_map<std::string, std::string> tab_id_map;
+      auto unique_copy_name = [](const std::string &base,
+                                 const std::unordered_set<std::string> &taken) -> std::string
+      {
+        std::string seed = base.empty() ? "Imported Template" : base;
+        if (taken.count(seed) == 0)
+        {
+          return seed;
+        }
+        std::string candidate = seed + " (imported)";
+        if (taken.count(candidate) == 0)
+        {
+          return candidate;
+        }
+        for (int i = 2; i < 10000; i++)
+        {
+          candidate = seed + " (imported " + std::to_string(i) + ")";
+          if (taken.count(candidate) == 0)
+          {
+            return candidate;
+          }
+        }
+        return seed + " (imported x)";
+      };
 
-      std::string txn_err;
-      auto ok = api.RunInTransaction([&](store::StoreApi &tx)
-                                     {
-        store::WorkspaceRow workspace;
-        std::string err;
+      auto add_imported_type = [&](const std::string &type)
+      {
+        if (std::find(result.imported_content_types.begin(),
+                      result.imported_content_types.end(),
+                      type) == result.imported_content_types.end())
+        {
+          result.imported_content_types.push_back(type);
+        }
+      };
+
+      const std::string workspace_conflict_policy =
+          NormalizePolicy(params.workspace_conflict_policy);
+      const std::string env_conflict_policy =
+          NormalizePolicy(params.env_conflict_policy);
+
+      std::unordered_map<std::string, std::string> env_id_map;
+      std::string imported_default_env_id;
+
+      if (import_env_metadata && env_metadata.is_object())
+      {
+        struct ImportEnvRow
+        {
+          std::string env_id;
+          std::string name;
+          bool is_default = false;
+          std::optional<std::string> metadata_json;
+        };
+        std::vector<ImportEnvRow> source_envs;
+        const std::string source_default_env_id = env_metadata.value("default_env_id", "");
+        if (env_metadata.contains("environments") && env_metadata.at("environments").is_array())
+        {
+          for (const auto &entry : env_metadata.at("environments"))
+          {
+            if (!entry.is_object())
+            {
+              continue;
+            }
+            ImportEnvRow row;
+            row.env_id = entry.value("env_id", "");
+            row.name = entry.value("name", "");
+            row.is_default = entry.value("is_default", false);
+            if (entry.contains("metadata") && entry.at("metadata").is_object())
+            {
+              row.metadata_json = aw::util::DumpCanonical(entry.at("metadata"));
+            }
+            if (row.name.empty())
+            {
+              row.name = "Environment";
+            }
+            if (row.is_default || (!source_default_env_id.empty() &&
+                                   !row.env_id.empty() &&
+                                   row.env_id == source_default_env_id))
+            {
+              row.is_default = true;
+            }
+            source_envs.push_back(std::move(row));
+          }
+        }
+
+        std::string env_err;
+        std::vector<store::EnvironmentRow> existing_envs;
+        if (!api.ListEnvironments(&existing_envs, &env_err))
+        {
+          result.error = env_err.empty() ? "failed to list environments" : env_err;
+          return result;
+        }
+        std::unordered_set<std::string> taken_env_names;
+        for (const auto &env : existing_envs)
+        {
+          taken_env_names.insert(env.name);
+        }
+
+        for (const auto &src_env : source_envs)
+        {
+          std::string target_env_id;
+          if (env_conflict_policy == "overwrite")
+          {
+            std::optional<store::EnvironmentRow> target_env;
+            if (!src_env.env_id.empty())
+            {
+              target_env = api.GetEnvironment(src_env.env_id, &env_err);
+              if (!env_err.empty())
+              {
+                result.error = env_err;
+                return result;
+              }
+            }
+            if (!target_env)
+            {
+              auto it = std::find_if(existing_envs.begin(), existing_envs.end(),
+                                     [&](const store::EnvironmentRow &entry)
+                                     { return entry.name == src_env.name; });
+              if (it != existing_envs.end())
+              {
+                target_env = *it;
+              }
+            }
+
+            if (target_env)
+            {
+              target_env_id = target_env->env_id;
+              store::EnvironmentRow upsert = *target_env;
+              upsert.name = src_env.name;
+              upsert.metadata_json = src_env.metadata_json;
+              upsert.is_default = false;
+              upsert.updated_at_ms = NowUnixMs();
+              if (!api.UpsertEnvironmentRow(upsert, &env_err))
+              {
+                result.error = env_err.empty() ? "failed to update environment" : env_err;
+                return result;
+              }
+            }
+          }
+
+          if (target_env_id.empty())
+          {
+            std::string create_name = src_env.name;
+            if (env_conflict_policy != "overwrite")
+            {
+              create_name = unique_copy_name(create_name, taken_env_names);
+            }
+            store::EnvironmentRow created_env;
+            if (!api.CreateEnvironment(create_name, false, &created_env, &env_err))
+            {
+              result.error = env_err.empty() ? "failed to create environment" : env_err;
+              return result;
+            }
+            if (src_env.metadata_json)
+            {
+              created_env.metadata_json = src_env.metadata_json;
+              created_env.updated_at_ms = NowUnixMs();
+              if (!api.UpsertEnvironmentRow(created_env, &env_err))
+              {
+                result.error = env_err.empty() ? "failed to update environment metadata"
+                                               : env_err;
+                return result;
+              }
+            }
+            target_env_id = created_env.env_id;
+            taken_env_names.insert(created_env.name);
+          }
+
+          if (!src_env.env_id.empty())
+          {
+            env_id_map[src_env.env_id] = target_env_id;
+          }
+          if (src_env.is_default && imported_default_env_id.empty())
+          {
+            imported_default_env_id = target_env_id;
+          }
+        }
+        if (!imported_default_env_id.empty())
+        {
+          if (!api.SetDefaultEnvironment(imported_default_env_id, &env_err))
+          {
+            result.error = env_err.empty() ? "failed to set default environment" : env_err;
+            return result;
+          }
+        }
+        add_imported_type("env_metadata");
+      }
+
+      std::string fallback_default_env_id;
+      {
+        std::string env_err;
+        std::vector<store::EnvironmentRow> env_rows;
+        if (!api.ListEnvironments(&env_rows, &env_err))
+        {
+          result.error = env_err.empty() ? "failed to list environments" : env_err;
+          return result;
+        }
+        for (const auto &row : env_rows)
+        {
+          if (row.is_default)
+          {
+            fallback_default_env_id = row.env_id;
+            break;
+          }
+        }
+        if (fallback_default_env_id.empty() && !env_rows.empty())
+        {
+          fallback_default_env_id = env_rows.front().env_id;
+        }
+      }
+
+      if (import_workspace_layout)
+      {
+        std::string desired_workspace_name = manifest.value("workspace_name", "");
+        if (desired_workspace_name.empty())
+        {
+          desired_workspace_name = manifest.value("name", "");
+        }
+        if (desired_workspace_name.empty() &&
+            layout.contains("workspace") && layout.at("workspace").is_object())
+        {
+          desired_workspace_name = layout.at("workspace").value("name", "");
+        }
+        if (desired_workspace_name.empty())
+        {
+          desired_workspace_name = "Imported Template";
+        }
+
+        std::string workspace_name = desired_workspace_name;
+        std::string ws_err;
+        std::vector<store::WorkspaceRow> existing_workspaces;
+        if (!api.ListWorkspaces(&existing_workspaces, &ws_err))
+        {
+          result.error = ws_err.empty() ? "failed to list workspaces" : ws_err;
+          return result;
+        }
+        auto existing_it = std::find_if(
+            existing_workspaces.begin(), existing_workspaces.end(),
+            [&](const store::WorkspaceRow &row)
+            { return row.name == desired_workspace_name; });
+        if (existing_it != existing_workspaces.end())
+        {
+          if (workspace_conflict_policy == "overwrite")
+          {
+            if (!api.DeleteWorkspace(existing_it->workspace_id, &ws_err))
+            {
+              result.error = ws_err.empty() ? "failed to overwrite workspace" : ws_err;
+              return result;
+            }
+          }
+          else
+          {
+            std::unordered_set<std::string> taken_workspace_names;
+            for (const auto &row : existing_workspaces)
+            {
+              taken_workspace_names.insert(row.name);
+            }
+            workspace_name = unique_copy_name(desired_workspace_name, taken_workspace_names);
+          }
+        }
+
         std::optional<std::string> layout_version;
         if (layout.contains("layout_version") && layout.at("layout_version").is_string())
         {
@@ -983,116 +1466,186 @@ namespace aw::integrations
             ui_prefs_json = aw::util::DumpCanonical(ws.at("ui_prefs"));
           }
         }
-        if (!tx.CreateWorkspace(workspace_name, layout_version, ui_prefs_json, false,
-                                &workspace, &err))
-        {
-          if (result.error.empty())
-          {
-            result.error = err.empty() ? "failed to create workspace" : err;
-          }
-          return false;
-        }
-        workspace_id = workspace.workspace_id;
 
-        for (const auto &tab : tabs)
-        {
-          store::TabRow row;
-          const std::string url = tab.url.empty() ? "" : SanitizeUrl(tab.url);
-          const std::string resume_state =
-              tab.resume_state.empty() ? "unloaded" : tab.resume_state;
-          std::optional<std::string> scroll_json;
-          if (tab.last_scroll.has_value())
-          {
-            scroll_json = aw::util::DumpCanonical(tab.last_scroll.value());
-          }
-          if (!tx.CreateTab(workspace.workspace_id, tab.title, url, tab.color,
-                            resume_state, scroll_json, std::nullopt, &row, &err))
+        std::string txn_err;
+        auto ok = api.RunInTransaction([&](store::StoreApi &tx)
+                                       {
+          store::WorkspaceRow workspace;
+          std::string err;
+          if (!tx.CreateWorkspace(workspace_name, layout_version, ui_prefs_json, false,
+                                  &workspace, &err))
           {
             if (result.error.empty())
             {
-              result.error = err.empty() ? "failed to create tab" : err;
+              result.error = err.empty() ? "failed to create workspace" : err;
             }
             return false;
           }
-          tab_id_map[tab.template_id] = row.tab_id;
-        }
+          workspace_id = workspace.workspace_id;
 
-        for (const auto &pane : panes)
+          for (const auto &tab : tabs)
+          {
+            store::TabRow row;
+            const std::string url = tab.url.empty() ? "" : SanitizeUrl(tab.url);
+            const std::string resume_state =
+                tab.resume_state.empty() ? "unloaded" : tab.resume_state;
+            std::optional<std::string> scroll_json;
+            if (tab.last_scroll.has_value())
+            {
+              scroll_json = aw::util::DumpCanonical(tab.last_scroll.value());
+            }
+            if (!tx.CreateTab(workspace.workspace_id, tab.title, url, tab.color,
+                              resume_state, scroll_json, std::nullopt, &row, &err))
+            {
+              if (result.error.empty())
+              {
+                result.error = err.empty() ? "failed to create tab" : err;
+              }
+              return false;
+            }
+            tab_id_map[tab.template_id] = row.tab_id;
+          }
+
+          for (const auto &pane : panes)
+          {
+            auto it = tab_id_map.find(pane.tab_id);
+            if (it == tab_id_map.end())
+            {
+              continue;
+            }
+            store::PaneRow row;
+            if (!tx.CreatePane(workspace.workspace_id, it->second,
+                               pane.x, pane.y, pane.w, pane.h,
+                               pane.z_index, pane.is_focused, &row, &err))
+            {
+              if (result.error.empty())
+              {
+                result.error = err.empty() ? "failed to create pane" : err;
+              }
+              return false;
+            }
+
+            std::string target_env_id;
+            if (!pane.env_id.empty())
+            {
+              const auto mapped_env = env_id_map.find(pane.env_id);
+              if (mapped_env != env_id_map.end())
+              {
+                target_env_id = mapped_env->second;
+              }
+              else
+              {
+                const auto existing_env = tx.GetEnvironment(pane.env_id, &err);
+                if (!err.empty())
+                {
+                  if (result.error.empty())
+                  {
+                    result.error = err;
+                  }
+                  return false;
+                }
+                if (existing_env)
+                {
+                  target_env_id = existing_env->env_id;
+                }
+              }
+            }
+            if (target_env_id.empty())
+            {
+              target_env_id = fallback_default_env_id;
+            }
+            if (!target_env_id.empty())
+            {
+              store::PaneEnvBindingRow binding;
+              if (!tx.BindPaneToEnvironment(row.pane_id, target_env_id, &binding, &err))
+              {
+                if (result.error.empty())
+                {
+                  result.error = err.empty() ? "failed to bind pane environment" : err;
+                }
+                return false;
+              }
+            }
+          }
+          return true;
+        },
+                                       &txn_err);
+
+        if (!ok)
         {
-          auto it = tab_id_map.find(pane.tab_id);
+          if (result.error.empty())
+          {
+            result.error = txn_err.empty() ? "import transaction failed" : txn_err;
+          }
+          return result;
+        }
+        add_imported_type("workspace_layout");
+      }
+
+      if (!workspace_id.empty() && import_offline_assets)
+      {
+        const auto workspace_root = appdata_dir / "workspaces" / workspace_id;
+        const auto offline_root = workspace_root / "offline";
+        util::EnsureDir(offline_root);
+
+        auto resolve_offline_source = [&](const std::string &rel_utf8) -> std::filesystem::path
+        {
+          if (rel_utf8.empty())
+          {
+            return {};
+          }
+          const auto rel = std::filesystem::path(aw::util::Utf8ToPath(rel_utf8));
+          if (!IsSafeRelPath(rel) || !StartsWith(rel_utf8, "offline/"))
+          {
+            return {};
+          }
+          const auto legacy_path = temp_dir / rel;
+          if (path_exists(legacy_path))
+          {
+            return legacy_path;
+          }
+          const auto v2_path = (temp_dir / "contents") / rel;
+          if (path_exists(v2_path))
+          {
+            return v2_path;
+          }
+          return {};
+        };
+
+        bool copied_any_offline = false;
+        for (const auto &tab : tabs)
+        {
+          auto it = tab_id_map.find(tab.template_id);
           if (it == tab_id_map.end())
           {
             continue;
           }
-          store::PaneRow row;
-          if (!tx.CreatePane(workspace.workspace_id, it->second,
-                             pane.x, pane.y, pane.w, pane.h,
-                             pane.z_index, pane.is_focused, &row, &err))
+          const std::string &new_tab_id = it->second;
+          bool mhtml_copied = false;
+          bool screenshot_copied = false;
+          json artifacts = json::object();
+          if (tab.offline_artifacts.has_value() && tab.offline_artifacts->is_object())
           {
-            if (result.error.empty())
+            artifacts = tab.offline_artifacts.value();
+            const std::string mhtml_rel = artifacts.value("mhtml_relpath", "");
+            if (!mhtml_rel.empty())
             {
-              result.error = err.empty() ? "failed to create pane" : err;
-            }
-            return false;
-          }
-        }
-        return true;
-      },
-                                     &txn_err);
-
-      if (!ok)
-      {
-        if (result.error.empty())
-        {
-          result.error = txn_err.empty() ? "import transaction failed" : txn_err;
-        }
-        return result;
-      }
-
-      const auto workspace_root = appdata_dir / "workspaces" / workspace_id;
-      const auto offline_root = workspace_root / "offline";
-      util::EnsureDir(offline_root);
-
-      for (const auto &tab : tabs)
-      {
-        auto it = tab_id_map.find(tab.template_id);
-        if (it == tab_id_map.end())
-        {
-          continue;
-        }
-        const std::string &new_tab_id = it->second;
-        bool mhtml_copied = false;
-        bool screenshot_copied = false;
-        json artifacts = json::object();
-        if (tab.offline_artifacts.has_value() && tab.offline_artifacts->is_object())
-        {
-          artifacts = tab.offline_artifacts.value();
-          const std::string mhtml_rel = artifacts.value("mhtml_relpath", "");
-          if (!mhtml_rel.empty())
-          {
-            const auto rel = std::filesystem::path(aw::util::Utf8ToPath(mhtml_rel));
-            if (IsSafeRelPath(rel) && StartsWith(mhtml_rel, "offline/"))
-            {
-              const auto src = temp_dir / rel;
+              const auto src = resolve_offline_source(mhtml_rel);
               const auto dst = offline_root / (new_tab_id + ".mhtml");
               std::string copy_err;
-              if (CopyFileIfPresent(src, dst, &copy_err))
+              if (!src.empty() && CopyFileIfPresent(src, dst, &copy_err))
               {
                 artifacts["mhtml_relpath"] = std::string("offline/") + new_tab_id + ".mhtml";
                 mhtml_copied = true;
               }
             }
-          }
-          const std::string screenshot_rel = artifacts.value("screenshot_relpath", "");
-          if (!screenshot_rel.empty())
-          {
-            const auto rel = std::filesystem::path(aw::util::Utf8ToPath(screenshot_rel));
-            if (IsSafeRelPath(rel) && StartsWith(screenshot_rel, "offline/"))
+            const std::string screenshot_rel = artifacts.value("screenshot_relpath", "");
+            if (!screenshot_rel.empty())
             {
-              const auto src = temp_dir / rel;
+              const auto src = resolve_offline_source(screenshot_rel);
               const auto dst = offline_root / (new_tab_id + ".png");
               std::string copy_err;
-              if (CopyFileIfPresent(src, dst, &copy_err))
+              if (!src.empty() && CopyFileIfPresent(src, dst, &copy_err))
               {
                 artifacts["screenshot_relpath"] =
                     std::string("offline/") + new_tab_id + ".png";
@@ -1100,44 +1653,52 @@ namespace aw::integrations
               }
             }
           }
-        }
 
-        const std::string resume_state = mhtml_copied
-                                             ? "offline_ready"
-                                             : (screenshot_copied ? "offline_unavailable"
-                                                                  : "unloaded");
-        std::optional<std::string> artifacts_json;
-        if (mhtml_copied || screenshot_copied)
-        {
-          artifacts_json = aw::util::DumpCanonical(artifacts);
-        }
+          copied_any_offline = copied_any_offline || mhtml_copied || screenshot_copied;
+          const std::string resume_state = mhtml_copied
+                                               ? "offline_ready"
+                                               : (screenshot_copied ? "offline_unavailable"
+                                                                    : "unloaded");
+          std::optional<std::string> artifacts_json;
+          if (mhtml_copied || screenshot_copied)
+          {
+            artifacts_json = aw::util::DumpCanonical(artifacts);
+          }
 
-        std::string update_err;
-        auto update = api.RunInTransaction([&](store::StoreApi &tx)
-                                           {
-          std::string err;
-          auto row = tx.GetTab(new_tab_id, &err);
-          if (!row)
+          std::string update_err;
+          auto update = api.RunInTransaction([&](store::StoreApi &tx)
+                                             {
+            std::string err;
+            auto row = tx.GetTab(new_tab_id, &err);
+            if (!row)
+            {
+              return false;
+            }
+            row->resume_state = resume_state;
+            if (artifacts_json)
+            {
+              row->offline_artifacts_json = artifacts_json;
+            }
+            return tx.UpsertTabRow(*row, &err);
+          },
+                                             &update_err);
+          if (!update)
           {
-            return false;
+            // Best-effort; keep going.
           }
-          row->resume_state = resume_state;
-          if (artifacts_json)
-          {
-            row->offline_artifacts_json = artifacts_json;
-          }
-          return tx.UpsertTabRow(*row, &err);
-        },
-                                           &update_err);
-        if (!update)
+        }
+        if (copied_any_offline)
         {
-          // Best-effort; keep going.
+          add_imported_type("offline_assets");
         }
       }
 
       result.ok = true;
       result.workspace_id = workspace_id;
-      result.workspace_root = workspace_root;
+      if (!workspace_id.empty())
+      {
+        result.workspace_root = appdata_dir / "workspaces" / workspace_id;
+      }
       return result;
     }
     catch (const std::exception &e)

@@ -3868,7 +3868,12 @@ namespace aw::runner
                            nlohmann::json *out_json,
                            std::string *out_err) -> bool
     {
-      const auto layout_path = root / "template_staging" / "layout.json";
+      auto layout_path = root / "share_staging" / "contents" / "workspace" / "layout.json";
+      std::error_code path_ec;
+      if (!std::filesystem::exists(layout_path, path_ec))
+      {
+        layout_path = root / "template_staging" / "layout.json";
+      }
       std::string text;
       if (!ShareReadFileToString(layout_path, &text, out_err))
       {
@@ -4069,8 +4074,12 @@ namespace aw::runner
                    zip_err.empty() ? "manifest.json" : zip_err);
       zip_err.clear();
       record_check("zip_contains_layout",
-                   ShareZipContainsEntry(export_zip, "layout.json", &zip_err),
-                   zip_err.empty() ? "layout.json" : zip_err);
+                   ShareZipContainsEntry(export_zip, "contents/workspace/layout.json", &zip_err),
+                   zip_err.empty() ? "contents/workspace/layout.json" : zip_err);
+      zip_err.clear();
+      record_check("zip_contains_env_metadata",
+                   ShareZipContainsEntry(export_zip, "contents/env/metadata.json", &zip_err),
+                   zip_err.empty() ? "contents/env/metadata.json" : zip_err);
       zip_err.clear();
       record_check("zip_excludes_template_db",
                    !ShareZipContainsEntry(export_zip, "template.db", &zip_err),
@@ -4097,7 +4106,7 @@ namespace aw::runner
       bool zip_has_offline = false;
       zip_err.clear();
       record_check("default_zip_offline_absent",
-                   ShareZipHasPrefix(export_zip, "offline/", &zip_has_offline, &zip_err) &&
+                   ShareZipHasPrefix(export_zip, "contents/offline/", &zip_has_offline, &zip_err) &&
                        !zip_has_offline,
                    zip_err);
 
@@ -4157,7 +4166,7 @@ namespace aw::runner
       bool full_zip_has_offline = false;
       zip_err.clear();
       record_check("full_zip_offline_present",
-                   ShareZipHasPrefix(export_full.zip_path, "offline/", &full_zip_has_offline,
+                   ShareZipHasPrefix(export_full.zip_path, "contents/offline/", &full_zip_has_offline,
                                      &zip_err) &&
                        full_zip_has_offline,
                    zip_err);
@@ -4177,12 +4186,12 @@ namespace aw::runner
         zip_err.clear();
         record_check("full_zip_has_mhtml",
                      ShareZipContainsEntry(export_full.zip_path,
-                                           "offline/" + first_tab_id + ".mhtml", &zip_err),
+                                           "contents/offline/" + first_tab_id + ".mhtml", &zip_err),
                      zip_err);
         zip_err.clear();
         record_check("full_zip_has_png",
                      ShareZipContainsEntry(export_full.zip_path,
-                                           "offline/" + first_tab_id + ".png", &zip_err),
+                                           "contents/offline/" + first_tab_id + ".png", &zip_err),
                      zip_err);
       }
 
@@ -4192,6 +4201,13 @@ namespace aw::runner
       aw::integrations::TemplateImportParams import_params;
       import_params.zip_path = export_full.zip_path;
       import_params.appdata_dir = import_appdata_dir;
+      import_params.selected_content_types = {
+          "workspace_layout",
+          "env_metadata",
+          "offline_assets",
+      };
+      import_params.workspace_conflict_policy = "copy";
+      import_params.env_conflict_policy = "copy";
 
       const auto import_result = aw::integrations::ImportTemplateSafe(import_params);
       if (!import_result.ok)
@@ -4199,6 +4215,20 @@ namespace aw::runner
         fail(import_result.error.empty() ? "template import failed" : import_result.error);
       }
       imported_workspace_id = import_result.workspace_id;
+      auto has_imported_type = [&](const std::vector<std::string> &types,
+                                   const std::string &target) -> bool
+      {
+        return std::find(types.begin(), types.end(), target) != types.end();
+      };
+      record_check("import_result_workspace_layout",
+                   has_imported_type(import_result.imported_content_types, "workspace_layout"),
+                   "workspace_layout");
+      record_check("import_result_env_metadata",
+                   has_imported_type(import_result.imported_content_types, "env_metadata"),
+                   "env_metadata");
+      record_check("import_result_offline_assets",
+                   has_imported_type(import_result.imported_content_types, "offline_assets"),
+                   "offline_assets");
 
       aw::store::StoreDbConfig import_cfg;
       import_cfg.db_path = import_appdata_dir / "workspace" / "integritellent.db";
@@ -4282,6 +4312,65 @@ namespace aw::runner
       }
       record_check("import_offline_files", offline_found,
                    offline_detail.empty() ? "missing offline files" : offline_detail);
+
+      std::vector<aw::store::WorkspaceRow> workspaces_before_conflict;
+      if (!import_api.ListWorkspaces(&workspaces_before_conflict, &err))
+      {
+        fail(err.empty() ? "ListWorkspaces failed" : err);
+      }
+      const size_t workspace_count_before_conflict = workspaces_before_conflict.size();
+
+      aw::integrations::TemplateImportParams env_only_params = import_params;
+      env_only_params.selected_content_types = {"env_metadata"};
+      const auto env_only_result = aw::integrations::ImportTemplateSafe(env_only_params);
+      record_check("import_env_only_ok", env_only_result.ok,
+                   env_only_result.ok ? "" : env_only_result.error);
+      record_check("import_env_only_no_workspace",
+                   env_only_result.workspace_id.empty(),
+                   env_only_result.workspace_id);
+      record_check("import_env_only_type",
+                   has_imported_type(env_only_result.imported_content_types, "env_metadata"),
+                   "env_metadata");
+      std::vector<aw::store::WorkspaceRow> workspaces_after_env_only;
+      if (!import_api.ListWorkspaces(&workspaces_after_env_only, &err))
+      {
+        fail(err.empty() ? "ListWorkspaces after env-only failed" : err);
+      }
+      record_check("import_env_only_workspace_unchanged",
+                   workspaces_after_env_only.size() == workspace_count_before_conflict,
+                   "count=" + std::to_string(workspaces_after_env_only.size()));
+
+      aw::integrations::TemplateImportParams copy_conflict_params = import_params;
+      copy_conflict_params.selected_content_types = {"workspace_layout"};
+      copy_conflict_params.workspace_conflict_policy = "copy";
+      const auto copy_conflict_result =
+          aw::integrations::ImportTemplateSafe(copy_conflict_params);
+      record_check("import_workspace_conflict_copy_ok", copy_conflict_result.ok,
+                   copy_conflict_result.ok ? "" : copy_conflict_result.error);
+      std::vector<aw::store::WorkspaceRow> workspaces_after_copy;
+      if (!import_api.ListWorkspaces(&workspaces_after_copy, &err))
+      {
+        fail(err.empty() ? "ListWorkspaces after copy failed" : err);
+      }
+      record_check("import_workspace_conflict_copy_created",
+                   workspaces_after_copy.size() == workspace_count_before_conflict + 1,
+                   "count=" + std::to_string(workspaces_after_copy.size()));
+
+      aw::integrations::TemplateImportParams overwrite_conflict_params = import_params;
+      overwrite_conflict_params.selected_content_types = {"workspace_layout"};
+      overwrite_conflict_params.workspace_conflict_policy = "overwrite";
+      const auto overwrite_conflict_result =
+          aw::integrations::ImportTemplateSafe(overwrite_conflict_params);
+      record_check("import_workspace_conflict_overwrite_ok", overwrite_conflict_result.ok,
+                   overwrite_conflict_result.ok ? "" : overwrite_conflict_result.error);
+      std::vector<aw::store::WorkspaceRow> workspaces_after_overwrite;
+      if (!import_api.ListWorkspaces(&workspaces_after_overwrite, &err))
+      {
+        fail(err.empty() ? "ListWorkspaces after overwrite failed" : err);
+      }
+      record_check("import_workspace_conflict_overwrite_stable",
+                   workspaces_after_overwrite.size() == workspaces_after_copy.size(),
+                   "count=" + std::to_string(workspaces_after_overwrite.size()));
 
       out.ok = true;
     }
