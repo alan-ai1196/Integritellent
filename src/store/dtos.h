@@ -91,6 +91,64 @@ struct PaneRow {
   bool is_focused = false;
 };
 
+struct DesktopNodeRow {
+  std::string node_id;
+  std::string workspace_id;
+  std::string node_type;
+  std::string state;
+  std::optional<std::string> title;
+  std::optional<std::string> url;
+  std::optional<std::string> note;
+  std::optional<std::string> color;
+  std::optional<std::string> resume_state;
+  std::optional<std::string> last_scroll_json;
+  std::optional<std::string> offline_artifacts_json;
+  std::optional<std::string> parent_node_id;
+  double x = 0.0;
+  double y = 0.0;
+  double w = 0.0;
+  double h = 0.0;
+  int64_t z_index = 0;
+  bool is_focused = false;
+  std::optional<std::string> source_tab_id;
+  int64_t created_at_ms = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct FolderItemRow {
+  std::string folder_id;
+  std::string item_id;
+  int64_t item_order = 0;
+  std::optional<std::string> snapshot_ref;
+  std::optional<std::string> title;
+  std::optional<std::string> url;
+  int64_t created_at_ms = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct DesktopEdgeRow {
+  std::string edge_id;
+  std::string workspace_id;
+  std::string from_node_id;
+  std::string to_node_id;
+  std::string relation_type;
+  std::optional<std::string> label;
+  std::optional<std::string> source_url;
+  std::optional<std::string> source_anchor_text;
+  bool weakened = false;
+  bool broken = false;
+  int64_t created_at_ms = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct LegacyNodeMapRow {
+  std::string workspace_id;
+  std::string legacy_kind;
+  std::string legacy_id;
+  std::string node_id;
+  int64_t migrated_at_ms = 0;
+};
+
 struct PropertyValue {
   std::string value_type;
   std::string value_json;

@@ -1,0 +1,70 @@
+# Second Desktop v1 (Architecture)
+
+This document tracks the implementation architecture for the Second Desktop v1 refactor.
+It is intentionally versioned with code and migration behavior.
+
+## Scope
+
+Second Desktop v1 introduces:
+
+- Unified node graph model for desktop entities
+- Camera-based infinite desktop rendering
+- URL-scheme based pane routing (`app://`, `plugin://`, `http(s)://`)
+- Env isolation via CEF `RequestContext`
+- Share container (`.integrishare`) and selective import
+- Agent/audit/collab/storage governance pipelines
+
+## Phase P1 Baseline
+
+P1 establishes the data and contract foundation:
+
+- New storage entities:
+  - `desktop_nodes`
+  - `folder_items`
+  - `desktop_edges`
+  - `desktop_node_legacy_map`
+- One-way migration from legacy `tabs` + `panes` to unified node rows
+- IPC vNext skeleton:
+  - `vnext.getState`
+  - `vnext.applyAction`
+  - `vnext.subscribeEvents`
+- Runner selfcheck:
+  - `--node-migration-selfcheck`
+
+Legacy APIs remain active in P1 (dual-stack period).
+
+## Data Model Summary
+
+`desktop_nodes` is the main entity. Each row contains both content and geometry state:
+
+- identity: `node_id`, `workspace_id`, `node_type`
+- content: `title`, `url`, `note`, `resume_state`, `offline_artifacts`, `last_scroll`
+- geometry: `x/y/w/h`, `z_index`, `is_focused`
+- lifecycle: `state` (`open|minimized|closed|...`)
+- migration traceability: `source_tab_id`
+
+`folder_items` persists folder-local ordering and placeholder snapshot references.
+
+`desktop_edges` persists directional graph links between nodes.
+
+`desktop_node_legacy_map` records migration mappings from legacy IDs.
+
+## Migration Rules (P1)
+
+Migration `009_unified_nodes` is idempotent and includes:
+
+- `panes` -> `desktop_nodes` (`node_type='pane'`, preserving geometry)
+- `tabs` without panes -> closed pane nodes (`node_id='tab_<tab_id>'`)
+- legacy mapping rows for both `pane` and `tab`
+
+The migration does not delete or rewrite legacy tables in P1.
+
+## Contract Versioning
+
+vNext responses include:
+
+- `contract_version: "vnext-1"`
+- `compat_mode: "dual-stack"` (during migration window)
+
+This allows UI/plugin/agent clients to negotiate behavior without breaking old paths.
+

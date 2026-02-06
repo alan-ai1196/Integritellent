@@ -206,6 +206,7 @@ namespace aw::runner
     bool verify_pages = false;
     bool verify_indexer_daemon = false;
     bool workspace_selfcheck = false;
+    bool node_migration_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
@@ -301,6 +302,11 @@ namespace aw::runner
       if (a == L"--workspace-selfcheck")
       {
         out.workspace_selfcheck = true;
+        continue;
+      }
+      if (a == L"--node-migration-selfcheck")
+      {
+        out.node_migration_selfcheck = true;
         continue;
       }
       if (a == L"--snapshot-selfcheck")
@@ -650,6 +656,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --verify-pages\n");
     printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
     printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
+    printf("  IntegritellentRunner.exe --node-migration-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
@@ -5170,6 +5177,260 @@ namespace aw::runner
     return true;
   }
 
+  bool RunNodeMigrationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    const auto run_id =
+        "node_migration_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+    Output out;
+    std::vector<std::string> lines;
+
+    auto fail = [&](const std::string& msg) {
+      throw std::runtime_error(msg);
+    };
+
+    try {
+      std::string err;
+      if (!aw::store::SeedWorkspace(api, &err)) {
+        fail(err.empty() ? "SeedWorkspace failed" : err);
+      }
+
+      int schema_version = 0;
+      if (!api.GetSchemaVersion(&schema_version, &err)) {
+        fail(err.empty() ? "GetSchemaVersion failed" : err);
+      }
+      if (schema_version < 9) {
+        fail("schema version < 9 after migration");
+      }
+      lines.push_back("schema_version=" + std::to_string(schema_version));
+
+      aw::store::WorkspaceRow ws;
+      if (!api.CreateWorkspace("Node Migration Selfcheck", std::nullopt, std::nullopt,
+                               false, &ws, &err)) {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      aw::store::TabRow tab_live;
+      if (!api.CreateTab(ws.workspace_id, "Live Tab", "https://example.com/live", "#0f766e",
+                         "loaded", std::nullopt, std::nullopt, &tab_live, &err)) {
+        fail(err.empty() ? "CreateTab live failed" : err);
+      }
+
+      aw::store::TabRow tab_orphan;
+      if (!api.CreateTab(ws.workspace_id, "Orphan Tab", "https://example.com/orphan",
+                         "#334155", "unloaded", std::nullopt, std::nullopt, &tab_orphan,
+                         &err)) {
+        fail(err.empty() ? "CreateTab orphan failed" : err);
+      }
+
+      aw::store::PaneRow pane1;
+      if (!api.CreatePane(ws.workspace_id, tab_live.tab_id, 80.0, 120.0, 960.0, 640.0,
+                          std::nullopt, true, &pane1, &err)) {
+        fail(err.empty() ? "CreatePane pane1 failed" : err);
+      }
+      aw::store::PaneRow pane2;
+      if (!api.CreatePane(ws.workspace_id, tab_live.tab_id, 320.0, 180.0, 860.0, 560.0,
+                          std::nullopt, false, &pane2, &err)) {
+        fail(err.empty() ? "CreatePane pane2 failed" : err);
+      }
+
+      std::vector<aw::store::DesktopNodeRow> nodes;
+      if (!api.ListDesktopNodes(ws.workspace_id, &nodes, &err)) {
+        fail(err.empty() ? "ListDesktopNodes failed" : err);
+      }
+      if (nodes.size() < 3) {
+        fail("expected at least 3 migrated nodes");
+      }
+
+      auto find_node = [&](const std::string& node_id) -> const aw::store::DesktopNodeRow* {
+        for (const auto& node : nodes) {
+          if (node.node_id == node_id) {
+            return &node;
+          }
+        }
+        return nullptr;
+      };
+
+      const auto* migrated_pane1 = find_node(pane1.pane_id);
+      const auto* migrated_pane2 = find_node(pane2.pane_id);
+      if (!migrated_pane1 || !migrated_pane2) {
+        fail("pane rows were not migrated into desktop_nodes");
+      }
+      if (!migrated_pane1->source_tab_id || *migrated_pane1->source_tab_id != tab_live.tab_id) {
+        fail("migrated pane1 source_tab_id mismatch");
+      }
+      if (!migrated_pane2->source_tab_id || *migrated_pane2->source_tab_id != tab_live.tab_id) {
+        fail("migrated pane2 source_tab_id mismatch");
+      }
+
+      bool found_orphan = false;
+      for (const auto& node : nodes) {
+        if (node.source_tab_id && *node.source_tab_id == tab_orphan.tab_id) {
+          found_orphan = true;
+          if (node.state != "closed") {
+            fail("orphan tab migration should create closed node");
+          }
+        }
+      }
+      if (!found_orphan) {
+        fail("orphan tab migration node not found");
+      }
+
+      aw::store::DesktopNodeRow folder;
+      if (!api.CreateDesktopNode(ws.workspace_id, "folder", "open",
+                                 std::optional<std::string>("Folder"),
+                                 std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 420.0, 260.0, 220.0, 160.0, std::nullopt, false,
+                                 std::nullopt, &folder, &err)) {
+        fail(err.empty() ? "CreateDesktopNode folder failed" : err);
+      }
+
+      aw::store::FolderItemRow folder_item;
+      if (!api.CreateFolderItem(folder.node_id, std::nullopt,
+                                std::optional<std::string>("snapshot://placeholder"),
+                                std::optional<std::string>("Saved Pane"),
+                                std::optional<std::string>("https://example.com/archive"),
+                                &folder_item, &err)) {
+        fail(err.empty() ? "CreateFolderItem failed" : err);
+      }
+      std::vector<aw::store::FolderItemRow> folder_items;
+      if (!api.ListFolderItems(folder.node_id, &folder_items, &err)) {
+        fail(err.empty() ? "ListFolderItems failed" : err);
+      }
+      if (folder_items.empty()) {
+        fail("folder item did not persist");
+      }
+
+      aw::store::DesktopEdgeRow edge;
+      if (!api.CreateDesktopEdge(ws.workspace_id, pane1.pane_id, pane2.pane_id, "reference",
+                                 std::optional<std::string>("example-link"),
+                                 std::optional<std::string>("https://example.com/live"),
+                                 std::optional<std::string>("example-link"),
+                                 false, false, &edge, &err)) {
+        fail(err.empty() ? "CreateDesktopEdge failed" : err);
+      }
+      std::vector<aw::store::DesktopEdgeRow> edges;
+      if (!api.ListDesktopEdges(ws.workspace_id, &edges, &err)) {
+        fail(err.empty() ? "ListDesktopEdges failed" : err);
+      }
+      if (edges.empty()) {
+        fail("desktop edge did not persist");
+      }
+
+      std::vector<aw::store::LegacyNodeMapRow> maps;
+      if (!api.ListLegacyNodeMappings(ws.workspace_id, &maps, &err)) {
+        fail(err.empty() ? "ListLegacyNodeMappings failed" : err);
+      }
+      bool has_pane_map = false;
+      bool has_tab_map = false;
+      for (const auto& map : maps) {
+        if (map.legacy_kind == "pane" && map.legacy_id == pane1.pane_id) {
+          has_pane_map = true;
+        }
+        if (map.legacy_kind == "tab" && map.legacy_id == tab_orphan.tab_id) {
+          has_tab_map = true;
+        }
+      }
+      if (!has_pane_map || !has_tab_map) {
+        fail("legacy node mappings are incomplete");
+      }
+
+      auto node = api.GetDesktopNode(pane1.pane_id, &err);
+      if (!node) {
+        fail(err.empty() ? "GetDesktopNode pane1 failed" : err);
+      }
+      node->state = "minimized";
+      node->updated_at_ms = NowUnixMs();
+      if (!api.UpsertDesktopNodeRow(*node, &err)) {
+        fail(err.empty() ? "UpsertDesktopNodeRow failed" : err);
+      }
+      auto updated = api.GetDesktopNode(pane1.pane_id, &err);
+      if (!updated || updated->state != "minimized") {
+        fail("desktop node update roundtrip failed");
+      }
+
+      lines.push_back("workspace_id=" + ws.workspace_id);
+      lines.push_back("nodes=" + std::to_string(nodes.size()));
+      lines.push_back("edges=" + std::to_string(edges.size()));
+      lines.push_back("legacy_maps=" + std::to_string(maps.size()));
+      lines.push_back("folder_items=" + std::to_string(folder_items.size()));
+      lines.push_back("status=ok");
+      out.ok = true;
+    } catch (const std::exception& e) {
+      out.ok = false;
+      out.error = e.what();
+      lines.push_back("status=fail");
+      lines.push_back("error=" + out.error);
+    }
+
+    for (size_t i = 0; i < lines.size(); ++i) {
+      if (i > 0) {
+        out.report.push_back('\n');
+      }
+      out.report.append(lines[i]);
+    }
+    return out; });
+
+    const auto result = future.get();
+    worker.StopAndJoin();
+
+    if (report)
+    {
+      *report = result.report;
+    }
+    if (!result.ok && error)
+    {
+      *error = result.error.empty() ? "node migration selfcheck failed" : result.error;
+    }
+
+    const auto write_root = out_dir.value_or(base / "node_migration_selfcheck");
+    try
+    {
+      aw::util::EnsureDir(write_root);
+      std::ofstream out(write_root / "node_migration_selfcheck.txt",
+                        std::ios::out | std::ios::binary | std::ios::trunc);
+      if (out.is_open())
+      {
+        out << result.report;
+      }
+    }
+    catch (...)
+    {
+      // Report writing errors should not shadow the selfcheck result.
+    }
+
+    return result.ok;
+  }
+
   bool SetAppDataForRun(const std::filesystem::path &run_root)
   {
     return _wputenv_s(L"APPDATA", run_root.wstring().c_str()) == 0;
@@ -8744,7 +9005,8 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+        args.node_migration_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -8764,6 +9026,36 @@ int wmain(int argc, wchar_t *argv[])
     {
       printf("SELFCHECK OK\n");
     }
+    return 0;
+  }
+  if (args.node_migration_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunNodeMigrationSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NODE MIGRATION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NODE MIGRATION SELFCHECK OK\n");
     return 0;
   }
   if (args.snapshot_selfcheck)
@@ -9157,7 +9449,8 @@ int wmain(int argc, wchar_t *argv[])
   if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
       !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
       !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck &&
-      !args.livepane_selfcheck && !args.quick_resume_selfcheck &&
+      !args.livepane_selfcheck && !args.node_migration_selfcheck &&
+      !args.quick_resume_selfcheck &&
       !args.single_instance_selfcheck)
   {
     aw::runner::PrintUsage();

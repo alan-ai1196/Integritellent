@@ -1877,6 +1877,83 @@ namespace aw
       return out;
     }
 
+    nlohmann::json DesktopNodeRowToJson(const aw::store::DesktopNodeRow &row)
+    {
+      nlohmann::json out;
+      out["node_id"] = row.node_id;
+      out["workspace_id"] = row.workspace_id;
+      out["node_type"] = row.node_type;
+      out["state"] = row.state;
+      out["title"] = row.title ? nlohmann::json(*row.title) : nlohmann::json(nullptr);
+      out["url"] = row.url ? nlohmann::json(*row.url) : nlohmann::json(nullptr);
+      out["note"] = row.note ? nlohmann::json(*row.note) : nlohmann::json(nullptr);
+      out["color"] = row.color ? nlohmann::json(*row.color) : nlohmann::json(nullptr);
+      out["resume_state"] =
+          row.resume_state ? nlohmann::json(*row.resume_state) : nlohmann::json(nullptr);
+      out["last_scroll"] = ParseJsonOrNull(row.last_scroll_json);
+      out["offline_artifacts"] = ParseJsonOrNull(row.offline_artifacts_json);
+      out["parent_node_id"] =
+          row.parent_node_id ? nlohmann::json(*row.parent_node_id) : nlohmann::json(nullptr);
+      out["x"] = row.x;
+      out["y"] = row.y;
+      out["w"] = row.w;
+      out["h"] = row.h;
+      out["z_index"] = row.z_index;
+      out["is_focused"] = row.is_focused;
+      out["source_tab_id"] =
+          row.source_tab_id ? nlohmann::json(*row.source_tab_id) : nlohmann::json(nullptr);
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    nlohmann::json DesktopEdgeRowToJson(const aw::store::DesktopEdgeRow &row)
+    {
+      nlohmann::json out;
+      out["edge_id"] = row.edge_id;
+      out["workspace_id"] = row.workspace_id;
+      out["from_node_id"] = row.from_node_id;
+      out["to_node_id"] = row.to_node_id;
+      out["relation_type"] = row.relation_type;
+      out["label"] = row.label ? nlohmann::json(*row.label) : nlohmann::json(nullptr);
+      out["source_url"] =
+          row.source_url ? nlohmann::json(*row.source_url) : nlohmann::json(nullptr);
+      out["source_anchor_text"] = row.source_anchor_text
+                                      ? nlohmann::json(*row.source_anchor_text)
+                                      : nlohmann::json(nullptr);
+      out["weakened"] = row.weakened;
+      out["broken"] = row.broken;
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    nlohmann::json FolderItemRowToJson(const aw::store::FolderItemRow &row)
+    {
+      nlohmann::json out;
+      out["folder_id"] = row.folder_id;
+      out["item_id"] = row.item_id;
+      out["item_order"] = row.item_order;
+      out["snapshot_ref"] =
+          row.snapshot_ref ? nlohmann::json(*row.snapshot_ref) : nlohmann::json(nullptr);
+      out["title"] = row.title ? nlohmann::json(*row.title) : nlohmann::json(nullptr);
+      out["url"] = row.url ? nlohmann::json(*row.url) : nlohmann::json(nullptr);
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    nlohmann::json LegacyNodeMapRowToJson(const aw::store::LegacyNodeMapRow &row)
+    {
+      nlohmann::json out;
+      out["workspace_id"] = row.workspace_id;
+      out["legacy_kind"] = row.legacy_kind;
+      out["legacy_id"] = row.legacy_id;
+      out["node_id"] = row.node_id;
+      out["migrated_at_ms"] = row.migrated_at_ms;
+      return out;
+    }
+
     nlohmann::json LivePaneStateToJson(const aw::LivePaneState &state)
     {
       nlohmann::json out;
@@ -3283,6 +3360,337 @@ namespace aw
           resp["live"].push_back(LivePaneStateToJson(state));
         }
         return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "vnext.getState")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto requested_workspace_id = params.value("workspace_id", "");
+        auto future = worker->Post([requested_workspace_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        std::vector<aw::store::WorkspaceRow> workspaces;
+        if (!api.ListWorkspaces(&workspaces, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListWorkspaces failed" : err);
+        }
+
+        std::string workspace_id = requested_workspace_id;
+        if (workspace_id.empty()) {
+          const auto settings = LoadUiSettings();
+          if (settings.contains("last_workspace_id") &&
+              settings.at("last_workspace_id").is_string()) {
+            workspace_id = settings.at("last_workspace_id").get<std::string>();
+          }
+        }
+        if (workspace_id.empty()) {
+          for (const auto& ws : workspaces) {
+            if (ws.is_default) {
+              workspace_id = ws.workspace_id;
+              break;
+            }
+          }
+        }
+        if (workspace_id.empty() && !workspaces.empty()) {
+          workspace_id = workspaces.front().workspace_id;
+        }
+
+        std::vector<aw::store::DesktopNodeRow> nodes;
+        std::vector<aw::store::DesktopEdgeRow> edges;
+        std::vector<aw::store::LegacyNodeMapRow> legacy_maps;
+        nlohmann::json folder_items = nlohmann::json::object();
+
+        if (!workspace_id.empty()) {
+          if (!api.ListDesktopNodes(workspace_id, &nodes, &err)) {
+            return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
+          }
+          if (!api.ListDesktopEdges(workspace_id, &edges, &err)) {
+            return ErrorResponse(500, err.empty() ? "ListDesktopEdges failed" : err);
+          }
+          if (!api.ListLegacyNodeMappings(workspace_id, &legacy_maps, &err)) {
+            return ErrorResponse(500, err.empty() ? "ListLegacyNodeMappings failed" : err);
+          }
+          for (const auto& node : nodes) {
+            if (node.node_type != "folder") {
+              continue;
+            }
+            std::vector<aw::store::FolderItemRow> items;
+            if (!api.ListFolderItems(node.node_id, &items, &err)) {
+              return ErrorResponse(500, err.empty() ? "ListFolderItems failed" : err);
+            }
+            auto key = node.node_id;
+            folder_items[key] = nlohmann::json::array();
+            for (const auto& item : items) {
+              folder_items[key].push_back(FolderItemRowToJson(item));
+            }
+          }
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["contract_version"] = "vnext-1";
+        resp["compat_mode"] = "dual-stack";
+        resp["workspaces"] = nlohmann::json::array();
+        for (const auto& ws : workspaces) {
+          resp["workspaces"].push_back(WorkspaceRowToJson(ws));
+        }
+        resp["workspace_id"] = workspace_id.empty() ? nlohmann::json(nullptr)
+                                                    : nlohmann::json(workspace_id);
+        resp["nodes"] = nlohmann::json::array();
+        for (const auto& node : nodes) {
+          resp["nodes"].push_back(DesktopNodeRowToJson(node));
+        }
+        resp["edges"] = nlohmann::json::array();
+        for (const auto& edge : edges) {
+          resp["edges"].push_back(DesktopEdgeRowToJson(edge));
+        }
+        resp["folder_items"] = folder_items;
+        resp["legacy_mappings"] = nlohmann::json::array();
+        for (const auto& map : legacy_maps) {
+          resp["legacy_mappings"].push_back(LegacyNodeMapRowToJson(map));
+        }
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "vnext.subscribeEvents")
+      {
+        static std::atomic<uint64_t> g_vnext_sub_seq{0};
+        const auto seq = ++g_vnext_sub_seq;
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["contract_version"] = "vnext-1";
+        resp["subscription_id"] = "vnext_sub_" + std::to_string(seq);
+        resp["mode"] = "poll_stub";
+        resp["events"] = nlohmann::json::array();
+        resp["note"] = "event stream skeleton is active in P1; full stream lands in later phases";
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "vnext.applyAction")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        if (!params.contains("action") || !params.at("action").is_object())
+        {
+          callback->Failure(400, "vnext.applyAction: missing action object");
+          return true;
+        }
+        const auto action = params.at("action");
+        const auto action_type = action.value("type", "");
+        if (action_type.empty())
+        {
+          callback->Failure(400, "vnext.applyAction: action.type is required");
+          return true;
+        }
+
+        auto future = worker->Post([action_type, action](aw::store::StoreApi &api)
+                                   {
+        auto opt_string = [&](const nlohmann::json& obj, const char* key)
+            -> std::optional<std::string> {
+          if (!obj.contains(key) || obj.at(key).is_null()) {
+            return std::nullopt;
+          }
+          if (!obj.at(key).is_string()) {
+            return std::nullopt;
+          }
+          return obj.at(key).get<std::string>();
+        };
+
+        auto opt_json_string = [&](const nlohmann::json& obj, const char* key,
+                                   std::string* err) -> std::optional<std::string> {
+          if (!obj.contains(key) || obj.at(key).is_null()) {
+            return std::nullopt;
+          }
+          try {
+            return aw::util::DumpCanonical(obj.at(key));
+          } catch (const std::exception& e) {
+            if (err) {
+              *err = e.what();
+            }
+            return std::nullopt;
+          }
+        };
+
+        std::string err;
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["contract_version"] = "vnext-1";
+        resp["action_type"] = action_type;
+
+        if (action_type == "node.create") {
+          const auto workspace_id = action.value("workspace_id", "");
+          const auto node_type = action.value("node_type", "pane");
+          const auto state = action.value("state", "open");
+          if (workspace_id.empty()) {
+            return ErrorResponse(400, "node.create: workspace_id is required");
+          }
+          aw::store::DesktopNodeRow row;
+          if (!api.CreateDesktopNode(
+                  workspace_id, node_type, state,
+                  opt_string(action, "title"),
+                  opt_string(action, "url"),
+                  opt_string(action, "note"),
+                  opt_string(action, "color"),
+                  opt_string(action, "resume_state"),
+                  opt_json_string(action, "last_scroll", &err),
+                  opt_json_string(action, "offline_artifacts", &err),
+                  opt_string(action, "parent_node_id"),
+                  action.value("x", 0.0),
+                  action.value("y", 0.0),
+                  action.value("w", 960.0),
+                  action.value("h", 640.0),
+                  action.contains("z_index")
+                      ? std::optional<int64_t>(action.value("z_index", 0ll))
+                      : std::nullopt,
+                  action.value("is_focused", false),
+                  opt_string(action, "source_tab_id"),
+                  &row, &err)) {
+            return ErrorResponse(500, err.empty() ? "CreateDesktopNode failed" : err);
+          }
+          resp["node"] = DesktopNodeRowToJson(row);
+          return OkResponse(resp);
+        }
+
+        if (action_type == "node.update") {
+          const auto node_id = action.value("node_id", "");
+          if (node_id.empty()) {
+            return ErrorResponse(400, "node.update: node_id is required");
+          }
+          auto row = api.GetDesktopNode(node_id, &err);
+          if (!row) {
+            if (err.empty()) {
+              return ErrorResponse(404, "node not found");
+            }
+            return ErrorResponse(500, err);
+          }
+
+          if (action.contains("state")) {
+            if (!action.at("state").is_string()) {
+              return ErrorResponse(400, "node.update: state must be string");
+            }
+            row->state = action.at("state").get<std::string>();
+          }
+          if (action.contains("node_type")) {
+            if (!action.at("node_type").is_string()) {
+              return ErrorResponse(400, "node.update: node_type must be string");
+            }
+            row->node_type = action.at("node_type").get<std::string>();
+          }
+          if (action.contains("title")) {
+            row->title = opt_string(action, "title");
+          }
+          if (action.contains("url")) {
+            row->url = opt_string(action, "url");
+          }
+          if (action.contains("note")) {
+            row->note = opt_string(action, "note");
+          }
+          if (action.contains("color")) {
+            row->color = opt_string(action, "color");
+          }
+          if (action.contains("resume_state")) {
+            row->resume_state = opt_string(action, "resume_state");
+          }
+          if (action.contains("last_scroll")) {
+            row->last_scroll_json = opt_json_string(action, "last_scroll", &err);
+          }
+          if (action.contains("offline_artifacts")) {
+            row->offline_artifacts_json =
+                opt_json_string(action, "offline_artifacts", &err);
+          }
+          if (action.contains("parent_node_id")) {
+            row->parent_node_id = opt_string(action, "parent_node_id");
+          }
+          if (action.contains("x")) {
+            row->x = action.value("x", row->x);
+          }
+          if (action.contains("y")) {
+            row->y = action.value("y", row->y);
+          }
+          if (action.contains("w")) {
+            row->w = action.value("w", row->w);
+          }
+          if (action.contains("h")) {
+            row->h = action.value("h", row->h);
+          }
+          if (action.contains("z_index")) {
+            row->z_index = action.value("z_index", row->z_index);
+          }
+          if (action.contains("is_focused")) {
+            row->is_focused = action.value("is_focused", row->is_focused);
+          }
+          if (action.contains("source_tab_id")) {
+            row->source_tab_id = opt_string(action, "source_tab_id");
+          }
+          row->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*row, &err)) {
+            return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
+          }
+          resp["node"] = DesktopNodeRowToJson(*row);
+          return OkResponse(resp);
+        }
+
+        if (action_type == "node.delete") {
+          const auto node_id = action.value("node_id", "");
+          if (node_id.empty()) {
+            return ErrorResponse(400, "node.delete: node_id is required");
+          }
+          if (!api.DeleteDesktopNode(node_id, &err)) {
+            return ErrorResponse(500, err.empty() ? "DeleteDesktopNode failed" : err);
+          }
+          resp["deleted_node_id"] = node_id;
+          return OkResponse(resp);
+        }
+
+        if (action_type == "edge.create") {
+          const auto workspace_id = action.value("workspace_id", "");
+          const auto from_node_id = action.value("from_node_id", "");
+          const auto to_node_id = action.value("to_node_id", "");
+          if (workspace_id.empty() || from_node_id.empty() || to_node_id.empty()) {
+            return ErrorResponse(400, "edge.create: workspace_id/from_node_id/to_node_id required");
+          }
+          aw::store::DesktopEdgeRow edge;
+          if (!api.CreateDesktopEdge(
+                  workspace_id, from_node_id, to_node_id,
+                  action.value("relation_type", "reference"),
+                  opt_string(action, "label"),
+                  opt_string(action, "source_url"),
+                  opt_string(action, "source_anchor_text"),
+                  action.value("weakened", false),
+                  action.value("broken", false),
+                  &edge, &err)) {
+            return ErrorResponse(500, err.empty() ? "CreateDesktopEdge failed" : err);
+          }
+          resp["edge"] = DesktopEdgeRowToJson(edge);
+          return OkResponse(resp);
+        }
+
+        if (action_type == "edge.delete") {
+          const auto edge_id = action.value("edge_id", "");
+          if (edge_id.empty()) {
+            return ErrorResponse(400, "edge.delete: edge_id is required");
+          }
+          if (!api.DeleteDesktopEdge(edge_id, &err)) {
+            return ErrorResponse(500, err.empty() ? "DeleteDesktopEdge failed" : err);
+          }
+          resp["deleted_edge_id"] = edge_id;
+          return OkResponse(resp);
+        }
+
+        return ErrorResponse(400, "unsupported vnext action: " + action_type); });
         StartAsyncResponse(callback, std::move(future));
         return true;
       }

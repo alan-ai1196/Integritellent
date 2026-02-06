@@ -130,6 +130,75 @@ class StoreApi {
   bool FocusPane(const std::string& workspace_id, const std::string& pane_id,
                  std::string* error);
 
+  bool CreateDesktopNode(const std::string& workspace_id,
+                         const std::string& node_type,
+                         const std::string& state,
+                         const std::optional<std::string>& title,
+                         const std::optional<std::string>& url,
+                         const std::optional<std::string>& note,
+                         const std::optional<std::string>& color,
+                         const std::optional<std::string>& resume_state,
+                         const std::optional<std::string>& last_scroll_json,
+                         const std::optional<std::string>& offline_artifacts_json,
+                         const std::optional<std::string>& parent_node_id,
+                         double x, double y, double w, double h,
+                         std::optional<int64_t> z_index,
+                         bool is_focused,
+                         const std::optional<std::string>& source_tab_id,
+                         DesktopNodeRow* out,
+                         std::string* error);
+  bool UpsertDesktopNodeRow(const DesktopNodeRow& row, std::string* error);
+  std::optional<DesktopNodeRow> GetDesktopNode(const std::string& node_id,
+                                               std::string* error) const;
+  bool ListDesktopNodes(const std::string& workspace_id,
+                        std::vector<DesktopNodeRow>* out,
+                        std::string* error) const;
+  bool DeleteDesktopNode(const std::string& node_id, std::string* error);
+  bool ReorderDesktopNodes(const std::string& workspace_id,
+                           const std::vector<std::string>& ordered_ids,
+                           std::string* error);
+  bool FocusDesktopNode(const std::string& workspace_id,
+                        const std::string& node_id,
+                        std::string* error);
+
+  bool CreateDesktopEdge(const std::string& workspace_id,
+                         const std::string& from_node_id,
+                         const std::string& to_node_id,
+                         const std::string& relation_type,
+                         const std::optional<std::string>& label,
+                         const std::optional<std::string>& source_url,
+                         const std::optional<std::string>& source_anchor_text,
+                         bool weakened,
+                         bool broken,
+                         DesktopEdgeRow* out,
+                         std::string* error);
+  bool UpsertDesktopEdgeRow(const DesktopEdgeRow& row, std::string* error);
+  std::optional<DesktopEdgeRow> GetDesktopEdge(const std::string& edge_id,
+                                               std::string* error) const;
+  bool ListDesktopEdges(const std::string& workspace_id,
+                        std::vector<DesktopEdgeRow>* out,
+                        std::string* error) const;
+  bool DeleteDesktopEdge(const std::string& edge_id, std::string* error);
+
+  bool CreateFolderItem(const std::string& folder_id,
+                        std::optional<int64_t> item_order,
+                        const std::optional<std::string>& snapshot_ref,
+                        const std::optional<std::string>& title,
+                        const std::optional<std::string>& url,
+                        FolderItemRow* out,
+                        std::string* error);
+  bool UpsertFolderItemRow(const FolderItemRow& row, std::string* error);
+  bool ListFolderItems(const std::string& folder_id,
+                       std::vector<FolderItemRow>* out,
+                       std::string* error) const;
+  bool DeleteFolderItem(const std::string& folder_id,
+                        const std::string& item_id,
+                        std::string* error);
+
+  bool ListLegacyNodeMappings(const std::string& workspace_id,
+                              std::vector<LegacyNodeMapRow>* out,
+                              std::string* error) const;
+
   bool QueryView(const std::string& view_id, const ViewQueryParams& params,
                  ViewQueryResult* out, std::string* error) const;
 

@@ -188,6 +188,182 @@ CREATE INDEX IF NOT EXISTS idx_panes_workspace_z ON panes(workspace_id, z_index)
 ALTER TABLE panes ADD COLUMN note TEXT;
 )sql";
 
+    const char kMigration009[] = R"sql(-- 009_unified_nodes.sql
+CREATE TABLE IF NOT EXISTS desktop_nodes (
+  node_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  node_type TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open',
+  title TEXT NULL,
+  url TEXT NULL,
+  note TEXT NULL,
+  color TEXT NULL,
+  resume_state TEXT NULL,
+  last_scroll TEXT NULL,
+  offline_artifacts TEXT NULL,
+  parent_node_id TEXT NULL,
+  x REAL NOT NULL DEFAULT 0,
+  y REAL NOT NULL DEFAULT 0,
+  w REAL NOT NULL DEFAULT 960,
+  h REAL NOT NULL DEFAULT 640,
+  z_index INTEGER NOT NULL DEFAULT 0,
+  is_focused INTEGER NOT NULL DEFAULT 0,
+  source_tab_id TEXT NULL,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_desktop_nodes_workspace ON desktop_nodes(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_desktop_nodes_workspace_z ON desktop_nodes(workspace_id, z_index);
+CREATE INDEX IF NOT EXISTS idx_desktop_nodes_workspace_type ON desktop_nodes(workspace_id, node_type);
+CREATE INDEX IF NOT EXISTS idx_desktop_nodes_workspace_state ON desktop_nodes(workspace_id, state);
+CREATE INDEX IF NOT EXISTS idx_desktop_nodes_parent ON desktop_nodes(parent_node_id);
+
+CREATE TABLE IF NOT EXISTS folder_items (
+  folder_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  item_order INTEGER NOT NULL DEFAULT 0,
+  snapshot_ref TEXT NULL,
+  title TEXT NULL,
+  url TEXT NULL,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (folder_id, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_folder_items_order ON folder_items(folder_id, item_order);
+
+CREATE TABLE IF NOT EXISTS desktop_edges (
+  edge_id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  from_node_id TEXT NOT NULL,
+  to_node_id TEXT NOT NULL,
+  relation_type TEXT NOT NULL DEFAULT 'reference',
+  label TEXT NULL,
+  source_url TEXT NULL,
+  source_anchor_text TEXT NULL,
+  weakened INTEGER NOT NULL DEFAULT 0,
+  broken INTEGER NOT NULL DEFAULT 0,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_desktop_edges_workspace ON desktop_edges(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_desktop_edges_from ON desktop_edges(from_node_id);
+CREATE INDEX IF NOT EXISTS idx_desktop_edges_to ON desktop_edges(to_node_id);
+
+CREATE TABLE IF NOT EXISTS desktop_node_legacy_map (
+  workspace_id TEXT NOT NULL,
+  legacy_kind TEXT NOT NULL,
+  legacy_id TEXT NOT NULL,
+  node_id TEXT NOT NULL,
+  migrated_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (workspace_id, legacy_kind, legacy_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_desktop_node_legacy_map_node_id
+ON desktop_node_legacy_map(node_id);
+
+INSERT INTO desktop_nodes (
+  node_id, workspace_id, node_type, state, title, url, note, color,
+  resume_state, last_scroll, offline_artifacts, parent_node_id,
+  x, y, w, h, z_index, is_focused, source_tab_id, created_at_ms, updated_at_ms
+)
+SELECT
+  p.pane_id,
+  p.workspace_id,
+  'pane',
+  'open',
+  NULLIF(t.title_last, ''),
+  NULLIF(t.url_last, ''),
+  NULLIF(p.note, ''),
+  NULLIF(t.color, ''),
+  NULLIF(t.resume_state, ''),
+  t.last_scroll,
+  t.offline_artifacts,
+  NULL,
+  p.x,
+  p.y,
+  p.w,
+  p.h,
+  p.z_index,
+  p.is_focused,
+  p.tab_id,
+  CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER),
+  CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+FROM panes p
+LEFT JOIN tabs t ON t.tab_id = p.tab_id
+WHERE NOT EXISTS (
+  SELECT 1 FROM desktop_nodes dn WHERE dn.node_id = p.pane_id
+);
+
+INSERT INTO desktop_nodes (
+  node_id, workspace_id, node_type, state, title, url, note, color,
+  resume_state, last_scroll, offline_artifacts, parent_node_id,
+  x, y, w, h, z_index, is_focused, source_tab_id, created_at_ms, updated_at_ms
+)
+SELECT
+  'tab_' || t.tab_id,
+  t.workspace_id,
+  'pane',
+  'closed',
+  NULLIF(t.title_last, ''),
+  NULLIF(t.url_last, ''),
+  NULL,
+  NULLIF(t.color, ''),
+  NULLIF(t.resume_state, ''),
+  t.last_scroll,
+  t.offline_artifacts,
+  NULL,
+  120.0 + (CAST(t.position AS REAL) * 36.0),
+  120.0 + (CAST(t.position AS REAL) * 24.0),
+  960.0,
+  640.0,
+  t.position,
+  0,
+  t.tab_id,
+  CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER),
+  CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+FROM tabs t
+WHERE NOT EXISTS (
+  SELECT 1 FROM panes p WHERE p.tab_id = t.tab_id
+)
+AND NOT EXISTS (
+  SELECT 1 FROM desktop_nodes dn WHERE dn.source_tab_id = t.tab_id
+);
+
+INSERT OR IGNORE INTO desktop_node_legacy_map (
+  workspace_id, legacy_kind, legacy_id, node_id, migrated_at_ms
+)
+SELECT
+  p.workspace_id,
+  'pane',
+  p.pane_id,
+  p.pane_id,
+  CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+FROM panes p;
+
+INSERT OR IGNORE INTO desktop_node_legacy_map (
+  workspace_id, legacy_kind, legacy_id, node_id, migrated_at_ms
+)
+SELECT
+  t.workspace_id,
+  'tab',
+  t.tab_id,
+  COALESCE(
+    (
+      SELECT p.pane_id
+      FROM panes p
+      WHERE p.tab_id = t.tab_id
+      ORDER BY p.z_index ASC, p.pane_id ASC
+      LIMIT 1
+    ),
+    'tab_' || t.tab_id
+  ),
+  CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)
+FROM tabs t;
+)sql";
+
     const MigrationDef kMigrations[] = {
         {1, "001_init", kMigration001},
         {2, "002_indexes", kMigration002},
@@ -197,6 +373,7 @@ ALTER TABLE panes ADD COLUMN note TEXT;
         {6, "006_log_indexer_backfill", kMigration006},
         {7, "007_workbench", kMigration007},
         {8, "008_pane_note", kMigration008},
+        {9, "009_unified_nodes", kMigration009},
     };
 
     bool ExecSql(sqlite3 *db, const std::string &sql, std::string *error)
