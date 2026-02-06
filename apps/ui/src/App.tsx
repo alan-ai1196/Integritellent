@@ -25,7 +25,12 @@ import {
 import { nativeCall } from "./lib/nativeBridge";
 import { renderInternalPane } from "./routing/internalPages";
 import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
-import { renderPluginPane } from "./routing/pluginRegistry";
+import {
+  buildPluginPaneUrl,
+  renderPluginPane,
+  type PluginManifestMeta,
+  type PluginMenuItemMeta,
+} from "./routing/pluginRegistry";
 import "./styles/app.css";
 
 type SectionKey = "Workbench" | "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
@@ -201,7 +206,8 @@ type SettingsSection =
   | "Support"
   | "Share Defaults"
   | "Privacy"
-  | "Developer";
+  | "Developer"
+  | "Plugins";
 
 type WorkbenchWorkspace = {
   workspace_id: string;
@@ -439,6 +445,19 @@ type StorageGovernanceResponse = {
   ignored?: boolean;
   deleted_entries?: number;
   freed_bytes?: number;
+};
+
+type PluginListResponse = {
+  ok: boolean;
+  warning?: string;
+  plugins?: PluginManifestMeta[];
+};
+
+type PluginSettingsResponse = {
+  ok: boolean;
+  plugin_id: string;
+  schema_version: number;
+  values?: Record<string, any>;
 };
 
 
@@ -862,6 +881,10 @@ export function App() {
   const [dockActiveIndex, setDockActiveIndex] = useState<number>(0);
   const [dockNotice, setDockNotice] = useState<string>("");
   const [dockTruncateNoticeShown, setDockTruncateNoticeShown] = useState<boolean>(false);
+  const [plugins, setPlugins] = useState<PluginManifestMeta[]>([]);
+  const [pluginSettingsById, setPluginSettingsById] =
+    useState<Record<string, Record<string, any>>>({});
+  const [pluginWarning, setPluginWarning] = useState<string>("");
   const [storageGovernance, setStorageGovernance] = useState<StorageGovernanceSettings | null>(null);
   const [storageUsage, setStorageUsage] = useState<StorageUsageState | null>(null);
   const [storageCandidates, setStorageCandidates] = useState<StorageGcCandidate[]>([]);
@@ -884,14 +907,16 @@ export function App() {
     "Support",
     "Share Defaults",
     "Privacy",
-    "Developer"
+    "Developer",
+    "Plugins"
   ];
   const settingsLabels: Record<SettingsSection, string> = {
     About: "About",
     Support: "Support Bundle",
     "Share Defaults": "Share Defaults",
     Privacy: "Privacy",
-    Developer: "Developer"
+    Developer: "Developer",
+    Plugins: "Plugins"
   };
   const storageCategoryUsage = storageUsage?.categories ?? {};
   const storageTotalBytes =
@@ -1054,6 +1079,40 @@ export function App() {
     : undefined;
   const activePaneIsOfflinePreview =
     Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
+  const pluginCatalog: Record<string, PluginManifestMeta> = {};
+  for (const plugin of plugins) {
+    if (!plugin?.plugin_id) continue;
+    pluginCatalog[plugin.plugin_id] = {
+      ...plugin,
+      settings: pluginSettingsById[plugin.plugin_id] ?? plugin.settings ?? {}
+    };
+  }
+  const pluginToolbarItems = plugins.flatMap((plugin) =>
+    (plugin.toolbar ?? []).map((item) => ({
+      pluginId: plugin.plugin_id,
+      pluginName: plugin.name,
+      item
+    }))
+  );
+  const pluginContextItems = plugins.flatMap((plugin) =>
+    (plugin.context_menu ?? []).map((item) => ({
+      pluginId: plugin.plugin_id,
+      pluginName: plugin.name,
+      item
+    }))
+  );
+  const pluginDockCommands: DockCommand[] = plugins.flatMap((plugin) =>
+    (plugin.commands ?? []).map((command) => ({
+      id: `plugin-command:${plugin.plugin_id}:${command.id}`,
+      label: command.label || command.id,
+      matchText:
+        command.match_text ||
+        `${plugin.name} ${command.label || command.id}`.toLowerCase(),
+      run: async () => {
+        await executePluginMenuAction(plugin.plugin_id, command);
+      },
+    }))
+  );
   const dockCommands: DockCommand[] = [
     {
       id: "new-pane",
@@ -1161,6 +1220,7 @@ export function App() {
         await restoreLatestPaneSnapshot(activePane);
       },
     },
+    ...pluginDockCommands,
   ];
   const rankedDockCommands = rankDockMatches(dockCommands, dockQuery, dockMru);
   const liveTabIds = new Set(
@@ -1328,14 +1388,92 @@ export function App() {
     }
   }
 
+  async function loadPluginRegistry() {
+    try {
+      const resp = await nativeCall<PluginListResponse>("plugin.list");
+      const rows = Array.isArray(resp.plugins) ? resp.plugins : [];
+      setPlugins(rows);
+      const nextSettings: Record<string, Record<string, any>> = {};
+      for (const plugin of rows) {
+        if (!plugin?.plugin_id) continue;
+        const values =
+          plugin.settings && typeof plugin.settings === "object" ? plugin.settings : {};
+        nextSettings[plugin.plugin_id] = values;
+      }
+      setPluginSettingsById(nextSettings);
+      setPluginWarning(typeof resp.warning === "string" ? resp.warning : "");
+    } catch (e) {
+      setPlugins([]);
+      setPluginSettingsById({});
+      setPluginWarning((e as Error).message);
+    }
+  }
+
+  async function updatePluginSetting(pluginId: string, key: string, value: any) {
+    const prev = pluginSettingsById[pluginId] ?? {};
+    setPluginSettingsById((current) => ({
+      ...current,
+      [pluginId]: {
+        ...prev,
+        [key]: value
+      }
+    }));
+    try {
+      const resp = await nativeCall<PluginSettingsResponse>("plugin.setSettings", {
+        plugin_id: pluginId,
+        values: {
+          [key]: value
+        }
+      });
+      if (resp.values && typeof resp.values === "object") {
+        setPluginSettingsById((current) => ({
+          ...current,
+          [pluginId]: resp.values ?? {}
+        }));
+      }
+      setPluginWarning("");
+    } catch (e) {
+      setPluginSettingsById((current) => ({
+        ...current,
+        [pluginId]: prev
+      }));
+      setPluginWarning((e as Error).message);
+    }
+  }
+
+  async function executePluginMenuAction(
+    pluginId: string,
+    item: { action?: string; target_url?: string; label?: string },
+    pane?: WorkbenchPane
+  ) {
+    const action = item.action ?? "open_plugin_pane";
+    if (action !== "open_plugin_pane") {
+      setDockNotice(`Unsupported plugin action: ${action}`);
+      return;
+    }
+    let targetUrl = (item.target_url ?? "").trim();
+    if (!targetUrl) {
+      targetUrl = buildPluginPaneUrl(pluginId, "home");
+    }
+    if (pane) {
+      targetUrl = targetUrl.replaceAll("{pane_id}", encodeURIComponent(pane.pane_id));
+      targetUrl = targetUrl.replaceAll("{tab_id}", encodeURIComponent(pane.tab_id));
+    }
+    await createTabFromPopup(targetUrl);
+  }
+
   useEffect(() => {
     void loadUiSettings();
     void refreshStorageGovernance();
+    void loadPluginRegistry();
   }, []);
 
   useEffect(() => {
     if (activeSection === "Settings" && settingsSection === "Privacy") {
       void refreshStorageGovernance();
+    }
+    if (activeSection === "Settings" && settingsSection === "Plugins") {
+      void loadPluginRegistry();
     }
   }, [activeSection, settingsSection]);
 
@@ -4361,6 +4499,21 @@ export function App() {
                         ) : null}
                         {!isAddressEditing ? (
                           <div className="pane-header-right">
+                          {pluginToolbarItems.length ? (
+                            <button
+                              className="pane-control-button"
+                              aria-label="Plugin toolbar action"
+                              title={pluginToolbarItems[0].item.label || "Plugin Action"}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                const first = pluginToolbarItems[0];
+                                void executePluginMenuAction(first.pluginId, first.item, pane);
+                              }}
+                            >
+                              <span className="pane-control-icon" aria-hidden="true">PLG</span>
+                            </button>
+                          ) : null}
                           {isWebRoute ? (
                             <button
                               className={`pane-control-button ${quickResumeEnabled ? "active" : ""}`}
@@ -4521,7 +4674,7 @@ export function App() {
                             paneId: pane.pane_id,
                             tabId: pane.tab_id,
                             route,
-                          })
+                          }, pluginCatalog)
                         ) : showOfflinePreview && tab && activeWorkspaceId ? (
                           <>
                             <iframe
@@ -4581,6 +4734,20 @@ export function App() {
                     >
                       Open Here
                     </button>
+                    {pluginContextItems.map(({ pluginId, item }) => (
+                      <button
+                        key={`plugin-context-${pluginId}-${item.id}`}
+                        onClick={() => {
+                          const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
+                          if (target) {
+                            void executePluginMenuAction(pluginId, item, target);
+                          }
+                          setPaneIconMenu(null);
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
                     <button
                       onClick={() => {
                         const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
@@ -5929,6 +6096,88 @@ export function App() {
                       </div>
                     ) : null}
                     {storageError ? <div className="muted" style={{ marginTop: 8 }}>{storageError}</div> : null}
+                  </div>
+                </div>
+              ) : null}
+              {settingsSection === "Plugins" ? (
+                <div className="settings-stack">
+                  <div className="card">
+                    <div className="workspace-header">
+                      <div>Plugins</div>
+                      <div className="spacer" />
+                      <button onClick={() => void loadPluginRegistry()}>Refresh</button>
+                    </div>
+                    {pluginWarning ? (
+                      <div className="muted" style={{ marginTop: 8 }}>{pluginWarning}</div>
+                    ) : null}
+                    {plugins.length ? (
+                      <div className="template-list" style={{ marginTop: 12 }}>
+                        {plugins.map((plugin) => {
+                          const properties = plugin.settings_schema?.properties ?? {};
+                          const values = pluginSettingsById[plugin.plugin_id] ?? plugin.settings ?? {};
+                          return (
+                            <div key={plugin.plugin_id} className="template-card">
+                              <div className="template-title">{plugin.name}</div>
+                              <div className="muted">{plugin.plugin_id} · v{plugin.version}</div>
+                              <div className="template-meta">
+                                Commands: {(plugin.commands ?? []).length} · Panes: {(plugin.panes ?? []).length}
+                              </div>
+                              {Object.entries(properties).map(([key, field]) => {
+                                const value = values[key] ?? field.default ?? "";
+                                if (field.type === "boolean") {
+                                  return (
+                                    <label key={`${plugin.plugin_id}-${key}`} className="checkbox" style={{ marginTop: 8 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(value)}
+                                        onChange={(event) =>
+                                          void updatePluginSetting(plugin.plugin_id, key, event.target.checked)
+                                        }
+                                      />
+                                      <span>{key}</span>
+                                    </label>
+                                  );
+                                }
+                                if (field.type === "number" || field.type === "integer") {
+                                  return (
+                                    <label key={`${plugin.plugin_id}-${key}`} className="share-field" style={{ marginTop: 8 }}>
+                                      <span className="muted">{key}</span>
+                                      <input
+                                        type="number"
+                                        value={String(value)}
+                                        onChange={(event) => {
+                                          const raw = event.target.value;
+                                          const parsed =
+                                            field.type === "integer" ? parseInt(raw, 10) : parseFloat(raw);
+                                          if (Number.isFinite(parsed)) {
+                                            void updatePluginSetting(plugin.plugin_id, key, parsed);
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                  );
+                                }
+                                return (
+                                  <label key={`${plugin.plugin_id}-${key}`} className="share-field" style={{ marginTop: 8 }}>
+                                    <span className="muted">{key}</span>
+                                    <input
+                                      value={String(value)}
+                                      onChange={(event) =>
+                                        void updatePluginSetting(plugin.plugin_id, key, event.target.value)
+                                      }
+                                    />
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="muted" style={{ marginTop: 8 }}>
+                        No plugins loaded. Place plugin manifests under <span className="mono">plugins/</span>.
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : null}

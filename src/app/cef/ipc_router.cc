@@ -32,6 +32,7 @@
 #include "include/cef_command_line.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/plugin_runtime.h"
 #include "integrations/snapshot_payload.h"
 #include "integrations/storage_governance.h"
 #include "integrations/support_bundle.h"
@@ -276,6 +277,72 @@ namespace aw
       }
       return out;
     }
+
+    nlohmann::json EnsurePluginSettingsValues(nlohmann::json* settings,
+                                              const integrations::PluginManifest& manifest,
+                                              bool* changed)
+    {
+      if (!settings || !settings->is_object())
+      {
+        return integrations::BuildPluginDefaultSettings(manifest);
+      }
+      auto& root = *settings;
+      if (!root.contains("plugin_settings") || !root.at("plugin_settings").is_object())
+      {
+        root["plugin_settings"] = nlohmann::json::object();
+        if (changed)
+        {
+          *changed = true;
+        }
+      }
+      auto& plugins = root["plugin_settings"];
+      if (!plugins.contains(manifest.plugin_id) || !plugins.at(manifest.plugin_id).is_object())
+      {
+        plugins[manifest.plugin_id] = nlohmann::json::object();
+        if (changed)
+        {
+          *changed = true;
+        }
+      }
+      auto& entry = plugins[manifest.plugin_id];
+      nlohmann::json current_values = nlohmann::json::object();
+      if (entry.contains("values") && entry.at("values").is_object())
+      {
+        current_values = entry.at("values");
+      }
+      const auto normalized =
+          integrations::NormalizePluginSettings(manifest, current_values);
+      const int schema_version =
+          std::max(1, entry.value("schema_version", manifest.settings_schema.version));
+      if (schema_version != manifest.settings_schema.version ||
+          current_values != normalized ||
+          !entry.contains("values") ||
+          !entry.at("values").is_object())
+      {
+        entry["schema_version"] = manifest.settings_schema.version;
+        entry["values"] = normalized;
+        if (changed)
+        {
+          *changed = true;
+        }
+      }
+      return entry.value("values", nlohmann::json::object());
+    }
+
+    std::optional<integrations::PluginManifest> FindPluginManifest(
+        const std::vector<integrations::PluginManifest>& manifests,
+        const std::string& plugin_id)
+    {
+      for (const auto& manifest : manifests)
+      {
+        if (manifest.plugin_id == plugin_id)
+        {
+          return manifest;
+        }
+      }
+      return std::nullopt;
+    }
+
     // ---------------- Render backend settings ----------------
 
     std::string NormalizeRenderBackend(std::string v)
@@ -2626,6 +2693,157 @@ namespace aw
           resp["storage_governance"] = BuildStorageGovernanceJson(settings);
         }
 
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "plugin.list")
+      {
+        std::vector<integrations::PluginManifest> manifests;
+        std::string load_err;
+        if (!integrations::LoadPluginManifests(&manifests, &load_err))
+        {
+          callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
+          return true;
+        }
+        auto settings = LoadUiSettings();
+        bool settings_changed = false;
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["plugins"] = nlohmann::json::array();
+        for (const auto& manifest : manifests)
+        {
+          auto row = integrations::PluginManifestToJson(manifest);
+          row["settings"] = EnsurePluginSettingsValues(&settings, manifest, &settings_changed);
+          resp["plugins"].push_back(std::move(row));
+        }
+        if (settings_changed)
+        {
+          std::string write_err;
+          if (!WriteUiSettings(settings, &write_err))
+          {
+            callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
+                                                     : write_err.c_str());
+            return true;
+          }
+        }
+        if (!load_err.empty())
+        {
+          resp["warning"] = load_err;
+        }
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "plugin.getSettings")
+      {
+        const auto plugin_id = params.value("plugin_id", "");
+        if (plugin_id.empty())
+        {
+          callback->Failure(400, "plugin.getSettings: missing plugin_id");
+          return true;
+        }
+
+        std::vector<integrations::PluginManifest> manifests;
+        std::string load_err;
+        if (!integrations::LoadPluginManifests(&manifests, &load_err))
+        {
+          callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
+          return true;
+        }
+        const auto plugin = FindPluginManifest(manifests, plugin_id);
+        if (!plugin)
+        {
+          callback->Failure(404, "plugin not found");
+          return true;
+        }
+        auto settings = LoadUiSettings();
+        bool settings_changed = false;
+        const auto values = EnsurePluginSettingsValues(&settings, *plugin, &settings_changed);
+        if (settings_changed)
+        {
+          std::string write_err;
+          if (!WriteUiSettings(settings, &write_err))
+          {
+            callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
+                                                     : write_err.c_str());
+            return true;
+          }
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["plugin_id"] = plugin->plugin_id;
+        resp["schema_version"] = plugin->settings_schema.version;
+        resp["values"] = values;
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "plugin.setSettings")
+      {
+        const auto plugin_id = params.value("plugin_id", "");
+        if (plugin_id.empty())
+        {
+          callback->Failure(400, "plugin.setSettings: missing plugin_id");
+          return true;
+        }
+        if (!params.contains("values") || !params.at("values").is_object())
+        {
+          callback->Failure(400, "plugin.setSettings: values must be object");
+          return true;
+        }
+
+        std::vector<integrations::PluginManifest> manifests;
+        std::string load_err;
+        if (!integrations::LoadPluginManifests(&manifests, &load_err))
+        {
+          callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
+          return true;
+        }
+        const auto plugin = FindPluginManifest(manifests, plugin_id);
+        if (!plugin)
+        {
+          callback->Failure(404, "plugin not found");
+          return true;
+        }
+
+        auto settings = LoadUiSettings();
+        auto merged = EnsurePluginSettingsValues(&settings, *plugin, nullptr);
+        const auto& updates = params.at("values");
+        for (auto it = updates.begin(); it != updates.end(); ++it)
+        {
+          const auto schema_it = plugin->settings_schema.properties.find(it.key());
+          if (schema_it == plugin->settings_schema.properties.end())
+          {
+            callback->Failure(400, ("plugin.setSettings: unknown key " + it.key()).c_str());
+            return true;
+          }
+          if (!integrations::ValidatePluginSettingValue(schema_it->second, it.value()))
+          {
+            callback->Failure(
+                400, ("plugin.setSettings: invalid value type for " + it.key()).c_str());
+            return true;
+          }
+          merged[it.key()] = it.value();
+        }
+        merged = integrations::NormalizePluginSettings(*plugin, merged);
+
+        settings["plugin_settings"][plugin->plugin_id] = nlohmann::json{
+            {"schema_version", plugin->settings_schema.version},
+            {"values", merged},
+        };
+        std::string write_err;
+        if (!WriteUiSettings(settings, &write_err))
+        {
+          callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
+                                                   : write_err.c_str());
+          return true;
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["plugin_id"] = plugin->plugin_id;
+        resp["schema_version"] = plugin->settings_schema.version;
+        resp["values"] = merged;
         callback->Success(resp.dump());
         return true;
       }

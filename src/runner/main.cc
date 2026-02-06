@@ -41,6 +41,7 @@
 #include "bridge/risk_policy.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/plugin_runtime.h"
 #include "integrations/snapshot_payload.h"
 #include "integrations/storage_governance.h"
 #include "integrations/template_share.h"
@@ -221,6 +222,7 @@ namespace aw::runner
     bool ui_freeze_selfcheck = false;
     bool livepane_selfcheck = false;
     bool quick_resume_selfcheck = false;
+    bool plugin_selfcheck = false;
     bool single_instance_selfcheck = false;
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
@@ -382,6 +384,11 @@ namespace aw::runner
       if (a == L"--quick-resume-selfcheck")
       {
         out.quick_resume_selfcheck = true;
+        continue;
+      }
+      if (a == L"--plugin-selfcheck")
+      {
+        out.plugin_selfcheck = true;
         continue;
       }
       if (a == L"--single-instance-selfcheck")
@@ -707,6 +714,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --ui-freeze-selfcheck\n");
     printf("  IntegritellentRunner.exe --livepane-selfcheck\n");
     printf("  IntegritellentRunner.exe --quick-resume-selfcheck\n");
+    printf("  IntegritellentRunner.exe --plugin-selfcheck\n");
     printf("  IntegritellentRunner.exe --single-instance-selfcheck\n");
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
@@ -4714,6 +4722,198 @@ namespace aw::runner
       ShareWriteTextFile(export_root / "share_selfcheck.txt", out.report, &write_err);
     }
     return out.ok;
+  }
+
+  bool RunPluginSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                          std::string *report,
+                          std::string *error)
+  {
+    const auto run_id =
+        "plugin_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &msg)
+    {
+      throw std::runtime_error(msg);
+    };
+
+    bool ok = false;
+    std::string err;
+    try
+    {
+      std::vector<aw::integrations::PluginManifest> manifests;
+      if (!aw::integrations::LoadPluginManifests(&manifests, &err))
+      {
+        fail(err.empty() ? "LoadPluginManifests failed" : err);
+      }
+      if (manifests.empty())
+      {
+        fail("no plugin manifests loaded");
+      }
+      lines.push_back("plugin_count=" + std::to_string(manifests.size()));
+
+      std::optional<aw::integrations::PluginManifest> sample;
+      for (const auto &manifest : manifests)
+      {
+        if (manifest.plugin_id == "com.integritellent.sample")
+        {
+          sample = manifest;
+          break;
+        }
+      }
+      if (!sample)
+      {
+        fail("sample plugin not found");
+      }
+      lines.push_back("sample_plugin_id=" + sample->plugin_id);
+      lines.push_back("sample_manifest_path=" + sample->manifest_path.string());
+
+      if (sample->commands.empty())
+      {
+        fail("sample plugin commands missing");
+      }
+      if (sample->panes.empty())
+      {
+        fail("sample plugin panes missing");
+      }
+      if (sample->context_menu.empty())
+      {
+        fail("sample plugin context menu missing");
+      }
+      if (sample->toolbar.empty())
+      {
+        fail("sample plugin toolbar entries missing");
+      }
+      lines.push_back("sample_commands=" + std::to_string(sample->commands.size()));
+      lines.push_back("sample_panes=" + std::to_string(sample->panes.size()));
+      lines.push_back("sample_context_menu=" + std::to_string(sample->context_menu.size()));
+      lines.push_back("sample_toolbar=" + std::to_string(sample->toolbar.size()));
+
+      const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
+      if (!defaults.is_object())
+      {
+        fail("default settings is not object");
+      }
+      if (!defaults.contains("welcome_text") || !defaults.at("welcome_text").is_string())
+      {
+        fail("default welcome_text missing");
+      }
+      if (!defaults.contains("show_in_toolbar") || !defaults.at("show_in_toolbar").is_boolean())
+      {
+        fail("default show_in_toolbar missing");
+      }
+
+      nlohmann::json partial = nlohmann::json::object();
+      partial["welcome_text"] = "Updated by selfcheck";
+      partial["show_in_toolbar"] = "invalid";
+      const auto normalized = aw::integrations::NormalizePluginSettings(*sample, partial);
+      if (!normalized.at("welcome_text").is_string())
+      {
+        fail("normalized welcome_text invalid");
+      }
+      if (!normalized.at("show_in_toolbar").is_boolean())
+      {
+        fail("normalized boolean migration failed");
+      }
+
+      const auto settings_path = aw::util::GetAppDataDir() / "ui_settings.json";
+      nlohmann::json ui_settings = nlohmann::json::object();
+      ui_settings["plugin_settings"][sample->plugin_id] = nlohmann::json{
+          {"schema_version", sample->settings_schema.version},
+          {"values", normalized},
+      };
+      std::string io_err;
+      aw::util::EnsureDir(settings_path.parent_path());
+      if (!ShareWriteTextFile(settings_path, aw::util::DumpCanonical(ui_settings), &io_err))
+      {
+        fail(io_err.empty() ? "failed to write plugin settings" : io_err);
+      }
+      std::string settings_text;
+      if (!ShareReadFileToString(settings_path, &settings_text, &io_err))
+      {
+        fail(io_err.empty() ? "failed to read plugin settings" : io_err);
+      }
+      auto parsed_settings = aw::util::ParseJsonStrict(settings_text);
+      if (!parsed_settings.is_object() ||
+          !parsed_settings.contains("plugin_settings") ||
+          !parsed_settings.at("plugin_settings").is_object())
+      {
+        fail("plugin settings readback invalid");
+      }
+      const auto restored =
+          parsed_settings.at("plugin_settings").value(sample->plugin_id, nlohmann::json::object());
+      if (!restored.is_object() ||
+          !restored.contains("values") ||
+          !restored.at("values").is_object())
+      {
+        fail("plugin settings values missing on readback");
+      }
+      if (restored.at("values").value("welcome_text", std::string()).empty())
+      {
+        fail("plugin settings welcome_text missing on readback");
+      }
+
+      lines.push_back("settings_schema_version=" +
+                      std::to_string(sample->settings_schema.version));
+      lines.push_back("settings_normalized_welcome=" +
+                      normalized.value("welcome_text", std::string()));
+      lines.push_back(std::string("settings_normalized_show_in_toolbar=") +
+                      (normalized.value("show_in_toolbar", false) ? "true" : "false"));
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      if (error)
+      {
+        *error = e.what();
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("plugin_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && error && !error->empty())
+    {
+      report_text += "\nerror=" + *error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "plugin_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
   }
 
   bool RunWorkspaceSelfcheck(std::string *warning, std::string *error)
@@ -11259,6 +11459,7 @@ int wmain(int argc, wchar_t *argv[])
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.env_isolation_selfcheck ||
+        args.plugin_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -11282,6 +11483,38 @@ int wmain(int argc, wchar_t *argv[])
     printf("QUICK RESUME SELFCHECK OK\n");
     return 0;
   }
+  if (args.plugin_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunPluginSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("PLUGIN SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("PLUGIN SELFCHECK OK\n");
+    return 0;
+  }
   if (args.single_instance_selfcheck)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
@@ -11291,7 +11524,7 @@ int wmain(int argc, wchar_t *argv[])
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck)
+        args.quick_resume_selfcheck || args.plugin_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;

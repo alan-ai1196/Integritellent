@@ -289,6 +289,23 @@ jobs:
             throw "quick-resume selfcheck failed"
           }
 
+      - name: Run plugin selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $pluginRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "plugin_selfcheck"
+          New-Item -ItemType Directory -Force -Path $pluginRoot | Out-Null
+          $stdoutPath = Join-Path $pluginRoot "plugin_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --plugin-selfcheck --out-dir="$pluginRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_PLUGIN_ROOT=$pluginRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "plugin selfcheck failed"
+          }
+
       - name: Run single-instance selfcheck
         shell: pwsh
         run: |
@@ -443,6 +460,15 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_QUICK_RESUME_ROOT }}
+
+      - name: Upload plugin selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_PLUGIN_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-plugin-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_PLUGIN_ROOT }}
 
       - name: Upload single-instance selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_SINGLE_INSTANCE_ROOT != ''
