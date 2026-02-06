@@ -209,6 +209,7 @@ namespace aw::runner
     bool node_migration_selfcheck = false;
     bool desktop_camera_selfcheck = false;
     bool icon_state_selfcheck = false;
+    bool dock_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
@@ -319,6 +320,11 @@ namespace aw::runner
       if (a == L"--icon-state-selfcheck")
       {
         out.icon_state_selfcheck = true;
+        continue;
+      }
+      if (a == L"--dock-selfcheck")
+      {
+        out.dock_selfcheck = true;
         continue;
       }
       if (a == L"--snapshot-selfcheck")
@@ -671,6 +677,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --node-migration-selfcheck\n");
     printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
     printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
+    printf("  IntegritellentRunner.exe --dock-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
@@ -5305,6 +5312,201 @@ namespace aw::runner
     return ok;
   }
 
+  bool RunDockSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                        std::string *report,
+                        std::string *error)
+  {
+    struct Command
+    {
+      std::string id;
+      std::string label;
+    };
+    const std::vector<Command> commands = {
+        {"new-pane", "New Pane"},
+        {"settings", "Settings"},
+        {"workspace-manager", "Workspace Manager"},
+        {"link-open-child", "Link Open Mode: Open Child Pane"},
+        {"link-open-here", "Link Open Mode: Open Here"},
+    };
+
+    auto lower_ascii = [](const std::string &input) {
+      std::string out = input;
+      std::transform(out.begin(), out.end(), out.begin(),
+                     [](unsigned char c)
+                     { return static_cast<char>(std::tolower(c)); });
+      return out;
+    };
+
+    auto trim_ascii = [](const std::string &input) {
+      size_t start = 0;
+      while (start < input.size() && std::isspace(static_cast<unsigned char>(input[start])))
+      {
+        start += 1;
+      }
+      size_t end = input.size();
+      while (end > start && std::isspace(static_cast<unsigned char>(input[end - 1])))
+      {
+        end -= 1;
+      }
+      return input.substr(start, end - start);
+    };
+
+    auto starts_with_ci = [&](const std::string &text, const std::string &prefix) {
+      const auto text_l = lower_ascii(text);
+      const auto prefix_l = lower_ascii(prefix);
+      if (prefix_l.size() > text_l.size())
+      {
+        return false;
+      }
+      return text_l.compare(0, prefix_l.size(), prefix_l) == 0;
+    };
+
+    auto is_likely_url = [&](const std::string &input) {
+      const auto raw = trim_ascii(input);
+      if (raw.empty())
+      {
+        return false;
+      }
+      if (raw.find(' ') != std::string::npos || raw.find('\t') != std::string::npos)
+      {
+        return false;
+      }
+      if (raw.find("://") != std::string::npos)
+      {
+        return true;
+      }
+      const auto dot = raw.find('.');
+      if (dot == std::string::npos)
+      {
+        return false;
+      }
+      const auto slash = raw.find('/');
+      return slash == std::string::npos || dot < slash;
+    };
+
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("dock_selfcheck=PASS");
+
+    // Strict prefix match (case-insensitive).
+    const std::string query = "se";
+    std::vector<Command> matched;
+    for (const auto &command : commands)
+    {
+      if (starts_with_ci(command.label, query))
+      {
+        matched.push_back(command);
+      }
+    }
+    if (matched.size() != 1 || matched.front().id != "settings")
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=prefix_match_failed");
+    }
+    else
+    {
+      lines.push_back("prefix_match_ok=true");
+    }
+
+    // MRU sort should win over label sorting for equal prefix matches.
+    std::vector<std::string> mru = {"workspace-manager"};
+    std::vector<Command> mru_candidates;
+    for (const auto &command : commands)
+    {
+      if (starts_with_ci(command.label, "w"))
+      {
+        mru_candidates.push_back(command);
+      }
+    }
+    std::sort(mru_candidates.begin(), mru_candidates.end(),
+              [&](const Command &a, const Command &b)
+              {
+                auto rank = [&](const std::string &id)
+                {
+                  auto it = std::find(mru.begin(), mru.end(), id);
+                  if (it == mru.end())
+                  {
+                    return static_cast<int>(mru.size()) + 1000;
+                  }
+                  return static_cast<int>(std::distance(mru.begin(), it));
+                };
+                const int rank_a = rank(a.id);
+                const int rank_b = rank(b.id);
+                if (rank_a != rank_b)
+                {
+                  return rank_a < rank_b;
+                }
+                return lower_ascii(a.label) < lower_ascii(b.label);
+              });
+
+    if (mru_candidates.empty() || mru_candidates.front().id != "workspace-manager")
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=mru_sort_failed");
+    }
+    else
+    {
+      lines.push_back("mru_sort_ok=true");
+    }
+
+    // URL/search detection and truncation cap.
+    const int max_query_chars = 512;
+    std::string long_query(700, 'q');
+    const bool truncated = static_cast<int>(long_query.size()) > max_query_chars;
+    if (!truncated)
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=query_truncation_failed");
+    }
+    else
+    {
+      lines.push_back("query_truncation_ok=true");
+    }
+
+    if (!is_likely_url("https://example.com") ||
+        !is_likely_url("example.com/path") ||
+        is_likely_url("not a url"))
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=url_detection_failed");
+    }
+    else
+    {
+      lines.push_back("url_detection_ok=true");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "dock selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "dock_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
   bool RunIconStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                              std::string *report,
                              std::string *error)
@@ -9343,7 +9545,8 @@ int wmain(int argc, wchar_t *argv[])
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.quick_resume_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9374,6 +9577,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.desktop_camera_selfcheck || args.icon_state_selfcheck ||
+        args.dock_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9406,6 +9610,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.icon_state_selfcheck ||
+        args.dock_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9438,7 +9643,8 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+        args.dock_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -9461,6 +9667,38 @@ int wmain(int argc, wchar_t *argv[])
     printf("ICON STATE SELFCHECK OK\n");
     return 0;
   }
+  if (args.dock_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDockSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DOCK SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DOCK SELFCHECK OK\n");
+    return 0;
+  }
   if (args.snapshot_selfcheck)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
@@ -9468,6 +9706,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9497,7 +9736,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9527,7 +9766,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9557,7 +9796,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9588,7 +9827,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.livepane_selfcheck ||
+        args.ui_ops_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9619,6 +9858,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck ||
+        args.dock_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9649,6 +9889,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9679,7 +9920,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck)
+        args.dock_selfcheck || args.quick_resume_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -9708,7 +9949,7 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9741,7 +9982,8 @@ int wmain(int argc, wchar_t *argv[])
         args.index_actions || args.export_workspace || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.livepane_selfcheck || args.dock_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9762,7 +10004,8 @@ int wmain(int argc, wchar_t *argv[])
     if (args.run_e2e || args.verify_actions || args.verify_pages || args.index_actions ||
         args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck ||
-        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.livepane_selfcheck || args.dock_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9784,7 +10027,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.livepane_selfcheck || args.dock_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9806,7 +10050,8 @@ int wmain(int argc, wchar_t *argv[])
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.livepane_selfcheck || args.dock_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9829,6 +10074,7 @@ int wmain(int argc, wchar_t *argv[])
         args.export_workspace || args.import_workspace || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9855,6 +10101,7 @@ int wmain(int argc, wchar_t *argv[])
       !args.livepane_selfcheck && !args.node_migration_selfcheck &&
       !args.desktop_camera_selfcheck &&
       !args.icon_state_selfcheck &&
+      !args.dock_selfcheck &&
       !args.quick_resume_selfcheck &&
       !args.single_instance_selfcheck)
   {

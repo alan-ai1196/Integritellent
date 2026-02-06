@@ -1,5 +1,15 @@
 import React, { useEffect, useState } from "react";
 import {
+  applySearchEngineTemplate,
+  buildNavigationQuery,
+  DEFAULT_MAX_QUERY_CHARS,
+  DEFAULT_SEARCH_ENGINE_URL_TEMPLATE,
+  isLikelyUrlInput,
+  rankDockMatches,
+  SEARCH_ENGINE_PRESETS,
+  type LinkOpenMode,
+} from "./dock/commandDock";
+import {
   createDesktopCamera,
   panDesktopCamera,
   worldToScreen,
@@ -349,6 +359,10 @@ type UiSettingsResponse = {
   offline_cache_max_mhtml_mb?: number;
   share_defaults?: ShareDefaults;
   share_sensitive_prompt_ack?: boolean;
+  search_engine_url_template?: string;
+  max_query_chars?: number;
+  link_open_mode?: LinkOpenMode;
+  dock_mru?: string[];
 
   // Graphics / rendering
   render_backend?: RenderBackend;            // persisted preference
@@ -362,6 +376,13 @@ type UiSettingsResponse = {
 
 
 type PanePreviewMode = "screenshot" | "offline";
+
+type DockCommand = {
+  id: string;
+  label: string;
+  matchText?: string;
+  run: () => Promise<void>;
+};
 
 type OfflineCacheUiState = {
   op_id: string;
@@ -732,6 +753,17 @@ export function App() {
   const [renderFallbackApplied, setRenderFallbackApplied] = useState<boolean>(false);
   const [renderFallbackReason, setRenderFallbackReason] = useState<string>("");
   const [renderRestartNeeded, setRenderRestartNeeded] = useState<boolean>(false);
+  const [searchEngineUrlTemplate, setSearchEngineUrlTemplate] = useState<string>(
+    DEFAULT_SEARCH_ENGINE_URL_TEMPLATE
+  );
+  const [maxQueryChars, setMaxQueryChars] = useState<number>(DEFAULT_MAX_QUERY_CHARS);
+  const [linkOpenMode, setLinkOpenMode] = useState<LinkOpenMode>("child");
+  const [dockMru, setDockMru] = useState<string[]>([]);
+  const [dockOpen, setDockOpen] = useState<boolean>(false);
+  const [dockQuery, setDockQuery] = useState<string>("");
+  const [dockActiveIndex, setDockActiveIndex] = useState<number>(0);
+  const [dockNotice, setDockNotice] = useState<string>("");
+  const [dockTruncateNoticeShown, setDockTruncateNoticeShown] = useState<boolean>(false);
 
   const [panePreviewModes, setPanePreviewModes] = useState<
     Record<string, PanePreviewMode>
@@ -866,6 +898,59 @@ export function App() {
     : undefined;
   const activePaneIsOfflinePreview =
     Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
+  const dockCommands: DockCommand[] = [
+    {
+      id: "new-pane",
+      label: "New Pane",
+      matchText: "new pane",
+      run: async () => {
+        await createTabFromPopup("https://www.bing.com/");
+      },
+    },
+    {
+      id: "workspace-manager",
+      label: "Workspace Manager",
+      matchText: "workspace manager",
+      run: async () => {
+        await createTabFromPopup("app://workspace-manager");
+      },
+    },
+    {
+      id: "settings",
+      label: "Settings",
+      matchText: "settings",
+      run: async () => {
+        await createTabFromPopup("app://settings");
+      },
+    },
+    {
+      id: "link-open-child",
+      label: "Link Open Mode: Open Child Pane",
+      matchText: "link open mode child",
+      run: async () => {
+        await updateLinkOpenModeSetting("child");
+        setDockNotice("Default link mode updated: Open Child Pane.");
+      },
+    },
+    {
+      id: "link-open-here",
+      label: "Link Open Mode: Open Here",
+      matchText: "link open mode here",
+      run: async () => {
+        await updateLinkOpenModeSetting("here");
+        setDockNotice("Default link mode updated: Open Here.");
+      },
+    },
+    {
+      id: "new-pane-in-environment",
+      label: "New Pane in Environment...",
+      matchText: "new pane in environment",
+      run: async () => {
+        await createTabFromPopup("app://env/select");
+      },
+    },
+  ];
+  const rankedDockCommands = rankDockMatches(dockCommands, dockQuery, dockMru);
   const liveTabIds = new Set(
     Object.values(liveStates)
       .filter((state) => state.attached && state.tab_id)
@@ -894,6 +979,7 @@ export function App() {
   const desktopWasdLastTsRef = React.useRef<number>(0);
   const paneHeaderEditRef = React.useRef<PaneHeaderEdit>({ kind: "none" });
   const paneHeaderEditInputRef = React.useRef<HTMLInputElement | null>(null);
+  const dockInputRef = React.useRef<HTMLInputElement | null>(null);
   const paneHeaderClickTimerRef = React.useRef<number | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
   const liveScrollRestoreRef = React.useRef<Record<string, number>>({});
@@ -941,6 +1027,29 @@ export function App() {
         setShareIncludeMhtml(Boolean(resp.share_defaults.include_mhtml));
       }
       setShareSensitivePromptAck(Boolean(resp.share_sensitive_prompt_ack));
+      if (typeof resp.search_engine_url_template === "string" && resp.search_engine_url_template.trim()) {
+        setSearchEngineUrlTemplate(resp.search_engine_url_template);
+      } else {
+        setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
+      }
+      if (typeof resp.max_query_chars === "number") {
+        const nextCap = Math.max(64, Math.min(4096, Math.floor(resp.max_query_chars)));
+        setMaxQueryChars(nextCap);
+      } else {
+        setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
+      }
+      if (resp.link_open_mode === "here" || resp.link_open_mode === "child") {
+        setLinkOpenMode(resp.link_open_mode);
+      } else {
+        setLinkOpenMode("child");
+      }
+      if (Array.isArray(resp.dock_mru)) {
+        setDockMru(
+          resp.dock_mru.filter((item): item is string => typeof item === "string")
+        );
+      } else {
+        setDockMru([]);
+      }
 
       // ---- Graphics / rendering ----
       if (isRenderBackend(resp.render_backend)) {
@@ -976,6 +1085,10 @@ export function App() {
     } catch {
       setDeveloperMode(false);
       setDeveloperModeForced(false);
+      setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
+      setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
+      setLinkOpenMode("child");
+      setDockMru([]);
     }
   }
 
@@ -1028,14 +1141,18 @@ export function App() {
       const { url, opener_pane_id } = customEvent.detail || {};
       if (!url || typeof url !== "string" || !url.trim()) return;
       console.debug("ui:popup-open-url", customEvent.detail);
-      // Create new tab + pane for the popup URL
+      if (linkOpenMode === "here" && opener_pane_id) {
+        await openPopupInCurrentPane(url.trim(), opener_pane_id);
+        return;
+      }
+      // Default mode: create a child pane for popup URLs.
       await createTabFromPopup(url.trim(), opener_pane_id);
     };
     window.addEventListener("popup-open-url", handlePopupOpenUrl);
     return () => {
       window.removeEventListener("popup-open-url", handlePopupOpenUrl);
     };
-  }, [activeWorkspaceId, workbenchPanes, workbenchTabs]);
+  }, [activeWorkspaceId, workbenchPanes, workbenchTabs, linkOpenMode]);
 
   useEffect(() => {
     if (!paneIconMenu) return;
@@ -1116,6 +1233,59 @@ export function App() {
       input.select();
     }
   }, [paneHeaderEdit]);
+
+  useEffect(() => {
+    if (!dockOpen) return;
+    const id = window.setTimeout(() => {
+      dockInputRef.current?.focus();
+      dockInputRef.current?.select();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [dockOpen]);
+
+  useEffect(() => {
+    if (!rankedDockCommands.length) {
+      setDockActiveIndex(0);
+      return;
+    }
+    setDockActiveIndex((prev) => {
+      if (prev < 0) return 0;
+      if (prev >= rankedDockCommands.length) return rankedDockCommands.length - 1;
+      return prev;
+    });
+  }, [rankedDockCommands.length, dockQuery]);
+
+  useEffect(() => {
+    const handleDockHotkey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && key === "k") {
+        event.preventDefault();
+        setDockOpen((prev) => !prev);
+        setDockNotice("");
+        return;
+      }
+      if (!dockOpen) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDockOpen(false);
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (!rankedDockCommands.length) return;
+        setDockActiveIndex((prev) =>
+          Math.min(rankedDockCommands.length - 1, prev + 1)
+        );
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setDockActiveIndex((prev) => Math.max(0, prev - 1));
+      }
+    };
+    window.addEventListener("keydown", handleDockHotkey);
+    return () => window.removeEventListener("keydown", handleDockHotkey);
+  }, [dockOpen, rankedDockCommands.length]);
 
   useEffect(() => {
     tabTitleEditRef.current = tabTitleEdit;
@@ -2479,6 +2649,21 @@ export function App() {
     return screenToWorldPosition(screenX, screenY);
   }
 
+  async function openPopupInCurrentPane(url: string, openerPaneId: string) {
+    const openerPane =
+      panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+      workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+      null;
+    if (!openerPane) {
+      await createTabFromPopup(url);
+      return;
+    }
+    await focusPane(openerPane.pane_id);
+    await commitAddressForPane(openerPane.pane_id, url);
+    setPaneAutoLiveDisabled((prev) => ({ ...prev, [openerPane.pane_id]: false }));
+    setActiveSection("Workbench");
+  }
+
   // Create a new tab + pane from a popup interception (target=_blank, window.open, etc.)
   async function createTabFromPopup(url: string, openerPaneId?: string) {
     console.debug("ui:create-tab-from-popup:start url=", url, "opener=", openerPaneId);
@@ -3708,6 +3893,21 @@ export function App() {
                             },
                             onCreateWorkspace: () => {
                               void createWorkspace();
+                            },
+                            uiSettings: {
+                              search_engine_url_template: searchEngineUrlTemplate,
+                              search_engine_presets: [...SEARCH_ENGINE_PRESETS],
+                              max_query_chars: maxQueryChars,
+                              link_open_mode: linkOpenMode,
+                            },
+                            onUpdateSearchEngineTemplate: (value) => {
+                              void updateSearchEngineUrlTemplate(value);
+                            },
+                            onUpdateMaxQueryChars: (value) => {
+                              void updateMaxQueryCharsSetting(value);
+                            },
+                            onUpdateLinkOpenMode: (value) => {
+                              void updateLinkOpenModeSetting(value);
                             },
                           })
                         ) : isPluginRoute && route.kind === "plugin" ? (
@@ -5497,6 +5697,103 @@ export function App() {
     }
   }
 
+  async function updateSearchEngineUrlTemplate(nextTemplate: string) {
+    const sanitized = nextTemplate.trim() || DEFAULT_SEARCH_ENGINE_URL_TEMPLATE;
+    const prev = searchEngineUrlTemplate;
+    setSearchEngineUrlTemplate(sanitized);
+    try {
+      await nativeCall("app.setUiSettings", { search_engine_url_template: sanitized });
+    } catch {
+      setSearchEngineUrlTemplate(prev);
+    }
+  }
+
+  async function updateMaxQueryCharsSetting(nextCap: number) {
+    const prev = maxQueryChars;
+    const sanitized = Math.max(64, Math.min(4096, Math.floor(nextCap)));
+    setMaxQueryChars(sanitized);
+    try {
+      await nativeCall("app.setUiSettings", { max_query_chars: sanitized });
+    } catch {
+      setMaxQueryChars(prev);
+    }
+  }
+
+  async function updateLinkOpenModeSetting(nextMode: LinkOpenMode) {
+    const mode: LinkOpenMode = nextMode === "here" ? "here" : "child";
+    const prev = linkOpenMode;
+    setLinkOpenMode(mode);
+    try {
+      await nativeCall("app.setUiSettings", { link_open_mode: mode });
+    } catch {
+      setLinkOpenMode(prev);
+    }
+  }
+
+  async function persistDockMru(next: string[]) {
+    const normalized = Array.from(new Set(next.filter((item) => item && item.trim().length > 0)))
+      .slice(0, 40);
+    setDockMru(normalized);
+    try {
+      await nativeCall("app.setUiSettings", { dock_mru: normalized });
+    } catch {
+      // Ignore persistence failures; the in-memory MRU still improves ranking this session.
+    }
+  }
+
+  async function rememberDockCommand(commandId: string) {
+    if (!commandId) return;
+    const next = [commandId, ...dockMru.filter((id) => id !== commandId)];
+    await persistDockMru(next);
+  }
+
+  function closeDockPanel() {
+    setDockOpen(false);
+    setDockQuery("");
+    setDockActiveIndex(0);
+  }
+
+  async function runDockCommand(command: DockCommand | null) {
+    if (!command) return;
+    await rememberDockCommand(command.id);
+    await command.run();
+    closeDockPanel();
+  }
+
+  async function submitDockQuery() {
+    setDockNotice("");
+    if (rankedDockCommands.length) {
+      const candidate = rankedDockCommands[dockActiveIndex] ?? rankedDockCommands[0];
+      await runDockCommand(candidate);
+      return;
+    }
+
+    const built = buildNavigationQuery(dockQuery, maxQueryChars);
+    if (!built.queryForNav) return;
+    if (built.truncated && !dockTruncateNoticeShown) {
+      setDockNotice(
+        `Query was truncated to ${built.maxChars} chars. You can change this in app://settings.`
+      );
+      setDockTruncateNoticeShown(true);
+    }
+
+    if (isLikelyUrlInput(built.queryForNav)) {
+      const normalized = normalizeUrlInput(built.queryForNav);
+      await rememberDockCommand("open-url");
+      await createTabFromPopup(normalized);
+      closeDockPanel();
+      return;
+    }
+
+    const searchUrl = applySearchEngineTemplate(
+      searchEngineUrlTemplate,
+      built.queryForNav
+    );
+    await rememberDockCommand("search-web");
+    await createTabFromPopup(searchUrl);
+    closeDockPanel();
+  }
+
   async function updateOfflineCacheMaxMb(nextValue: number) {
     const prev = offlineCacheMaxMb;
     const sanitized = Math.max(1, nextValue);
@@ -6598,6 +6895,74 @@ export function App() {
           <div className={contentClassName}>{tabContent}</div>
         </div>
       </div>
+      <button
+        className="command-dock-fab"
+        title="Open Command Dock (Ctrl/Cmd+K)"
+        onClick={() => {
+          setDockOpen(true);
+          setDockNotice("");
+        }}
+      >
+        SD
+      </button>
+      {dockOpen ? (
+        <div
+          className="command-dock-overlay"
+          onMouseDown={() => {
+            closeDockPanel();
+          }}
+        >
+          <div
+            className="command-dock"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="command-dock-title">Command Dock</div>
+            <input
+              ref={dockInputRef}
+              className="command-dock-input"
+              value={dockQuery}
+              onChange={(event) => {
+                setDockQuery(event.target.value);
+                setDockActiveIndex(0);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void submitDockQuery();
+                }
+              }}
+              placeholder="Type command, URL, or search query"
+              spellCheck={false}
+            />
+            <div className="command-dock-list">
+              {rankedDockCommands.length ? (
+                rankedDockCommands.slice(0, 8).map((command, index) => (
+                  <button
+                    key={command.id}
+                    className={`command-dock-item ${index === dockActiveIndex ? "active" : ""}`}
+                    onMouseEnter={() => setDockActiveIndex(index)}
+                    onClick={() => {
+                      void runDockCommand(command);
+                    }}
+                  >
+                    <span>{command.label}</span>
+                  </button>
+                ))
+              ) : (
+                <div className="muted">
+                  Press Enter to open URL or search using your configured template.
+                </div>
+              )}
+            </div>
+            <div className="command-dock-footer muted">
+              <span>Mode: {linkOpenMode === "here" ? "Open Here" : "Open Child Pane"}</span>
+              <span> · </span>
+              <span>Search cap: {maxQueryChars}</span>
+            </div>
+            {dockNotice ? <div className="command-dock-notice">{dockNotice}</div> : null}
+          </div>
+        </div>
+      ) : null}
       {snapshotModalOpen ? (
         <div className="modal-backdrop">
           <div className="modal">

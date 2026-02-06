@@ -2335,6 +2335,22 @@ namespace aw
         resp["render_effective"] = render_effective;
         resp["render_dx12_present"] = dx12_present;
         resp["render_recommended"] = render_recommended;
+        resp["search_engine_url_template"] =
+          settings.value("search_engine_url_template",
+                         std::string("https://www.bing.com/search?q={query}"));
+        resp["max_query_chars"] = settings.value("max_query_chars", 512);
+        resp["link_open_mode"] = settings.value("link_open_mode", std::string("child"));
+        resp["dock_mru"] = nlohmann::json::array();
+        if (settings.contains("dock_mru") && settings.at("dock_mru").is_array())
+        {
+          for (const auto &entry : settings.at("dock_mru"))
+          {
+            if (entry.is_string())
+            {
+              resp["dock_mru"].push_back(entry.get<std::string>());
+            }
+          }
+        }
 
         callback->Success(resp.dump());
         return true;
@@ -2351,9 +2367,15 @@ namespace aw
         // New: render settings
         const bool has_render_backend = params.contains("render_backend");
         const bool has_render_auto_fallback = params.contains("render_auto_fallback");
+        const bool has_search_engine_template = params.contains("search_engine_url_template");
+        const bool has_max_query_chars = params.contains("max_query_chars");
+        const bool has_link_open_mode = params.contains("link_open_mode");
+        const bool has_dock_mru = params.contains("dock_mru");
 
         if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack &&
-          !has_render_backend && !has_render_auto_fallback)
+          !has_render_backend && !has_render_auto_fallback &&
+          !has_search_engine_template && !has_max_query_chars &&
+          !has_link_open_mode && !has_dock_mru)
         {
           callback->Failure(400, "app.setUiSettings: no settings provided");
           return true;
@@ -2413,6 +2435,62 @@ namespace aw
           settings["render_auto_fallback"] = enabled;
         }
 
+        if (has_search_engine_template)
+        {
+          if (!params.at("search_engine_url_template").is_string())
+          {
+            callback->Failure(400, "app.setUiSettings: search_engine_url_template must be string");
+            return true;
+          }
+          settings["search_engine_url_template"] =
+            params.at("search_engine_url_template").get<std::string>();
+        }
+
+        if (has_max_query_chars)
+        {
+          if (!params.at("max_query_chars").is_number_integer())
+          {
+            callback->Failure(400, "app.setUiSettings: max_query_chars must be integer");
+            return true;
+          }
+          const int cap = params.at("max_query_chars").get<int>();
+          settings["max_query_chars"] = std::clamp(cap, 64, 4096);
+        }
+
+        if (has_link_open_mode)
+        {
+          if (!params.at("link_open_mode").is_string())
+          {
+            callback->Failure(400, "app.setUiSettings: link_open_mode must be string");
+            return true;
+          }
+          const auto mode = params.at("link_open_mode").get<std::string>();
+          if (mode != "child" && mode != "here")
+          {
+            callback->Failure(400, "app.setUiSettings: link_open_mode invalid");
+            return true;
+          }
+          settings["link_open_mode"] = mode;
+        }
+
+        if (has_dock_mru)
+        {
+          if (!params.at("dock_mru").is_array())
+          {
+            callback->Failure(400, "app.setUiSettings: dock_mru must be array");
+            return true;
+          }
+          nlohmann::json stored = nlohmann::json::array();
+          for (const auto &entry : params.at("dock_mru"))
+          {
+            if (entry.is_string())
+            {
+              stored.push_back(entry.get<std::string>());
+            }
+          }
+          settings["dock_mru"] = stored;
+        }
+
         std::string err;
         if (!WriteUiSettings(settings, &err))
         {
@@ -2449,6 +2527,23 @@ namespace aw
         if (has_render_auto_fallback)
         {
           resp["render_auto_fallback"] = settings.value("render_auto_fallback", true);
+        }
+        if (has_search_engine_template)
+        {
+          resp["search_engine_url_template"] =
+            settings.value("search_engine_url_template", "");
+        }
+        if (has_max_query_chars)
+        {
+          resp["max_query_chars"] = settings.value("max_query_chars", 512);
+        }
+        if (has_link_open_mode)
+        {
+          resp["link_open_mode"] = settings.value("link_open_mode", "child");
+        }
+        if (has_dock_mru)
+        {
+          resp["dock_mru"] = settings.value("dock_mru", nlohmann::json::array());
         }
 
         callback->Success(resp.dump());
