@@ -518,6 +518,31 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       return false;
     }
 
+    bool EnvironmentExists(sqlite3 *db, const std::string &env_id, std::string *error)
+    {
+      const char *sql = "SELECT 1 FROM environments WHERE env_id=? LIMIT 1";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, env_id.c_str(), -1, SQLITE_TRANSIENT);
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        return true;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        return false;
+      }
+      if (error)
+      {
+        *error = sqlite3_errmsg(db);
+      }
+      return false;
+    }
+
     bool NextTabPosition(sqlite3 *db, const std::string &workspace_id,
                          int64_t *out, std::string *error)
     {
@@ -4902,6 +4927,405 @@ WHERE t.workspace_id = ?1;
         row.legacy_id = ColumnText(stmt.stmt, 2);
         row.node_id = ColumnText(stmt.stmt, 3);
         row.migrated_at_ms = ColumnInt64(stmt.stmt, 4);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        break;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::CreateEnvironment(const std::string &name,
+                                   bool set_default,
+                                   EnvironmentRow *out,
+                                   std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    EnvironmentRow row;
+    row.env_id = "env_" + NewUuidV4();
+    row.name = name.empty() ? "Environment" : name;
+    row.is_default = set_default;
+    row.created_at_ms = NowUnixMs();
+    row.updated_at_ms = row.created_at_ms;
+
+    if (set_default)
+    {
+      const char *sql = "UPDATE environments SET is_default=0";
+      if (!Exec(db, sql, error))
+      {
+        return false;
+      }
+    }
+    if (!UpsertEnvironmentRow(row, error))
+    {
+      return false;
+    }
+    if (!txn.Commit(error))
+    {
+      return false;
+    }
+    *out = std::move(row);
+    return true;
+  }
+
+  bool StoreApi::UpsertEnvironmentRow(const EnvironmentRow &row, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (row.env_id.empty())
+    {
+      if (error)
+        *error = "env_id is required";
+      return false;
+    }
+    if (row.name.empty())
+    {
+      if (error)
+        *error = "name is required";
+      return false;
+    }
+    const char *sql =
+        "INSERT INTO environments ("
+        "env_id, name, is_default, metadata, created_at_ms, updated_at_ms"
+        ") VALUES (?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(env_id) DO UPDATE SET "
+        "name=excluded.name, "
+        "is_default=excluded.is_default, "
+        "metadata=excluded.metadata, "
+        "created_at_ms=excluded.created_at_ms, "
+        "updated_at_ms=excluded.updated_at_ms";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, row.env_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, row.name.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int(stmt.stmt, 3, row.is_default ? 1 : 0);
+    if (row.metadata_json)
+    {
+      sqlite3_bind_text(stmt.stmt, 4, row.metadata_json->c_str(), -1, SQLITE_TRANSIENT);
+    }
+    else
+    {
+      sqlite3_bind_null(stmt.stmt, 4);
+    }
+    sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(row.created_at_ms));
+    sqlite3_bind_int64(stmt.stmt, 6, static_cast<sqlite3_int64>(row.updated_at_ms));
+    return StepDone(db, stmt.stmt, error);
+  }
+
+  std::optional<EnvironmentRow> StoreApi::GetEnvironment(const std::string &env_id,
+                                                         std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+    if (env_id.empty())
+    {
+      if (error)
+        *error = "env_id is required";
+      return std::nullopt;
+    }
+    const char *sql =
+        "SELECT env_id, name, is_default, metadata, created_at_ms, updated_at_ms "
+        "FROM environments WHERE env_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, env_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW)
+    {
+      EnvironmentRow row;
+      row.env_id = ColumnText(stmt.stmt, 0);
+      row.name = ColumnText(stmt.stmt, 1);
+      row.is_default = sqlite3_column_int(stmt.stmt, 2) != 0;
+      row.metadata_json = ColumnTextOptional(stmt.stmt, 3);
+      row.created_at_ms = ColumnInt64(stmt.stmt, 4);
+      row.updated_at_ms = ColumnInt64(stmt.stmt, 5);
+      return row;
+    }
+    if (rc == SQLITE_DONE)
+    {
+      return std::nullopt;
+    }
+    if (error)
+      *error = sqlite3_errmsg(db);
+    return std::nullopt;
+  }
+
+  bool StoreApi::ListEnvironments(std::vector<EnvironmentRow> *out, std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+    const char *sql =
+        "SELECT env_id, name, is_default, metadata, created_at_ms, updated_at_ms "
+        "FROM environments ORDER BY is_default DESC, name ASC, env_id ASC";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        EnvironmentRow row;
+        row.env_id = ColumnText(stmt.stmt, 0);
+        row.name = ColumnText(stmt.stmt, 1);
+        row.is_default = sqlite3_column_int(stmt.stmt, 2) != 0;
+        row.metadata_json = ColumnTextOptional(stmt.stmt, 3);
+        row.created_at_ms = ColumnInt64(stmt.stmt, 4);
+        row.updated_at_ms = ColumnInt64(stmt.stmt, 5);
+        out->push_back(std::move(row));
+        continue;
+      }
+      if (rc == SQLITE_DONE)
+      {
+        break;
+      }
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    return true;
+  }
+
+  bool StoreApi::SetDefaultEnvironment(const std::string &env_id, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (env_id.empty())
+    {
+      if (error)
+        *error = "env_id is required";
+      return false;
+    }
+    if (!EnvironmentExists(db, env_id, error))
+    {
+      if (!error || error->empty())
+      {
+        if (error)
+          *error = "environment not found";
+      }
+      return false;
+    }
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    if (!Exec(db, "UPDATE environments SET is_default=0", error))
+    {
+      return false;
+    }
+    const char *sql =
+        "UPDATE environments SET is_default=1, updated_at_ms=? WHERE env_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+    sqlite3_bind_text(stmt.stmt, 2, env_id.c_str(), -1, SQLITE_TRANSIENT);
+    if (!StepDone(db, stmt.stmt, error))
+    {
+      return false;
+    }
+    return txn.Commit(error);
+  }
+
+  bool StoreApi::BindPaneToEnvironment(const std::string &pane_id,
+                                       const std::string &env_id,
+                                       PaneEnvBindingRow *out,
+                                       std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (pane_id.empty() || env_id.empty())
+    {
+      if (error)
+        *error = "pane_id and env_id are required";
+      return false;
+    }
+    bool pane_exists = PaneExists(db, pane_id, error);
+    if (error && !error->empty())
+    {
+      return false;
+    }
+    if (!pane_exists)
+    {
+      pane_exists = DesktopNodeExists(db, pane_id, error);
+      if (error && !error->empty())
+      {
+        return false;
+      }
+    }
+    if (!pane_exists)
+    {
+      if (!error || error->empty())
+      {
+        if (error)
+          *error = "pane not found";
+      }
+      return false;
+    }
+    if (!EnvironmentExists(db, env_id, error))
+    {
+      if (!error || error->empty())
+      {
+        if (error)
+          *error = "environment not found";
+      }
+      return false;
+    }
+
+    PaneEnvBindingRow row;
+    row.pane_id = pane_id;
+    row.env_id = env_id;
+    row.created_at_ms = NowUnixMs();
+    row.updated_at_ms = row.created_at_ms;
+
+    const auto existing = GetPaneEnvironmentBinding(pane_id, error);
+    if (existing)
+    {
+      row.created_at_ms = existing->created_at_ms;
+    }
+
+    const char *sql =
+        "INSERT INTO pane_env_bindings (pane_id, env_id, created_at_ms, updated_at_ms) "
+        "VALUES (?, ?, ?, ?) "
+        "ON CONFLICT(pane_id) DO UPDATE SET "
+        "env_id=excluded.env_id, "
+        "created_at_ms=excluded.created_at_ms, "
+        "updated_at_ms=excluded.updated_at_ms";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, row.pane_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, row.env_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.stmt, 3, static_cast<sqlite3_int64>(row.created_at_ms));
+    sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(row.updated_at_ms));
+    if (!StepDone(db, stmt.stmt, error))
+    {
+      return false;
+    }
+    if (out)
+    {
+      *out = std::move(row);
+    }
+    return true;
+  }
+
+  std::optional<PaneEnvBindingRow> StoreApi::GetPaneEnvironmentBinding(const std::string &pane_id,
+                                                                       std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return std::nullopt;
+    if (pane_id.empty())
+    {
+      if (error)
+        *error = "pane_id is required";
+      return std::nullopt;
+    }
+    const char *sql =
+        "SELECT pane_id, env_id, created_at_ms, updated_at_ms "
+        "FROM pane_env_bindings WHERE pane_id=?";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return std::nullopt;
+    }
+    sqlite3_bind_text(stmt.stmt, 1, pane_id.c_str(), -1, SQLITE_TRANSIENT);
+    const int rc = sqlite3_step(stmt.stmt);
+    if (rc == SQLITE_ROW)
+    {
+      PaneEnvBindingRow row;
+      row.pane_id = ColumnText(stmt.stmt, 0);
+      row.env_id = ColumnText(stmt.stmt, 1);
+      row.created_at_ms = ColumnInt64(stmt.stmt, 2);
+      row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
+      return row;
+    }
+    if (rc == SQLITE_DONE)
+    {
+      return std::nullopt;
+    }
+    if (error)
+      *error = sqlite3_errmsg(db);
+    return std::nullopt;
+  }
+
+  bool StoreApi::ListPaneEnvironmentBindings(std::vector<PaneEnvBindingRow> *out,
+                                             std::string *error) const
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out)
+    {
+      if (error)
+        *error = "out is null";
+      return false;
+    }
+    out->clear();
+    const char *sql =
+        "SELECT pane_id, env_id, created_at_ms, updated_at_ms "
+        "FROM pane_env_bindings ORDER BY pane_id ASC";
+    ScopedStmt stmt;
+    if (!Prepare(db, sql, &stmt.stmt, error))
+    {
+      return false;
+    }
+    while (true)
+    {
+      const int rc = sqlite3_step(stmt.stmt);
+      if (rc == SQLITE_ROW)
+      {
+        PaneEnvBindingRow row;
+        row.pane_id = ColumnText(stmt.stmt, 0);
+        row.env_id = ColumnText(stmt.stmt, 1);
+        row.created_at_ms = ColumnInt64(stmt.stmt, 2);
+        row.updated_at_ms = ColumnInt64(stmt.stmt, 3);
         out->push_back(std::move(row));
         continue;
       }

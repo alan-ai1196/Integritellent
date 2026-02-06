@@ -149,6 +149,22 @@ struct LegacyNodeMapRow {
   int64_t migrated_at_ms = 0;
 };
 
+struct EnvironmentRow {
+  std::string env_id;
+  std::string name;
+  bool is_default = false;
+  std::optional<std::string> metadata_json;
+  int64_t created_at_ms = 0;
+  int64_t updated_at_ms = 0;
+};
+
+struct PaneEnvBindingRow {
+  std::string pane_id;
+  std::string env_id;
+  int64_t created_at_ms = 0;
+  int64_t updated_at_ms = 0;
+};
+
 struct PropertyValue {
   std::string value_type;
   std::string value_json;

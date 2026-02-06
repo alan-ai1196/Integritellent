@@ -46,6 +46,26 @@ namespace aw
       return out;
     }
 
+    std::string SanitizeEnvIdForPath(const std::string &env_id)
+    {
+      std::string out;
+      out.reserve(env_id.size());
+      for (char ch : env_id)
+      {
+        const bool ok =
+            (ch >= 'a' && ch <= 'z') ||
+            (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') ||
+            ch == '-' || ch == '_';
+        out.push_back(ok ? ch : '_');
+      }
+      if (out.empty())
+      {
+        return "env_default";
+      }
+      return out;
+    }
+
     class LambdaTask final : public CefTask
     {
     public:
@@ -386,6 +406,35 @@ namespace aw
     }
   }
 
+  CefRefPtr<CefRequestContext> MainWindow::GetOrCreateEnvRequestContext(const std::string &env_id)
+  {
+    const std::string effective_env = env_id.empty() ? "env_default" : env_id;
+    auto it = env_request_contexts_.find(effective_env);
+    if (it != env_request_contexts_.end() && it->second)
+    {
+      return it->second;
+    }
+
+    const auto cache_dir =
+        util::GetAppDataDir() / "env_cache" / SanitizeEnvIdForPath(effective_env);
+    try
+    {
+      util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      spdlog::warn("GetOrCreateEnvRequestContext ensure dir failed env={} err={}",
+                   effective_env, e.what());
+    }
+
+    CefRequestContextSettings ctx_settings;
+    const auto cache_path = PathToUtf8(cache_dir);
+    CefString(&ctx_settings.cache_path) = cache_path;
+    auto context = CefRequestContext::CreateContext(ctx_settings, nullptr);
+    env_request_contexts_[effective_env] = context;
+    return context;
+  }
+
   CefRefPtr<CefBrowser> MainWindow::CreateLiveBrowser(const std::string &pane_id,
                                                       const CefRect &bounds,
                                                       std::string *error)
@@ -405,9 +454,46 @@ namespace aw
     CefBrowserSettings web_settings;
     auto handler = new ClientHandler(BrowserRole::kWeb, this, nullptr, pane_id);
     live_handlers_[pane_id] = handler;
+    std::string env_id = "env_default";
+    if (store_worker_ && !pane_id.empty())
+    {
+      auto future = store_worker_->Post([pane_id](store::StoreApi &api)
+                                        {
+        std::string err;
+        const auto binding = api.GetPaneEnvironmentBinding(pane_id, &err);
+        if (binding && !binding->env_id.empty())
+        {
+          return binding->env_id;
+        }
+        std::vector<store::EnvironmentRow> envs;
+        if (api.ListEnvironments(&envs, &err))
+        {
+          for (const auto& env : envs)
+          {
+            if (env.is_default)
+            {
+              return env.env_id;
+            }
+          }
+          if (!envs.empty())
+          {
+            return envs.front().env_id;
+          }
+        }
+        return std::string("env_default"); });
+      try
+      {
+        env_id = future.get();
+      }
+      catch (const std::exception &e)
+      {
+        spdlog::warn("CreateLiveBrowser env lookup failed pane={} err={}", pane_id, e.what());
+      }
+    }
+    auto request_context = GetOrCreateEnvRequestContext(env_id);
     auto browser =
         CefBrowserHost::CreateBrowserSync(web_info, handler, "about:blank",
-                                          web_settings, nullptr, nullptr);
+                                          web_settings, nullptr, request_context);
     if (!browser && error)
     {
       *error = "CreateBrowserSync failed";

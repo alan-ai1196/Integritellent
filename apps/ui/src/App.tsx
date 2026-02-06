@@ -247,6 +247,29 @@ type DesktopEdge = {
   updated_at_ms: number;
 };
 
+type EnvironmentRow = {
+  env_id: string;
+  name: string;
+  is_default: boolean;
+  metadata?: Record<string, any> | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+type PaneEnvironmentBinding = {
+  pane_id: string;
+  env_id: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+type EnvStateResponse = {
+  ok: boolean;
+  default_env_id?: string | null;
+  environments?: EnvironmentRow[];
+  pane_env_bindings?: PaneEnvironmentBinding[];
+};
+
 type DesktopNode = {
   node_id: string;
   workspace_id: string;
@@ -724,6 +747,9 @@ export function App() {
   const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
   const [desktopNodes, setDesktopNodes] = useState<DesktopNode[]>([]);
   const [desktopEdges, setDesktopEdges] = useState<DesktopEdge[]>([]);
+  const [environments, setEnvironments] = useState<EnvironmentRow[]>([]);
+  const [defaultEnvId, setDefaultEnvId] = useState<string>("env_default");
+  const [paneEnvBindings, setPaneEnvBindings] = useState<Record<string, string>>({});
   const [desktopCamera, setDesktopCamera] = useState<DesktopCameraState>(() =>
     createDesktopCamera()
   );
@@ -2178,10 +2204,86 @@ export function App() {
       setActiveTabId(resp.active_tab_id ?? "");
       setLiveStates(normalizeLiveStates(resp.live ?? null));
       await loadDesktopGraphState(nextWorkspaceId);
+      await loadEnvState();
     } catch (e) {
       setWorkbenchError((e as Error).message);
     } finally {
       setWorkbenchLoading(false);
+    }
+  }
+
+  async function loadEnvState() {
+    try {
+      const resp = await nativeCall<EnvStateResponse>("env.list");
+      if (!resp.ok) return;
+      const envs = resp.environments ?? [];
+      const bindings = resp.pane_env_bindings ?? [];
+      const map: Record<string, string> = {};
+      for (const row of bindings) {
+        if (row.pane_id && row.env_id) {
+          map[row.pane_id] = row.env_id;
+        }
+      }
+      setEnvironments(envs);
+      setPaneEnvBindings(map);
+      const fallbackDefault =
+        envs.find((env) => env.is_default)?.env_id || envs[0]?.env_id || "env_default";
+      setDefaultEnvId(resp.default_env_id || fallbackDefault);
+    } catch {
+      // env.list may be unavailable before migration lands.
+    }
+  }
+
+  function effectiveDefaultEnvId() {
+    return (
+      defaultEnvId ||
+      environments.find((env) => env.is_default)?.env_id ||
+      environments[0]?.env_id ||
+      "env_default"
+    );
+  }
+
+  async function bindPaneToEnvironment(paneId: string, envId: string) {
+    if (!paneId || !envId) return;
+    try {
+      const resp = await nativeCall<{ ok: boolean; binding?: PaneEnvironmentBinding }>(
+        "env.bindPane",
+        { pane_id: paneId, env_id: envId }
+      );
+      if (resp?.ok && resp.binding) {
+        setPaneEnvBindings((prev) => ({ ...prev, [resp.binding!.pane_id]: resp.binding!.env_id }));
+      } else {
+        setPaneEnvBindings((prev) => ({ ...prev, [paneId]: envId }));
+      }
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function createEnvironment(name: string) {
+    try {
+      await nativeCall("env.create", { name: name.trim() || "Environment", set_default: false });
+      await loadEnvState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function setDefaultEnvironment(envId: string) {
+    try {
+      await nativeCall("env.setDefault", { env_id: envId });
+      await loadEnvState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function openUrlInEnvironment(envId: string, targetUrl: string) {
+    const created = await createTabFromPopup(targetUrl || DEFAULT_NEW_TAB_URL);
+    if (created) {
+      await bindPaneToEnvironment(created.pane.pane_id, envId);
+      await attachLive(created.pane, { url: created.tab.url_last, silent: true });
+      await refreshLiveState({ silent: true });
     }
   }
 
@@ -2927,6 +3029,7 @@ export function App() {
       console.debug("ui:create-tab-from-popup:pane-created pane_id=", pane.pane_id);
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
 
       // Select the new tab and navigate live
       await selectTab(tab.tab_id, { skipCache: true });
@@ -2941,10 +3044,15 @@ export function App() {
     }
   }
 
-  async function createWorkbenchTab() {
+  async function createWorkbenchTab(forceEnvPicker = false) {
     console.debug("ui:create-tab:start");
     if (!activeWorkspaceId) {
       setWorkspaceActionError("Create a workspace first.");
+      return;
+    }
+    if (forceEnvPicker) {
+      const target = encodeURIComponent(DEFAULT_NEW_TAB_URL);
+      await createTabFromPopup(`app://env/select?target=${target}`);
       return;
     }
     setWorkspaceActionError("");
@@ -2978,6 +3086,7 @@ export function App() {
       console.debug("ui:create-tab:pane-created pane_id=", pane.pane_id);
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
 
       // Select the new tab (making it activeTab)
       await selectTab(tab.tab_id, { skipCache: true });
@@ -3250,6 +3359,7 @@ export function App() {
       const pane = resp.pane;
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
       await focusPane(pane.pane_id);
       const tab = workbenchTabs.find((row) => row.tab_id === tabId);
       await ensureLiveForPane(pane, { url: tab?.url_last });
@@ -4101,6 +4211,24 @@ export function App() {
                             },
                             onCreateWorkspace: () => {
                               void createWorkspace();
+                            },
+                            environments: environments.map((env) => ({
+                              env_id: env.env_id,
+                              name: env.name,
+                              is_default: env.is_default,
+                            })),
+                            paneEnvId: paneEnvBindings[pane.pane_id] || defaultEnvId,
+                            onCreateEnvironment: (name) => {
+                              void createEnvironment(name);
+                            },
+                            onSetDefaultEnvironment: (envId) => {
+                              void setDefaultEnvironment(envId);
+                            },
+                            onBindPaneEnvironment: (paneId, envId) => {
+                              void bindPaneToEnvironment(paneId, envId);
+                            },
+                            onOpenUrlInEnvironment: (envId, targetUrl) => {
+                              void openUrlInEnvironment(envId, targetUrl);
                             },
                             uiSettings: {
                               search_engine_url_template: searchEngineUrlTemplate,
@@ -6170,6 +6298,7 @@ export function App() {
           is_focused: true
         });
         paneId = resp.pane.pane_id;
+        await bindPaneToEnvironment(paneId, effectiveDefaultEnvId());
       } else {
         await nativeCall("pane.focus", { workspace_id: workspaceId, pane_id: paneId });
       }
@@ -6919,7 +7048,7 @@ export function App() {
               <div className="sidebar-section-body">
                 <button
                   className="sidebar-link"
-                  onClick={() => void createWorkbenchTab()}
+                  onClick={(event) => void createWorkbenchTab(event.shiftKey)}
                   disabled={!activeWorkspaceId}
                 >
                   New tab

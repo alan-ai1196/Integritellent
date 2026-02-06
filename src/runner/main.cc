@@ -211,6 +211,7 @@ namespace aw::runner
     bool icon_state_selfcheck = false;
     bool dock_selfcheck = false;
     bool graph_link_spawn_selfcheck = false;
+    bool env_isolation_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
@@ -331,6 +332,11 @@ namespace aw::runner
       if (a == L"--graph-link-spawn-selfcheck")
       {
         out.graph_link_spawn_selfcheck = true;
+        continue;
+      }
+      if (a == L"--env-isolation-selfcheck")
+      {
+        out.env_isolation_selfcheck = true;
         continue;
       }
       if (a == L"--snapshot-selfcheck")
@@ -685,6 +691,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
     printf("  IntegritellentRunner.exe --dock-selfcheck\n");
     printf("  IntegritellentRunner.exe --graph-link-spawn-selfcheck\n");
+    printf("  IntegritellentRunner.exe --env-isolation-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
@@ -6178,6 +6185,320 @@ namespace aw::runner
     return result.ok;
   }
 
+  bool RunEnvIsolationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                std::string *report,
+                                std::string *error)
+  {
+    const auto run_id =
+        "env_isolation_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+    Output out;
+    std::vector<std::string> lines;
+
+    auto fail = [&](const std::string& msg) {
+      throw std::runtime_error(msg);
+    };
+    auto sanitize_env_id_for_path = [](const std::string& env_id) {
+      std::string out;
+      out.reserve(env_id.size());
+      for (char ch : env_id) {
+        const bool ok =
+            (ch >= 'a' && ch <= 'z') ||
+            (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') ||
+            ch == '-' || ch == '_';
+        out.push_back(ok ? ch : '_');
+      }
+      if (out.empty()) {
+        return std::string("env_default");
+      }
+      return out;
+    };
+
+    try
+    {
+      std::string err;
+      if (!aw::store::SeedWorkspace(api, &err))
+      {
+        fail(err.empty() ? "SeedWorkspace failed" : err);
+      }
+
+      int schema_version = 0;
+      if (!api.GetSchemaVersion(&schema_version, &err))
+      {
+        fail(err.empty() ? "GetSchemaVersion failed" : err);
+      }
+      if (schema_version < 10)
+      {
+        fail("schema version < 10 after env migration");
+      }
+      lines.push_back("schema_version=" + std::to_string(schema_version));
+
+      std::vector<aw::store::EnvironmentRow> environments;
+      if (!api.ListEnvironments(&environments, &err))
+      {
+        fail(err.empty() ? "ListEnvironments failed" : err);
+      }
+      if (environments.empty())
+      {
+        fail("no environments found after migration");
+      }
+      std::string bootstrap_default;
+      int bootstrap_default_count = 0;
+      for (const auto &env : environments)
+      {
+        if (env.is_default)
+        {
+          bootstrap_default_count += 1;
+          if (bootstrap_default.empty())
+          {
+            bootstrap_default = env.env_id;
+          }
+        }
+      }
+      if (bootstrap_default_count != 1 || bootstrap_default.empty())
+      {
+        fail("expected exactly one default environment after migration");
+      }
+      lines.push_back("bootstrap_default_env=" + bootstrap_default);
+
+      aw::store::EnvironmentRow env_a;
+      if (!api.CreateEnvironment("Isolated A", false, &env_a, &err))
+      {
+        fail(err.empty() ? "CreateEnvironment A failed" : err);
+      }
+      aw::store::EnvironmentRow env_b;
+      if (!api.CreateEnvironment("Isolated B", false, &env_b, &err))
+      {
+        fail(err.empty() ? "CreateEnvironment B failed" : err);
+      }
+      if (env_a.env_id == env_b.env_id)
+      {
+        fail("environment ids are not unique");
+      }
+
+      if (!api.SetDefaultEnvironment(env_a.env_id, &err))
+      {
+        fail(err.empty() ? "SetDefaultEnvironment failed" : err);
+      }
+      environments.clear();
+      if (!api.ListEnvironments(&environments, &err))
+      {
+        fail(err.empty() ? "ListEnvironments after set default failed" : err);
+      }
+      int default_count = 0;
+      bool default_is_a = false;
+      for (const auto &env : environments)
+      {
+        if (env.is_default)
+        {
+          default_count += 1;
+          if (env.env_id == env_a.env_id)
+          {
+            default_is_a = true;
+          }
+        }
+      }
+      if (default_count != 1 || !default_is_a)
+      {
+        fail("default environment did not switch to env_a");
+      }
+      lines.push_back("set_default_ok=true");
+
+      aw::store::WorkspaceRow ws;
+      if (!api.CreateWorkspace("Env Isolation Selfcheck", std::nullopt, std::nullopt,
+                               false, &ws, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      aw::store::TabRow tab_a;
+      if (!api.CreateTab(ws.workspace_id, "Env A Tab", "https://example.com/a",
+                         "#16a34a", "live_loading", std::nullopt, std::nullopt,
+                         &tab_a, &err))
+      {
+        fail(err.empty() ? "CreateTab A failed" : err);
+      }
+      aw::store::PaneRow pane_a;
+      if (!api.CreatePane(ws.workspace_id, tab_a.tab_id, 20, 20, 420, 280,
+                          std::nullopt, true, &pane_a, &err))
+      {
+        fail(err.empty() ? "CreatePane A failed" : err);
+      }
+
+      aw::store::TabRow tab_b;
+      if (!api.CreateTab(ws.workspace_id, "Env B Tab", "https://example.com/b",
+                         "#2563eb", "live_loading", std::nullopt, std::nullopt,
+                         &tab_b, &err))
+      {
+        fail(err.empty() ? "CreateTab B failed" : err);
+      }
+      aw::store::PaneRow pane_b;
+      if (!api.CreatePane(ws.workspace_id, tab_b.tab_id, 80, 80, 420, 280,
+                          std::nullopt, false, &pane_b, &err))
+      {
+        fail(err.empty() ? "CreatePane B failed" : err);
+      }
+
+      aw::store::PaneEnvBindingRow binding_a;
+      if (!api.BindPaneToEnvironment(pane_a.pane_id, env_a.env_id, &binding_a, &err))
+      {
+        fail(err.empty() ? "BindPaneToEnvironment A failed" : err);
+      }
+      aw::store::PaneEnvBindingRow binding_b;
+      if (!api.BindPaneToEnvironment(pane_b.pane_id, env_b.env_id, &binding_b, &err))
+      {
+        fail(err.empty() ? "BindPaneToEnvironment B failed" : err);
+      }
+
+      auto check_a = api.GetPaneEnvironmentBinding(pane_a.pane_id, &err);
+      if (!check_a || check_a->env_id != env_a.env_id)
+      {
+        fail(err.empty() ? "pane A binding not persisted" : err);
+      }
+      auto check_b = api.GetPaneEnvironmentBinding(pane_b.pane_id, &err);
+      if (!check_b || check_b->env_id != env_b.env_id)
+      {
+        fail(err.empty() ? "pane B binding not persisted" : err);
+      }
+      lines.push_back("legacy_pane_bindings_ok=true");
+
+      aw::store::DesktopNodeRow node_only_pane;
+      if (!api.CreateDesktopNode(ws.workspace_id, "pane", "closed",
+                                 std::optional<std::string>("Node-only pane"),
+                                 std::optional<std::string>("https://example.com/node"),
+                                 std::nullopt, std::nullopt,
+                                 std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                 140.0, 140.0, 420.0, 280.0,
+                                 std::nullopt, false, std::nullopt,
+                                 &node_only_pane, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode pane failed" : err);
+      }
+      aw::store::PaneEnvBindingRow node_binding;
+      if (!api.BindPaneToEnvironment(node_only_pane.node_id, env_b.env_id, &node_binding, &err))
+      {
+        fail(err.empty() ? "BindPaneToEnvironment node failed" : err);
+      }
+      auto check_node = api.GetPaneEnvironmentBinding(node_only_pane.node_id, &err);
+      if (!check_node || check_node->env_id != env_b.env_id)
+      {
+        fail(err.empty() ? "node-only pane binding not persisted" : err);
+      }
+      lines.push_back("desktop_node_binding_ok=true");
+
+      const auto appdata_dir = aw::util::GetAppDataDir();
+      const auto cache_a = appdata_dir / "env_cache" / sanitize_env_id_for_path(env_a.env_id);
+      const auto cache_b = appdata_dir / "env_cache" / sanitize_env_id_for_path(env_b.env_id);
+      if (cache_a == cache_b)
+      {
+        fail("env cache path collision detected");
+      }
+      aw::util::EnsureDir(cache_a);
+      aw::util::EnsureDir(cache_b);
+
+      std::string io_err;
+      if (!WriteFileToString(cache_a / "probe.txt", "env=" + env_a.env_id, &io_err))
+      {
+        fail(io_err.empty() ? "failed to write cache A probe" : io_err);
+      }
+      if (!WriteFileToString(cache_b / "probe.txt", "env=" + env_b.env_id, &io_err))
+      {
+        fail(io_err.empty() ? "failed to write cache B probe" : io_err);
+      }
+      std::string probe_a;
+      std::string probe_b;
+      if (!ReadFileToString(cache_a / "probe.txt", &probe_a, &io_err))
+      {
+        fail(io_err.empty() ? "failed to read cache A probe" : io_err);
+      }
+      if (!ReadFileToString(cache_b / "probe.txt", &probe_b, &io_err))
+      {
+        fail(io_err.empty() ? "failed to read cache B probe" : io_err);
+      }
+      if (probe_a == probe_b)
+      {
+        fail("env cache probes are identical");
+      }
+      lines.push_back("cache_path_isolation_ok=true");
+      lines.push_back("cache_a=" + cache_a.string());
+      lines.push_back("cache_b=" + cache_b.string());
+
+      std::vector<aw::store::PaneEnvBindingRow> all_bindings;
+      if (!api.ListPaneEnvironmentBindings(&all_bindings, &err))
+      {
+        fail(err.empty() ? "ListPaneEnvironmentBindings failed" : err);
+      }
+      lines.push_back("pane_env_bindings=" + std::to_string(all_bindings.size()));
+      lines.push_back("status=ok");
+      out.ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      out.ok = false;
+      out.error = e.what();
+      lines.push_back("status=fail");
+      lines.push_back("error=" + out.error);
+    }
+
+    out.report = std::string("env_isolation_selfcheck=") + (out.ok ? "PASS" : "FAIL");
+    for (const auto& line : lines)
+    {
+      out.report.push_back('\n');
+      out.report.append(line);
+    }
+    return out; });
+
+    const auto result = future.get();
+    worker.StopAndJoin();
+
+    if (report)
+    {
+      *report = result.report;
+    }
+    if (!result.ok && error)
+    {
+      *error = result.error.empty() ? "env isolation selfcheck failed" : result.error;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "env_isolation_selfcheck.txt", result.report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return result.ok;
+  }
+
   bool SetAppDataForRun(const std::filesystem::path &run_root)
   {
     return _wputenv_s(L"APPDATA", run_root.wstring().c_str()) == 0;
@@ -9755,6 +10076,7 @@ int wmain(int argc, wchar_t *argv[])
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
         args.icon_state_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9787,6 +10109,7 @@ int wmain(int argc, wchar_t *argv[])
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.desktop_camera_selfcheck || args.icon_state_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9820,6 +10143,7 @@ int wmain(int argc, wchar_t *argv[])
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.icon_state_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9853,6 +10177,7 @@ int wmain(int argc, wchar_t *argv[])
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9886,6 +10211,7 @@ int wmain(int argc, wchar_t *argv[])
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
         args.icon_state_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9919,6 +10245,7 @@ int wmain(int argc, wchar_t *argv[])
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
         args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9942,6 +10269,39 @@ int wmain(int argc, wchar_t *argv[])
     printf("GRAPH LINK SPAWN SELFCHECK OK\n");
     return 0;
   }
+  if (args.env_isolation_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.snapshot_selfcheck ||
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunEnvIsolationSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("ENV ISOLATION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("ENV ISOLATION SELFCHECK OK\n");
+    return 0;
+  }
   if (args.snapshot_selfcheck)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
@@ -9950,6 +10310,7 @@ int wmain(int argc, wchar_t *argv[])
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9981,6 +10342,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10012,6 +10374,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10043,6 +10406,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10075,6 +10439,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10106,6 +10471,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10137,6 +10503,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10168,6 +10535,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10199,6 +10567,7 @@ int wmain(int argc, wchar_t *argv[])
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10233,6 +10602,7 @@ int wmain(int argc, wchar_t *argv[])
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -10256,6 +10626,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck ||
         args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -10280,6 +10651,7 @@ int wmain(int argc, wchar_t *argv[])
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -10304,6 +10676,7 @@ int wmain(int argc, wchar_t *argv[])
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.livepane_selfcheck || args.dock_selfcheck ||
         args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -10328,6 +10701,7 @@ int wmain(int argc, wchar_t *argv[])
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10356,6 +10730,7 @@ int wmain(int argc, wchar_t *argv[])
       !args.icon_state_selfcheck &&
       !args.dock_selfcheck &&
       !args.graph_link_spawn_selfcheck &&
+      !args.env_isolation_selfcheck &&
       !args.quick_resume_selfcheck &&
       !args.single_instance_selfcheck)
   {
@@ -10670,3 +11045,5 @@ int wmain(int argc, wchar_t *argv[])
   }
   return exit_code;
 }
+
+

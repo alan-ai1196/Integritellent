@@ -199,6 +199,24 @@ class StoreApi {
                               std::vector<LegacyNodeMapRow>* out,
                               std::string* error) const;
 
+  bool CreateEnvironment(const std::string& name,
+                         bool set_default,
+                         EnvironmentRow* out,
+                         std::string* error);
+  bool UpsertEnvironmentRow(const EnvironmentRow& row, std::string* error);
+  std::optional<EnvironmentRow> GetEnvironment(const std::string& env_id,
+                                               std::string* error) const;
+  bool ListEnvironments(std::vector<EnvironmentRow>* out, std::string* error) const;
+  bool SetDefaultEnvironment(const std::string& env_id, std::string* error);
+  bool BindPaneToEnvironment(const std::string& pane_id,
+                             const std::string& env_id,
+                             PaneEnvBindingRow* out,
+                             std::string* error);
+  std::optional<PaneEnvBindingRow> GetPaneEnvironmentBinding(const std::string& pane_id,
+                                                             std::string* error) const;
+  bool ListPaneEnvironmentBindings(std::vector<PaneEnvBindingRow>* out,
+                                   std::string* error) const;
+
   bool QueryView(const std::string& view_id, const ViewQueryParams& params,
                  ViewQueryResult* out, std::string* error) const;
 

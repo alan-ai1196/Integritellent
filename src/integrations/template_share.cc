@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -560,6 +561,18 @@ namespace aw::integrations
         result.error = err.empty() ? "failed to list panes" : err;
         return result;
       }
+      std::vector<store::EnvironmentRow> environments;
+      if (!api.ListEnvironments(&environments, &err))
+      {
+        result.error = err.empty() ? "failed to list environments" : err;
+        return result;
+      }
+      std::vector<store::PaneEnvBindingRow> pane_env_bindings;
+      if (!api.ListPaneEnvironmentBindings(&pane_env_bindings, &err))
+      {
+        result.error = err.empty() ? "failed to list pane env bindings" : err;
+        return result;
+      }
 
       std::sort(tabs.begin(), tabs.end(), [](const store::TabRow &a, const store::TabRow &b)
                 { return a.position < b.position; });
@@ -584,6 +597,34 @@ namespace aw::integrations
         }
       }
       layout["workspace"] = workspace_json;
+      layout["env"] = json::object();
+      layout["env"]["environments"] = json::array();
+      std::string default_env_id;
+      for (const auto &env : environments)
+      {
+        json row = json::object();
+        row["env_id"] = env.env_id;
+        row["name"] = env.name;
+        row["is_default"] = env.is_default;
+        if (env.metadata_json)
+        {
+          if (auto meta = ParseJsonMaybe(env.metadata_json); meta && meta->is_object())
+          {
+            row["metadata"] = *meta;
+          }
+        }
+        layout["env"]["environments"].push_back(std::move(row));
+        if (default_env_id.empty() && env.is_default)
+        {
+          default_env_id = env.env_id;
+        }
+      }
+      if (default_env_id.empty() && !environments.empty())
+      {
+        default_env_id = environments.front().env_id;
+      }
+      layout["env"]["default_env_id"] =
+          default_env_id.empty() ? json(nullptr) : json(default_env_id);
 
       const auto workspace_root = util::GetWorkspaceRootPath(params.workspace_id);
       const bool include_offline = params.include_mhtml || params.include_screenshot;
@@ -668,6 +709,14 @@ namespace aw::integrations
         item["h"] = pane.h;
         item["z_index"] = pane.z_index;
         item["is_focused"] = pane.is_focused;
+        const auto binding_it = std::find_if(
+            pane_env_bindings.begin(), pane_env_bindings.end(),
+            [&](const store::PaneEnvBindingRow &row)
+            { return row.pane_id == pane.pane_id; });
+        if (binding_it != pane_env_bindings.end())
+        {
+          item["env_id"] = binding_it->env_id;
+        }
         layout["panes"].push_back(std::move(item));
       }
 
@@ -696,6 +745,11 @@ namespace aw::integrations
       manifest["safety"] = json{
           {"url_sanitized", params.include_urls},
           {"query_hash_removed", params.include_urls},
+      };
+      manifest["env_metadata"] = json{
+          {"default_env_id", layout["env"].value("default_env_id", json(nullptr))},
+          {"environment_count", static_cast<int>(environments.size())},
+          {"session_blob_encrypted", false},
       };
 
       std::filesystem::path out_dir = params.out_dir;

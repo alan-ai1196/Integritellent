@@ -10,6 +10,12 @@ type WorkspaceSummary = {
   is_default: boolean;
 };
 
+type EnvironmentSummary = {
+  env_id: string;
+  name: string;
+  is_default: boolean;
+};
+
 export type InternalPaneContext = {
   paneId: string;
   tabId: string;
@@ -18,6 +24,12 @@ export type InternalPaneContext = {
   activeWorkspaceId: string;
   onSwitchWorkspace: (workspaceId: string) => void;
   onCreateWorkspace: () => void;
+  environments?: EnvironmentSummary[];
+  paneEnvId?: string | null;
+  onCreateEnvironment?: (name: string) => void;
+  onSetDefaultEnvironment?: (envId: string) => void;
+  onBindPaneEnvironment?: (paneId: string, envId: string) => void;
+  onOpenUrlInEnvironment?: (envId: string, targetUrl: string) => void;
   uiSettings?: {
     search_engine_url_template: string;
     search_engine_presets: string[];
@@ -152,6 +164,91 @@ function InternalSettingsPane({ context }: { context: InternalPaneContext }) {
 }
 
 registerInternalPage("settings", (context) => <InternalSettingsPane context={context} />);
+
+function InternalEnvSelectPane({ context }: { context: InternalPaneContext }) {
+  const [newEnvName, setNewEnvName] = React.useState("");
+  const targetUrl = context.route.query.get("target") || "";
+  const environments = context.environments ?? [];
+
+  return (
+    <div className="internal-pane">
+      <div className="internal-pane-title">Environment Picker</div>
+      <div className="internal-pane-body">
+        <div className="muted">app://env/select</div>
+        {targetUrl ? (
+          <div className="muted">
+            Target URL: <code>{targetUrl}</code>
+          </div>
+        ) : null}
+        <div className="internal-pane-list">
+          {environments.length ? (
+            environments.map((env) => {
+              const active = context.paneEnvId === env.env_id;
+              return (
+                <div
+                  key={env.env_id}
+                  className={`internal-pane-list-item ${active ? "active" : ""}`}
+                >
+                  <span>{env.name}</span>
+                  <div style={{ display: "flex", gap: 6 }}>
+                    <button
+                      onClick={() => context.onBindPaneEnvironment?.(context.paneId, env.env_id)}
+                    >
+                      Use Here
+                    </button>
+                    {targetUrl ? (
+                      <button
+                        onClick={() => context.onOpenUrlInEnvironment?.(env.env_id, targetUrl)}
+                      >
+                        Open Target
+                      </button>
+                    ) : null}
+                    <button onClick={() => context.onSetDefaultEnvironment?.(env.env_id)}>
+                      {env.is_default ? "Default" : "Set Default"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          ) : (
+            <div className="muted">No environment yet.</div>
+          )}
+        </div>
+        <div className="field-row">
+          <span>New environment</span>
+          <input
+            value={newEnvName}
+            onChange={(event) => setNewEnvName(event.target.value)}
+            placeholder="Name"
+          />
+          <button
+            onClick={() => {
+              if (!newEnvName.trim()) return;
+              context.onCreateEnvironment?.(newEnvName.trim());
+              setNewEnvName("");
+            }}
+          >
+            Create
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+registerInternalPage("env", (context) => {
+  if (context.route.path[0] === "select") {
+    return <InternalEnvSelectPane context={context} />;
+  }
+  return (
+    <div className="internal-pane">
+      <div className="internal-pane-title">Environment</div>
+      <div className="internal-pane-body">
+        <div className="muted">Unknown env route.</div>
+      </div>
+    </div>
+  );
+});
 
 export function renderInternalPane(context: InternalPaneContext): React.ReactNode {
   const renderer = pageRegistry.get(context.route.page);

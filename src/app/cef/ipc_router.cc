@@ -1954,6 +1954,28 @@ namespace aw
       return out;
     }
 
+    nlohmann::json EnvironmentRowToJson(const aw::store::EnvironmentRow &row)
+    {
+      nlohmann::json out;
+      out["env_id"] = row.env_id;
+      out["name"] = row.name;
+      out["is_default"] = row.is_default;
+      out["metadata"] = ParseJsonOrNull(row.metadata_json);
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    nlohmann::json PaneEnvBindingRowToJson(const aw::store::PaneEnvBindingRow &row)
+    {
+      nlohmann::json out;
+      out["pane_id"] = row.pane_id;
+      out["env_id"] = row.env_id;
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
     nlohmann::json LivePaneStateToJson(const aw::LivePaneState &state)
     {
       nlohmann::json out;
@@ -3823,6 +3845,132 @@ namespace aw
         }
 
         return ErrorResponse(400, "unsupported vnext action: " + action_type); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.list")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        auto future = worker->Post([](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        std::vector<aw::store::EnvironmentRow> envs;
+        std::vector<aw::store::PaneEnvBindingRow> bindings;
+        if (!api.ListEnvironments(&envs, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListEnvironments failed" : err);
+        }
+        if (!api.ListPaneEnvironmentBindings(&bindings, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListPaneEnvironmentBindings failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["environments"] = nlohmann::json::array();
+        std::string default_env_id;
+        for (const auto& env : envs) {
+          resp["environments"].push_back(EnvironmentRowToJson(env));
+          if (default_env_id.empty() && env.is_default) {
+            default_env_id = env.env_id;
+          }
+        }
+        resp["pane_env_bindings"] = nlohmann::json::array();
+        for (const auto& binding : bindings) {
+          resp["pane_env_bindings"].push_back(PaneEnvBindingRowToJson(binding));
+        }
+        if (default_env_id.empty() && !envs.empty()) {
+          default_env_id = envs.front().env_id;
+        }
+        resp["default_env_id"] =
+            default_env_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(default_env_id);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.create")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto name = params.value("name", std::string("Environment"));
+        const bool set_default = params.value("set_default", false);
+        auto future = worker->Post([name, set_default](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        aw::store::EnvironmentRow env;
+        if (!api.CreateEnvironment(name, set_default, &env, &err)) {
+          return ErrorResponse(500, err.empty() ? "CreateEnvironment failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["environment"] = EnvironmentRowToJson(env);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.setDefault")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto env_id = params.value("env_id", "");
+        if (env_id.empty())
+        {
+          callback->Failure(400, "env.setDefault: env_id is required");
+          return true;
+        }
+        auto future = worker->Post([env_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.SetDefaultEnvironment(env_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "SetDefaultEnvironment failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["env_id"] = env_id;
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.bindPane")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto pane_id = params.value("pane_id", "");
+        const auto env_id = params.value("env_id", "");
+        if (pane_id.empty() || env_id.empty())
+        {
+          callback->Failure(400, "env.bindPane: pane_id and env_id are required");
+          return true;
+        }
+        auto future = worker->Post([pane_id, env_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        aw::store::PaneEnvBindingRow binding;
+        if (!api.BindPaneToEnvironment(pane_id, env_id, &binding, &err)) {
+          return ErrorResponse(500, err.empty() ? "BindPaneToEnvironment failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["binding"] = PaneEnvBindingRowToJson(binding);
+        return OkResponse(resp); });
         StartAsyncResponse(callback, std::move(future));
         return true;
       }
