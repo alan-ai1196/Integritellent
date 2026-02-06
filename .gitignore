@@ -28,3 +28,6 @@ apps/demo-site/dist/
 Thumbs.db
 .vscode/
 .vs/
+
+# local execution state (never commit)
+state.md
