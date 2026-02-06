@@ -86,6 +86,12 @@ namespace aw
                           const std::string &target_url,
                           const std::string &disposition,
                           bool user_gesture);
+    void OnLinkClickRequested(const std::string &opener_pane_id,
+                              const std::string &target_url,
+                              const std::string &anchor_text,
+                              const std::string &source);
+    void InjectLinkCaptureScript(CefRefPtr<CefBrowser> browser,
+                                 const std::string &pane_id);
 
     LiveBrowserManager *live_manager() const { return live_manager_.get(); }
     aw::app::OfflineCacheManager *offline_cache_manager() const

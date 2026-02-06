@@ -415,6 +415,11 @@ textarea {
   stroke-dasharray: 5 4;
 }
 
+.desktop-edge.broken line {
+  stroke: rgba(220, 38, 38, 0.55);
+  stroke-dasharray: 3 4;
+}
+
 .desktop-edge text {
   fill: rgba(15, 23, 42, 0.78);
   font-size: 11px;
@@ -423,6 +428,10 @@ textarea {
   paint-order: stroke;
   stroke: rgba(255, 255, 255, 0.92);
   stroke-width: 3px;
+}
+
+.desktop-edge.broken text {
+  fill: rgba(153, 27, 27, 0.85);
 }
 
 .workbench-empty {

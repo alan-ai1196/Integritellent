@@ -447,6 +447,21 @@ function formatTs(ms?: number | null) {
   return d.toLocaleString();
 }
 
+function formatRelativeMinutes(ms?: number | null) {
+  if (!ms) return "";
+  const diffMs = Date.now() - ms;
+  const diffMin = Math.max(0, Math.floor(diffMs / 60000));
+  if (diffMin < 1) return "just now";
+  if (diffMin === 1) return "1 min ago";
+  if (diffMin < 60) return `${diffMin} min ago`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour === 1) return "1 hour ago";
+  if (diffHour < 24) return `${diffHour} hours ago`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay === 1) return "1 day ago";
+  return `${diffDay} days ago`;
+}
+
 function shortText(value: string, max = 32) {
   if (value.length <= max) return value;
   return `${value.slice(0, max - 3)}...`;
@@ -856,23 +871,39 @@ export function App() {
       zIndex: rect.zIndex,
     })
   );
+  const showBrokenEdges =
+    effectiveDeveloperMode && (activeSection === "Workspace" || activeSection === "Timeline");
   const renderableDesktopEdges = desktopEdges
-    .filter((edge) => !edge.broken)
+    .filter((edge) => !edge.broken || showBrokenEdges)
     .map((edge) => {
       const fromRect = paneScreenRectById.get(edge.from_node_id);
       const toRect = paneScreenRectById.get(edge.to_node_id);
       if (!fromRect || !toRect) {
         return null;
       }
+      const label = (edge.label || edge.source_anchor_text || edge.source_url || "").trim();
+      const relativeTime = formatRelativeMinutes(edge.created_at_ms);
       return {
         id: edge.edge_id,
-        label: (edge.label || edge.source_anchor_text || edge.source_url || "").trim(),
+        label,
+        timeLabel: relativeTime,
+        timeTitle: formatTs(edge.created_at_ms),
         weakened: edge.weakened,
+        broken: edge.broken,
         from: { x: fromRect.x + fromRect.w / 2, y: fromRect.y + fromRect.h / 2 },
         to: { x: toRect.x + toRect.w / 2, y: toRect.y + toRect.h / 2 },
       };
     })
-    .filter((edge): edge is { id: string; label: string; weakened: boolean; from: { x: number; y: number }; to: { x: number; y: number } } =>
+    .filter((edge): edge is {
+      id: string;
+      label: string;
+      timeLabel: string;
+      timeTitle: string;
+      weakened: boolean;
+      broken: boolean;
+      from: { x: number; y: number };
+      to: { x: number; y: number };
+    } =>
       Boolean(edge)
     );
   const hitTestEdges: HitEdge[] = renderableDesktopEdges.map((edge) => ({
@@ -1146,13 +1177,61 @@ export function App() {
         return;
       }
       // Default mode: create a child pane for popup URLs.
-      await createTabFromPopup(url.trim(), opener_pane_id);
+      const openerPane =
+        panesRef.current.find((pane) => pane.pane_id === opener_pane_id) ??
+        workbenchPanes.find((pane) => pane.pane_id === opener_pane_id) ??
+        null;
+      const created = await createTabFromPopup(url.trim(), opener_pane_id);
+      if (created && openerPane) {
+        await createDesktopReferenceEdge(openerPane, created.pane, url.trim(), "");
+      }
     };
     window.addEventListener("popup-open-url", handlePopupOpenUrl);
     return () => {
       window.removeEventListener("popup-open-url", handlePopupOpenUrl);
     };
   }, [activeWorkspaceId, workbenchPanes, workbenchTabs, linkOpenMode]);
+
+  useEffect(() => {
+    const handleLinkClickOpenUrl = async (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        url?: string;
+        opener_pane_id?: string;
+        anchor_text?: string;
+        source?: string;
+      }>;
+      const detail = customEvent.detail || {};
+      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
+      if (!targetUrl) return;
+      const openerPaneId =
+        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
+      const anchorText =
+        typeof detail.anchor_text === "string" ? detail.anchor_text.trim() : "";
+
+      if (linkOpenMode === "here" && openerPaneId) {
+        await openPopupInCurrentPane(targetUrl, openerPaneId);
+        return;
+      }
+
+      const openerPane =
+        panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+        workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+        null;
+      const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
+      if (created && openerPane) {
+        await createDesktopReferenceEdge(
+          openerPane,
+          created.pane,
+          targetUrl,
+          anchorText
+        );
+      }
+    };
+    window.addEventListener("link-click-open-url", handleLinkClickOpenUrl);
+    return () => {
+      window.removeEventListener("link-click-open-url", handleLinkClickOpenUrl);
+    };
+  }, [linkOpenMode, workbenchPanes, workbenchTabs, desktopNodes, desktopEdges]);
 
   useEffect(() => {
     if (!paneIconMenu) return;
@@ -1202,6 +1281,16 @@ export function App() {
   useEffect(() => {
     panesRef.current = workbenchPanes;
   }, [workbenchPanes]);
+
+  useEffect(() => {
+    const reconcile = async () => {
+      for (const tab of workbenchTabs) {
+        if (!tab.tab_id || !tab.url_last) continue;
+        await reconcileEdgeDriftForTab(tab.tab_id, tab.url_last);
+      }
+    };
+    void reconcile();
+  }, [workbenchTabs, desktopEdges, desktopNodes]);
 
   useEffect(() => {
     desktopCameraRef.current = desktopCamera;
@@ -2534,6 +2623,112 @@ export function App() {
     });
   }
 
+  function mergeDesktopEdge(row: DesktopEdge) {
+    setDesktopEdges((prev) => {
+      const byId = new Map(prev.map((edge) => [edge.edge_id, edge]));
+      byId.set(row.edge_id, row);
+      return Array.from(byId.values()).sort((a, b) => a.created_at_ms - b.created_at_ms);
+    });
+  }
+
+  async function updateDesktopEdge(edgeId: string, patch: Partial<DesktopEdge>) {
+    const existing = desktopEdges.find((edge) => edge.edge_id === edgeId);
+    if (!existing) return;
+    const action: Record<string, any> = {
+      type: "edge.update",
+      edge_id: edgeId,
+    };
+    if (patch.label !== undefined) action.label = patch.label;
+    if (patch.source_url !== undefined) action.source_url = patch.source_url;
+    if (patch.source_anchor_text !== undefined) action.source_anchor_text = patch.source_anchor_text;
+    if (patch.weakened !== undefined) action.weakened = patch.weakened;
+    if (patch.broken !== undefined) action.broken = patch.broken;
+    try {
+      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("vnext.applyAction", {
+        action,
+      });
+      if (resp?.ok && resp.edge) {
+        mergeDesktopEdge(resp.edge);
+      } else {
+        mergeDesktopEdge({
+          ...existing,
+          ...patch,
+          updated_at_ms: Date.now(),
+        });
+      }
+    } catch {
+      // Keep UI responsive even if persistence fails; this is reconciled on reload.
+      mergeDesktopEdge({
+        ...existing,
+        ...patch,
+        updated_at_ms: Date.now(),
+      });
+    }
+  }
+
+  async function createDesktopReferenceEdge(
+    openerPane: WorkbenchPane,
+    childPane: WorkbenchPane,
+    sourceUrl: string,
+    anchorText: string
+  ) {
+    if (!activeWorkspaceId) return;
+    const openerTab = workbenchTabs.find((row) => row.tab_id === openerPane.tab_id) ?? null;
+    const childTab = workbenchTabs.find((row) => row.tab_id === childPane.tab_id) ?? null;
+    const fromNode = await ensureDesktopNodeForPane(openerPane, openerTab);
+    const toNode = await ensureDesktopNodeForPane(childPane, childTab);
+    if (!fromNode || !toNode) return;
+
+    const label = (anchorText || sourceUrl).trim();
+    try {
+      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("vnext.applyAction", {
+        action: {
+          type: "edge.create",
+          workspace_id: activeWorkspaceId,
+          from_node_id: fromNode.node_id,
+          to_node_id: toNode.node_id,
+          relation_type: "reference",
+          label,
+          source_url: sourceUrl,
+          source_anchor_text: anchorText || null,
+          weakened: false,
+          broken: false,
+        },
+      });
+      if (resp?.ok && resp.edge) {
+        mergeDesktopEdge(resp.edge);
+      }
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function reconcileEdgeDriftForTab(tabId: string, currentUrl: string) {
+    if (!tabId) return;
+    const normalizedCurrent = normalizeUrlInput(currentUrl);
+    for (const edge of desktopEdges) {
+      if (edge.broken) continue;
+      const toNode = desktopNodes.find((node) => node.node_id === edge.to_node_id);
+      if (!toNode || toNode.source_tab_id !== tabId) continue;
+      const sourceUrl = (edge.source_url || "").trim();
+      if (!sourceUrl) continue;
+      const normalizedSource = normalizeUrlInput(sourceUrl);
+      const shouldWeaken = normalizedCurrent !== normalizedSource;
+      if (edge.weakened === shouldWeaken) continue;
+      await updateDesktopEdge(edge.edge_id, { weakened: shouldWeaken });
+    }
+  }
+
+  async function markNodeEdgesBroken(nodeId: string) {
+    if (!nodeId) return;
+    const related = desktopEdges.filter(
+      (edge) => !edge.broken && (edge.from_node_id === nodeId || edge.to_node_id === nodeId)
+    );
+    for (const edge of related) {
+      await updateDesktopEdge(edge.edge_id, { broken: true });
+    }
+  }
+
   async function ensureDesktopNodeForPane(
     pane: WorkbenchPane,
     tab: WorkbenchTab | null
@@ -2665,7 +2860,10 @@ export function App() {
   }
 
   // Create a new tab + pane from a popup interception (target=_blank, window.open, etc.)
-  async function createTabFromPopup(url: string, openerPaneId?: string) {
+  async function createTabFromPopup(
+    url: string,
+    openerPaneId?: string
+  ): Promise<{ tab: WorkbenchTab; pane: WorkbenchPane } | null> {
     console.debug("ui:create-tab-from-popup:start url=", url, "opener=", openerPaneId);
     if (!activeWorkspaceId) {
       // Need to create a workspace first
@@ -2677,10 +2875,10 @@ export function App() {
         await nativeCall("workspace.switch", { workspace_id: resp.workspace.workspace_id });
         await loadWorkbenchState();
         // Retry with updated state
-        return;
+        return null;
       } catch (e) {
         setWorkspaceActionError((e as Error).message);
-        return;
+        return null;
       }
     }
     setWorkspaceActionError("");
@@ -2735,9 +2933,11 @@ export function App() {
       await focusPane(pane.pane_id);
       await ensureLiveForPane(pane, { url });
       console.debug("ui:create-tab-from-popup:done activeTabId=", tab.tab_id);
+      return { tab, pane };
     } catch (e) {
       console.error("ui:create-tab-from-popup:error", e);
       setWorkspaceActionError((e as Error).message);
+      return null;
     }
   }
 
@@ -2842,6 +3042,7 @@ export function App() {
     );
     try {
       await nativeCall("tab.update", { tab_id: tabId, url_last: nextUrl });
+      await reconcileEdgeDriftForTab(tabId, nextUrl);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2945,6 +3146,9 @@ export function App() {
 
     // 3) finally, call native to delete panes and tab
     try {
+      for (const nodeId of paneNodeIdsToDelete) {
+        await markNodeEdgesBroken(nodeId);
+      }
       await Promise.all(
         panesToDelete.map((p) => nativeCall("pane.delete", { pane_id: p.pane_id }).catch(() => { }))
       );
@@ -3411,6 +3615,9 @@ export function App() {
 
     // 4) finally call native to delete
     try {
+      if (node) {
+        await markNodeEdgesBroken(node.node_id);
+      }
       await nativeCall("pane.delete", { pane_id: paneId });
       if (node) {
         await nativeCall("vnext.applyAction", {
@@ -3531,8 +3738,9 @@ export function App() {
                     {renderableDesktopEdges.map((edge) => (
                       <g
                         key={edge.id}
-                        className={`desktop-edge ${edge.weakened ? "weakened" : ""}`}
+                        className={`desktop-edge ${edge.weakened ? "weakened" : ""} ${edge.broken ? "broken" : ""}`}
                       >
+                        <title>{edge.timeTitle}</title>
                         <line
                           x1={edge.from.x}
                           y1={edge.from.y}
@@ -3544,7 +3752,7 @@ export function App() {
                             x={(edge.from.x + edge.to.x) * 0.5}
                             y={(edge.from.y + edge.to.y) * 0.5}
                           >
-                            {edge.label}
+                            {edge.timeLabel ? `${edge.label} · ${edge.timeLabel}` : edge.label}
                           </text>
                         ) : null}
                       </g>

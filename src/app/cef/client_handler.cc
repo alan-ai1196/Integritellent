@@ -49,6 +49,65 @@ namespace aw
       }
       return true;
     }
+
+    bool ParseLinkCaptureUrl(const std::string &url,
+                             std::string *href,
+                             std::string *anchor_text)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      const auto scheme = CefString(&parts.scheme).ToString();
+      if (scheme != "integritellent-link")
+      {
+        return false;
+      }
+
+      std::string parsed_href;
+      std::string parsed_text;
+      const auto query = CefString(&parts.query).ToString();
+      size_t cursor = 0;
+      while (cursor <= query.size())
+      {
+        const size_t amp = query.find('&', cursor);
+        const std::string pair = query.substr(
+            cursor, amp == std::string::npos ? std::string::npos : amp - cursor);
+        const size_t eq = pair.find('=');
+        std::string key = pair.substr(0, eq);
+        std::string value = eq == std::string::npos ? "" : pair.substr(eq + 1);
+        key = CefURIDecode(key, false, UU_NONE).ToString();
+        value = CefURIDecode(value, false, UU_NONE).ToString();
+        if (key == "href")
+        {
+          parsed_href = value;
+        }
+        else if (key == "text")
+        {
+          parsed_text = value;
+        }
+        if (amp == std::string::npos)
+        {
+          break;
+        }
+        cursor = amp + 1;
+      }
+
+      if (parsed_href.empty())
+      {
+        return false;
+      }
+      if (href)
+      {
+        *href = parsed_href;
+      }
+      if (anchor_text)
+      {
+        *anchor_text = parsed_text;
+      }
+      return true;
+    }
   } // namespace
 
   ClientHandler::ClientHandler(BrowserRole role,
@@ -177,9 +236,37 @@ namespace aw
   bool ClientHandler::OnBeforeBrowse(CefRefPtr<CefBrowser> browser,
                                      CefRefPtr<CefFrame> frame,
                                      CefRefPtr<CefRequest> request,
-                                     bool /*user_gesture*/,
+                                     bool user_gesture,
                                      bool /*is_redirect*/)
   {
+    if (role_ == BrowserRole::kWeb && frame && frame->IsMain() && request)
+    {
+      const auto next_url = request->GetURL().ToString();
+      std::string captured_href;
+      std::string captured_anchor;
+      if (ParseLinkCaptureUrl(next_url, &captured_href, &captured_anchor))
+      {
+        if (main_window_ && !captured_href.empty())
+        {
+          main_window_->OnLinkClickRequested(
+              pane_id_, captured_href, captured_anchor, "js_injected");
+        }
+        return true;
+      }
+
+      const auto transition = static_cast<cef_transition_type_t>(
+          request->GetTransitionType() & TT_SOURCE_MASK);
+      if (user_gesture && transition == TT_LINK && IsHttpUrl(next_url))
+      {
+        if (main_window_)
+        {
+          main_window_->OnLinkClickRequested(
+              pane_id_, next_url, "", "navtype_linkclicked");
+        }
+        return true;
+      }
+    }
+
     if (role_ == BrowserRole::kUi && frame && request)
     {
       const auto current = frame->GetURL().ToString();
@@ -251,6 +338,16 @@ namespace aw
     spdlog::warn("Load error (role={}): {} url={}",
                  role_ == BrowserRole::kUi ? "ui" : "web", errorText.ToString(),
                  failedUrl.ToString());
+  }
+
+  void ClientHandler::OnLoadEnd(CefRefPtr<CefBrowser> browser,
+                                CefRefPtr<CefFrame> frame,
+                                int /*httpStatusCode*/)
+  {
+    if (role_ == BrowserRole::kWeb && main_window_ && frame && frame->IsMain())
+    {
+      main_window_->InjectLinkCaptureScript(browser, pane_id_);
+    }
   }
 
   void ClientHandler::OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,

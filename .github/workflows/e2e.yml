@@ -182,6 +182,25 @@ jobs:
             throw "dock selfcheck failed"
           }
 
+      - name: Run graph link spawn selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $graphRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "graph_link_spawn_selfcheck"
+          New-Item -ItemType Directory -Force -Path $graphRoot | Out-Null
+          $stdoutPath = Join-Path $graphRoot "graph_link_spawn_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --graph-link-spawn-selfcheck --out-dir="$graphRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_GRAPH_LINK_ROOT=$graphRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "graph link spawn selfcheck failed"
+          }
+
       - name: Run share selfcheck
         shell: pwsh
         env:
@@ -350,6 +369,15 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_DOCK_ROOT }}
+
+      - name: Upload graph link spawn selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_GRAPH_LINK_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-graph-link-spawn-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_GRAPH_LINK_ROOT }}
 
       - name: Upload quick-resume selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_QUICK_RESUME_ROOT != ''

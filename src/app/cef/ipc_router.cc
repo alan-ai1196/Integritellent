@@ -3774,6 +3774,42 @@ namespace aw
           return OkResponse(resp);
         }
 
+        if (action_type == "edge.update") {
+          const auto edge_id = action.value("edge_id", "");
+          if (edge_id.empty()) {
+            return ErrorResponse(400, "edge.update: edge_id is required");
+          }
+          auto edge = api.GetDesktopEdge(edge_id, &err);
+          if (!edge) {
+            if (err.empty()) {
+              return ErrorResponse(404, "edge not found");
+            }
+            return ErrorResponse(500, err);
+          }
+
+          if (action.contains("label")) {
+            edge->label = opt_string(action, "label");
+          }
+          if (action.contains("source_url")) {
+            edge->source_url = opt_string(action, "source_url");
+          }
+          if (action.contains("source_anchor_text")) {
+            edge->source_anchor_text = opt_string(action, "source_anchor_text");
+          }
+          if (action.contains("weakened")) {
+            edge->weakened = action.value("weakened", edge->weakened);
+          }
+          if (action.contains("broken")) {
+            edge->broken = action.value("broken", edge->broken);
+          }
+          edge->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopEdgeRow(*edge, &err)) {
+            return ErrorResponse(500, err.empty() ? "UpsertDesktopEdgeRow failed" : err);
+          }
+          resp["edge"] = DesktopEdgeRowToJson(*edge);
+          return OkResponse(resp);
+        }
+
         if (action_type == "edge.delete") {
           const auto edge_id = action.value("edge_id", "");
           if (edge_id.empty()) {

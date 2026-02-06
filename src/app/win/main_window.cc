@@ -623,6 +623,72 @@ namespace aw
     spdlog::info("OnPopupRequested dispatched to UI url={} opener_pane_id={}", target_url, opener_pane_id);
   }
 
+  void MainWindow::OnLinkClickRequested(const std::string &opener_pane_id,
+                                        const std::string &target_url,
+                                        const std::string &anchor_text,
+                                        const std::string &source)
+  {
+    if (!ui_browser_ || target_url.empty())
+    {
+      return;
+    }
+
+    nlohmann::json payload;
+    payload["url"] = target_url;
+    payload["opener_pane_id"] = opener_pane_id;
+    payload["anchor_text"] = anchor_text;
+    payload["source"] = source;
+    const std::string detail = payload.dump();
+    const std::string script =
+        "(function(){ window.dispatchEvent(new CustomEvent('link-click-open-url', { detail: " +
+        detail + " })); })();";
+    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    spdlog::info("OnLinkClickRequested dispatched source={} url={} opener={}",
+                 source, target_url, opener_pane_id);
+  }
+
+  void MainWindow::InjectLinkCaptureScript(CefRefPtr<CefBrowser> browser,
+                                           const std::string &pane_id)
+  {
+    if (!browser || pane_id.empty())
+    {
+      return;
+    }
+    auto frame = browser->GetMainFrame();
+    if (!frame)
+    {
+      return;
+    }
+
+    const std::string pane_json = nlohmann::json(pane_id).dump();
+    const std::string script =
+        "(function(){"
+        "try{"
+        "if(window.__integritellentLinkCaptureInstalled){return;}"
+        "window.__integritellentLinkCaptureInstalled=true;"
+        "const paneId=" +
+        pane_json +
+        ";"
+        "document.addEventListener('click', function(event){"
+        "if(!event||event.defaultPrevented){return;}"
+        "if(event.button!==0){return;}"
+        "if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey){return;}"
+        "let node=event.target;"
+        "while(node&&node.tagName!=='A'){node=node.parentElement;}"
+        "if(!node){return;}"
+        "const href=node.href||node.getAttribute('href')||'';"
+        "if(!href){return;}"
+        "let text=(node.textContent||'').trim();"
+        "if(text.length>240){text=text.slice(0,240);}"
+        "event.preventDefault();"
+        "const payload='pane='+encodeURIComponent(paneId)+'&href='+encodeURIComponent(href)+'&text='+encodeURIComponent(text);"
+        "window.location.href='integritellent-link://click?'+payload;"
+        "}, true);"
+        "}catch(_err){}"
+        "})();";
+    frame->ExecuteJavaScript(script, frame->GetURL(), 0);
+  }
+
   void MainWindow::PersistExternalOpenUrl(const std::string &url)
   {
     if (url.empty())

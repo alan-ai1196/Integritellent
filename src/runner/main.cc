@@ -210,6 +210,7 @@ namespace aw::runner
     bool desktop_camera_selfcheck = false;
     bool icon_state_selfcheck = false;
     bool dock_selfcheck = false;
+    bool graph_link_spawn_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
@@ -325,6 +326,11 @@ namespace aw::runner
       if (a == L"--dock-selfcheck")
       {
         out.dock_selfcheck = true;
+        continue;
+      }
+      if (a == L"--graph-link-spawn-selfcheck")
+      {
+        out.graph_link_spawn_selfcheck = true;
         continue;
       }
       if (a == L"--snapshot-selfcheck")
@@ -678,6 +684,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
     printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
     printf("  IntegritellentRunner.exe --dock-selfcheck\n");
+    printf("  IntegritellentRunner.exe --graph-link-spawn-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
@@ -5507,6 +5514,207 @@ namespace aw::runner
     return ok;
   }
 
+  bool RunGraphLinkSpawnSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                  std::string *report,
+                                  std::string *error)
+  {
+    const auto run_id =
+        "graph_link_spawn_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+      Output out;
+      std::vector<std::string> lines;
+      auto fail = [&](const std::string &msg) { throw std::runtime_error(msg); };
+
+      try
+      {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          fail(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow ws;
+        if (!api.CreateWorkspace("Graph Link Spawn Selfcheck",
+                                 std::nullopt, std::nullopt, false, &ws, &err))
+        {
+          fail(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        aw::store::TabRow parent_tab;
+        if (!api.CreateTab(ws.workspace_id, "Parent", "https://example.com",
+                           "#34d399", "live_loading", std::nullopt, std::nullopt,
+                           &parent_tab, &err))
+        {
+          fail(err.empty() ? "CreateTab parent failed" : err);
+        }
+        aw::store::PaneRow parent_pane;
+        if (!api.CreatePane(ws.workspace_id, parent_tab.tab_id, 20, 20, 420, 280,
+                            std::nullopt, true, &parent_pane, &err))
+        {
+          fail(err.empty() ? "CreatePane parent failed" : err);
+        }
+
+        aw::store::TabRow child_tab;
+        if (!api.CreateTab(ws.workspace_id, "Child", "https://example.com/docs",
+                           "#60a5fa", "live_loading", std::nullopt, std::nullopt,
+                           &child_tab, &err))
+        {
+          fail(err.empty() ? "CreateTab child failed" : err);
+        }
+        aw::store::PaneRow child_pane;
+        if (!api.CreatePane(ws.workspace_id, child_tab.tab_id, 120, 90, 420, 280,
+                            std::nullopt, false, &child_pane, &err))
+        {
+          fail(err.empty() ? "CreatePane child failed" : err);
+        }
+
+        aw::store::DesktopNodeRow parent_node;
+        if (!api.CreateDesktopNode(ws.workspace_id, "pane", "open",
+                                   std::optional<std::string>("Parent"),
+                                   std::optional<std::string>(parent_tab.url_last),
+                                   std::nullopt, std::nullopt,
+                                   std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                   parent_pane.x, parent_pane.y, parent_pane.w, parent_pane.h,
+                                   std::nullopt, true,
+                                   std::optional<std::string>(parent_tab.tab_id),
+                                   &parent_node, &err))
+        {
+          fail(err.empty() ? "CreateDesktopNode parent failed" : err);
+        }
+
+        aw::store::DesktopNodeRow child_node;
+        if (!api.CreateDesktopNode(ws.workspace_id, "pane", "open",
+                                   std::optional<std::string>("Child"),
+                                   std::optional<std::string>(child_tab.url_last),
+                                   std::nullopt, std::nullopt,
+                                   std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                   child_pane.x, child_pane.y, child_pane.w, child_pane.h,
+                                   std::nullopt, false,
+                                   std::optional<std::string>(child_tab.tab_id),
+                                   &child_node, &err))
+        {
+          fail(err.empty() ? "CreateDesktopNode child failed" : err);
+        }
+
+        aw::store::DesktopEdgeRow edge;
+        if (!api.CreateDesktopEdge(ws.workspace_id, parent_node.node_id, child_node.node_id,
+                                   "reference",
+                                   std::optional<std::string>("Docs"),
+                                   std::optional<std::string>("https://example.com/docs"),
+                                   std::optional<std::string>("Docs"),
+                                   false, false, &edge, &err))
+        {
+          fail(err.empty() ? "CreateDesktopEdge failed" : err);
+        }
+        lines.push_back("edge_create_ok=true");
+
+        edge.weakened = true;
+        edge.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopEdgeRow(edge, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopEdgeRow weakened failed" : err);
+        }
+        auto weakened = api.GetDesktopEdge(edge.edge_id, &err);
+        if (!weakened || !weakened->weakened)
+        {
+          fail(err.empty() ? "edge weakened flag not persisted" : err);
+        }
+        lines.push_back("edge_drift_weakened_ok=true");
+
+        if (!api.DeleteDesktopNode(child_node.node_id, &err))
+        {
+          fail(err.empty() ? "DeleteDesktopNode child failed" : err);
+        }
+
+        auto after_delete = api.GetDesktopEdge(edge.edge_id, &err);
+        if (!after_delete)
+        {
+          fail(err.empty() ? "edge missing after child delete" : err);
+        }
+        if (!after_delete->broken)
+        {
+          fail("edge not marked broken after child delete");
+        }
+        lines.push_back("edge_broken_retained_ok=true");
+
+        out.ok = true;
+      }
+      catch (const std::exception &e)
+      {
+        out.ok = false;
+        out.error = e.what();
+      }
+
+      lines.insert(lines.begin(),
+                   out.ok ? "graph_link_spawn_selfcheck=PASS"
+                          : "graph_link_spawn_selfcheck=FAIL");
+      std::string text;
+      for (const auto &line : lines)
+      {
+        text.append(line);
+        text.push_back('\n');
+      }
+      out.report = std::move(text);
+      return out; });
+
+    Output out;
+    try
+    {
+      out = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    if (report)
+    {
+      *report = out.report;
+    }
+    if (!out.ok && error)
+    {
+      *error = out.error.empty() ? "graph link spawn selfcheck failed" : out.error;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "graph_link_spawn_selfcheck.txt", out.report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return out.ok;
+  }
+
   bool RunIconStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                              std::string *report,
                              std::string *error)
@@ -9546,6 +9754,7 @@ int wmain(int argc, wchar_t *argv[])
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
         args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9577,7 +9786,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.desktop_camera_selfcheck || args.icon_state_selfcheck ||
-        args.dock_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9610,7 +9819,7 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.icon_state_selfcheck ||
-        args.dock_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -9643,7 +9852,8 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.dock_selfcheck || args.quick_resume_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9675,7 +9885,8 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.quick_resume_selfcheck ||
+        args.icon_state_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9699,6 +9910,38 @@ int wmain(int argc, wchar_t *argv[])
     printf("DOCK SELFCHECK OK\n");
     return 0;
   }
+  if (args.graph_link_spawn_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunGraphLinkSpawnSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("GRAPH LINK SPAWN SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("GRAPH LINK SPAWN SELFCHECK OK\n");
+    return 0;
+  }
   if (args.snapshot_selfcheck)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
@@ -9706,7 +9949,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9737,6 +9980,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9767,6 +10011,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9797,6 +10042,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9828,6 +10074,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9858,7 +10105,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck ||
-        args.dock_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9889,7 +10136,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9920,7 +10167,8 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.quick_resume_selfcheck)
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.quick_resume_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -9950,6 +10198,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9983,6 +10232,7 @@ int wmain(int argc, wchar_t *argv[])
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -10005,6 +10255,7 @@ int wmain(int argc, wchar_t *argv[])
         args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck ||
         args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -10028,6 +10279,7 @@ int wmain(int argc, wchar_t *argv[])
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -10051,6 +10303,7 @@ int wmain(int argc, wchar_t *argv[])
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
@@ -10074,7 +10327,7 @@ int wmain(int argc, wchar_t *argv[])
         args.export_workspace || args.import_workspace || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -10102,6 +10355,7 @@ int wmain(int argc, wchar_t *argv[])
       !args.desktop_camera_selfcheck &&
       !args.icon_state_selfcheck &&
       !args.dock_selfcheck &&
+      !args.graph_link_spawn_selfcheck &&
       !args.quick_resume_selfcheck &&
       !args.single_instance_selfcheck)
   {

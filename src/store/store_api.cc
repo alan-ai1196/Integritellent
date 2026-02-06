@@ -4292,14 +4292,16 @@ WHERE t.workspace_id = ?1;
     }
     {
       const char *sql =
-          "DELETE FROM desktop_edges WHERE from_node_id=? OR to_node_id=?";
+          "UPDATE desktop_edges SET broken=1, updated_at_ms=? "
+          "WHERE from_node_id=? OR to_node_id=?";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
         return false;
       }
-      sqlite3_bind_text(stmt.stmt, 1, node_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
       sqlite3_bind_text(stmt.stmt, 2, node_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 3, node_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
       {
         return false;
