@@ -41,6 +41,7 @@
 #include "bridge/risk_policy.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/agent_runtime.h"
 #include "integrations/plugin_runtime.h"
 #include "integrations/snapshot_payload.h"
 #include "integrations/storage_governance.h"
@@ -223,6 +224,7 @@ namespace aw::runner
     bool livepane_selfcheck = false;
     bool quick_resume_selfcheck = false;
     bool plugin_selfcheck = false;
+    bool agent_audit_selfcheck = false;
     bool single_instance_selfcheck = false;
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
@@ -389,6 +391,11 @@ namespace aw::runner
       if (a == L"--plugin-selfcheck")
       {
         out.plugin_selfcheck = true;
+        continue;
+      }
+      if (a == L"--agent-audit-selfcheck")
+      {
+        out.agent_audit_selfcheck = true;
         continue;
       }
       if (a == L"--single-instance-selfcheck")
@@ -715,6 +722,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --livepane-selfcheck\n");
     printf("  IntegritellentRunner.exe --quick-resume-selfcheck\n");
     printf("  IntegritellentRunner.exe --plugin-selfcheck\n");
+    printf("  IntegritellentRunner.exe --agent-audit-selfcheck\n");
     printf("  IntegritellentRunner.exe --single-instance-selfcheck\n");
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
@@ -4908,6 +4916,562 @@ namespace aw::runner
         aw::util::EnsureDir(*out_dir);
         std::string write_err;
         ShareWriteTextFile(*out_dir / "plugin_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunAgentAuditSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                              std::string *report,
+                              std::string *error)
+  {
+    struct ActionApplyResult
+    {
+      bool ok = false;
+      int error_code = 500;
+      std::string error;
+      nlohmann::json payload = nlohmann::json::object();
+    };
+
+    const auto run_id =
+        "agent_audit_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &msg)
+    {
+      throw std::runtime_error(msg);
+    };
+
+    bool ok = false;
+    std::string run_error;
+    try
+    {
+      const auto appdata_dir = aw::util::GetAppDataDir();
+      aw::util::EnsureDir(appdata_dir);
+
+      integrations::AgentAuditConfig audit_cfg;
+      audit_cfg.log_path = appdata_dir / "agent_audit" / "actions.agent.jsonl";
+      audit_cfg.user_managed_path = true;
+      audit_cfg.audit_state_reads = true;
+      audit_cfg.audit_user_events = false;
+      audit_cfg.audit_collab_events = false;
+
+      nlohmann::json ui_settings = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(audit_cfg, &ui_settings);
+      const auto ui_settings_path = appdata_dir / "ui_settings.json";
+      std::string io_err;
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(ui_settings), &io_err))
+      {
+        fail(io_err.empty() ? "failed to write ui_settings.json" : io_err);
+      }
+
+      lines.push_back("audit_log_path=" + audit_cfg.log_path.string());
+      lines.push_back("audit_log_user_managed=true");
+
+      auto opt_string = [](const nlohmann::json &obj, const char *key)
+          -> std::optional<std::string>
+      {
+        if (!obj.contains(key) || obj.at(key).is_null())
+        {
+          return std::nullopt;
+        }
+        if (!obj.at(key).is_string())
+        {
+          return std::nullopt;
+        }
+        return obj.at(key).get<std::string>();
+      };
+
+      auto apply_action = [&](aw::store::StoreApi &api,
+                              const nlohmann::json &action) -> ActionApplyResult
+      {
+        auto make_error = [](int code, const std::string &message)
+        {
+          ActionApplyResult out;
+          out.ok = false;
+          out.error_code = code;
+          out.error = message;
+          return out;
+        };
+
+        if (!action.is_object() || !action.contains("type") || !action.at("type").is_string())
+        {
+          return make_error(400, "action.type is required");
+        }
+        const auto action_type = action.at("type").get<std::string>();
+        std::string err;
+
+        if (action_type == "node.create")
+        {
+          const auto workspace_id = action.value("workspace_id", "");
+          if (workspace_id.empty())
+          {
+            return make_error(400, "node.create workspace_id is required");
+          }
+          aw::store::DesktopNodeRow row;
+          if (!api.CreateDesktopNode(
+                  workspace_id,
+                  action.value("node_type", "pane"),
+                  action.value("state", "open"),
+                  opt_string(action, "title"),
+                  opt_string(action, "url"),
+                  opt_string(action, "note"),
+                  opt_string(action, "color"),
+                  action.value("quick_resume_enabled", false),
+                  opt_string(action, "resume_state"),
+                  std::nullopt,
+                  std::nullopt,
+                  opt_string(action, "parent_node_id"),
+                  action.value("x", 0.0),
+                  action.value("y", 0.0),
+                  action.value("w", 960.0),
+                  action.value("h", 640.0),
+                  action.contains("z_index")
+                      ? std::optional<int64_t>(action.value("z_index", 0ll))
+                      : std::nullopt,
+                  action.value("is_focused", false),
+                  opt_string(action, "source_tab_id"),
+                  &row,
+                  &err))
+          {
+            return make_error(500, err.empty() ? "CreateDesktopNode failed" : err);
+          }
+          ActionApplyResult out;
+          out.ok = true;
+          out.payload = nlohmann::json{
+              {"ok", true},
+              {"action_type", action_type},
+              {"node",
+               nlohmann::json{
+                   {"node_id", row.node_id},
+                   {"workspace_id", row.workspace_id},
+                   {"state", row.state},
+                   {"node_type", row.node_type},
+               }},
+          };
+          return out;
+        }
+
+        if (action_type == "node.update")
+        {
+          const auto node_id = action.value("node_id", "");
+          if (node_id.empty())
+          {
+            return make_error(400, "node.update node_id is required");
+          }
+          auto row = api.GetDesktopNode(node_id, &err);
+          if (!row)
+          {
+            return make_error(err.empty() ? 404 : 500, err.empty() ? "node not found" : err);
+          }
+          if (action.contains("state") && action.at("state").is_string())
+          {
+            row->state = action.at("state").get<std::string>();
+          }
+          if (action.contains("title"))
+          {
+            row->title = opt_string(action, "title");
+          }
+          if (action.contains("url"))
+          {
+            row->url = opt_string(action, "url");
+          }
+          row->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*row, &err))
+          {
+            return make_error(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
+          }
+          ActionApplyResult out;
+          out.ok = true;
+          out.payload = nlohmann::json{
+              {"ok", true},
+              {"action_type", action_type},
+              {"node",
+               nlohmann::json{
+                   {"node_id", row->node_id},
+                   {"workspace_id", row->workspace_id},
+                   {"state", row->state},
+                   {"node_type", row->node_type},
+               }},
+          };
+          return out;
+        }
+
+        if (action_type == "edge.create")
+        {
+          const auto workspace_id = action.value("workspace_id", "");
+          const auto from_node_id = action.value("from_node_id", "");
+          const auto to_node_id = action.value("to_node_id", "");
+          if (workspace_id.empty() || from_node_id.empty() || to_node_id.empty())
+          {
+            return make_error(400, "edge.create workspace_id/from_node_id/to_node_id required");
+          }
+          aw::store::DesktopEdgeRow edge;
+          if (!api.CreateDesktopEdge(
+                  workspace_id,
+                  from_node_id,
+                  to_node_id,
+                  action.value("relation_type", "reference"),
+                  opt_string(action, "label"),
+                  opt_string(action, "source_url"),
+                  opt_string(action, "source_anchor_text"),
+                  action.value("weakened", false),
+                  action.value("broken", false),
+                  &edge,
+                  &err))
+          {
+            return make_error(500, err.empty() ? "CreateDesktopEdge failed" : err);
+          }
+          ActionApplyResult out;
+          out.ok = true;
+          out.payload = nlohmann::json{
+              {"ok", true},
+              {"action_type", action_type},
+              {"edge",
+               nlohmann::json{
+                   {"edge_id", edge.edge_id},
+                   {"workspace_id", edge.workspace_id},
+                   {"from_node_id", edge.from_node_id},
+                   {"to_node_id", edge.to_node_id},
+               }},
+          };
+          return out;
+        }
+
+        return make_error(400, "unsupported action type: " + action_type);
+      };
+
+      auto append_audit_entry = [&](const std::string &kind, const nlohmann::json &payload)
+      {
+        nlohmann::json entry;
+        entry["ts"] = NowIsoUtcForLog();
+        entry["level"] = "audit";
+        entry["channel"] = "agent";
+        entry["kind"] = kind;
+        entry["run_id"] = "agent_selfcheck";
+        entry["origin"] = "";
+        entry["url"] = "";
+        entry["adapter_id"] = "";
+        entry["state_id"] = "";
+        entry["payload"] = payload;
+        std::string append_err;
+        if (!integrations::AppendAuditEntry(audit_cfg, entry, &append_err))
+        {
+          fail(append_err.empty() ? "AppendAuditEntry failed" : append_err);
+        }
+      };
+
+      aw::store::StoreDb source_db(aw::store::StoreDbConfig{});
+      const auto source_open = source_db.Open();
+      if (!source_open.ok)
+      {
+        fail(source_open.error.empty() ? "failed to open source db" : source_open.error);
+      }
+      aw::store::StoreApi source_api(&source_db);
+
+      std::string err;
+      aw::store::WorkspaceRow source_workspace;
+      if (!source_api.CreateWorkspace("Agent Source", std::nullopt, std::nullopt, true,
+                                      &source_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace source failed" : err);
+      }
+
+      nlohmann::json action_parent = {
+          {"type", "node.create"},
+          {"workspace_id", source_workspace.workspace_id},
+          {"node_type", "pane"},
+          {"title", "Parent Pane"},
+          {"url", "https://example.com/parent"},
+      };
+      auto parent_result = apply_action(source_api, action_parent);
+      if (!parent_result.ok)
+      {
+        fail(parent_result.error);
+      }
+      const auto parent_node_id =
+          parent_result.payload.at("node").at("node_id").get<std::string>();
+      append_audit_entry("agent.action", nlohmann::json{
+                                             {"agent_id", "selfcheck-agent"},
+                                             {"action", action_parent},
+                                             {"result", parent_result.payload},
+                                             {"ok", true},
+                                         });
+
+      nlohmann::json action_child = {
+          {"type", "node.create"},
+          {"workspace_id", source_workspace.workspace_id},
+          {"node_type", "pane"},
+          {"title", "Child Pane"},
+          {"url", "https://example.com/child"},
+          {"parent_node_id", parent_node_id},
+      };
+      auto child_result = apply_action(source_api, action_child);
+      if (!child_result.ok)
+      {
+        fail(child_result.error);
+      }
+      const auto child_node_id =
+          child_result.payload.at("node").at("node_id").get<std::string>();
+      append_audit_entry("agent.action", nlohmann::json{
+                                             {"agent_id", "selfcheck-agent"},
+                                             {"action", action_child},
+                                             {"result", child_result.payload},
+                                             {"ok", true},
+                                         });
+
+      nlohmann::json action_edge = {
+          {"type", "edge.create"},
+          {"workspace_id", source_workspace.workspace_id},
+          {"from_node_id", parent_node_id},
+          {"to_node_id", child_node_id},
+          {"label", "spawned-from-link"},
+      };
+      auto edge_result = apply_action(source_api, action_edge);
+      if (!edge_result.ok)
+      {
+        fail(edge_result.error);
+      }
+      append_audit_entry("agent.action", nlohmann::json{
+                                             {"agent_id", "selfcheck-agent"},
+                                             {"action", action_edge},
+                                             {"result", edge_result.payload},
+                                             {"ok", true},
+                                         });
+
+      nlohmann::json action_minimize = {
+          {"type", "node.update"},
+          {"node_id", child_node_id},
+          {"state", "minimized"},
+      };
+      auto minimize_result = apply_action(source_api, action_minimize);
+      if (!minimize_result.ok)
+      {
+        fail(minimize_result.error);
+      }
+      append_audit_entry("agent.action", nlohmann::json{
+                                             {"agent_id", "selfcheck-agent"},
+                                             {"action", action_minimize},
+                                             {"result", minimize_result.payload},
+                                             {"ok", true},
+                                         });
+
+      append_audit_entry("agent.action.share_export", nlohmann::json{
+                                                               {"agent_id", "selfcheck-agent"},
+                                                               {"workspace_id", source_workspace.workspace_id},
+                                                               {"export", "share.integrishare"},
+                                                           });
+      append_audit_entry("agent.state_read", nlohmann::json{
+                                                       {"workspace_id", source_workspace.workspace_id},
+                                                       {"node_count", 2},
+                                                       {"edge_count", 1},
+                                                   });
+
+      std::vector<aw::store::DesktopNodeRow> source_nodes;
+      if (!source_api.ListDesktopNodes(source_workspace.workspace_id, &source_nodes, &err))
+      {
+        fail(err.empty() ? "ListDesktopNodes source failed" : err);
+      }
+      std::vector<aw::store::DesktopEdgeRow> source_edges;
+      if (!source_api.ListDesktopEdges(source_workspace.workspace_id, &source_edges, &err))
+      {
+        fail(err.empty() ? "ListDesktopEdges source failed" : err);
+      }
+      const auto minimized_source_count = std::count_if(
+          source_nodes.begin(), source_nodes.end(),
+          [](const aw::store::DesktopNodeRow &row)
+          { return row.state == "minimized"; });
+
+      integrations::AgentEventReadOptions read_opts;
+      read_opts.cursor = 0;
+      read_opts.limit = 200;
+      read_opts.include_agent = true;
+      std::vector<integrations::AgentAuditEvent> events;
+      int64_t next_cursor = 0;
+      if (!integrations::ReadAuditEvents(audit_cfg, read_opts, &events, &next_cursor, &err))
+      {
+        fail(err.empty() ? "ReadAuditEvents failed" : err);
+      }
+      const auto action_event_count = std::count_if(
+          events.begin(), events.end(), [](const integrations::AgentAuditEvent &event)
+          {
+            return event.entry.is_object() &&
+                   event.entry.value("kind", std::string()) == "agent.action";
+          });
+      if (action_event_count < 4)
+      {
+        fail("insufficient agent.action events recorded");
+      }
+
+      const auto replay_db_path = base / "replay" / "workspace" / "integritellent.db";
+      aw::util::EnsureDir(replay_db_path.parent_path());
+      aw::store::StoreDb replay_db(aw::store::StoreDbConfig{replay_db_path});
+      const auto replay_open = replay_db.Open();
+      if (!replay_open.ok)
+      {
+        fail(replay_open.error.empty() ? "failed to open replay db" : replay_open.error);
+      }
+      aw::store::StoreApi replay_api(&replay_db);
+      aw::store::WorkspaceRow replay_workspace;
+      if (!replay_api.CreateWorkspace("Agent Replay", std::nullopt, std::nullopt, true,
+                                      &replay_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace replay failed" : err);
+      }
+
+      integrations::ReplayIdMap id_map;
+      int replay_applied = 0;
+      int replay_failed = 0;
+      for (const auto &event : events)
+      {
+        if (!event.entry.is_object() ||
+            event.entry.value("kind", std::string()) != "agent.action")
+        {
+          continue;
+        }
+        const auto payload = event.entry.value("payload", nlohmann::json::object());
+        if (!payload.is_object() || !payload.contains("action") || !payload.at("action").is_object())
+        {
+          continue;
+        }
+        auto replay_action = payload.at("action");
+        integrations::RewriteActionIdsForReplay(&replay_action, id_map);
+        if (replay_action.contains("workspace_id") && replay_action.at("workspace_id").is_string())
+        {
+          replay_action["workspace_id"] = replay_workspace.workspace_id;
+        }
+        auto replay_result = apply_action(replay_api, replay_action);
+        if (!replay_result.ok)
+        {
+          replay_failed += 1;
+          continue;
+        }
+        replay_applied += 1;
+
+        const auto source_result = payload.value("result", nlohmann::json::object());
+        const auto action_type = replay_action.value("type", "");
+        if (action_type == "node.create" &&
+            source_result.is_object() &&
+            source_result.contains("node") &&
+            source_result.at("node").is_object() &&
+            source_result.at("node").contains("node_id") &&
+            source_result.at("node").at("node_id").is_string() &&
+            replay_result.payload.contains("node") &&
+            replay_result.payload.at("node").is_object() &&
+            replay_result.payload.at("node").contains("node_id") &&
+            replay_result.payload.at("node").at("node_id").is_string())
+        {
+          id_map.node_ids[source_result.at("node").at("node_id").get<std::string>()] =
+              replay_result.payload.at("node").at("node_id").get<std::string>();
+        }
+        if (action_type == "edge.create" &&
+            source_result.is_object() &&
+            source_result.contains("edge") &&
+            source_result.at("edge").is_object() &&
+            source_result.at("edge").contains("edge_id") &&
+            source_result.at("edge").at("edge_id").is_string() &&
+            replay_result.payload.contains("edge") &&
+            replay_result.payload.at("edge").is_object() &&
+            replay_result.payload.at("edge").contains("edge_id") &&
+            replay_result.payload.at("edge").at("edge_id").is_string())
+        {
+          id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
+              replay_result.payload.at("edge").at("edge_id").get<std::string>();
+        }
+      }
+
+      if (replay_failed > 0)
+      {
+        fail("replay failed for one or more agent actions");
+      }
+
+      std::vector<aw::store::DesktopNodeRow> replay_nodes;
+      if (!replay_api.ListDesktopNodes(replay_workspace.workspace_id, &replay_nodes, &err))
+      {
+        fail(err.empty() ? "ListDesktopNodes replay failed" : err);
+      }
+      std::vector<aw::store::DesktopEdgeRow> replay_edges;
+      if (!replay_api.ListDesktopEdges(replay_workspace.workspace_id, &replay_edges, &err))
+      {
+        fail(err.empty() ? "ListDesktopEdges replay failed" : err);
+      }
+      const auto minimized_replay_count = std::count_if(
+          replay_nodes.begin(), replay_nodes.end(),
+          [](const aw::store::DesktopNodeRow &row)
+          { return row.state == "minimized"; });
+
+      if (source_nodes.size() != replay_nodes.size() ||
+          source_edges.size() != replay_edges.size() ||
+          minimized_source_count != minimized_replay_count)
+      {
+        fail("replay result diverges from source state");
+      }
+
+      lines.push_back("source_workspace_id=" + source_workspace.workspace_id);
+      lines.push_back("replay_workspace_id=" + replay_workspace.workspace_id);
+      lines.push_back("source_nodes=" + std::to_string(source_nodes.size()));
+      lines.push_back("source_edges=" + std::to_string(source_edges.size()));
+      lines.push_back("replay_nodes=" + std::to_string(replay_nodes.size()));
+      lines.push_back("replay_edges=" + std::to_string(replay_edges.size()));
+      lines.push_back("action_events=" + std::to_string(action_event_count));
+      lines.push_back("event_cursor=" + std::to_string(next_cursor));
+      lines.push_back("replay_applied=" + std::to_string(replay_applied));
+      lines.push_back("replay_failed=" + std::to_string(replay_failed));
+      lines.push_back("minimized_nodes_source=" + std::to_string(minimized_source_count));
+      lines.push_back("minimized_nodes_replay=" + std::to_string(minimized_replay_count));
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      run_error = e.what();
+      if (error)
+      {
+        *error = run_error;
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("agent_audit_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && !run_error.empty())
+    {
+      report_text += "\nerror=" + run_error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "agent_audit_selfcheck.txt", report_text, &write_err);
       }
       catch (...)
       {
@@ -10986,6 +11550,40 @@ int wmain(int argc, wchar_t *argv[])
     printf("Error: %s\n", args.error.c_str());
     aw::runner::PrintUsage();
     return 2;
+  }
+  if (args.agent_audit_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
+        args.storage_gc_selfcheck || args.quick_resume_selfcheck ||
+        args.plugin_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunAgentAuditSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("AGENT AUDIT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("AGENT AUDIT SELFCHECK OK\n");
+    return 0;
   }
   if (args.workspace_selfcheck)
   {

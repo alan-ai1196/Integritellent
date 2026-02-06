@@ -57,9 +57,52 @@ P1 skeleton for event streaming contract negotiation:
 
 Streaming transport and replay cursors are expanded in later phases.
 
+## P12 Agent API (v1)
+
+P12 adds agent-facing endpoints on the same transport:
+
+- `agent.getState`
+- `agent.applyAction`
+- `agent.subscribeEvents`
+- `agent.replayActions`
+- `agent.configureAudit`
+
+### `agent.getState`
+
+- Returns the same unified graph payload as `vnext.getState`
+- Adds `agent_api_version: "v1"` and `state_scope: "full"`
+- Supports optional read-audit logging (`audit_read` parameter or settings default)
+
+### `agent.applyAction`
+
+- Uses the same action schema as `vnext.applyAction`
+- Every agent action is audit-logged (`kind: agent.action`) with action + result/error
+
+### `agent.subscribeEvents`
+
+- Poll-based stream over JSONL audit log with cursor
+- Response includes:
+  - `subscription_id`
+  - `mode: "poll_jsonl_cursor"`
+  - `cursor` / `next_cursor`
+  - `events[]` (`seq` + `entry`)
+
+### `agent.replayActions`
+
+- Replays logged `agent.action` entries back into store actions
+- Maintains old->new ID remap for node/edge creation actions during replay
+- Supports replaying into an alternate workspace (`target_workspace_id`)
+
+### `agent.configureAudit`
+
+- Configures audit behavior:
+  - custom log path (`log_path`)
+  - state read logging (`audit_state_reads`)
+  - optional user/collab event inclusion flags
+- When custom path is set, logs are user-managed (`gc_managed: false`)
+
 ## Compatibility Strategy
 
 - Legacy methods stay available in P1
 - vNext methods run on the same persistent store
 - Clients can migrate incrementally by switching reads/writes to `vnext.*`
-

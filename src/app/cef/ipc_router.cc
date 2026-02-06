@@ -32,6 +32,7 @@
 #include "include/cef_command_line.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/agent_runtime.h"
 #include "integrations/plugin_runtime.h"
 #include "integrations/snapshot_payload.h"
 #include "integrations/storage_governance.h"
@@ -2072,6 +2073,436 @@ namespace aw
       return out;
     }
 
+    IpcResponse BuildVnextStateResponse(aw::store::StoreApi &api,
+                                        const std::string &requested_workspace_id)
+    {
+      std::string err;
+      std::vector<aw::store::WorkspaceRow> workspaces;
+      if (!api.ListWorkspaces(&workspaces, &err))
+      {
+        return ErrorResponse(500, err.empty() ? "ListWorkspaces failed" : err);
+      }
+
+      std::string workspace_id = requested_workspace_id;
+      if (workspace_id.empty())
+      {
+        const auto settings = LoadUiSettings();
+        if (settings.contains("last_workspace_id") &&
+            settings.at("last_workspace_id").is_string())
+        {
+          workspace_id = settings.at("last_workspace_id").get<std::string>();
+        }
+      }
+      if (workspace_id.empty())
+      {
+        for (const auto &ws : workspaces)
+        {
+          if (ws.is_default)
+          {
+            workspace_id = ws.workspace_id;
+            break;
+          }
+        }
+      }
+      if (workspace_id.empty() && !workspaces.empty())
+      {
+        workspace_id = workspaces.front().workspace_id;
+      }
+
+      std::vector<aw::store::DesktopNodeRow> nodes;
+      std::vector<aw::store::DesktopEdgeRow> edges;
+      std::vector<aw::store::LegacyNodeMapRow> legacy_maps;
+      nlohmann::json folder_items = nlohmann::json::object();
+
+      if (!workspace_id.empty())
+      {
+        if (!api.ListDesktopNodes(workspace_id, &nodes, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
+        }
+        if (!api.ListDesktopEdges(workspace_id, &edges, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "ListDesktopEdges failed" : err);
+        }
+        if (!api.ListLegacyNodeMappings(workspace_id, &legacy_maps, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "ListLegacyNodeMappings failed" : err);
+        }
+        for (const auto &node : nodes)
+        {
+          if (node.node_type != "folder")
+          {
+            continue;
+          }
+          std::vector<aw::store::FolderItemRow> items;
+          if (!api.ListFolderItems(node.node_id, &items, &err))
+          {
+            return ErrorResponse(500, err.empty() ? "ListFolderItems failed" : err);
+          }
+          folder_items[node.node_id] = nlohmann::json::array();
+          for (const auto &item : items)
+          {
+            folder_items[node.node_id].push_back(FolderItemRowToJson(item));
+          }
+        }
+      }
+
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["contract_version"] = "vnext-1";
+      resp["compat_mode"] = "dual-stack";
+      resp["workspaces"] = nlohmann::json::array();
+      for (const auto &ws : workspaces)
+      {
+        resp["workspaces"].push_back(WorkspaceRowToJson(ws));
+      }
+      resp["workspace_id"] = workspace_id.empty() ? nlohmann::json(nullptr)
+                                                  : nlohmann::json(workspace_id);
+      resp["nodes"] = nlohmann::json::array();
+      for (const auto &node : nodes)
+      {
+        resp["nodes"].push_back(DesktopNodeRowToJson(node));
+      }
+      resp["edges"] = nlohmann::json::array();
+      for (const auto &edge : edges)
+      {
+        resp["edges"].push_back(DesktopEdgeRowToJson(edge));
+      }
+      resp["folder_items"] = folder_items;
+      resp["legacy_mappings"] = nlohmann::json::array();
+      for (const auto &mapping : legacy_maps)
+      {
+        resp["legacy_mappings"].push_back(LegacyNodeMapRowToJson(mapping));
+      }
+      return OkResponse(resp);
+    }
+
+    IpcResponse ApplyVnextAction(aw::store::StoreApi &api, const nlohmann::json &action)
+    {
+      auto opt_string = [&](const nlohmann::json &obj, const char *key)
+          -> std::optional<std::string>
+      {
+        if (!obj.contains(key) || obj.at(key).is_null())
+        {
+          return std::nullopt;
+        }
+        if (!obj.at(key).is_string())
+        {
+          return std::nullopt;
+        }
+        return obj.at(key).get<std::string>();
+      };
+
+      auto opt_json_string = [&](const nlohmann::json &obj, const char *key,
+                                 std::string *error) -> std::optional<std::string>
+      {
+        if (!obj.contains(key) || obj.at(key).is_null())
+        {
+          return std::nullopt;
+        }
+        try
+        {
+          return aw::util::DumpCanonical(obj.at(key));
+        }
+        catch (const std::exception &e)
+        {
+          if (error)
+          {
+            *error = e.what();
+          }
+          return std::nullopt;
+        }
+      };
+
+      const auto action_type = action.value("type", "");
+      if (action_type.empty())
+      {
+        return ErrorResponse(400, "action.type is required");
+      }
+
+      std::string err;
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["contract_version"] = "vnext-1";
+      resp["action_type"] = action_type;
+
+      if (action_type == "node.create")
+      {
+        const auto workspace_id = action.value("workspace_id", "");
+        const auto node_type = action.value("node_type", "pane");
+        const auto state = action.value("state", "open");
+        if (workspace_id.empty())
+        {
+          return ErrorResponse(400, "node.create: workspace_id is required");
+        }
+        aw::store::DesktopNodeRow row;
+        if (!api.CreateDesktopNode(
+                workspace_id, node_type, state,
+                opt_string(action, "title"),
+                opt_string(action, "url"),
+                opt_string(action, "note"),
+                opt_string(action, "color"),
+                action.value("quick_resume_enabled", false),
+                opt_string(action, "resume_state"),
+                opt_json_string(action, "last_scroll", &err),
+                opt_json_string(action, "offline_artifacts", &err),
+                opt_string(action, "parent_node_id"),
+                action.value("x", 0.0),
+                action.value("y", 0.0),
+                action.value("w", 960.0),
+                action.value("h", 640.0),
+                action.contains("z_index")
+                    ? std::optional<int64_t>(action.value("z_index", 0ll))
+                    : std::nullopt,
+                action.value("is_focused", false),
+                opt_string(action, "source_tab_id"),
+                &row, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "CreateDesktopNode failed" : err);
+        }
+        resp["node"] = DesktopNodeRowToJson(row);
+        return OkResponse(resp);
+      }
+
+      if (action_type == "node.update")
+      {
+        const auto node_id = action.value("node_id", "");
+        if (node_id.empty())
+        {
+          return ErrorResponse(400, "node.update: node_id is required");
+        }
+        auto row = api.GetDesktopNode(node_id, &err);
+        if (!row)
+        {
+          if (err.empty())
+          {
+            return ErrorResponse(404, "node not found");
+          }
+          return ErrorResponse(500, err);
+        }
+
+        if (action.contains("state"))
+        {
+          if (!action.at("state").is_string())
+          {
+            return ErrorResponse(400, "node.update: state must be string");
+          }
+          row->state = action.at("state").get<std::string>();
+        }
+        if (action.contains("node_type"))
+        {
+          if (!action.at("node_type").is_string())
+          {
+            return ErrorResponse(400, "node.update: node_type must be string");
+          }
+          row->node_type = action.at("node_type").get<std::string>();
+        }
+        if (action.contains("title"))
+        {
+          row->title = opt_string(action, "title");
+        }
+        if (action.contains("url"))
+        {
+          row->url = opt_string(action, "url");
+        }
+        if (action.contains("note"))
+        {
+          row->note = opt_string(action, "note");
+        }
+        if (action.contains("color"))
+        {
+          row->color = opt_string(action, "color");
+        }
+        if (action.contains("quick_resume_enabled"))
+        {
+          if (!action.at("quick_resume_enabled").is_boolean())
+          {
+            return ErrorResponse(400, "node.update: quick_resume_enabled must be boolean");
+          }
+          row->quick_resume_enabled = action.at("quick_resume_enabled").get<bool>();
+        }
+        if (action.contains("resume_state"))
+        {
+          row->resume_state = opt_string(action, "resume_state");
+        }
+        if (action.contains("last_scroll"))
+        {
+          row->last_scroll_json = opt_json_string(action, "last_scroll", &err);
+        }
+        if (action.contains("offline_artifacts"))
+        {
+          row->offline_artifacts_json =
+              opt_json_string(action, "offline_artifacts", &err);
+        }
+        if (action.contains("parent_node_id"))
+        {
+          row->parent_node_id = opt_string(action, "parent_node_id");
+        }
+        if (action.contains("x"))
+        {
+          row->x = action.value("x", row->x);
+        }
+        if (action.contains("y"))
+        {
+          row->y = action.value("y", row->y);
+        }
+        if (action.contains("w"))
+        {
+          row->w = action.value("w", row->w);
+        }
+        if (action.contains("h"))
+        {
+          row->h = action.value("h", row->h);
+        }
+        if (action.contains("z_index"))
+        {
+          row->z_index = action.value("z_index", row->z_index);
+        }
+        if (action.contains("is_focused"))
+        {
+          row->is_focused = action.value("is_focused", row->is_focused);
+        }
+        if (action.contains("source_tab_id"))
+        {
+          row->source_tab_id = opt_string(action, "source_tab_id");
+        }
+        row->updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(*row, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
+        }
+        resp["node"] = DesktopNodeRowToJson(*row);
+        return OkResponse(resp);
+      }
+
+      if (action_type == "node.delete")
+      {
+        const auto node_id = action.value("node_id", "");
+        if (node_id.empty())
+        {
+          return ErrorResponse(400, "node.delete: node_id is required");
+        }
+        if (!api.DeleteDesktopNode(node_id, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "DeleteDesktopNode failed" : err);
+        }
+        resp["deleted_node_id"] = node_id;
+        return OkResponse(resp);
+      }
+
+      if (action_type == "edge.create")
+      {
+        const auto workspace_id = action.value("workspace_id", "");
+        const auto from_node_id = action.value("from_node_id", "");
+        const auto to_node_id = action.value("to_node_id", "");
+        if (workspace_id.empty() || from_node_id.empty() || to_node_id.empty())
+        {
+          return ErrorResponse(400, "edge.create: workspace_id/from_node_id/to_node_id required");
+        }
+        aw::store::DesktopEdgeRow edge;
+        if (!api.CreateDesktopEdge(
+                workspace_id, from_node_id, to_node_id,
+                action.value("relation_type", "reference"),
+                opt_string(action, "label"),
+                opt_string(action, "source_url"),
+                opt_string(action, "source_anchor_text"),
+                action.value("weakened", false),
+                action.value("broken", false),
+                &edge, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "CreateDesktopEdge failed" : err);
+        }
+        resp["edge"] = DesktopEdgeRowToJson(edge);
+        return OkResponse(resp);
+      }
+
+      if (action_type == "edge.update")
+      {
+        const auto edge_id = action.value("edge_id", "");
+        if (edge_id.empty())
+        {
+          return ErrorResponse(400, "edge.update: edge_id is required");
+        }
+        auto edge = api.GetDesktopEdge(edge_id, &err);
+        if (!edge)
+        {
+          if (err.empty())
+          {
+            return ErrorResponse(404, "edge not found");
+          }
+          return ErrorResponse(500, err);
+        }
+
+        if (action.contains("label"))
+        {
+          edge->label = opt_string(action, "label");
+        }
+        if (action.contains("source_url"))
+        {
+          edge->source_url = opt_string(action, "source_url");
+        }
+        if (action.contains("source_anchor_text"))
+        {
+          edge->source_anchor_text = opt_string(action, "source_anchor_text");
+        }
+        if (action.contains("weakened"))
+        {
+          edge->weakened = action.value("weakened", edge->weakened);
+        }
+        if (action.contains("broken"))
+        {
+          edge->broken = action.value("broken", edge->broken);
+        }
+        edge->updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopEdgeRow(*edge, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "UpsertDesktopEdgeRow failed" : err);
+        }
+        resp["edge"] = DesktopEdgeRowToJson(*edge);
+        return OkResponse(resp);
+      }
+
+      if (action_type == "edge.delete")
+      {
+        const auto edge_id = action.value("edge_id", "");
+        if (edge_id.empty())
+        {
+          return ErrorResponse(400, "edge.delete: edge_id is required");
+        }
+        if (!api.DeleteDesktopEdge(edge_id, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "DeleteDesktopEdge failed" : err);
+        }
+        resp["deleted_edge_id"] = edge_id;
+        return OkResponse(resp);
+      }
+
+      return ErrorResponse(400, "unsupported vnext action: " + action_type);
+    }
+
+    void AppendAgentAudit(const nlohmann::json &settings,
+                          const std::string &kind,
+                          const nlohmann::json &payload)
+    {
+      auto config = integrations::ParseAgentAuditConfig(settings);
+      nlohmann::json entry = nlohmann::json::object();
+      entry["ts"] = NowIsoUtc();
+      entry["level"] = "audit";
+      entry["channel"] = "agent";
+      entry["kind"] = kind;
+      entry["run_id"] = "agent_api";
+      entry["origin"] = "";
+      entry["url"] = "";
+      entry["adapter_id"] = "";
+      entry["state_id"] = "";
+      entry["payload"] = payload;
+      std::string ignored;
+      if (!integrations::AppendAuditEntry(config, entry, &ignored))
+      {
+        spdlog::warn("agent audit append failed: {}", ignored);
+      }
+    }
+
     nlohmann::json LivePaneStateToJson(const aw::LivePaneState &state)
     {
       nlohmann::json out;
@@ -3880,7 +4311,7 @@ namespace aw
         return true;
       }
 
-      if (method == "vnext.getState")
+      if (method == "vnext.getState" || method == "agent.getState")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -3888,90 +4319,56 @@ namespace aw
           callback->Failure(409, "store worker not ready");
           return true;
         }
+        const bool is_agent_read = method == "agent.getState";
         const auto requested_workspace_id = params.value("workspace_id", "");
-        auto future = worker->Post([requested_workspace_id](aw::store::StoreApi &api)
+        const bool requested_audit_read = params.value("audit_read", false);
+        const bool has_requested_audit_read = params.contains("audit_read");
+        auto future = worker->Post([requested_workspace_id, is_agent_read,
+                                    requested_audit_read, has_requested_audit_read](aw::store::StoreApi &api)
                                    {
-        std::string err;
-        std::vector<aw::store::WorkspaceRow> workspaces;
-        if (!api.ListWorkspaces(&workspaces, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListWorkspaces failed" : err);
+        auto response = BuildVnextStateResponse(api, requested_workspace_id);
+        if (!response.ok || !is_agent_read) {
+          return response;
         }
 
-        std::string workspace_id = requested_workspace_id;
-        if (workspace_id.empty()) {
-          const auto settings = LoadUiSettings();
-          if (settings.contains("last_workspace_id") &&
-              settings.at("last_workspace_id").is_string()) {
-            workspace_id = settings.at("last_workspace_id").get<std::string>();
-          }
+        nlohmann::json payload;
+        try {
+          payload = util::ParseJsonStrict(response.payload);
+        } catch (...) {
+          return ErrorResponse(500, "agent.getState: invalid internal payload");
         }
-        if (workspace_id.empty()) {
-          for (const auto& ws : workspaces) {
-            if (ws.is_default) {
-              workspace_id = ws.workspace_id;
-              break;
-            }
-          }
-        }
-        if (workspace_id.empty() && !workspaces.empty()) {
-          workspace_id = workspaces.front().workspace_id;
+        payload["agent_api_version"] = "v1";
+        payload["state_scope"] = "full";
+
+        const auto settings = LoadUiSettings();
+        const auto config = integrations::ParseAgentAuditConfig(settings);
+        const bool should_audit_read = has_requested_audit_read
+                                           ? requested_audit_read
+                                           : config.audit_state_reads;
+        if (should_audit_read) {
+          nlohmann::json audit_payload = nlohmann::json::object();
+          audit_payload["workspace_id"] =
+              payload.contains("workspace_id") ? payload.at("workspace_id")
+                                               : nlohmann::json(nullptr);
+          const auto node_count =
+              payload.contains("nodes") && payload.at("nodes").is_array()
+                  ? payload.at("nodes").size()
+                  : static_cast<size_t>(0);
+          const auto edge_count =
+              payload.contains("edges") && payload.at("edges").is_array()
+                  ? payload.at("edges").size()
+                  : static_cast<size_t>(0);
+          audit_payload["node_count"] = node_count;
+          audit_payload["edge_count"] = edge_count;
+          AppendAgentAudit(settings, "agent.state_read", audit_payload);
         }
 
-        std::vector<aw::store::DesktopNodeRow> nodes;
-        std::vector<aw::store::DesktopEdgeRow> edges;
-        std::vector<aw::store::LegacyNodeMapRow> legacy_maps;
-        nlohmann::json folder_items = nlohmann::json::object();
-
-        if (!workspace_id.empty()) {
-          if (!api.ListDesktopNodes(workspace_id, &nodes, &err)) {
-            return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
-          }
-          if (!api.ListDesktopEdges(workspace_id, &edges, &err)) {
-            return ErrorResponse(500, err.empty() ? "ListDesktopEdges failed" : err);
-          }
-          if (!api.ListLegacyNodeMappings(workspace_id, &legacy_maps, &err)) {
-            return ErrorResponse(500, err.empty() ? "ListLegacyNodeMappings failed" : err);
-          }
-          for (const auto& node : nodes) {
-            if (node.node_type != "folder") {
-              continue;
-            }
-            std::vector<aw::store::FolderItemRow> items;
-            if (!api.ListFolderItems(node.node_id, &items, &err)) {
-              return ErrorResponse(500, err.empty() ? "ListFolderItems failed" : err);
-            }
-            auto key = node.node_id;
-            folder_items[key] = nlohmann::json::array();
-            for (const auto& item : items) {
-              folder_items[key].push_back(FolderItemRowToJson(item));
-            }
-          }
+        try {
+          response.payload = util::DumpCanonical(payload);
+        } catch (const std::exception& e) {
+          return ErrorResponse(500, e.what());
         }
-
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["contract_version"] = "vnext-1";
-        resp["compat_mode"] = "dual-stack";
-        resp["workspaces"] = nlohmann::json::array();
-        for (const auto& ws : workspaces) {
-          resp["workspaces"].push_back(WorkspaceRowToJson(ws));
-        }
-        resp["workspace_id"] = workspace_id.empty() ? nlohmann::json(nullptr)
-                                                    : nlohmann::json(workspace_id);
-        resp["nodes"] = nlohmann::json::array();
-        for (const auto& node : nodes) {
-          resp["nodes"].push_back(DesktopNodeRowToJson(node));
-        }
-        resp["edges"] = nlohmann::json::array();
-        for (const auto& edge : edges) {
-          resp["edges"].push_back(DesktopEdgeRowToJson(edge));
-        }
-        resp["folder_items"] = folder_items;
-        resp["legacy_mappings"] = nlohmann::json::array();
-        for (const auto& map : legacy_maps) {
-          resp["legacy_mappings"].push_back(LegacyNodeMapRowToJson(map));
-        }
-        return OkResponse(resp); });
+        return response; });
         StartAsyncResponse(callback, std::move(future));
         return true;
       }
@@ -3991,7 +4388,62 @@ namespace aw
         return true;
       }
 
-      if (method == "vnext.applyAction")
+      if (method == "agent.subscribeEvents")
+      {
+        static std::atomic<uint64_t> g_agent_sub_seq{0};
+        const auto seq = ++g_agent_sub_seq;
+        const int64_t cursor = std::max<int64_t>(0, params.value("cursor", 0ll));
+        const int limit = params.value("limit", 100);
+        const bool has_include_user = params.contains("include_user_events");
+        const bool has_include_collab = params.contains("include_collab_events");
+        const bool include_user_override = params.value("include_user_events", false);
+        const bool include_collab_override = params.value("include_collab_events", false);
+
+        auto future = std::async(std::launch::async, [seq, cursor, limit,
+                                                      has_include_user, has_include_collab,
+                                                      include_user_override,
+                                                      include_collab_override]()
+                                 {
+          const auto settings = LoadUiSettings();
+          const auto config = integrations::ParseAgentAuditConfig(settings);
+
+          integrations::AgentEventReadOptions opts;
+          opts.cursor = cursor;
+          opts.limit = limit;
+          opts.include_agent = true;
+          opts.include_user = has_include_user ? include_user_override : config.audit_user_events;
+          opts.include_collab = has_include_collab ? include_collab_override
+                                                   : config.audit_collab_events;
+
+          std::vector<integrations::AgentAuditEvent> events;
+          int64_t next_cursor = cursor;
+          std::string err;
+          if (!integrations::ReadAuditEvents(config, opts, &events, &next_cursor, &err)) {
+            return ErrorResponse(500, err.empty() ? "agent.subscribeEvents failed" : err);
+          }
+
+          nlohmann::json resp;
+          resp["ok"] = true;
+          resp["agent_api_version"] = "v1";
+          resp["subscription_id"] = "agent_sub_" + std::to_string(seq);
+          resp["mode"] = "poll_jsonl_cursor";
+          resp["cursor"] = cursor;
+          resp["next_cursor"] = next_cursor;
+          resp["events"] = nlohmann::json::array();
+          for (const auto& event : events) {
+            resp["events"].push_back(nlohmann::json{
+                {"seq", event.seq},
+                {"entry", event.entry},
+            });
+          }
+          resp["audit_log_path"] = PathToUtf8(config.log_path);
+          resp["audit_log_user_managed"] = config.user_managed_path;
+          return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "vnext.applyAction" || method == "agent.applyAction")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4005,252 +4457,227 @@ namespace aw
           return true;
         }
         const auto action = params.at("action");
-        const auto action_type = action.value("type", "");
-        if (action_type.empty())
+        const bool is_agent_action = method == "agent.applyAction";
+        const auto agent_id = params.value("agent_id", std::string("default-agent"));
+        auto future = worker->Post([action, is_agent_action, agent_id](aw::store::StoreApi &api)
+                                   {
+        auto response = ApplyVnextAction(api, action);
+        if (is_agent_action) {
+          nlohmann::json audit_payload = nlohmann::json::object();
+          audit_payload["agent_id"] = agent_id;
+          audit_payload["action"] = action;
+          audit_payload["ok"] = response.ok;
+          if (response.ok) {
+            try {
+              audit_payload["result"] = util::ParseJsonStrict(response.payload);
+            } catch (...) {
+              audit_payload["result"] = nlohmann::json::object();
+            }
+          } else {
+            audit_payload["error_code"] = response.error_code;
+            audit_payload["error"] = response.error;
+          }
+          AppendAgentAudit(LoadUiSettings(), "agent.action", audit_payload);
+        }
+        return response; });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "agent.replayActions")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
         {
-          callback->Failure(400, "vnext.applyAction: action.type is required");
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const int64_t from_cursor = std::max<int64_t>(0, params.value("from_cursor", 0ll));
+        const int limit = params.value("limit", 500);
+        const auto target_workspace_id = params.value("target_workspace_id", std::string());
+        auto future = worker->Post([from_cursor, limit, target_workspace_id](aw::store::StoreApi &api)
+                                   {
+          const auto settings = LoadUiSettings();
+          const auto config = integrations::ParseAgentAuditConfig(settings);
+
+          integrations::AgentEventReadOptions read_opts;
+          read_opts.cursor = from_cursor;
+          read_opts.limit = limit;
+          read_opts.include_agent = true;
+          read_opts.include_user = false;
+          read_opts.include_collab = false;
+
+          std::vector<integrations::AgentAuditEvent> events;
+          int64_t next_cursor = from_cursor;
+          std::string err;
+          if (!integrations::ReadAuditEvents(config, read_opts, &events, &next_cursor, &err)) {
+            return ErrorResponse(500, err.empty() ? "agent.replayActions failed to read log"
+                                                  : err);
+          }
+
+          integrations::ReplayIdMap id_map;
+          int applied = 0;
+          int failed = 0;
+          nlohmann::json failures = nlohmann::json::array();
+          for (const auto& event : events) {
+            if (!event.entry.is_object()) {
+              continue;
+            }
+            if (!event.entry.contains("kind") || !event.entry.at("kind").is_string()) {
+              continue;
+            }
+            if (event.entry.at("kind").get<std::string>() != "agent.action") {
+              continue;
+            }
+            const auto payload = event.entry.value("payload", nlohmann::json::object());
+            if (!payload.is_object() ||
+                !payload.contains("action") ||
+                !payload.at("action").is_object()) {
+              continue;
+            }
+
+            auto action = payload.at("action");
+            integrations::RewriteActionIdsForReplay(&action, id_map);
+            if (!target_workspace_id.empty() &&
+                action.contains("workspace_id") &&
+                action.at("workspace_id").is_string()) {
+              action["workspace_id"] = target_workspace_id;
+            }
+
+            const auto result = ApplyVnextAction(api, action);
+            if (!result.ok) {
+              failed += 1;
+              failures.push_back(nlohmann::json{
+                  {"seq", event.seq},
+                  {"error_code", result.error_code},
+                  {"error", result.error},
+              });
+              continue;
+            }
+            applied += 1;
+
+            nlohmann::json replay_result;
+            try {
+              replay_result = util::ParseJsonStrict(result.payload);
+            } catch (...) {
+              replay_result = nlohmann::json::object();
+            }
+            const auto source_result = payload.value("result", nlohmann::json::object());
+            const auto action_type = action.value("type", "");
+            if (action_type == "node.create" &&
+                source_result.is_object() &&
+                source_result.contains("node") &&
+                source_result.at("node").is_object() &&
+                source_result.at("node").contains("node_id") &&
+                source_result.at("node").at("node_id").is_string() &&
+                replay_result.contains("node") &&
+                replay_result.at("node").is_object() &&
+                replay_result.at("node").contains("node_id") &&
+                replay_result.at("node").at("node_id").is_string()) {
+              id_map.node_ids[source_result.at("node").at("node_id").get<std::string>()] =
+                  replay_result.at("node").at("node_id").get<std::string>();
+            }
+            if (action_type == "edge.create" &&
+                source_result.is_object() &&
+                source_result.contains("edge") &&
+                source_result.at("edge").is_object() &&
+                source_result.at("edge").contains("edge_id") &&
+                source_result.at("edge").at("edge_id").is_string() &&
+                replay_result.contains("edge") &&
+                replay_result.at("edge").is_object() &&
+                replay_result.at("edge").contains("edge_id") &&
+                replay_result.at("edge").at("edge_id").is_string()) {
+              id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
+                  replay_result.at("edge").at("edge_id").get<std::string>();
+            }
+          }
+
+          nlohmann::json resp;
+          resp["ok"] = true;
+          resp["agent_api_version"] = "v1";
+          resp["from_cursor"] = from_cursor;
+          resp["next_cursor"] = next_cursor;
+          resp["applied_count"] = applied;
+          resp["failed_count"] = failed;
+          resp["failures"] = failures;
+          resp["target_workspace_id"] =
+              target_workspace_id.empty() ? nlohmann::json(nullptr)
+                                          : nlohmann::json(target_workspace_id);
+          return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "agent.configureAudit")
+      {
+        auto settings = LoadUiSettings();
+        auto config = integrations::ParseAgentAuditConfig(settings);
+        if (params.contains("log_path"))
+        {
+          if (!params.at("log_path").is_string())
+          {
+            callback->Failure(400, "agent.configureAudit: log_path must be string");
+            return true;
+          }
+          const auto log_path_text = params.at("log_path").get<std::string>();
+          if (log_path_text.empty())
+          {
+            config.log_path = util::GetActionsLogPath();
+            config.user_managed_path = false;
+          }
+          else
+          {
+            config.log_path = util::Utf8ToPath(log_path_text);
+            config.user_managed_path = true;
+          }
+        }
+        if (params.contains("audit_state_reads"))
+        {
+          if (!params.at("audit_state_reads").is_boolean())
+          {
+            callback->Failure(400, "agent.configureAudit: audit_state_reads must be boolean");
+            return true;
+          }
+          config.audit_state_reads = params.at("audit_state_reads").get<bool>();
+        }
+        if (params.contains("audit_user_events"))
+        {
+          if (!params.at("audit_user_events").is_boolean())
+          {
+            callback->Failure(400, "agent.configureAudit: audit_user_events must be boolean");
+            return true;
+          }
+          config.audit_user_events = params.at("audit_user_events").get<bool>();
+        }
+        if (params.contains("audit_collab_events"))
+        {
+          if (!params.at("audit_collab_events").is_boolean())
+          {
+            callback->Failure(400, "agent.configureAudit: audit_collab_events must be boolean");
+            return true;
+          }
+          config.audit_collab_events = params.at("audit_collab_events").get<bool>();
+        }
+
+        integrations::ApplyAgentAuditConfigToSettings(config, &settings);
+        std::string err;
+        if (!WriteUiSettings(settings, &err))
+        {
+          callback->Failure(500, err.empty() ? "agent.configureAudit: failed to persist settings"
+                                             : err.c_str());
           return true;
         }
 
-        auto future = worker->Post([action_type, action](aw::store::StoreApi &api)
-                                   {
-        auto opt_string = [&](const nlohmann::json& obj, const char* key)
-            -> std::optional<std::string> {
-          if (!obj.contains(key) || obj.at(key).is_null()) {
-            return std::nullopt;
-          }
-          if (!obj.at(key).is_string()) {
-            return std::nullopt;
-          }
-          return obj.at(key).get<std::string>();
-        };
-
-        auto opt_json_string = [&](const nlohmann::json& obj, const char* key,
-                                   std::string* err) -> std::optional<std::string> {
-          if (!obj.contains(key) || obj.at(key).is_null()) {
-            return std::nullopt;
-          }
-          try {
-            return aw::util::DumpCanonical(obj.at(key));
-          } catch (const std::exception& e) {
-            if (err) {
-              *err = e.what();
-            }
-            return std::nullopt;
-          }
-        };
-
-        std::string err;
         nlohmann::json resp;
         resp["ok"] = true;
-        resp["contract_version"] = "vnext-1";
-        resp["action_type"] = action_type;
-
-        if (action_type == "node.create") {
-          const auto workspace_id = action.value("workspace_id", "");
-          const auto node_type = action.value("node_type", "pane");
-          const auto state = action.value("state", "open");
-          if (workspace_id.empty()) {
-            return ErrorResponse(400, "node.create: workspace_id is required");
-          }
-          aw::store::DesktopNodeRow row;
-          if (!api.CreateDesktopNode(
-                  workspace_id, node_type, state,
-                  opt_string(action, "title"),
-                  opt_string(action, "url"),
-                  opt_string(action, "note"),
-                  opt_string(action, "color"),
-                  action.value("quick_resume_enabled", false),
-                  opt_string(action, "resume_state"),
-                  opt_json_string(action, "last_scroll", &err),
-                  opt_json_string(action, "offline_artifacts", &err),
-                  opt_string(action, "parent_node_id"),
-                  action.value("x", 0.0),
-                  action.value("y", 0.0),
-                  action.value("w", 960.0),
-                  action.value("h", 640.0),
-                  action.contains("z_index")
-                      ? std::optional<int64_t>(action.value("z_index", 0ll))
-                      : std::nullopt,
-                  action.value("is_focused", false),
-                  opt_string(action, "source_tab_id"),
-                  &row, &err)) {
-            return ErrorResponse(500, err.empty() ? "CreateDesktopNode failed" : err);
-          }
-          resp["node"] = DesktopNodeRowToJson(row);
-          return OkResponse(resp);
-        }
-
-        if (action_type == "node.update") {
-          const auto node_id = action.value("node_id", "");
-          if (node_id.empty()) {
-            return ErrorResponse(400, "node.update: node_id is required");
-          }
-          auto row = api.GetDesktopNode(node_id, &err);
-          if (!row) {
-            if (err.empty()) {
-              return ErrorResponse(404, "node not found");
-            }
-            return ErrorResponse(500, err);
-          }
-
-          if (action.contains("state")) {
-            if (!action.at("state").is_string()) {
-              return ErrorResponse(400, "node.update: state must be string");
-            }
-            row->state = action.at("state").get<std::string>();
-          }
-          if (action.contains("node_type")) {
-            if (!action.at("node_type").is_string()) {
-              return ErrorResponse(400, "node.update: node_type must be string");
-            }
-            row->node_type = action.at("node_type").get<std::string>();
-          }
-          if (action.contains("title")) {
-            row->title = opt_string(action, "title");
-          }
-          if (action.contains("url")) {
-            row->url = opt_string(action, "url");
-          }
-          if (action.contains("note")) {
-            row->note = opt_string(action, "note");
-          }
-          if (action.contains("color")) {
-            row->color = opt_string(action, "color");
-          }
-          if (action.contains("quick_resume_enabled")) {
-            if (!action.at("quick_resume_enabled").is_boolean()) {
-              return ErrorResponse(400, "node.update: quick_resume_enabled must be boolean");
-            }
-            row->quick_resume_enabled = action.at("quick_resume_enabled").get<bool>();
-          }
-          if (action.contains("resume_state")) {
-            row->resume_state = opt_string(action, "resume_state");
-          }
-          if (action.contains("last_scroll")) {
-            row->last_scroll_json = opt_json_string(action, "last_scroll", &err);
-          }
-          if (action.contains("offline_artifacts")) {
-            row->offline_artifacts_json =
-                opt_json_string(action, "offline_artifacts", &err);
-          }
-          if (action.contains("parent_node_id")) {
-            row->parent_node_id = opt_string(action, "parent_node_id");
-          }
-          if (action.contains("x")) {
-            row->x = action.value("x", row->x);
-          }
-          if (action.contains("y")) {
-            row->y = action.value("y", row->y);
-          }
-          if (action.contains("w")) {
-            row->w = action.value("w", row->w);
-          }
-          if (action.contains("h")) {
-            row->h = action.value("h", row->h);
-          }
-          if (action.contains("z_index")) {
-            row->z_index = action.value("z_index", row->z_index);
-          }
-          if (action.contains("is_focused")) {
-            row->is_focused = action.value("is_focused", row->is_focused);
-          }
-          if (action.contains("source_tab_id")) {
-            row->source_tab_id = opt_string(action, "source_tab_id");
-          }
-          row->updated_at_ms = NowUnixMs();
-          if (!api.UpsertDesktopNodeRow(*row, &err)) {
-            return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
-          }
-          resp["node"] = DesktopNodeRowToJson(*row);
-          return OkResponse(resp);
-        }
-
-        if (action_type == "node.delete") {
-          const auto node_id = action.value("node_id", "");
-          if (node_id.empty()) {
-            return ErrorResponse(400, "node.delete: node_id is required");
-          }
-          if (!api.DeleteDesktopNode(node_id, &err)) {
-            return ErrorResponse(500, err.empty() ? "DeleteDesktopNode failed" : err);
-          }
-          resp["deleted_node_id"] = node_id;
-          return OkResponse(resp);
-        }
-
-        if (action_type == "edge.create") {
-          const auto workspace_id = action.value("workspace_id", "");
-          const auto from_node_id = action.value("from_node_id", "");
-          const auto to_node_id = action.value("to_node_id", "");
-          if (workspace_id.empty() || from_node_id.empty() || to_node_id.empty()) {
-            return ErrorResponse(400, "edge.create: workspace_id/from_node_id/to_node_id required");
-          }
-          aw::store::DesktopEdgeRow edge;
-          if (!api.CreateDesktopEdge(
-                  workspace_id, from_node_id, to_node_id,
-                  action.value("relation_type", "reference"),
-                  opt_string(action, "label"),
-                  opt_string(action, "source_url"),
-                  opt_string(action, "source_anchor_text"),
-                  action.value("weakened", false),
-                  action.value("broken", false),
-                  &edge, &err)) {
-            return ErrorResponse(500, err.empty() ? "CreateDesktopEdge failed" : err);
-          }
-          resp["edge"] = DesktopEdgeRowToJson(edge);
-          return OkResponse(resp);
-        }
-
-        if (action_type == "edge.update") {
-          const auto edge_id = action.value("edge_id", "");
-          if (edge_id.empty()) {
-            return ErrorResponse(400, "edge.update: edge_id is required");
-          }
-          auto edge = api.GetDesktopEdge(edge_id, &err);
-          if (!edge) {
-            if (err.empty()) {
-              return ErrorResponse(404, "edge not found");
-            }
-            return ErrorResponse(500, err);
-          }
-
-          if (action.contains("label")) {
-            edge->label = opt_string(action, "label");
-          }
-          if (action.contains("source_url")) {
-            edge->source_url = opt_string(action, "source_url");
-          }
-          if (action.contains("source_anchor_text")) {
-            edge->source_anchor_text = opt_string(action, "source_anchor_text");
-          }
-          if (action.contains("weakened")) {
-            edge->weakened = action.value("weakened", edge->weakened);
-          }
-          if (action.contains("broken")) {
-            edge->broken = action.value("broken", edge->broken);
-          }
-          edge->updated_at_ms = NowUnixMs();
-          if (!api.UpsertDesktopEdgeRow(*edge, &err)) {
-            return ErrorResponse(500, err.empty() ? "UpsertDesktopEdgeRow failed" : err);
-          }
-          resp["edge"] = DesktopEdgeRowToJson(*edge);
-          return OkResponse(resp);
-        }
-
-        if (action_type == "edge.delete") {
-          const auto edge_id = action.value("edge_id", "");
-          if (edge_id.empty()) {
-            return ErrorResponse(400, "edge.delete: edge_id is required");
-          }
-          if (!api.DeleteDesktopEdge(edge_id, &err)) {
-            return ErrorResponse(500, err.empty() ? "DeleteDesktopEdge failed" : err);
-          }
-          resp["deleted_edge_id"] = edge_id;
-          return OkResponse(resp);
-        }
-
-        return ErrorResponse(400, "unsupported vnext action: " + action_type); });
-        StartAsyncResponse(callback, std::move(future));
+        resp["agent_api_version"] = "v1";
+        resp["audit_log_path"] = PathToUtf8(config.log_path);
+        resp["audit_log_user_managed"] = config.user_managed_path;
+        resp["audit_state_reads"] = config.audit_state_reads;
+        resp["audit_user_events"] = config.audit_user_events;
+        resp["audit_collab_events"] = config.audit_collab_events;
+        resp["gc_managed"] = !config.user_managed_path;
+        callback->Success(resp.dump());
         return true;
       }
 

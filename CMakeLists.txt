@@ -173,6 +173,8 @@ add_executable(Integritellent WIN32
   src/integrations/support_bundle.h
   src/integrations/storage_governance.cc
   src/integrations/storage_governance.h
+  src/integrations/agent_runtime.cc
+  src/integrations/agent_runtime.h
   src/integrations/plugin_runtime.cc
   src/integrations/plugin_runtime.h
   src/integrations/template_share.cc
@@ -243,6 +245,8 @@ add_executable(IntegritellentRunner
   src/integrations/snapshot_payload.h
   src/integrations/storage_governance.cc
   src/integrations/storage_governance.h
+  src/integrations/agent_runtime.cc
+  src/integrations/agent_runtime.h
   src/integrations/plugin_runtime.cc
   src/integrations/plugin_runtime.h
   src/integrations/template_share.cc

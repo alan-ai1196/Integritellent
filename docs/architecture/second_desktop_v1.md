@@ -33,6 +33,22 @@ P1 establishes the data and contract foundation:
 
 Legacy APIs remain active in P1 (dual-stack period).
 
+## Phase P12 Baseline
+
+P12 extends the runtime with agent/audit/replay primitives:
+
+- Agent IPC v1:
+  - `agent.getState`
+  - `agent.applyAction`
+  - `agent.subscribeEvents`
+  - `agent.replayActions`
+  - `agent.configureAudit`
+- Mandatory action audit logging (`kind: agent.action`)
+- Cursor-based audit event polling from JSONL log
+- Replay pipeline with node/edge id remapping for deterministic re-apply
+- Runner selfcheck:
+  - `--agent-audit-selfcheck`
+
 ## Data Model Summary
 
 `desktop_nodes` is the main entity. Each row contains both content and geometry state:
@@ -67,4 +83,3 @@ vNext responses include:
 - `compat_mode: "dual-stack"` (during migration window)
 
 This allows UI/plugin/agent clients to negotiate behavior without breaking old paths.
-

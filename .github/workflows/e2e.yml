@@ -306,6 +306,23 @@ jobs:
             throw "plugin selfcheck failed"
           }
 
+      - name: Run agent audit selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $agentRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "agent_audit_selfcheck"
+          New-Item -ItemType Directory -Force -Path $agentRoot | Out-Null
+          $stdoutPath = Join-Path $agentRoot "agent_audit_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --agent-audit-selfcheck --out-dir="$agentRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_AGENT_AUDIT_ROOT=$agentRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "agent audit selfcheck failed"
+          }
+
       - name: Run single-instance selfcheck
         shell: pwsh
         run: |
@@ -469,6 +486,15 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_PLUGIN_ROOT }}
+
+      - name: Upload agent audit selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_AGENT_AUDIT_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-agent-audit-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_AGENT_AUDIT_ROOT }}
 
       - name: Upload single-instance selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_SINGLE_INSTANCE_ROOT != ''
