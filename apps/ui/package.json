@@ -9,7 +9,8 @@
     "build": "tsc -p tsconfig.json && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test:url-routing": "node --test --experimental-strip-types tests/paneUrl.test.ts"
+    "test:url-routing": "node --test --experimental-strip-types tests/paneUrl.test.ts",
+    "test:desktop": "node --test --experimental-strip-types tests/desktopCamera.test.ts tests/desktopHitTest.test.ts"
   },
   "dependencies": {
     "react": "^18.3.1",

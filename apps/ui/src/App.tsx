@@ -1,4 +1,16 @@
 import React, { useEffect, useState } from "react";
+import {
+  createDesktopCamera,
+  panDesktopCamera,
+  worldToScreen,
+  zoomDesktopCameraAt,
+  type DesktopCameraState,
+} from "./desktop/camera";
+import {
+  isBlankDesktopPress,
+  type HitEdge,
+  type HitPane,
+} from "./desktop/hitTest";
 import { nativeCall } from "./lib/nativeBridge";
 import { renderInternalPane } from "./routing/internalPages";
 import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
@@ -209,6 +221,27 @@ type WorkbenchPane = {
   is_focused: boolean;
 };
 
+type DesktopEdge = {
+  edge_id: string;
+  workspace_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  relation_type: string;
+  label?: string | null;
+  source_url?: string | null;
+  source_anchor_text?: string | null;
+  weakened: boolean;
+  broken: boolean;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+type VNextStateResponse = {
+  ok: boolean;
+  workspace_id?: string;
+  edges?: DesktopEdge[];
+};
+
 type LivePaneState = {
   attached: boolean;
   pane_id: string | null;
@@ -241,6 +274,13 @@ type PaneDragState = {
   lastY: number;
   lastW: number;
   lastH: number;
+};
+
+type DesktopPanState = {
+  startMouseX: number;
+  startMouseY: number;
+  startCameraX: number;
+  startCameraY: number;
 };
 
 type PaneHeaderEdit =
@@ -620,6 +660,11 @@ export function App() {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>("");
   const [workbenchTabs, setWorkbenchTabs] = useState<WorkbenchTab[]>([]);
   const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
+  const [desktopEdges, setDesktopEdges] = useState<DesktopEdge[]>([]);
+  const [desktopCamera, setDesktopCamera] = useState<DesktopCameraState>(() =>
+    createDesktopCamera()
+  );
+  const [desktopPanActive, setDesktopPanActive] = useState<boolean>(false);
   const [activeTabId, setActiveTabId] = useState<string>("");
   const [workspaceSearch, setWorkspaceSearch] = useState<string>("");
   const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
@@ -681,6 +726,54 @@ export function App() {
   );
   const sortedWorkbenchTabs = [...workbenchTabs].sort((a, b) => a.position - b.position);
   const sortedWorkbenchPanes = [...workbenchPanes].sort((a, b) => a.z_index - b.z_index);
+  const paneScreenRectById = new Map<
+    string,
+    { x: number; y: number; w: number; h: number; zIndex: number }
+  >();
+  for (const pane of sortedWorkbenchPanes) {
+    const screen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
+    paneScreenRectById.set(pane.pane_id, {
+      x: screen.x,
+      y: screen.y,
+      w: pane.w,
+      h: pane.h,
+      zIndex: pane.z_index,
+    });
+  }
+  const hitTestPanes: HitPane[] = Array.from(paneScreenRectById.entries()).map(
+    ([id, rect]) => ({
+      id,
+      x: rect.x,
+      y: rect.y,
+      w: rect.w,
+      h: rect.h,
+      zIndex: rect.zIndex,
+    })
+  );
+  const renderableDesktopEdges = desktopEdges
+    .filter((edge) => !edge.broken)
+    .map((edge) => {
+      const fromRect = paneScreenRectById.get(edge.from_node_id);
+      const toRect = paneScreenRectById.get(edge.to_node_id);
+      if (!fromRect || !toRect) {
+        return null;
+      }
+      return {
+        id: edge.edge_id,
+        label: (edge.label || edge.source_anchor_text || edge.source_url || "").trim(),
+        weakened: edge.weakened,
+        from: { x: fromRect.x + fromRect.w / 2, y: fromRect.y + fromRect.h / 2 },
+        to: { x: toRect.x + toRect.w / 2, y: toRect.y + toRect.h / 2 },
+      };
+    })
+    .filter((edge): edge is { id: string; label: string; weakened: boolean; from: { x: number; y: number }; to: { x: number; y: number } } =>
+      Boolean(edge)
+    );
+  const hitTestEdges: HitEdge[] = renderableDesktopEdges.map((edge) => ({
+    id: edge.id,
+    from: edge.from,
+    to: edge.to,
+  }));
   const workspaceQuery = workspaceSearch.trim().toLowerCase();
   const filteredWorkspaces = [...workspaces]
     .filter((workspace) => {
@@ -720,6 +813,11 @@ export function App() {
   const panesRef = React.useRef<WorkbenchPane[]>([]);
   const draggingTabIdRef = React.useRef<string | null>(null);
   const dragStateRef = React.useRef<PaneDragState | null>(null);
+  const desktopPanRef = React.useRef<DesktopPanState | null>(null);
+  const desktopCameraRef = React.useRef<DesktopCameraState>(desktopCamera);
+  const desktopWasdKeysRef = React.useRef<Set<string>>(new Set());
+  const desktopWasdRafRef = React.useRef<number | null>(null);
+  const desktopWasdLastTsRef = React.useRef<number>(0);
   const paneHeaderEditRef = React.useRef<PaneHeaderEdit>({ kind: "none" });
   const paneHeaderEditInputRef = React.useRef<HTMLInputElement | null>(null);
   const paneHeaderClickTimerRef = React.useRef<number | null>(null);
@@ -816,6 +914,11 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!activeWorkspaceId) return;
+    void loadDesktopGraphState(activeWorkspaceId);
+  }, [activeWorkspaceId]);
+
+  useEffect(() => {
     const handleExitCache = (event: CustomEvent) => {
       const detail = event?.detail as { tab_id?: string; pane_id?: string } | undefined;
       const paneId = typeof detail?.pane_id === "string" ? detail?.pane_id : "";
@@ -899,6 +1002,14 @@ export function App() {
   useEffect(() => {
     panesRef.current = workbenchPanes;
   }, [workbenchPanes]);
+
+  useEffect(() => {
+    desktopCameraRef.current = desktopCamera;
+  }, [desktopCamera]);
+
+  useEffect(() => {
+    queueAllLiveBoundsSync();
+  }, [desktopCamera]);
 
   useEffect(() => {
     const previous = liveStatesRef.current;
@@ -1056,7 +1167,13 @@ export function App() {
           const next = prev.map((pane) => {
             if (!maximizedPanes[pane.pane_id]) return pane;
             changed = true;
-            return { ...pane, x: 0, y: 0, w: nextW, h: nextH };
+            return {
+              ...pane,
+              x: desktopCameraRef.current.x,
+              y: desktopCameraRef.current.y,
+              w: nextW,
+              h: nextH,
+            };
           });
           return changed ? next : prev;
         });
@@ -1071,6 +1188,19 @@ export function App() {
 
   useEffect(() => {
     const handleMove = (event: MouseEvent) => {
+      const pan = desktopPanRef.current;
+      if (pan) {
+        const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+        const dx = (event.clientX - pan.startMouseX) / zoom;
+        const dy = (event.clientY - pan.startMouseY) / zoom;
+        setDesktopCamera((prev) => ({
+          ...prev,
+          x: pan.startCameraX - dx,
+          y: pan.startCameraY - dy,
+        }));
+        return;
+      }
+
       const drag = dragStateRef.current;
       if (!drag) return;
       const pane = panesRef.current.find((item) => item.pane_id === drag.pane_id);
@@ -1081,11 +1211,15 @@ export function App() {
       const minW = 160;
       const minH = 120;
       if (drag.mode === "move") {
-        let nextX = drag.startX + dx;
-        let nextY = drag.startY + dy;
+        const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+        let nextX = drag.startX + dx / zoom;
+        let nextY = drag.startY + dy / zoom;
         if (bounds) {
-          nextX = Math.max(0, Math.min(nextX, bounds.width - drag.startW));
-          nextY = Math.max(0, Math.min(nextY, bounds.height - drag.startH));
+          const camera = desktopCameraRef.current;
+          const maxX = camera.x + Math.max(0, (bounds.width - drag.startW) / zoom);
+          const maxY = camera.y + Math.max(0, (bounds.height - drag.startH) / zoom);
+          nextX = Math.max(camera.x, Math.min(nextX, maxX));
+          nextY = Math.max(camera.y, Math.min(nextY, maxY));
         }
         drag.lastX = nextX;
         drag.lastY = nextY;
@@ -1098,8 +1232,10 @@ export function App() {
         let nextW = drag.startW + dx;
         let nextH = drag.startH + dy;
         if (bounds) {
-          nextW = Math.min(nextW, bounds.width - drag.startX);
-          nextH = Math.min(nextH, bounds.height - drag.startY);
+          const camera = desktopCameraRef.current;
+          const screenPos = worldToScreen({ x: drag.startX, y: drag.startY }, camera);
+          nextW = Math.min(nextW, bounds.width - screenPos.x);
+          nextH = Math.min(nextH, bounds.height - screenPos.y);
         }
         nextW = Math.max(minW, nextW);
         nextH = Math.max(minH, nextH);
@@ -1115,6 +1251,12 @@ export function App() {
     };
 
     const handleUp = () => {
+      if (desktopPanRef.current) {
+        desktopPanRef.current = null;
+        setDesktopPanActive(false);
+        document.body.style.cursor = "";
+      }
+
       const drag = dragStateRef.current;
       if (!drag) return;
       dragStateRef.current = null;
@@ -1137,6 +1279,87 @@ export function App() {
     return () => {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
+    };
+  }, []);
+
+  useEffect(() => {
+    const keyToAxis: Record<string, { x: number; y: number }> = {
+      w: { x: 0, y: -1 },
+      a: { x: -1, y: 0 },
+      s: { x: 0, y: 1 },
+      d: { x: 1, y: 0 },
+    };
+
+    const shouldIgnore = (event: KeyboardEvent) => {
+      if (event.repeat) return true;
+      const target = event.target as HTMLElement | null;
+      if (!target) return false;
+      const tag = target.tagName.toLowerCase();
+      if (target.isContentEditable) return true;
+      if (tag === "input" || tag === "textarea" || tag === "select") return true;
+      return false;
+    };
+
+    const tick = (ts: number) => {
+      if (!desktopWasdKeysRef.current.size) {
+        desktopWasdRafRef.current = null;
+        desktopWasdLastTsRef.current = 0;
+        return;
+      }
+      const lastTs = desktopWasdLastTsRef.current || ts;
+      const dt = Math.max(0, Math.min(0.05, (ts - lastTs) / 1000));
+      desktopWasdLastTsRef.current = ts;
+
+      const speedWorldPerSec = 900;
+      let axisX = 0;
+      let axisY = 0;
+      for (const key of desktopWasdKeysRef.current) {
+        const axis = keyToAxis[key];
+        if (!axis) continue;
+        axisX += axis.x;
+        axisY += axis.y;
+      }
+      if (axisX !== 0 || axisY !== 0) {
+        const len = Math.hypot(axisX, axisY) || 1;
+        const moveX = (axisX / len) * speedWorldPerSec * dt;
+        const moveY = (axisY / len) * speedWorldPerSec * dt;
+        setDesktopCamera((prev) => panDesktopCamera(prev, moveX, moveY));
+      }
+
+      desktopWasdRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const ensureRaf = () => {
+      if (desktopWasdRafRef.current !== null) return;
+      desktopWasdRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!(key in keyToAxis)) return;
+      if (shouldIgnore(event)) return;
+      desktopWasdKeysRef.current.add(key);
+      ensureRaf();
+      event.preventDefault();
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!(key in keyToAxis)) return;
+      desktopWasdKeysRef.current.delete(key);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      desktopWasdKeysRef.current.clear();
+      if (desktopWasdRafRef.current !== null) {
+        window.cancelAnimationFrame(desktopWasdRafRef.current);
+      }
+      desktopWasdRafRef.current = null;
+      desktopWasdLastTsRef.current = 0;
     };
   }, []);
 
@@ -1549,18 +1772,43 @@ export function App() {
     return code || message;
   }
 
+  async function loadDesktopGraphState(workspaceId: string) {
+    if (!workspaceId) {
+      setDesktopEdges([]);
+      return;
+    }
+    try {
+      const resp = await nativeCall<VNextStateResponse>("vnext.getState", {
+        workspace_id: workspaceId,
+      });
+      if (!resp.ok) {
+        setDesktopEdges([]);
+        return;
+      }
+      const edges = (resp.edges ?? []).filter(
+        (edge) => edge.workspace_id === workspaceId
+      );
+      setDesktopEdges(edges);
+    } catch {
+      // vnext graph is optional during dual-stack window; keep UI usable.
+      setDesktopEdges([]);
+    }
+  }
+
   async function loadWorkbenchState() {
     setWorkbenchLoading(true);
     setWorkbenchError("");
     try {
       const resp = await nativeCall<WorkbenchStateResponse>("state.getWorkbenchState");
       if (!resp.ok) throw new Error("Failed to load workbench state.");
+      const nextWorkspaceId = resp.active_workspace_id ?? "";
       setWorkspaces(resp.workspaces ?? []);
-      setActiveWorkspaceId(resp.active_workspace_id ?? "");
+      setActiveWorkspaceId(nextWorkspaceId);
       setWorkbenchTabs(resp.tabs ?? []);
       setWorkbenchPanes(resp.panes ?? []);
       setActiveTabId(resp.active_tab_id ?? "");
       setLiveStates(normalizeLiveStates(resp.live ?? null));
+      await loadDesktopGraphState(nextWorkspaceId);
     } catch (e) {
       setWorkbenchError((e as Error).message);
     } finally {
@@ -1991,6 +2239,27 @@ export function App() {
   const TAB_DRAG_MIME = "application/x-integritellent-tab";
   const POPUP_PANE_CASCADE_OFFSET = 30;
 
+  function screenToWorldPosition(screenX: number, screenY: number) {
+    const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+    return {
+      x: screenX / zoom + desktopCameraRef.current.x,
+      y: screenY / zoom + desktopCameraRef.current.y,
+    };
+  }
+
+  function centeredPaneWorldPosition() {
+    if (!canvasRef.current) {
+      return {
+        x: desktopCameraRef.current.x + 40,
+        y: desktopCameraRef.current.y + 40,
+      };
+    }
+    const bounds = canvasRef.current.getBoundingClientRect();
+    const screenX = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
+    const screenY = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
+    return screenToWorldPosition(screenX, screenY);
+  }
+
   // Create a new tab + pane from a popup interception (target=_blank, window.open, etc.)
   async function createTabFromPopup(url: string, openerPaneId?: string) {
     console.debug("ui:create-tab-from-popup:start url=", url, "opener=", openerPaneId);
@@ -2025,19 +2294,22 @@ export function App() {
       setWorkbenchTabs((prev) => [...prev, tab]);
 
       // Compute pane position near the opener pane (cascaded offset)
-      let x = 40;
-      let y = 40;
+      let x = desktopCameraRef.current.x + 40;
+      let y = desktopCameraRef.current.y + 40;
       const openerPane = openerPaneId ? workbenchPanes.find((p) => p.pane_id === openerPaneId) : null;
       if (openerPane && canvasRef.current) {
         const bounds = canvasRef.current.getBoundingClientRect();
-        x = Math.min(openerPane.x + POPUP_PANE_CASCADE_OFFSET, bounds.width - DEFAULT_PANE_W - 20);
-        y = Math.min(openerPane.y + POPUP_PANE_CASCADE_OFFSET, bounds.height - DEFAULT_PANE_H - 20);
-        x = Math.max(0, x);
-        y = Math.max(0, y);
+        const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+        const maxX = desktopCameraRef.current.x + Math.max(0, (bounds.width - DEFAULT_PANE_W - 20) / zoom);
+        const maxY = desktopCameraRef.current.y + Math.max(0, (bounds.height - DEFAULT_PANE_H - 20) / zoom);
+        x = Math.min(openerPane.x + POPUP_PANE_CASCADE_OFFSET, maxX);
+        y = Math.min(openerPane.y + POPUP_PANE_CASCADE_OFFSET, maxY);
+        x = Math.max(desktopCameraRef.current.x, x);
+        y = Math.max(desktopCameraRef.current.y, y);
       } else if (canvasRef.current) {
-        const bounds = canvasRef.current.getBoundingClientRect();
-        x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
-        y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
+        const centered = centeredPaneWorldPosition();
+        x = centered.x;
+        y = centered.y;
       }
 
       const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
@@ -2085,13 +2357,9 @@ export function App() {
       setWorkbenchTabs((prev) => [...prev, tab]);
 
       // Auto-create pane for the new tab so Live is immediately available.
-      let x = 40;
-      let y = 40;
-      if (canvasRef.current) {
-        const bounds = canvasRef.current.getBoundingClientRect();
-        x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
-        y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
-      }
+      const centered = centeredPaneWorldPosition();
+      const x = centered.x;
+      const y = centered.y;
       const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
@@ -2140,13 +2408,9 @@ export function App() {
       await focusPane(target.pane_id);
       return;
     }
-    let x = 40;
-    let y = 40;
-    if (canvasRef.current) {
-      const bounds = canvasRef.current.getBoundingClientRect();
-      x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
-      y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
-    }
+    const centered = centeredPaneWorldPosition();
+    const x = centered.x;
+    const y = centered.y;
     await createPaneForTab(tabId, x, y);
   }
 
@@ -2365,7 +2629,54 @@ export function App() {
     let y = event.clientY - bounds.top - DEFAULT_PANE_H / 2;
     x = Math.max(0, Math.min(x, bounds.width - DEFAULT_PANE_W));
     y = Math.max(0, Math.min(y, bounds.height - DEFAULT_PANE_H));
-    await createPaneForTab(tabId, x, y);
+    const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+    const worldX = x / zoom + desktopCameraRef.current.x;
+    const worldY = y / zoom + desktopCameraRef.current.y;
+    await createPaneForTab(tabId, worldX, worldY);
+  }
+
+  function toCanvasLocalPoint(clientX: number, clientY: number) {
+    if (!canvasRef.current) return null;
+    const bounds = canvasRef.current.getBoundingClientRect();
+    return {
+      x: clientX - bounds.left,
+      y: clientY - bounds.top,
+    };
+  }
+
+  function handleCanvasMouseDown(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    const point = toCanvasLocalPoint(event.clientX, event.clientY);
+    if (!point) return;
+
+    const shouldPan = isBlankDesktopPress({
+      point,
+      panes: hitTestPanes,
+      icons: [],
+      edges: hitTestEdges,
+      edgeThresholdPx: 10,
+    });
+    if (!shouldPan) {
+      return;
+    }
+
+    desktopPanRef.current = {
+      startMouseX: event.clientX,
+      startMouseY: event.clientY,
+      startCameraX: desktopCameraRef.current.x,
+      startCameraY: desktopCameraRef.current.y,
+    };
+    setDesktopPanActive(true);
+    document.body.style.cursor = "grabbing";
+    event.preventDefault();
+  }
+
+  function handleCanvasWheel(event: React.WheelEvent<HTMLDivElement>) {
+    const point = toCanvasLocalPoint(event.clientX, event.clientY);
+    if (!point) return;
+    const zoomDelta = event.deltaY < 0 ? 1.08 : 0.92;
+    setDesktopCamera((prev) => zoomDesktopCameraAt(prev, zoomDelta, point));
+    event.preventDefault();
   }
 
   function isInteractiveTarget(target: EventTarget | null) {
@@ -2679,7 +2990,13 @@ export function App() {
       ...prev,
       [pane.pane_id]: { x: pane.x, y: pane.y, w: pane.w, h: pane.h }
     }));
-    const maximized = { ...pane, x: 0, y: 0, w: nextW, h: nextH };
+    const maximized = {
+      ...pane,
+      x: desktopCameraRef.current.x,
+      y: desktopCameraRef.current.y,
+      w: nextW,
+      h: nextH,
+    };
     setWorkbenchPanes((prev) =>
       prev.map((row) => (row.pane_id === pane.pane_id ? maximized : row))
     );
@@ -2719,12 +3036,40 @@ export function App() {
               </div>
             ) : (
               <div
-                className={`workbench-canvas ${draggingTabId ? "dragging" : ""}`}
+                className={`workbench-canvas ${draggingTabId ? "dragging" : ""} ${desktopPanActive ? "panning" : ""}`}
                 ref={canvasRef}
                 onDragOver={handleCanvasDragOver}
                 onDrop={(event) => void handleCanvasDrop(event)}
+                onMouseDown={handleCanvasMouseDown}
+                onWheel={handleCanvasWheel}
               >
+                {renderableDesktopEdges.length ? (
+                  <svg className="desktop-edge-layer" aria-hidden="true">
+                    {renderableDesktopEdges.map((edge) => (
+                      <g
+                        key={edge.id}
+                        className={`desktop-edge ${edge.weakened ? "weakened" : ""}`}
+                      >
+                        <line
+                          x1={edge.from.x}
+                          y1={edge.from.y}
+                          x2={edge.to.x}
+                          y2={edge.to.y}
+                        />
+                        {edge.label ? (
+                          <text
+                            x={(edge.from.x + edge.to.x) * 0.5}
+                            y={(edge.from.y + edge.to.y) * 0.5}
+                          >
+                            {edge.label}
+                          </text>
+                        ) : null}
+                      </g>
+                    ))}
+                  </svg>
+                ) : null}
                 {sortedWorkbenchPanes.map((pane) => {
+                  const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
                   const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
                   const resumeState = getEffectiveResumeState(tab);
                   const paneLive = liveStates[pane.pane_id] ?? null;
@@ -2796,8 +3141,8 @@ export function App() {
                       className={`pane ${pane.is_focused ? "focused" : ""} ${isLivePane ? "live" : ""
                         }`}
                       style={{
-                        left: pane.x,
-                        top: pane.y,
+                        left: paneScreen.x,
+                        top: paneScreen.y,
                         width: pane.w,
                         height: pane.h,
                         zIndex: pane.z_index
@@ -4934,13 +5279,9 @@ export function App() {
 
       let paneId = workbenchPanes.find((pane) => pane.tab_id === tabId)?.pane_id;
       if (!paneId) {
-        let x = 40;
-        let y = 40;
-        if (canvasRef.current) {
-          const bounds = canvasRef.current.getBoundingClientRect();
-          x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
-          y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
-        }
+        const centered = centeredPaneWorldPosition();
+        const x = centered.x;
+        const y = centered.y;
         const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
           workspace_id: workspaceId,
           tab_id: tabId,

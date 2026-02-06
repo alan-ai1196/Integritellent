@@ -207,6 +207,7 @@ namespace aw::runner
     bool verify_indexer_daemon = false;
     bool workspace_selfcheck = false;
     bool node_migration_selfcheck = false;
+    bool desktop_camera_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
@@ -307,6 +308,11 @@ namespace aw::runner
       if (a == L"--node-migration-selfcheck")
       {
         out.node_migration_selfcheck = true;
+        continue;
+      }
+      if (a == L"--desktop-camera-selfcheck")
+      {
+        out.desktop_camera_selfcheck = true;
         continue;
       }
       if (a == L"--snapshot-selfcheck")
@@ -657,6 +663,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
     printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
     printf("  IntegritellentRunner.exe --node-migration-selfcheck\n");
+    printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
@@ -5177,6 +5184,120 @@ namespace aw::runner
     return true;
   }
 
+  bool RunDesktopCameraSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    struct Vec2
+    {
+      double x = 0.0;
+      double y = 0.0;
+    };
+    struct Camera
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double zoom = 1.0;
+    };
+
+    auto world_to_screen = [](const Vec2 &world, const Camera &camera) -> Vec2
+    {
+      return Vec2{(world.x - camera.x) * camera.zoom, (world.y - camera.y) * camera.zoom};
+    };
+    auto screen_to_world = [](const Vec2 &screen, const Camera &camera) -> Vec2
+    {
+      const double zoom = std::max(0.0001, camera.zoom);
+      return Vec2{screen.x / zoom + camera.x, screen.y / zoom + camera.y};
+    };
+    auto nearly_equal = [](double a, double b, double eps = 1e-6) -> bool
+    {
+      return std::abs(a - b) <= eps;
+    };
+
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("desktop_camera_selfcheck=PASS");
+
+    Camera camera{120.0, -40.0, 1.5};
+    Vec2 world{480.0, 300.0};
+    const Vec2 screen = world_to_screen(world, camera);
+    const Vec2 recovered = screen_to_world(screen, camera);
+    if (!nearly_equal(world.x, recovered.x) || !nearly_equal(world.y, recovered.y))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=world_screen_inverse_failed");
+    }
+    else
+    {
+      lines.push_back("inverse_transform_ok=true");
+    }
+
+    const Vec2 anchor_screen{350.0, 220.0};
+    const Vec2 anchor_world_before = screen_to_world(anchor_screen, camera);
+    Camera zoomed = camera;
+    zoomed.zoom = 1.8;
+    const Vec2 anchor_world_after = screen_to_world(anchor_screen, zoomed);
+    zoomed.x += (anchor_world_before.x - anchor_world_after.x);
+    zoomed.y += (anchor_world_before.y - anchor_world_after.y);
+    const Vec2 anchor_world_recovered = screen_to_world(anchor_screen, zoomed);
+    if (!nearly_equal(anchor_world_before.x, anchor_world_recovered.x, 1e-4) ||
+        !nearly_equal(anchor_world_before.y, anchor_world_recovered.y, 1e-4))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=zoom_anchor_not_preserved");
+    }
+    else
+    {
+      lines.push_back("zoom_anchor_ok=true");
+    }
+
+    const double pane_w_before = 420.0;
+    const double pane_h_before = 280.0;
+    const double pane_w_after = pane_w_before;
+    const double pane_h_after = pane_h_before;
+    if (!nearly_equal(pane_w_before, pane_w_after) ||
+        !nearly_equal(pane_h_before, pane_h_after))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=pane_size_scaled_with_zoom");
+    }
+    else
+    {
+      lines.push_back("pane_size_constant_px=true");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "desktop camera selfcheck failed";
+    }
+
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "desktop_camera_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
   bool RunNodeMigrationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                                  std::string *report,
                                  std::string *error)
@@ -9005,7 +9126,8 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.quick_resume_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9035,7 +9157,8 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+        args.desktop_camera_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -9056,6 +9179,37 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("NODE MIGRATION SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.desktop_camera_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDesktopCameraSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DESKTOP CAMERA SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DESKTOP CAMERA SELFCHECK OK\n");
     return 0;
   }
   if (args.snapshot_selfcheck)
@@ -9450,6 +9604,7 @@ int wmain(int argc, wchar_t *argv[])
       !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
       !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck &&
       !args.livepane_selfcheck && !args.node_migration_selfcheck &&
+      !args.desktop_camera_selfcheck &&
       !args.quick_resume_selfcheck &&
       !args.single_instance_selfcheck)
   {

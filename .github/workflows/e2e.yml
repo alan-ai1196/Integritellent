@@ -125,6 +125,25 @@ jobs:
             throw "node migration selfcheck failed"
           }
 
+      - name: Run desktop camera selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $cameraRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "desktop_camera_selfcheck"
+          New-Item -ItemType Directory -Force -Path $cameraRoot | Out-Null
+          $stdoutPath = Join-Path $cameraRoot "desktop_camera_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --desktop-camera-selfcheck --out-dir="$cameraRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_DESKTOP_CAMERA_ROOT=$cameraRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "desktop camera selfcheck failed"
+          }
+
       - name: Run share selfcheck
         shell: pwsh
         env:
@@ -266,6 +285,15 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_NODE_MIGRATION_ROOT }}
+
+      - name: Upload desktop camera selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_DESKTOP_CAMERA_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-desktop-camera-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_DESKTOP_CAMERA_ROOT }}
 
       - name: Upload quick-resume selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_QUICK_RESUME_ROOT != ''
