@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { nativeCall } from "./lib/nativeBridge";
+import { renderInternalPane } from "./routing/internalPages";
+import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
+import { renderPluginPane } from "./routing/pluginRegistry";
 import "./styles/app.css";
 
 type SectionKey = "Workbench" | "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
@@ -369,6 +372,15 @@ function normalizeUrlInput(raw: string) {
     return trimmed;
   }
   return `https://${trimmed}`;
+}
+
+function parseNavigablePaneRoute(raw: string) {
+  const direct = parsePaneUrl(raw);
+  if (direct.kind !== "invalid") {
+    return direct;
+  }
+  const normalized = normalizeUrlInput(raw);
+  return parsePaneUrl(normalized);
 }
 
 function templateIncludesLabel(entry: TemplateEntry) {
@@ -937,7 +949,15 @@ export function App() {
       const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
       if (!tab) continue;
 
-      void ensureLiveForPane(pane, { url: tab.url_last });
+      const route = parseNavigablePaneRoute(tab.url_last || "");
+      if (!isWebPaneRoute(route)) {
+        if (liveStatesRef.current[pane.pane_id]?.attached) {
+          void detachLive(pane.pane_id, { skipCache: true });
+        }
+        continue;
+      }
+
+      void ensureLiveForPane(pane, { url: route.normalized });
     }
   }, [activeWorkspaceId, workbenchPanes, workbenchTabs, panePreviewModes, liveStates]);
 
@@ -1734,11 +1754,19 @@ export function App() {
 
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
     const targetUrl = opts?.url ?? tab?.url_last ?? "";
-    if (targetUrl) {
-      console.debug("ui:attach-live:navigate url=", targetUrl);
+    const route = parseNavigablePaneRoute(targetUrl);
+    if (targetUrl && !isWebPaneRoute(route)) {
+      if (!opts?.silent) {
+        setLiveError("Live attach is only available for http(s) URLs.");
+      }
+      await detachLive(pane.pane_id, { skipCache: true });
+      return;
+    }
+    if (targetUrl && isWebPaneRoute(route)) {
+      console.debug("ui:attach-live:navigate url=", route.normalized);
       await callLive(
         "live.navigate",
-        { pane_id: pane.pane_id, url: targetUrl },
+        { pane_id: pane.pane_id, url: route.normalized },
         { timeoutMs: 5000, silent: true }
       );
       await refreshLiveState({ silent: true });
@@ -1749,10 +1777,14 @@ export function App() {
   async function ensureLiveForPane(pane: WorkbenchPane, opts?: { url?: string }) {
     if (!pane?.pane_id) return;
     if (liveStates[pane.pane_id]?.attached) return;
+    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
+    const targetUrl = opts?.url ?? tab?.url_last ?? "";
+    const route = parseNavigablePaneRoute(targetUrl);
+    if (!isWebPaneRoute(route)) return;
     if (liveAttachPendingRef.current.has(pane.pane_id)) return;
     liveAttachPendingRef.current.add(pane.pane_id);
     try {
-      await attachLive(pane, { url: opts?.url, silent: true });
+      await attachLive(pane, { url: route.normalized, silent: true });
     } finally {
       liveAttachPendingRef.current.delete(pane.pane_id);
     }
@@ -1791,6 +1823,11 @@ export function App() {
   }
 
   async function navigateLive(paneId: string, url: string) {
+    const route = parseNavigablePaneRoute(url);
+    if (!isWebPaneRoute(route)) {
+      await detachLive(paneId, { skipCache: true });
+      return;
+    }
     const state = liveStates[paneId];
     if (!state?.attached) {
       setLiveError("Live pane is not attached for this pane.");
@@ -1798,7 +1835,7 @@ export function App() {
     }
     const resp = await callLive<{ ok: boolean }>("live.navigate", {
       pane_id: paneId,
-      url
+      url: route.normalized
     });
     if (!resp) return;
     await refreshLiveState({ silent: true });
@@ -2710,6 +2747,10 @@ export function App() {
                     ? "Reload disabled: pane is not live."
                     : "Reload";
                   const artifacts = getOfflineArtifacts(tab);
+                  const route = parseNavigablePaneRoute(tab?.url_last || "");
+                  const isWebRoute = isWebPaneRoute(route);
+                  const isInternalRoute = route.kind === "internal";
+                  const isPluginRoute = route.kind === "plugin";
                   const screenshotRel =
                     artifacts && typeof artifacts.screenshot_relpath === "string"
                       ? artifacts.screenshot_relpath
@@ -2719,6 +2760,7 @@ export function App() {
                       ? offlineAssetUrl(activeWorkspaceId, screenshotRel)
                       : "";
                   const canOfflinePreview =
+                    isWebRoute &&
                     resumeState === "offline_ready" &&
                     artifacts &&
                     typeof artifacts.mhtml_relpath === "string";
@@ -2729,7 +2771,13 @@ export function App() {
                     !isLivePane &&
                     Boolean(activeWorkspaceId);
                   const paneNote = typeof pane.note === "string" ? pane.note : "";
-                  const paneTitleText = tab?.title_last || "Untitled tab";
+                  const routeTitle =
+                    route.kind === "internal"
+                      ? `app://${route.page}`
+                      : route.kind === "plugin"
+                        ? `plugin://${route.pluginId}`
+                        : "Untitled tab";
+                  const paneTitleText = tab?.title_last || routeTitle;
                   const paneDisplayName =
                     paneNote.trim().length > 0 ? paneNote : paneTitleText;
                   const isAddressEditing =
@@ -2737,7 +2785,7 @@ export function App() {
                   const isNoteEditing =
                     paneHeaderEdit.kind === "note" && paneHeaderEdit.pane_id === pane.pane_id;
                   const isHeaderEditing = isAddressEditing || isNoteEditing;
-                  const showLiveAttach = !isLivePane;
+                  const showLiveAttach = isWebRoute && !isLivePane;
                   const showPreviewToggle = Boolean(canOfflinePreview) && !isLivePane;
                   const previewToggleTitle = showOfflinePreview
                     ? "Show screenshot"
@@ -2977,7 +3025,31 @@ export function App() {
                         }}
                       >
                         {/* When live is attached, don't render screenshot/preview underneath - native browser overlays this area */}
-                        {isLivePane ? null : showOfflinePreview && tab && activeWorkspaceId ? (
+                        {isLivePane ? null : isInternalRoute && route.kind === "internal" ? (
+                          renderInternalPane({
+                            paneId: pane.pane_id,
+                            tabId: pane.tab_id,
+                            route,
+                            workspaces: workspaces.map((workspace) => ({
+                              workspace_id: workspace.workspace_id,
+                              name: workspace.name,
+                              is_default: workspace.is_default,
+                            })),
+                            activeWorkspaceId,
+                            onSwitchWorkspace: (workspaceId) => {
+                              void switchWorkspace(workspaceId);
+                            },
+                            onCreateWorkspace: () => {
+                              void createWorkspace();
+                            },
+                          })
+                        ) : isPluginRoute && route.kind === "plugin" ? (
+                          renderPluginPane({
+                            paneId: pane.pane_id,
+                            tabId: pane.tab_id,
+                            route,
+                          })
+                        ) : showOfflinePreview && tab && activeWorkspaceId ? (
                           <>
                             <iframe
                               className="pane-offline-frame"
@@ -2988,7 +3060,7 @@ export function App() {
                               <span>Offline preview</span>
                             </div>
                           </>
-                        ) : !isLivePane ? (
+                        ) : (
                           <>
                             {screenshotUrl ? (
                               <img
@@ -3000,7 +3072,7 @@ export function App() {
                               <div className="pane-empty muted">No preview yet</div>
                             )}
                           </>
-                        ) : null}
+                        )}
                       </div>
                       <div
                         className="pane-resize"
