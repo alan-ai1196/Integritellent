@@ -6935,6 +6935,7 @@ namespace aw::runner
     }
 
     std::string app_tsx;
+    std::string dock_ts;
     std::string app_css;
     if (ok)
     {
@@ -7007,6 +7008,7 @@ namespace aw::runner
 
     const auto repo_root = ResolveRepoRootForUiSelfcheck();
     std::string app_tsx;
+    std::string dock_ts;
     if (!repo_root)
     {
       ok = false;
@@ -7016,7 +7018,8 @@ namespace aw::runner
     else
     {
       std::string io_err;
-      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err))
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err) ||
+          !ReadFileToString(*repo_root / "apps" / "ui" / "src" / "dock" / "commandDock.ts", &dock_ts, &io_err))
       {
         ok = false;
         lines[0] = "newtab_default_selfcheck=FAIL";
@@ -7051,6 +7054,10 @@ namespace aw::runner
                   app_tsx.find("rankDockMatches") != std::string::npos &&
                   app_tsx.find("buildNavigationQuery") != std::string::npos,
               "newtab_query_rules_present");
+      require(dock_ts.find("DEFAULT_MAX_QUERY_CHARS = 512") != std::string::npos,
+              "max_query_default_512");
+      require(dock_ts.find("hay.startsWith(normalizedQuery)") != std::string::npos,
+              "strict_prefix_match_present");
     }
 
     std::string report_text;
@@ -7125,6 +7132,10 @@ namespace aw::runner
               "ensure_workspace_entry_point_present");
       require(app_tsx.find("await ensureWorkspaceEntryPoint(") != std::string::npos,
               "entry_point_called_on_load");
+      require(app_tsx.find("emptyWorkspaceBootstrapInFlightRef") != std::string::npos,
+              "bootstrap_reentrancy_guard_present");
+      require(app_tsx.find("hasInteractivePanes || hasInteractiveNodes") != std::string::npos,
+              "empty_workspace_detection_present");
       require(app_tsx.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
               "empty_workspace_notice_present");
       require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
