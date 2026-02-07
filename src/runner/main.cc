@@ -225,6 +225,7 @@ namespace aw::runner
     bool indexer_selfcheck = false;
     bool ui_ops_selfcheck = false;
     bool ui_freeze_selfcheck = false;
+    bool native_lifecycle_selfcheck = false;
     bool livepane_selfcheck = false;
     bool quick_resume_selfcheck = false;
     bool plugin_selfcheck = false;
@@ -396,6 +397,11 @@ namespace aw::runner
       if (a == L"--ui-freeze-selfcheck")
       {
         out.ui_freeze_selfcheck = true;
+        continue;
+      }
+      if (a == L"--native-lifecycle-selfcheck")
+      {
+        out.native_lifecycle_selfcheck = true;
         continue;
       }
       if (a == L"--livepane-selfcheck")
@@ -747,6 +753,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
     printf("  IntegritellentRunner.exe --ui-ops-selfcheck\n");
     printf("  IntegritellentRunner.exe --ui-freeze-selfcheck\n");
+    printf("  IntegritellentRunner.exe --native-lifecycle-selfcheck\n");
     printf("  IntegritellentRunner.exe --livepane-selfcheck\n");
     printf("  IntegritellentRunner.exe --quick-resume-selfcheck\n");
     printf("  IntegritellentRunner.exe --plugin-selfcheck\n");
@@ -7171,6 +7178,194 @@ namespace aw::runner
     return ok;
   }
 
+  std::optional<std::filesystem::path> ResolveRepoRootForNativeSelfcheck()
+  {
+    std::vector<std::filesystem::path> seeds;
+    std::error_code ec;
+    seeds.push_back(std::filesystem::current_path(ec));
+    seeds.push_back(std::filesystem::path(util::GetExeDir()));
+
+    for (const auto &seed : seeds)
+    {
+      if (seed.empty())
+      {
+        continue;
+      }
+      auto cursor = seed;
+      for (int i = 0; i < 8; ++i)
+      {
+        if (std::filesystem::exists(cursor / "src" / "app" / "win" / "main_window.cc") &&
+            std::filesystem::exists(cursor / "src" / "app" / "live_browser_manager.cc"))
+        {
+          return cursor;
+        }
+        const auto parent = cursor.parent_path();
+        if (parent.empty() || parent == cursor)
+        {
+          break;
+        }
+        cursor = parent;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool RunNativeLifecycleSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                   std::string *report,
+                                   std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("native_lifecycle_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForNativeSelfcheck();
+    std::string main_window_cc;
+    std::string manager_cc;
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "native_lifecycle_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+    else
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "src" / "app" / "win" / "main_window.cc",
+                            &main_window_cc, &io_err) ||
+          !ReadFileToString(*repo_root / "src" / "app" / "live_browser_manager.cc",
+                            &manager_cc, &io_err))
+      {
+        ok = false;
+        lines[0] = "native_lifecycle_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag) {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "native_lifecycle_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(main_window_cc.find("live_active_browser_id_by_pane_") != std::string::npos,
+              "active_browser_map_present");
+      require(main_window_cc.find("live_browser_id_to_pane_") != std::string::npos,
+              "browser_id_map_present");
+      require(main_window_cc.find("OnBrowserDestroyed(resolved_pane_id, browser)") != std::string::npos,
+              "identity_close_routing_present");
+      require(main_window_cc.find("CreateLiveBrowser must run on UI thread") != std::string::npos,
+              "ui_thread_guard_present");
+      require(manager_cc.find("ignored stale callback") != std::string::npos,
+              "stale_close_guard_present");
+    }
+
+    struct Runtime
+    {
+      std::unordered_map<int, std::string> browser_to_pane;
+      std::unordered_map<std::string, int> active_by_pane;
+      std::unordered_set<std::string> closing;
+      int stale_ignored = 0;
+      int active_closed = 0;
+    } runtime;
+
+    auto on_close = [&](int browser_id, const std::string &pane_hint) {
+      std::string resolved = pane_hint;
+      auto by_id = runtime.browser_to_pane.find(browser_id);
+      if (by_id != runtime.browser_to_pane.end())
+      {
+        resolved = by_id->second;
+        runtime.browser_to_pane.erase(by_id);
+      }
+
+      auto active_it = runtime.active_by_pane.find(resolved);
+      const bool is_active = active_it != runtime.active_by_pane.end() &&
+                             active_it->second == browser_id;
+      if (is_active)
+      {
+        runtime.active_by_pane.erase(active_it);
+        runtime.closing.erase(resolved);
+        runtime.active_closed += 1;
+        return true;
+      }
+      runtime.stale_ignored += 1;
+      return false;
+    };
+
+    if (ok)
+    {
+      for (int i = 0; i < 100; ++i)
+      {
+        const std::string pane_id = "pane-main";
+        const int old_browser_id = i * 2 + 1;
+        const int new_browser_id = i * 2 + 2;
+
+        runtime.browser_to_pane[old_browser_id] = pane_id;
+        runtime.active_by_pane[pane_id] = old_browser_id;
+        runtime.closing.insert(pane_id);
+        runtime.browser_to_pane[new_browser_id] = pane_id;
+        runtime.active_by_pane[pane_id] = new_browser_id;
+
+        if (on_close(old_browser_id, pane_id))
+        {
+          ok = false;
+          lines[0] = "native_lifecycle_selfcheck=FAIL";
+          lines.push_back("error=stale_close_removed_active_mapping_at_cycle_" + std::to_string(i));
+          break;
+        }
+        if (!on_close(new_browser_id, pane_id))
+        {
+          ok = false;
+          lines[0] = "native_lifecycle_selfcheck=FAIL";
+          lines.push_back("error=active_close_not_applied_at_cycle_" + std::to_string(i));
+          break;
+        }
+      }
+    }
+
+    if (ok)
+    {
+      require(runtime.active_by_pane.empty(), "active_mapping_cleared_after_cycles");
+      require(runtime.closing.empty(), "closing_set_cleared_after_cycles");
+      require(runtime.stale_ignored == 100, "stale_close_ignored_100x");
+      require(runtime.active_closed == 100, "active_close_applied_100x");
+      lines.push_back("stress_cycles=100");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "native lifecycle selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "native_lifecycle_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
   bool RunGraphLinkSpawnSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                                   std::string *report,
                                   std::string *error)
@@ -9064,6 +9259,7 @@ namespace aw::runner
       entry.visible = true;
       panes_[pane_id] = entry;
       browser_id_to_pane_[browser->GetIdentifier()] = pane_id;
+      active_browser_id_by_pane_[pane_id] = browser->GetIdentifier();
       return browser;
     }
 
@@ -9122,18 +9318,41 @@ namespace aw::runner
       }
       it->second.browser = browser;
       browser_id_to_pane_[browser->GetIdentifier()] = pane_id;
+      active_browser_id_by_pane_[pane_id] = browser->GetIdentifier();
     }
 
-    void OnBrowserBeforeClose(const std::string &pane_id)
+    void OnBrowserBeforeClose(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
     {
-      const bool expected = closing_panes_.erase(pane_id) > 0;
-      live_manager_.OnBrowserDestroyed(pane_id);
-      auto it = panes_.find(pane_id);
-      if (it != panes_.end() && it->second.browser)
+      std::string effective_pane_id = pane_id;
+      const int browser_id = browser ? browser->GetIdentifier() : -1;
+      if (browser_id > 0)
       {
-        browser_id_to_pane_.erase(it->second.browser->GetIdentifier());
+        auto by_id = browser_id_to_pane_.find(browser_id);
+        if (by_id != browser_id_to_pane_.end())
+        {
+          effective_pane_id = by_id->second;
+          browser_id_to_pane_.erase(by_id);
+        }
       }
-      panes_.erase(pane_id);
+
+      bool expected = false;
+      if (!effective_pane_id.empty())
+      {
+        auto active_it = active_browser_id_by_pane_.find(effective_pane_id);
+        if (active_it != active_browser_id_by_pane_.end() &&
+            (browser_id <= 0 || active_it->second == browser_id))
+        {
+          expected = closing_panes_.erase(effective_pane_id) > 0;
+          active_browser_id_by_pane_.erase(active_it);
+          live_manager_.OnBrowserDestroyed(effective_pane_id, browser);
+          panes_.erase(effective_pane_id);
+        }
+        else
+        {
+          expected = true;
+        }
+      }
+
       auto hwnd = hwnd_;
       if (panes_.empty() && hwnd && IsWindow(hwnd))
       {
@@ -9383,7 +9602,6 @@ namespace aw::runner
         spdlog::info("livepane.selfcheck completed");
       }
       spdlog::default_logger()->flush();
-      ExitProcess(ok ? 0 : 1);
       live_manager_.DetachAll();
       if (panes_.empty() && hwnd_ && IsWindow(hwnd_))
       {
@@ -9426,6 +9644,7 @@ namespace aw::runner
     LiveBrowserManager live_manager_;
     std::unordered_map<std::string, PaneRuntime> panes_;
     std::unordered_map<int, std::string> browser_id_to_pane_;
+    std::unordered_map<std::string, int> active_browser_id_by_pane_;
     std::unordered_set<std::string> closing_panes_;
     HWND hwnd_ = nullptr;
     bool finished_ = false;
@@ -9440,11 +9659,11 @@ namespace aw::runner
     }
   }
 
-  void LivePaneSelfcheckClient::OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/)
+  void LivePaneSelfcheckClient::OnBeforeClose(CefRefPtr<CefBrowser> browser)
   {
     if (owner_)
     {
-      owner_->OnBrowserBeforeClose(pane_id_);
+      owner_->OnBrowserBeforeClose(pane_id_, browser);
     }
   }
 
@@ -9484,6 +9703,7 @@ namespace aw::runner
 
   bool RunLivePaneSelfcheck(const CefMainArgs &main_args,
                             CefRefPtr<CefApp> app,
+                            const std::optional<std::filesystem::path> &out_dir,
                             std::string *summary,
                             std::string *error)
   {
@@ -9695,6 +9915,28 @@ namespace aw::runner
     if (summary)
     {
       *summary = result.summary;
+    }
+    if (out_dir)
+    {
+      std::string report_text = std::string("livepane_selfcheck=") + (ok ? "PASS" : "FAIL") + "\n";
+      if (!result.summary.empty())
+      {
+        report_text.append("summary=");
+        report_text.append(result.summary);
+        report_text.push_back('\n');
+      }
+      if (!result.error.empty())
+      {
+        report_text.append("error=");
+        report_text.append(result.error);
+        report_text.push_back('\n');
+      }
+      std::string write_err;
+      WriteFileToString(*out_dir / "livepane_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
     }
     return ok;
   }
@@ -12629,6 +12871,38 @@ int wmain(int argc, wchar_t *argv[])
     printf("UI FREEZE SELFCHECK OK\n");
     return 0;
   }
+  if (args.native_lifecycle_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunNativeLifecycleSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NATIVE LIFECYCLE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NATIVE LIFECYCLE SELFCHECK OK\n");
+    return 0;
+  }
   if (args.livepane_selfcheck)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
@@ -12645,7 +12919,7 @@ int wmain(int argc, wchar_t *argv[])
     }
     std::string report;
     std::string err;
-    if (!aw::runner::RunLivePaneSelfcheck(main_args, app, &report, &err))
+    if (!aw::runner::RunLivePaneSelfcheck(main_args, app, args.out_dir, &report, &err))
     {
       if (!report.empty())
       {

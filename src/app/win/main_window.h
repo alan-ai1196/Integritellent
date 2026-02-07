@@ -170,6 +170,8 @@ namespace aw
     std::unique_ptr<aw::app::OfflineCacheManager> offline_cache_manager_;
     bool exit_cache_pending_ = false;
     std::unordered_map<std::string, CefRefPtr<ClientHandler>> live_handlers_;
+    std::unordered_map<int, std::string> live_browser_id_to_pane_;
+    std::unordered_map<std::string, int> live_active_browser_id_by_pane_;
     std::unordered_map<std::string, CefRefPtr<CefRequestContext>> env_request_contexts_;
     std::shared_ptr<store::StoreWorker> store_worker_;
     std::unique_ptr<integrations::LogIndexerService> log_indexer_;

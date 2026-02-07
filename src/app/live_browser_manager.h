@@ -78,7 +78,8 @@ namespace aw
                            bool is_loading,
                            bool can_go_back,
                            bool can_go_forward);
-    void OnBrowserDestroyed(const std::string &pane_id);
+    bool OnBrowserDestroyed(const std::string &pane_id,
+                           CefRefPtr<CefBrowser> browser = nullptr);
 
   private:
     struct LiveBrowserEntry

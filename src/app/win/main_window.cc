@@ -82,6 +82,11 @@ namespace aw
       CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
     }
 
+    bool IsUiThread()
+    {
+      return CefCurrentlyOn(TID_UI);
+    }
+
   } // namespace
 
   MainWindow::MainWindow(AppStartupConfig config) : config_(std::move(config))
@@ -323,11 +328,17 @@ namespace aw
       ui_browser_ = browser;
       ProcessExternalCommands();
     }
+    else if (browser && !pane_id.empty())
+    {
+      const int browser_id = browser->GetIdentifier();
+      live_browser_id_to_pane_[browser_id] = pane_id;
+      live_active_browser_id_by_pane_[pane_id] = browser_id;
+    }
     ResizeBrowsers();
   }
 
   void MainWindow::OnBrowserBeforeClose(BrowserRole role,
-                                        CefRefPtr<CefBrowser> /*browser*/,
+                                        CefRefPtr<CefBrowser> browser,
                                         const std::string &pane_id)
   {
     if (role == BrowserRole::kUi)
@@ -336,13 +347,44 @@ namespace aw
       ui_title_.clear();
       ui_ready_ = false;
     }
-    else if (live_manager_)
+    else
     {
-      live_manager_->OnBrowserDestroyed(pane_id);
-    }
-    if (!pane_id.empty())
-    {
-      live_handlers_.erase(pane_id);
+      std::string resolved_pane_id = pane_id;
+      const int browser_id = browser ? browser->GetIdentifier() : -1;
+      if (browser_id > 0)
+      {
+        auto id_it = live_browser_id_to_pane_.find(browser_id);
+        if (id_it != live_browser_id_to_pane_.end())
+        {
+          resolved_pane_id = id_it->second;
+          live_browser_id_to_pane_.erase(id_it);
+        }
+      }
+
+      bool is_active_browser_close = false;
+      if (!resolved_pane_id.empty())
+      {
+        auto active_it = live_active_browser_id_by_pane_.find(resolved_pane_id);
+        if (active_it != live_active_browser_id_by_pane_.end() &&
+            (browser_id <= 0 || active_it->second == browser_id))
+        {
+          is_active_browser_close = true;
+          live_active_browser_id_by_pane_.erase(active_it);
+        }
+      }
+
+      // Ignore stale close callbacks from old browser instances for the same pane_id.
+      if (is_active_browser_close)
+      {
+        if (live_manager_)
+        {
+          live_manager_->OnBrowserDestroyed(resolved_pane_id, browser);
+        }
+        if (!resolved_pane_id.empty())
+        {
+          live_handlers_.erase(resolved_pane_id);
+        }
+      }
     }
 
     browser_count_--;
@@ -408,6 +450,10 @@ namespace aw
 
   CefRefPtr<CefRequestContext> MainWindow::GetOrCreateEnvRequestContext(const std::string &env_id)
   {
+    if (!IsUiThread())
+    {
+      spdlog::warn("GetOrCreateEnvRequestContext called off UI thread env_id={}", env_id);
+    }
     const std::string effective_env = env_id.empty() ? "env_default" : env_id;
     auto it = env_request_contexts_.find(effective_env);
     if (it != env_request_contexts_.end() && it->second)
@@ -439,6 +485,15 @@ namespace aw
                                                       const CefRect &bounds,
                                                       std::string *error)
   {
+    if (!IsUiThread())
+    {
+      if (error)
+      {
+        *error = "CreateLiveBrowser must run on UI thread";
+      }
+      return nullptr;
+    }
+
     if (!hwnd_)
     {
       if (error)
@@ -507,6 +562,12 @@ namespace aw
     {
       return;
     }
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser]()
+                                         { CloseLiveBrowser(browser); }));
+      return;
+    }
     browser->GetHost()->CloseBrowser(false);
   }
 
@@ -516,6 +577,12 @@ namespace aw
   {
     if (!browser)
     {
+      return;
+    }
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser, bounds, visible]()
+                                         { SetLiveBrowserBounds(browser, bounds, visible); }));
       return;
     }
     const auto hwnd = browser->GetHost()->GetWindowHandle();
@@ -542,6 +609,12 @@ namespace aw
   {
     if (!browser)
     {
+      return;
+    }
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser]()
+                                         { FocusLiveBrowser(browser); }));
       return;
     }
     const auto hwnd = browser->GetHost()->GetWindowHandle();
@@ -1060,6 +1133,8 @@ namespace aw
       live_manager_->DetachAll();
     }
     live_handlers_.clear();
+    live_browser_id_to_pane_.clear();
+    live_active_browser_id_by_pane_.clear();
 
     if (ui_browser_)
     {

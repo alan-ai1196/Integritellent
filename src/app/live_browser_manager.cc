@@ -513,9 +513,25 @@ namespace aw
     entry->state.can_forward = can_go_forward;
   }
 
-  void LiveBrowserManager::OnBrowserDestroyed(const std::string &pane_id)
+  bool LiveBrowserManager::OnBrowserDestroyed(const std::string &pane_id,
+                                              CefRefPtr<CefBrowser> browser)
   {
+    auto *entry = GetEntry(pane_id);
+    if (!entry)
+    {
+      return false;
+    }
+
+    if (browser && entry->browser &&
+        entry->browser->GetIdentifier() != browser->GetIdentifier())
+    {
+      spdlog::warn("live.browser_destroyed ignored stale callback pane_id={} closing_browser={} active_browser={}",
+                   pane_id, browser->GetIdentifier(), entry->browser->GetIdentifier());
+      return false;
+    }
+
     RemoveEntry(pane_id);
+    return true;
   }
 
   void LiveBrowserManager::RemoveEntry(const std::string &pane_id)
