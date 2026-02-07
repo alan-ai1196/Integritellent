@@ -2,7 +2,8 @@
 
 ## Overview
 
-Templates export and import Workbench canvas state (tabs + panes). Exports are privacy-safe by
+Templates export and import Workbench canvas state. Current share layout keeps a legacy
+`tabs` + `panes` payload for backward compatibility. Exports are privacy-safe by
 default: URLs, scroll, screenshots, and MHTML are excluded unless the user explicitly enables
 them. Import always creates a new workspace in v0.
 
@@ -11,7 +12,7 @@ them. Import always creates a new workspace in v0.
 The primary artifact is `<name>.integritellent-template.zip` with:
 
 - `manifest.json` (canonical JSON metadata)
-- `layout.json` (tabs + panes layout)
+- `layout.json` (legacy-compatible tabs + panes layout payload)
 - `offline/` (optional, only if include_screenshot and/or include_mhtml is enabled)
   - `<tab_id>.png`
   - `<tab_id>.mhtml`
@@ -101,5 +102,5 @@ corresponding export toggles are enabled.
 ## Import behavior
 
 - Import always creates a new workspace (no merge in v0).
-- Offline artifacts are copied into the new workspace using new tab IDs.
+- Offline artifacts are copied into the new workspace using new node-aligned IDs.
 - No live sessions, cookies, or storage are included.

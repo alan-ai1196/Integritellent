@@ -118,7 +118,7 @@ def write_template(root: pathlib.Path, spec):
         f"Description: {spec['description']}",
         "",
         "Includes:",
-        "- Canvas layout (panes + tabs)",
+        "- Canvas layout payload (legacy tabs/panes format for compatibility)",
         "- URLs: no",
         "- Scroll: no",
         "- Screenshot: no",
@@ -131,7 +131,7 @@ def write_template(root: pathlib.Path, spec):
 
     share_card = [
         f"Integritellent Workbench template: {spec['name']}",
-        "Canvas layout + tabs. Privacy-safe defaults (URLs/content off).",
+        "Canvas layout payload (legacy tabs/panes for compatibility). Privacy-safe defaults (URLs/content off).",
         "Import: Settings -> Share Defaults -> Import Template...",
         "",
     ]

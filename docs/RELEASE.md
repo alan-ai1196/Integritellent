@@ -42,7 +42,7 @@ The Windows CI workflow publishes:
 - Extract the portable zip on a clean machine.
 - Launch `Integritellent.exe` and confirm the UI loads.
 - Verify About information matches the build metadata.
-- Create a workspace, add tabs/panes, and confirm Offline Preview works with network off.
+- Create a workspace, add pane nodes, and confirm Offline Preview works with network off.
 - Confirm only one live pane can load at a time; switching panes detaches the previous live view.
 - Export a support bundle and confirm redacted URLs.
 - Export/import a template with privacy defaults OFF and verify URL redaction.
