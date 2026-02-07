@@ -1349,6 +1349,7 @@ export function App() {
   const liveBoundsRafRef = React.useRef<number | null>(null);
   const liveStatesRef = React.useRef<Record<string, LivePaneState>>({});
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
+  const emptyWorkspaceBootstrapInFlightRef = React.useRef<Set<string>>(new Set());
   // Guardrails against ghost re-attachment during pane/tab deletion.
   const closingPanesRef = React.useRef<Set<string>>(new Set());
   const closingTabsRef = React.useRef<Set<string>>(new Set());
@@ -2592,11 +2593,13 @@ export function App() {
     return code || message;
   }
 
-  async function loadDesktopGraphState(workspaceId: string) {
+  async function loadDesktopGraphState(
+    workspaceId: string
+  ): Promise<{ nodes: DesktopNode[]; edges: DesktopEdge[] }> {
     if (!workspaceId) {
       setDesktopNodes([]);
       setDesktopEdges([]);
-      return;
+      return { nodes: [], edges: [] };
     }
     try {
       const resp = await nativeCall<VNextStateResponse>("vnext.getState", {
@@ -2605,7 +2608,7 @@ export function App() {
       if (!resp.ok) {
         setDesktopNodes([]);
         setDesktopEdges([]);
-        return;
+        return { nodes: [], edges: [] };
       }
       const nodes = (resp.nodes ?? []).filter(
         (node) => node.workspace_id === workspaceId
@@ -2626,11 +2629,13 @@ export function App() {
       setDesktopNodes(nodes);
       setDesktopEdges(edges);
       setPaneAutoLiveDisabled(disabled);
+      return { nodes, edges };
     } catch {
       // vnext graph is optional during dual-stack window; keep UI usable.
       setDesktopNodes([]);
       setDesktopEdges([]);
       setPaneAutoLiveDisabled({});
+      return { nodes: [], edges: [] };
     }
   }
 
@@ -2641,14 +2646,17 @@ export function App() {
       const resp = await nativeCall<WorkbenchStateResponse>("state.getWorkbenchState");
       if (!resp.ok) throw new Error("Failed to load workbench state.");
       const nextWorkspaceId = resp.active_workspace_id ?? "";
+      const nextTabs = resp.tabs ?? [];
+      const nextPanes = resp.panes ?? [];
       setWorkspaces(resp.workspaces ?? []);
       setActiveWorkspaceId(nextWorkspaceId);
-      setWorkbenchTabs(resp.tabs ?? []);
-      setWorkbenchPanes(resp.panes ?? []);
+      setWorkbenchTabs(nextTabs);
+      setWorkbenchPanes(nextPanes);
       setActiveTabId(resp.active_tab_id ?? "");
       setLiveStates(normalizeLiveStates(resp.live ?? null));
-      await loadDesktopGraphState(nextWorkspaceId);
+      const graph = await loadDesktopGraphState(nextWorkspaceId);
       await loadEnvState();
+      await ensureWorkspaceEntryPoint(nextWorkspaceId, nextPanes, graph.nodes);
     } catch (e) {
       setWorkbenchError((e as Error).message);
     } finally {
@@ -2675,6 +2683,80 @@ export function App() {
       setDefaultEnvId(resp.default_env_id || fallbackDefault);
     } catch {
       // env.list may be unavailable before migration lands.
+    }
+  }
+
+  async function markWorkspaceAutoBootstrap(workspaceId: string) {
+    if (!workspaceId) return;
+    const workspace = workspaces.find((row) => row.workspace_id === workspaceId) ?? null;
+    const basePrefs =
+      workspace?.ui_prefs && typeof workspace.ui_prefs === "object"
+        ? workspace.ui_prefs
+        : {};
+    const nextPrefs = {
+      ...basePrefs,
+      auto_newtab_bootstrap_at_ms: Date.now()
+    };
+    setWorkspaces((prev) =>
+      prev.map((row) =>
+        row.workspace_id === workspaceId
+          ? { ...row, ui_prefs: nextPrefs }
+          : row
+      )
+    );
+    try {
+      await nativeCall("workspace.update", {
+        workspace_id: workspaceId,
+        ui_prefs: nextPrefs
+      });
+    } catch {
+      // Best effort marker for auditability; do not block bootstrap flow.
+    }
+  }
+
+  async function ensureWorkspaceEntryPoint(
+    workspaceId: string,
+    panes: WorkbenchPane[],
+    nodes: DesktopNode[]
+  ) {
+    if (!workspaceId) return;
+    const hasInteractivePanes = panes.some((pane) => pane.workspace_id === workspaceId);
+    const hasInteractiveNodes = nodes.some(
+      (node) => node.workspace_id === workspaceId && (node.node_type === "pane" || node.node_type === "folder")
+    );
+    if (hasInteractivePanes || hasInteractiveNodes) {
+      return;
+    }
+    if (emptyWorkspaceBootstrapInFlightRef.current.has(workspaceId)) {
+      return;
+    }
+    emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId);
+    try {
+      const centered = centeredPaneWorldPosition();
+      const tabResp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+        workspace_id: workspaceId,
+        title_last: "New Pane",
+        url_last: DEFAULT_NEW_TAB_URL,
+        color: pickTabColor(),
+        resume_state: "unloaded"
+      });
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+        workspace_id: workspaceId,
+        tab_id: tabResp.tab.tab_id,
+        x: centered.x,
+        y: centered.y,
+        w: DEFAULT_PANE_W,
+        h: DEFAULT_PANE_H,
+        is_focused: true
+      });
+      await bindPaneToEnvironment(paneResp.pane.pane_id, effectiveDefaultEnvId());
+      await markWorkspaceAutoBootstrap(workspaceId);
+      setDockNotice("Workspace was empty. Added a New Pane entry point.");
+      await loadWorkbenchState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    } finally {
+      emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId);
     }
   }
 
