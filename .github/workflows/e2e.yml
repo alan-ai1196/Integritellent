@@ -149,6 +149,44 @@ jobs:
             throw "desktop camera selfcheck failed"
           }
 
+      - name: Run desktop perf selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $perfRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "desktop_perf_selfcheck"
+          New-Item -ItemType Directory -Force -Path $perfRoot | Out-Null
+          $stdoutPath = Join-Path $perfRoot "desktop_perf_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --desktop-perf-selfcheck --out-dir="$perfRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_DESKTOP_PERF_ROOT=$perfRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "desktop perf selfcheck failed"
+          }
+
+      - name: Run native lifecycle selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $nativeRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "native_lifecycle_selfcheck"
+          New-Item -ItemType Directory -Force -Path $nativeRoot | Out-Null
+          $stdoutPath = Join-Path $nativeRoot "native_lifecycle_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --native-lifecycle-selfcheck --out-dir="$nativeRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT=$nativeRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "native lifecycle selfcheck failed"
+          }
+
       - name: Run icon state selfcheck
         shell: pwsh
         env:
@@ -327,9 +365,12 @@ jobs:
           if (-not $env:INTEGRITELLENT_RUN_ROOT) {
             throw "INTEGRITELLENT_RUN_ROOT not set"
           }
-          $stdoutPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "livepane_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --livepane-selfcheck 2>&1 |
+          $livepaneRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "livepane_selfcheck"
+          New-Item -ItemType Directory -Force -Path $livepaneRoot | Out-Null
+          $stdoutPath = Join-Path $livepaneRoot "livepane_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --livepane-selfcheck --out-dir="$livepaneRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_LIVEPANE_ROOT=$livepaneRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
             throw "livepane selfcheck failed"
           }
@@ -502,6 +543,33 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_DESKTOP_CAMERA_ROOT }}
+
+      - name: Upload desktop perf selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_DESKTOP_PERF_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-desktop-perf-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_DESKTOP_PERF_ROOT }}
+
+      - name: Upload native lifecycle selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-native-lifecycle-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT }}
+
+      - name: Upload livepane selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_LIVEPANE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-livepane-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_LIVEPANE_ROOT }}
 
       - name: Upload icon state selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_ICON_STATE_ROOT != ''

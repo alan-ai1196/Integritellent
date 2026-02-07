@@ -996,80 +996,97 @@ export function App() {
       (row): row is { pane: WorkbenchPane; state: "minimized" | "closed" } =>
         Boolean(row)
     );
-  const hitTestIcons: HitIcon[] = iconWorkbenchPanes.map(({ pane }) => {
-    const screen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
-    return {
-      id: pane.pane_id,
-      x: screen.x,
-      y: screen.y,
-      w: 188,
-      h: 34,
-    };
-  });
-  const paneScreenRectById = new Map<
-    string,
-    { x: number; y: number; w: number; h: number; zIndex: number }
-  >();
-  for (const pane of openWorkbenchPanes) {
-    const screen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
-    paneScreenRectById.set(pane.pane_id, {
-      x: screen.x,
-      y: screen.y,
-      w: pane.w,
-      h: pane.h,
-      zIndex: pane.z_index,
-    });
-  }
-  const hitTestPanes: HitPane[] = Array.from(paneScreenRectById.entries()).map(
-    ([id, rect]) => ({
-      id,
-      x: rect.x,
-      y: rect.y,
-      w: rect.w,
-      h: rect.h,
-      zIndex: rect.zIndex,
-    })
+  const hitTestIcons: HitIcon[] = useMemo(
+    () =>
+      iconWorkbenchPanes.map(({ pane }) => {
+        const screen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
+        return {
+          id: pane.pane_id,
+          x: screen.x,
+          y: screen.y,
+          w: 188,
+          h: 34,
+        };
+      }),
+    [iconWorkbenchPanes, desktopCamera]
+  );
+  const paneScreenRectById = useMemo(() => {
+    const next = new Map<
+      string,
+      { x: number; y: number; w: number; h: number; zIndex: number }
+    >();
+    for (const pane of openWorkbenchPanes) {
+      const screen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
+      next.set(pane.pane_id, {
+        x: screen.x,
+        y: screen.y,
+        w: pane.w,
+        h: pane.h,
+        zIndex: pane.z_index,
+      });
+    }
+    return next;
+  }, [openWorkbenchPanes, desktopCamera]);
+  const hitTestPanes: HitPane[] = useMemo(
+    () =>
+      Array.from(paneScreenRectById.entries()).map(([id, rect]) => ({
+        id,
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        zIndex: rect.zIndex,
+      })),
+    [paneScreenRectById]
   );
   const showBrokenEdges =
     effectiveDeveloperMode && (activeSection === "Workspace" || activeSection === "Timeline");
-  const renderableDesktopEdges = desktopEdges
-    .filter((edge) => !edge.broken || showBrokenEdges)
-    .map((edge) => {
-      const fromRect = paneScreenRectById.get(edge.from_node_id);
-      const toRect = paneScreenRectById.get(edge.to_node_id);
-      if (!fromRect || !toRect) {
-        return null;
-      }
-      const label = (edge.label || edge.source_anchor_text || edge.source_url || "").trim();
-      const relativeTime = formatRelativeMinutes(edge.created_at_ms);
-      return {
-        id: edge.edge_id,
-        label,
-        timeLabel: relativeTime,
-        timeTitle: formatTs(edge.created_at_ms),
-        weakened: edge.weakened,
-        broken: edge.broken,
-        from: { x: fromRect.x + fromRect.w / 2, y: fromRect.y + fromRect.h / 2 },
-        to: { x: toRect.x + toRect.w / 2, y: toRect.y + toRect.h / 2 },
-      };
-    })
-    .filter((edge): edge is {
-      id: string;
-      label: string;
-      timeLabel: string;
-      timeTitle: string;
-      weakened: boolean;
-      broken: boolean;
-      from: { x: number; y: number };
-      to: { x: number; y: number };
-    } =>
-      Boolean(edge)
-    );
-  const hitTestEdges: HitEdge[] = renderableDesktopEdges.map((edge) => ({
-    id: edge.id,
-    from: edge.from,
-    to: edge.to,
-  }));
+  const renderableDesktopEdges = useMemo(
+    () =>
+      desktopEdges
+        .filter((edge) => !edge.broken || showBrokenEdges)
+        .map((edge) => {
+          const fromRect = paneScreenRectById.get(edge.from_node_id);
+          const toRect = paneScreenRectById.get(edge.to_node_id);
+          if (!fromRect || !toRect) {
+            return null;
+          }
+          const label = (edge.label || edge.source_anchor_text || edge.source_url || "").trim();
+          const relativeTime = formatRelativeMinutes(edge.created_at_ms);
+          return {
+            id: edge.edge_id,
+            label,
+            timeLabel: relativeTime,
+            timeTitle: formatTs(edge.created_at_ms),
+            weakened: edge.weakened,
+            broken: edge.broken,
+            from: { x: fromRect.x + fromRect.w / 2, y: fromRect.y + fromRect.h / 2 },
+            to: { x: toRect.x + toRect.w / 2, y: toRect.y + toRect.h / 2 },
+          };
+        })
+        .filter((edge): edge is {
+          id: string;
+          label: string;
+          timeLabel: string;
+          timeTitle: string;
+          weakened: boolean;
+          broken: boolean;
+          from: { x: number; y: number };
+          to: { x: number; y: number };
+        } =>
+          Boolean(edge)
+        ),
+    [desktopEdges, paneScreenRectById, showBrokenEdges]
+  );
+  const hitTestEdges: HitEdge[] = useMemo(
+    () =>
+      renderableDesktopEdges.map((edge) => ({
+        id: edge.id,
+        from: edge.from,
+        to: edge.to,
+      })),
+    [renderableDesktopEdges]
+  );
   const focusedPane = openWorkbenchPanes.find((pane) => pane.is_focused) ?? null;
   const activeTabPanes = openWorkbenchPanes.filter((pane) => pane.tab_id === activeTabId);
   const activeTab = workbenchTabs.find((tab) => tab.tab_id === activeTabId) ?? null;
@@ -1376,6 +1393,8 @@ export function App() {
   const dragStateRef = React.useRef<PaneDragState | null>(null);
   const desktopPanRef = React.useRef<DesktopPanState | null>(null);
   const desktopCameraRef = React.useRef<DesktopCameraState>(desktopCamera);
+  const desktopCameraRafRef = React.useRef<number | null>(null);
+  const desktopCameraPendingRef = React.useRef<DesktopCameraState | null>(null);
   const desktopWasdKeysRef = React.useRef<Set<string>>(new Set());
   const desktopWasdRafRef = React.useRef<number | null>(null);
   const desktopWasdLastTsRef = React.useRef<number>(0);
@@ -1398,6 +1417,39 @@ export function App() {
   // Reduce setBounds spam / overlapping inflight calls.
   const liveBoundsInFlightRef = React.useRef<Set<string>>(new Set());
   const liveBoundsLastSentKeyRef = React.useRef<Record<string, string>>({});
+
+  const queueDesktopCameraUpdate = React.useCallback(
+    (updater: (prev: DesktopCameraState) => DesktopCameraState) => {
+      const base = desktopCameraPendingRef.current ?? desktopCameraRef.current;
+      desktopCameraPendingRef.current = updater(base);
+      if (desktopCameraRafRef.current !== null) {
+        return;
+      }
+      desktopCameraRafRef.current = window.requestAnimationFrame(() => {
+        desktopCameraRafRef.current = null;
+        const next = desktopCameraPendingRef.current;
+        desktopCameraPendingRef.current = null;
+        if (!next) return;
+        setDesktopCamera((prev) => {
+          if (prev.x === next.x && prev.y === next.y && prev.zoom === next.zoom) {
+            return prev;
+          }
+          return next;
+        });
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (desktopCameraRafRef.current !== null) {
+        window.cancelAnimationFrame(desktopCameraRafRef.current);
+        desktopCameraRafRef.current = null;
+      }
+      desktopCameraPendingRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -2070,7 +2122,7 @@ export function App() {
         const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
         const dx = (event.clientX - pan.startMouseX) / zoom;
         const dy = (event.clientY - pan.startMouseY) / zoom;
-        setDesktopCamera((prev) => ({
+        queueDesktopCameraUpdate((prev) => ({
           ...prev,
           x: pan.startCameraX - dx,
           y: pan.startCameraY - dy,
@@ -2157,7 +2209,7 @@ export function App() {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
     };
-  }, []);
+  }, [queueDesktopCameraUpdate]);
 
   useEffect(() => {
     const keyToAxis: Record<string, { x: number; y: number }> = {
@@ -2200,7 +2252,7 @@ export function App() {
         const len = Math.hypot(axisX, axisY) || 1;
         const moveX = (axisX / len) * speedWorldPerSec * dt;
         const moveY = (axisY / len) * speedWorldPerSec * dt;
-        setDesktopCamera((prev) => panDesktopCamera(prev, moveX, moveY));
+        queueDesktopCameraUpdate((prev) => panDesktopCamera(prev, moveX, moveY));
       }
 
       desktopWasdRafRef.current = window.requestAnimationFrame(tick);
@@ -2238,7 +2290,7 @@ export function App() {
       desktopWasdRafRef.current = null;
       desktopWasdLastTsRef.current = 0;
     };
-  }, []);
+  }, [queueDesktopCameraUpdate]);
 
   useEffect(() => {
     for (const state of Object.values(liveStates)) {
@@ -4029,7 +4081,7 @@ export function App() {
     const point = toCanvasLocalPoint(event.clientX, event.clientY);
     if (!point) return;
     const zoomDelta = event.deltaY < 0 ? 1.08 : 0.92;
-    setDesktopCamera((prev) => zoomDesktopCameraAt(prev, zoomDelta, point));
+    queueDesktopCameraUpdate((prev) => zoomDesktopCameraAt(prev, zoomDelta, point));
     event.preventDefault();
   }
 

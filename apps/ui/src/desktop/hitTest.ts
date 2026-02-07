@@ -51,13 +51,15 @@ function containsPoint(point: HitPoint, rect: HitRect): boolean {
 }
 
 export function hitTestPane(point: HitPoint, panes: HitPane[]): HitPane | null {
-  const ordered = [...panes].sort((a, b) => b.zIndex - a.zIndex);
-  for (const pane of ordered) {
+  let topMost: HitPane | null = null;
+  for (const pane of panes) {
     if (containsPoint(point, pane)) {
-      return pane;
+      if (!topMost || pane.zIndex > topMost.zIndex) {
+        topMost = pane;
+      }
     }
   }
-  return null;
+  return topMost;
 }
 
 export function hitTestIcon(point: HitPoint, icons: HitIcon[]): HitIcon | null {

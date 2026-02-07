@@ -212,6 +212,7 @@ namespace aw::runner
     bool workspace_selfcheck = false;
     bool node_migration_selfcheck = false;
     bool desktop_camera_selfcheck = false;
+    bool desktop_perf_selfcheck = false;
     bool icon_state_selfcheck = false;
     bool dock_selfcheck = false;
     bool sidebar_absent_selfcheck = false;
@@ -329,6 +330,11 @@ namespace aw::runner
       if (a == L"--desktop-camera-selfcheck")
       {
         out.desktop_camera_selfcheck = true;
+        continue;
+      }
+      if (a == L"--desktop-perf-selfcheck")
+      {
+        out.desktop_perf_selfcheck = true;
         continue;
       }
       if (a == L"--icon-state-selfcheck")
@@ -740,6 +746,7 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
     printf("  IntegritellentRunner.exe --node-migration-selfcheck\n");
     printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
+    printf("  IntegritellentRunner.exe --desktop-perf-selfcheck\n");
     printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
     printf("  IntegritellentRunner.exe --dock-selfcheck\n");
     printf("  IntegritellentRunner.exe --sidebar-absent-selfcheck\n");
@@ -6698,6 +6705,209 @@ namespace aw::runner
     return ok;
   }
 
+  bool RunDesktopPerfSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                               std::string *report,
+                               std::string *error)
+  {
+    struct Node
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double w = 420.0;
+      double h = 280.0;
+      int z = 0;
+    };
+    struct Edge
+    {
+      int from = 0;
+      int to = 0;
+    };
+    struct Camera
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double zoom = 1.0;
+    };
+    struct Rect
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double w = 0.0;
+      double h = 0.0;
+      int z = 0;
+    };
+    struct Pt
+    {
+      double x = 0.0;
+      double y = 0.0;
+    };
+
+    auto world_to_screen = [](double world_x, double world_y, const Camera &camera) -> Pt
+    {
+      return Pt{(world_x - camera.x) * camera.zoom, (world_y - camera.y) * camera.zoom};
+    };
+    auto point_to_segment_distance = [](const Pt &p, const Pt &a, const Pt &b) -> double
+    {
+      const double dx = b.x - a.x;
+      const double dy = b.y - a.y;
+      if (dx == 0.0 && dy == 0.0)
+      {
+        return std::hypot(p.x - a.x, p.y - a.y);
+      }
+      const double t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy);
+      const double clamped = std::max(0.0, std::min(1.0, t));
+      const double proj_x = a.x + dx * clamped;
+      const double proj_y = a.y + dy * clamped;
+      return std::hypot(p.x - proj_x, p.y - proj_y);
+    };
+
+    constexpr int kNodeCount = 200;
+    constexpr int kFrameCount = 240;
+    constexpr double kMaxAvgMsPerFrame = 8.0;
+    constexpr double kEdgeHitThresholdPx = 8.0;
+
+    std::vector<Node> nodes;
+    nodes.reserve(kNodeCount);
+    for (int i = 0; i < kNodeCount; ++i)
+    {
+      const int row = i / 20;
+      const int col = i % 20;
+      Node node;
+      node.x = static_cast<double>(col * 220);
+      node.y = static_cast<double>(row * 170);
+      node.w = 320.0 + static_cast<double>(i % 5) * 24.0;
+      node.h = 220.0 + static_cast<double>(i % 4) * 20.0;
+      node.z = i;
+      nodes.push_back(node);
+    }
+
+    std::vector<Edge> edges;
+    edges.reserve(kNodeCount);
+    for (int i = 0; i < kNodeCount; ++i)
+    {
+      edges.push_back(Edge{i, (i + 7) % kNodeCount});
+    }
+
+    Camera camera{0.0, 0.0, 1.0};
+    int pane_hits = 0;
+    int edge_hits = 0;
+    std::vector<Rect> rects;
+    rects.reserve(nodes.size());
+    std::vector<std::pair<Pt, Pt>> edge_lines;
+    edge_lines.reserve(edges.size());
+
+    const auto start = std::chrono::steady_clock::now();
+    for (int frame = 0; frame < kFrameCount; ++frame)
+    {
+      camera.x += 2.0;
+      camera.y += 1.5;
+      camera.zoom = std::max(0.3, std::min(2.2, camera.zoom * ((frame % 2 == 0) ? 1.002 : 0.998)));
+
+      rects.clear();
+      rects.reserve(nodes.size());
+      for (const auto &node : nodes)
+      {
+        const auto top_left = world_to_screen(node.x, node.y, camera);
+        rects.push_back(Rect{top_left.x, top_left.y, node.w, node.h, node.z});
+      }
+
+      edge_lines.clear();
+      edge_lines.reserve(edges.size());
+      for (const auto &edge : edges)
+      {
+        const auto &from = rects[edge.from];
+        const auto &to = rects[edge.to];
+        const Pt a{from.x + from.w * 0.5, from.y + from.h * 0.5};
+        const Pt b{to.x + to.w * 0.5, to.y + to.h * 0.5};
+        edge_lines.push_back(std::make_pair(a, b));
+      }
+
+      const Pt hit_point{
+          std::fmod(static_cast<double>(frame * 37), 1800.0),
+          std::fmod(static_cast<double>(frame * 19), 1200.0)};
+
+      int top_hit = -1;
+      int top_z = std::numeric_limits<int>::min();
+      for (size_t i = 0; i < rects.size(); ++i)
+      {
+        const auto &r = rects[i];
+        if (hit_point.x < r.x || hit_point.y < r.y ||
+            hit_point.x > (r.x + r.w) || hit_point.y > (r.y + r.h))
+        {
+          continue;
+        }
+        if (r.z > top_z)
+        {
+          top_z = r.z;
+          top_hit = static_cast<int>(i);
+        }
+      }
+      if (top_hit >= 0)
+      {
+        pane_hits += 1;
+      }
+
+      bool edge_hit = false;
+      for (const auto &line : edge_lines)
+      {
+        if (point_to_segment_distance(hit_point, line.first, line.second) <=
+            kEdgeHitThresholdPx)
+        {
+          edge_hit = true;
+          break;
+        }
+      }
+      if (edge_hit)
+      {
+        edge_hits += 1;
+      }
+    }
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - start)
+                                .count() /
+                            1000.0;
+    const double avg_ms_per_frame = elapsed_ms / static_cast<double>(kFrameCount);
+
+    bool ok = avg_ms_per_frame <= kMaxAvgMsPerFrame;
+    std::vector<std::string> lines;
+    lines.push_back(std::string("desktop_perf_selfcheck=") + (ok ? "PASS" : "FAIL"));
+    lines.push_back("nodes=" + std::to_string(kNodeCount));
+    lines.push_back("edges=" + std::to_string(edges.size()));
+    lines.push_back("frames=" + std::to_string(kFrameCount));
+    lines.push_back("elapsed_ms=" + std::to_string(elapsed_ms));
+    lines.push_back("avg_ms_per_frame=" + std::to_string(avg_ms_per_frame));
+    lines.push_back("max_avg_ms_per_frame=" + std::to_string(kMaxAvgMsPerFrame));
+    lines.push_back("pane_hits=" + std::to_string(pane_hits));
+    lines.push_back("edge_hits=" + std::to_string(edge_hits));
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "desktop perf selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "desktop_perf_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
   bool RunDockSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                         std::string *report,
                         std::string *error)
@@ -12421,7 +12631,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.desktop_camera_selfcheck || args.icon_state_selfcheck ||
+        args.desktop_camera_selfcheck || args.desktop_perf_selfcheck || args.icon_state_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
@@ -12455,7 +12665,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.icon_state_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_perf_selfcheck || args.icon_state_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
@@ -12482,7 +12692,7 @@ int wmain(int argc, wchar_t *argv[])
     printf("DESKTOP CAMERA SELFCHECK OK\n");
     return 0;
   }
-  if (args.icon_state_selfcheck)
+  if (args.desktop_perf_selfcheck)
   {
     if (args.run_e2e || args.verify_actions || args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
@@ -12490,6 +12700,39 @@ int wmain(int argc, wchar_t *argv[])
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
         args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDesktopPerfSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DESKTOP PERF SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DESKTOP PERF SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.icon_state_selfcheck)
+  {
+    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck || args.desktop_perf_selfcheck ||
         args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
         args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
@@ -12523,7 +12766,7 @@ int wmain(int argc, wchar_t *argv[])
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck || args.desktop_perf_selfcheck ||
         args.icon_state_selfcheck || args.graph_link_spawn_selfcheck ||
         args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck ||
