@@ -209,6 +209,7 @@ class StoreApi {
                                                std::string* error) const;
   bool ListEnvironments(std::vector<EnvironmentRow>* out, std::string* error) const;
   bool SetDefaultEnvironment(const std::string& env_id, std::string* error);
+  bool DeleteEnvironment(const std::string& env_id, std::string* error);
   bool BindPaneToEnvironment(const std::string& pane_id,
                              const std::string& env_id,
                              PaneEnvBindingRow* out,

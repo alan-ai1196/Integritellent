@@ -184,7 +184,7 @@ type ShareImportResponse = {
 type ShareImportOptions = {
   selectedContentTypes: string[];
   workspaceConflictPolicy: "copy" | "overwrite";
-  envConflictPolicy: "copy" | "overwrite";
+  envConflictPolicy: "copy";
 };
 
 type BuildInfoResponse = {
@@ -1251,6 +1251,46 @@ export function App() {
       matchText: "new pane in environment",
       run: async () => {
         await createTabFromPopup(`app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`);
+      },
+    },
+    {
+      id: "env-manager",
+      label: "Environment Manager",
+      matchText: "environment manager env manager",
+      run: async () => {
+        await createTabFromPopup("app://env/manager");
+      },
+    },
+    {
+      id: "env-create",
+      label: "Environment: Create",
+      matchText: "environment create",
+      run: async () => {
+        await createTabFromPopup("app://env/manager");
+      },
+    },
+    {
+      id: "env-delete",
+      label: "Environment: Delete",
+      matchText: "environment delete",
+      run: async () => {
+        await createTabFromPopup("app://env/manager");
+      },
+    },
+    {
+      id: "env-export-share",
+      label: "Environment: Export (Share)",
+      matchText: "environment export share",
+      run: async () => {
+        await exportEnvironmentMetadataShare();
+      },
+    },
+    {
+      id: "share-import",
+      label: "Import Share...",
+      matchText: "import share",
+      run: async () => {
+        await importShareTemplate();
       },
     },
     {
@@ -2801,6 +2841,51 @@ export function App() {
       await loadEnvState();
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function deleteEnvironment(envId: string) {
+    if (!envId) return;
+    const target = environments.find((row) => row.env_id === envId) ?? null;
+    const confirmed = window.confirm(
+      `Delete environment \"${target?.name || envId}\"?\nThis rebinds affected panes to another environment and cannot be undone.`
+    );
+    if (!confirmed) return;
+    try {
+      await nativeCall("env.delete", { env_id: envId });
+      await loadEnvState();
+      setDockNotice("Environment deleted.");
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function exportEnvironmentMetadataShare() {
+    try {
+      if (!activeWorkspaceId) {
+        throw new Error("Select a workspace before exporting share.");
+      }
+      const params: Record<string, any> = {
+        workspace_id: activeWorkspaceId,
+        name: "Environment Share",
+        description: "Environment metadata export",
+        include_urls: false,
+        include_scroll: false,
+        include_screenshot: false,
+        include_mhtml: false
+      };
+      if (shareOutDir) {
+        params.out_dir = shareOutDir;
+      }
+      const resp = await nativeCall<ShareExportResponse>("share.exportTemplateSafe", params);
+      setShareExportDir(resp.output_dir ?? "");
+      setShareZipPath(resp.zip_path ?? "");
+      setShareReadmePath(resp.readme_path ?? "");
+      setShareShareCardPath(resp.share_card_path ?? "");
+      setShareCardText(resp.share_card_text ?? "");
+      setDockNotice("Share exported. You can import it from Import Share...");
+    } catch (e) {
+      setShareExportError((e as Error).message);
     }
   }
 
@@ -4767,11 +4852,20 @@ export function App() {
                             onSetDefaultEnvironment: (envId) => {
                               void setDefaultEnvironment(envId);
                             },
+                            onDeleteEnvironment: (envId) => {
+                              void deleteEnvironment(envId);
+                            },
                             onBindPaneEnvironment: (paneId, envId) => {
                               void bindPaneToEnvironment(paneId, envId);
                             },
                             onOpenUrlInEnvironment: (envId, targetUrl) => {
                               void openUrlInEnvironment(envId, targetUrl);
+                            },
+                            onExportShare: () => {
+                              void exportEnvironmentMetadataShare();
+                            },
+                            onImportShare: () => {
+                              void importShareTemplate();
                             },
                             uiSettings: {
                               search_engine_url_template: searchEngineUrlTemplate,
@@ -6831,12 +6925,17 @@ export function App() {
           )
         ? "overwrite"
         : "copy";
-      const envConflictPolicy: "copy" | "overwrite" = importEnvMetadata &&
-          window.confirm(
-            "Environment conflict policy:\nOK = overwrite existing environment with same name/id\nCancel = import as new copy"
-          )
-        ? "overwrite"
-        : "copy";
+      let envConflictPolicy: "copy" = "copy";
+      if (importEnvMetadata) {
+        const continueImport = window.confirm(
+          "Environment conflicts are imported as NEW COPY by default.\nExisting environments are never overwritten in v1.\n\nContinue?"
+        );
+        if (!continueImport) {
+          setShareImportError("Import canceled before environment conflict handling.");
+          return;
+        }
+        envConflictPolicy = "copy";
+      }
 
       await importTemplateZip(pick.path, {
         selectedContentTypes,

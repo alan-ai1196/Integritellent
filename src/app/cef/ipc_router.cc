@@ -3651,7 +3651,12 @@ namespace aw
         }
         opts.workspace_conflict_policy =
             params.value("workspace_conflict_policy", "copy");
-        opts.env_conflict_policy = params.value("env_conflict_policy", "copy");
+        const auto requested_env_policy = params.value("env_conflict_policy", "copy");
+        opts.env_conflict_policy = "copy";
+        if (requested_env_policy == "overwrite")
+        {
+          spdlog::warn("share.importTemplate: env overwrite policy requested but v1 forces copy");
+        }
         std::thread([callback, opts, main_window = main_window_]() mutable
                     {
         auto result = integrations::ImportTemplateSafe(opts);
@@ -5191,6 +5196,34 @@ namespace aw
         std::string err;
         if (!api.SetDefaultEnvironment(env_id, &err)) {
           return ErrorResponse(500, err.empty() ? "SetDefaultEnvironment failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["env_id"] = env_id;
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.delete")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto env_id = params.value("env_id", "");
+        if (env_id.empty())
+        {
+          callback->Failure(400, "env.delete: env_id is required");
+          return true;
+        }
+        auto future = worker->Post([env_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.DeleteEnvironment(env_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "DeleteEnvironment failed" : err);
         }
         nlohmann::json resp;
         resp["ok"] = true;

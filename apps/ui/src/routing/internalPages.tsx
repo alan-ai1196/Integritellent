@@ -28,8 +28,11 @@ export type InternalPaneContext = {
   paneEnvId?: string | null;
   onCreateEnvironment?: (name: string) => void;
   onSetDefaultEnvironment?: (envId: string) => void;
+  onDeleteEnvironment?: (envId: string) => void;
   onBindPaneEnvironment?: (paneId: string, envId: string) => void;
   onOpenUrlInEnvironment?: (envId: string, targetUrl: string) => void;
+  onExportShare?: () => void;
+  onImportShare?: () => void;
   uiSettings?: {
     search_engine_url_template: string;
     search_engine_presets: string[];
@@ -337,9 +340,69 @@ function InternalEnvSelectPane({ context }: { context: InternalPaneContext }) {
   );
 }
 
+function InternalEnvManagerPane({ context }: { context: InternalPaneContext }) {
+  const [newEnvName, setNewEnvName] = React.useState("");
+  const environments = context.environments ?? [];
+
+  return (
+    <div className="internal-pane">
+      <div className="internal-pane-title">Environment Manager</div>
+      <div className="internal-pane-body">
+        <div className="muted">app://env/manager</div>
+        <div className="internal-pane-list">
+          {environments.length ? (
+            environments.map((env) => (
+              <div
+                key={env.env_id}
+                className={`internal-pane-list-item ${env.env_id === context.paneEnvId ? "active" : ""}`}
+              >
+                <span>{env.name}</span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button onClick={() => context.onSetDefaultEnvironment?.(env.env_id)}>
+                    {env.is_default ? "Default" : "Set Default"}
+                  </button>
+                  <button onClick={() => context.onDeleteEnvironment?.(env.env_id)}>
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="muted">No environment yet.</div>
+          )}
+        </div>
+        <div className="field-row">
+          <span>New environment</span>
+          <input
+            value={newEnvName}
+            onChange={(event) => setNewEnvName(event.target.value)}
+            placeholder="Name"
+          />
+          <button
+            onClick={() => {
+              if (!newEnvName.trim()) return;
+              context.onCreateEnvironment?.(newEnvName.trim());
+              setNewEnvName("");
+            }}
+          >
+            Create
+          </button>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => context.onExportShare?.()}>Export Share...</button>
+          <button onClick={() => context.onImportShare?.()}>Import Share...</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 registerInternalPage("env", (context) => {
   if (context.route.path[0] === "select") {
     return <InternalEnvSelectPane context={context} />;
+  }
+  if (context.route.path[0] === "manager") {
+    return <InternalEnvManagerPane context={context} />;
   }
   return (
     <div className="internal-pane">

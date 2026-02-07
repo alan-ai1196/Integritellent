@@ -1491,8 +1491,11 @@ namespace aw::integrations
 
       const std::string workspace_conflict_policy =
           NormalizePolicy(params.workspace_conflict_policy);
-      const std::string env_conflict_policy =
+      const std::string requested_env_conflict_policy =
           NormalizePolicy(params.env_conflict_policy);
+      // v1 env import policy: conflicts always create a new environment copy.
+      const std::string env_conflict_policy = "copy";
+      (void)requested_env_conflict_policy;
 
       std::unordered_map<std::string, std::string> env_id_map;
       std::string imported_default_env_id;

@@ -5476,6 +5476,115 @@ WHERE t.workspace_id = ?1;
     return txn.Commit(error);
   }
 
+  bool StoreApi::DeleteEnvironment(const std::string &env_id, std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (env_id.empty())
+    {
+      if (error)
+        *error = "env_id is required";
+      return false;
+    }
+
+    std::vector<EnvironmentRow> envs;
+    if (!ListEnvironments(&envs, error))
+    {
+      return false;
+    }
+    const auto target_it = std::find_if(envs.begin(), envs.end(),
+                                        [&](const EnvironmentRow &row)
+                                        { return row.env_id == env_id; });
+    if (target_it == envs.end())
+    {
+      if (error)
+        *error = "environment not found";
+      return false;
+    }
+    if (envs.size() <= 1)
+    {
+      if (error)
+        *error = "cannot delete the last environment";
+      return false;
+    }
+
+    std::string fallback_env_id;
+    for (const auto &row : envs)
+    {
+      if (row.env_id == env_id)
+      {
+        continue;
+      }
+      if (fallback_env_id.empty() || row.is_default)
+      {
+        fallback_env_id = row.env_id;
+      }
+    }
+    if (fallback_env_id.empty())
+    {
+      if (error)
+        *error = "no fallback environment available";
+      return false;
+    }
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+    {
+      const char *sql =
+          "UPDATE pane_env_bindings SET env_id=?, updated_at_ms=? WHERE env_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, fallback_env_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_text(stmt.stmt, 3, env_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql = "DELETE FROM environments WHERE env_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, env_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    if (target_it->is_default)
+    {
+      if (!Exec(db, "UPDATE environments SET is_default=0", error))
+      {
+        return false;
+      }
+      const char *sql =
+          "UPDATE environments SET is_default=1, updated_at_ms=? WHERE env_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_text(stmt.stmt, 2, fallback_env_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    return txn.Commit(error);
+  }
+
   bool StoreApi::BindPaneToEnvironment(const std::string &pane_id,
                                        const std::string &env_id,
                                        PaneEnvBindingRow *out,
