@@ -24,18 +24,12 @@ jobs:
           cache: "pnpm"
           cache-dependency-path: |
             apps/ui/pnpm-lock.yaml
-            apps/demo-site/pnpm-lock.yaml
 
       - name: Build UI
         shell: pwsh
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
-
-      - name: Install demo-site
-        shell: pwsh
-        run: |
-          pnpm -C apps/demo-site install --frozen-lockfile
 
       - name: Cache CEF
         uses: actions/cache@v4
@@ -70,12 +64,13 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1
 
-      - name: Run E2E runner
+      - name: Bootstrap runner selfcheck root
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          & out/build/bin/Release/IntegritellentRunner.exe --run-e2e=demo --start-demo-site --out-dir="$PWD/out/e2e_runs"
+          $runRoot = Join-Path $PWD "out/e2e_runs/base"
+          New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
+          & out/build/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir="$runRoot"
 
       - name: Resolve E2E run root
         if: always()

@@ -2,7 +2,7 @@ param(
   [string]$BuildDir = "out/build",
   [ValidateSet("Debug", "Release", "RelWithDebInfo", "MinSizeRel")]
   [string]$Config = "Debug",
-  [string]$Url = "http://localhost:5174/?v=v1"
+  [string]$Url = "https://example.com"
 )
 
 $ErrorActionPreference = "Stop"

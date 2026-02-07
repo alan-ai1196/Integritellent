@@ -187,14 +187,6 @@ add_executable(Integritellent WIN32
   src/integrations/snapshot_payload.h
   src/integrations/workspace_snapshot.cc
   src/integrations/workspace_snapshot.h
-  src/adapters/adapter_spec.cc
-  src/adapters/adapter_spec.h
-  src/adapters/adapter_store.cc
-  src/adapters/adapter_store.h
-  src/adapters/adapter_runtime.cc
-  src/adapters/adapter_runtime.h
-  src/adapters/rebuild_wizard.cc
-  src/adapters/rebuild_wizard.h
   src/audit/action_log.cc
   src/audit/action_log.h
   src/util/app_paths.cc
@@ -261,14 +253,6 @@ add_executable(IntegritellentRunner
   src/integrations/template_share.h
   src/integrations/workspace_snapshot.cc
   src/integrations/workspace_snapshot.h
-  src/adapters/adapter_spec.cc
-  src/adapters/adapter_spec.h
-  src/adapters/adapter_store.cc
-  src/adapters/adapter_store.h
-  src/adapters/adapter_runtime.cc
-  src/adapters/adapter_runtime.h
-  src/adapters/rebuild_wizard.cc
-  src/adapters/rebuild_wizard.h
   src/audit/action_log.cc
   src/audit/action_log.h
   src/util/app_paths.cc

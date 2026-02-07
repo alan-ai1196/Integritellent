@@ -175,19 +175,6 @@ def main():
                 {"tab_index": 2, "x": 240, "y": 320, "w": 420, "h": 260, "z": 3},
             ],
         },
-        {
-            "id": "demo-adapter",
-            "name": "Adapter Demo",
-            "description": "Notes for building and testing adapters.",
-            "tabs": [
-                {"title": "Checklist", "color": "#0ea5e9"},
-                {"title": "Test Targets", "color": "#ef4444"},
-            ],
-            "panes": [
-                {"tab_index": 0, "x": 60, "y": 50, "w": 420, "h": 280, "z": 1},
-                {"tab_index": 1, "x": 520, "y": 170, "w": 420, "h": 280, "z": 2},
-            ],
-        },
     ]
     for tmpl in templates:
         write_template(root, tmpl)

@@ -1,14 +1,8 @@
-# CI / E2E
+# CI / Selfchecks
 
 ## Local (match CI)
 
-1) Install demo-site deps (runner will start it):
-
-```powershell
-pnpm -C apps/demo-site install
-```
-
-2) Build native (Release):
+1) Build native (Release):
 
 ```powershell
 .\scripts\fetch_cef.ps1
@@ -16,20 +10,17 @@ pnpm -C apps/demo-site install
 .\scripts\build.ps1 -Config Release
 ```
 
-3) Run E2E runner:
+2) Run runner selfcheck:
 
 ```powershell
-.\out\build\bin\Release\IntegritellentRunner.exe --run-e2e=demo --start-demo-site --verify-actions --out-dir=.\out\e2e_runs
+.\out\build\bin\Release\IntegritellentRunner.exe --workspace-selfcheck --out-dir=.\out\e2e_runs\base
 ```
-
-If the run fails, see `<run_root>/diagnostics/diagnostics.zip`.
 
 ## GitHub Actions
 
 Workflow: `.github/workflows/e2e.yml`
 
-- Builds `apps/ui` (Vite) and installs `apps/demo-site`
+- Builds `apps/ui` (Vite)
 - Downloads CEF via `scripts/fetch_cef.ps1` (cached)
 - Builds native `Release` with vcpkg
-- Runs: `IntegritellentRunner.exe --run-e2e=demo --start-demo-site --out-dir=out/e2e_runs`
-- Uploads `diagnostics.zip` on failure (falls back to raw logs if zip fails)
+- Runs runner selfchecks and uploads failure artifacts

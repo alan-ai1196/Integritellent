@@ -329,7 +329,7 @@ namespace aw::integrations
         current_run_id = run_id;
         current_run_inferred = false;
       }
-      else if (event_type == "adapter_run_start")
+      else if (event_type == "run_start")
       {
         run_id = aw::util::Sha256Hex(source + ":" + event_id);
         current_run_id = run_id;
@@ -364,13 +364,12 @@ namespace aw::integrations
         snapshotter->OnLogEvent(row);
       }
 
-      if (event_type == "adapter_run_start")
+      if (event_type == "run_start")
       {
         current_rebuild_id.clear();
         current_rebuild_run_id.clear();
-        const std::string adapter_id = ExtractString(event, "adapter_id");
         const std::string ts_str = ExtractString(event, "ts");
-        const std::string title = "Run " + (adapter_id.empty() ? run_id : adapter_id) +
+        const std::string title = "Run " + run_id +
                                   (ts_str.empty() ? "" : " " + ts_str);
         aw::store::BlockRow block;
         block.id = run_id;
@@ -407,7 +406,7 @@ namespace aw::integrations
           return result;
         }
       }
-      else if (event_type == "adapter_run_success" || event_type == "adapter_run_fail")
+      else if (event_type == "run_success" || event_type == "run_fail")
       {
         current_rebuild_id.clear();
         current_rebuild_run_id.clear();
@@ -419,7 +418,7 @@ namespace aw::integrations
           block.updated_at_ms = ts_ms;
 
           aw::store::PropertyMap props;
-          props["_status"] = TextProp(event_type == "adapter_run_success" ? "SUCCESS" : "FAILED");
+          props["_status"] = TextProp(event_type == "run_success" ? "SUCCESS" : "FAILED");
           if (ts_ms > 0)
           {
             props["_ended_at"] = TimestampProp(ts_ms);
@@ -453,11 +452,6 @@ namespace aw::integrations
 
           const auto payload = event.value("payload", nlohmann::json::object());
           std::string title = "Rebuild";
-          const std::string adapter_id = ExtractString(event, "adapter_id");
-          if (!adapter_id.empty())
-          {
-            title += " " + adapter_id;
-          }
           if (payload.contains("element_name") && payload.at("element_name").is_string())
           {
             title += " " + payload.at("element_name").get<std::string>();

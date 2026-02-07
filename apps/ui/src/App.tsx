@@ -724,12 +724,8 @@ export function App() {
   const [nativeStatus, setNativeStatus] = useState<string>("connecting…");
   const [snapshotJson, setSnapshotJson] = useState<string>("");
   const [interactablesJson, setInteractablesJson] = useState<string>("");
-  const [adapterRunJson, setAdapterRunJson] = useState<string>("");
-  const [adapterRunObj, setAdapterRunObj] = useState<any>(null);
-  const [lastAdapterStartUrl, setLastAdapterStartUrl] = useState<string>("");
   const [logsJson, setLogsJson] = useState<string>("");
   const [logFilter, setLogFilter] = useState<string>("");
-  const [rebuildFilter, setRebuildFilter] = useState<string>("");
   const [safeOverride, setSafeOverride] = useState<boolean>(false);
   const [snapshotNote, setSnapshotNote] = useState<string>("");
   const [snapshotModalOpen, setSnapshotModalOpen] = useState<boolean>(false);
@@ -1376,17 +1372,6 @@ export function App() {
       .map((state) => state.tab_id as string)
   );
 
-  // Derived data for the REBUILD wizard panel (referenced by render helpers below).
-  // Keep these above any closures/JSX that access them to avoid TS TDZ errors.
-  const rebuild =
-    adapterRunObj?.payload?.status === "REBUILD" ? adapterRunObj.payload.rebuild : null;
-  const rebuildCandidates: any[] = rebuild?.candidates ?? [];
-  const rebuildRecommendations: any[] = rebuild?.recommendations ?? [];
-  const reasonDetail = rebuild?.reason_detail ?? null;
-  const partsMismatched: string[] = reasonDetail?.parts_mismatched ?? [];
-  const partsMissing: string[] = reasonDetail?.parts_missing ?? [];
-  const missingElements: string[] = reasonDetail?.missing_elements ?? [];
-  const assertionsFailed: string[] = reasonDetail?.assertions_failed ?? [];
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
   const panesRef = React.useRef<WorkbenchPane[]>([]);
   const draggingTabIdRef = React.useRef<string | null>(null);
@@ -6593,18 +6578,6 @@ export function App() {
                             </div>
                           </label>
                           <div className="dev-buttons">
-                            <button onClick={() => openUrl("http://localhost:5174/?v=v1")}>
-                              Demo v1
-                            </button>
-                            <button onClick={() => openUrl("http://localhost:5174/?v=v2")}>
-                              Demo v2
-                            </button>
-                            <button onClick={() => runAdapter("http://localhost:5174/?v=v1")}>
-                              Run Adapter v1
-                            </button>
-                            <button onClick={() => runAdapter("http://localhost:5174/?v=v2")}>
-                              Run Adapter v2
-                            </button>
                             <button
                               onClick={async () => {
                                 const next = !safeOverride;
@@ -6617,124 +6590,6 @@ export function App() {
                           </div>
                         </div>
                       </div>
-                      <div className="card">
-                        <div className="workspace-header">
-                          <div>Adapter run</div>
-                        </div>
-                        {adapterRunJson ? (
-                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                            {adapterRunJson}
-                          </pre>
-                        ) : (
-                          <div className="muted" style={{ marginTop: 6 }}>
-                            Run an adapter to see output.
-                          </div>
-                        )}
-                      </div>
-                      {rebuild ? (
-                        <div className="card">
-                          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                            <div>REBUILD wizard</div>
-                            <input
-                              style={{ flex: 1 }}
-                              value={rebuildFilter}
-                              onChange={(e) => setRebuildFilter(e.target.value)}
-                              placeholder="filter candidates"
-                            />
-                          </div>
-                          <div className="muted" style={{ marginTop: 6 }}>
-                            element: <span className="mono">{rebuild.element_name}</span> ·
-                            reason: <span className="mono">{rebuild.reason}</span>
-                          </div>
-                          {reasonDetail ? (
-                            <div
-                              className="muted"
-                              style={{
-                                marginTop: 6,
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 4
-                              }}
-                            >
-                              {partsMismatched.length ? (
-                                <div>
-                                  fingerprint mismatch:{" "}
-                                  <span className="mono">{partsMismatched.join(", ")}</span>
-                                </div>
-                              ) : null}
-                              {partsMissing.length ? (
-                                <div>
-                                  fingerprint parts missing:{" "}
-                                  <span className="mono">{partsMissing.join(", ")}</span>
-                                </div>
-                              ) : null}
-                              {missingElements.length ? (
-                                <div>
-                                  missing elements:{" "}
-                                  <span className="mono">{missingElements.join(", ")}</span>
-                                </div>
-                              ) : null}
-                              {assertionsFailed.length ? (
-                                <div>
-                                  assertions failed:{" "}
-                                  <span className="mono">{assertionsFailed.join(", ")}</span>
-                                </div>
-                              ) : null}
-                            </div>
-                          ) : null}
-                          {rebuildRecommendations.length ? (
-                            <div
-                              style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 6,
-                                marginTop: 10
-                              }}
-                            >
-                              <div className="muted">top recommendations</div>
-                              {rebuildRecommendations.slice(0, 10).map((c, idx) => (
-                                <button
-                                  key={`rec-${c.element_id ?? idx}`}
-                                  onClick={() => applyRebuildChoice(c)}
-                                >
-                                  {c.role} - {c.name} (score{" "}
-                                  {c.score_total?.toFixed?.(2) ?? c.score_total})
-                                </button>
-                              ))}
-                            </div>
-                          ) : null}
-                          <div
-                            style={{
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 6,
-                              marginTop: 10
-                            }}
-                          >
-                            {rebuildCandidates
-                              .filter((c) => {
-                                const text = `${c.role ?? ""} ${c.name ?? ""}`.toLowerCase();
-                                return rebuildFilter
-                                  ? text.includes(rebuildFilter.toLowerCase())
-                                  : true;
-                              })
-                              .slice(0, 50)
-                              .map((c, idx) => (
-                                <button
-                                  key={`${c.element_id ?? idx}`}
-                                  onClick={() => applyRebuildChoice(c)}
-                                >
-                                  {c.role} - {c.name}
-                                </button>
-                              ))}
-                          </div>
-                          {rebuildCandidates.length > 50 ? (
-                            <div className="muted" style={{ marginTop: 8 }}>
-                              showing first 50 candidates
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
                       <div className="card">
                         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                           <div>ActionLog tail</div>
@@ -7816,25 +7671,6 @@ export function App() {
     } catch (e) {
       setSnapshotListError((e as Error).message);
     }
-  }
-
-  async function runAdapter(startUrl: string) {
-    const r = await nativeCall("runAdapter", { adapter_id: "demo-site", start_url: startUrl });
-    setLastAdapterStartUrl(startUrl);
-    setAdapterRunObj(r);
-    setAdapterRunJson(JSON.stringify(r, null, 2));
-  }
-
-  async function applyRebuildChoice(c: any) {
-    const rr = await nativeCall("rebuildAdapter", {
-      adapter_id: rebuild.adapter_id,
-      element_name: rebuild.element_name,
-      role: c.role,
-      name: c.name,
-      start_url: lastAdapterStartUrl || url
-    });
-    setAdapterRunObj(rr);
-    setAdapterRunJson(JSON.stringify(rr, null, 2));
   }
 
   async function refreshWorkspaceView(viewId?: string) {

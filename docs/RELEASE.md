@@ -28,7 +28,7 @@ The Windows CI workflow publishes:
 
 - Build: `scripts/build.ps1 -BuildDir out/build -Config Release`
 - UI build: `pnpm -C apps/ui build`
-- E2E demo: `IntegritellentRunner.exe --run-e2e=demo --start-demo-site --verify-actions`
+- Runner selfcheck: `IntegritellentRunner.exe --workspace-selfcheck`
 - Selfchecks:
   - `--snapshot-selfcheck`
   - `--share-selfcheck`

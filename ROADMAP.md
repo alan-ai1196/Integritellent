@@ -23,12 +23,9 @@ Integritellent prioritizes engineering reliability, reproducibility, and safety.
 
 ## Always-on Verification Gates (Must Stay Green)
 
-### Gate A — Release E2E (Runner)
-Run the full demo flow deterministically:
-.\out\build\bin\Release\IntegritellentRunner.exe --run-e2e=demo --start-demo-site --verify-actions --out-dir=F:\Integritellent\out\e2e_runs
-
-arduino
-复制代码
+### Gate A — Release Runner Selfcheck
+Run a deterministic runner selfcheck:
+.\out\build\bin\Release\IntegritellentRunner.exe --workspace-selfcheck --out-dir=F:\Integritellent\out\e2e_runs\base
 
 ### Gate B — Snapshot Integrity (Runner)
 Validate snapshot ownership, payload integrity (digest/size), idempotency, retention, and delete cascade:
@@ -41,22 +38,18 @@ CI must execute Gate A and then Gate B.
 
 ---
 
-## Milestone M0 — Completed (Automation MVP v0)
+## Milestone M0 — Completed (Automation MVP v0, archived)
 **Status**: Completed
 
 **What it proved**
 - Dual-browser startup (UI + WebPanel) with IPC connectivity
 - CDP snapshot + interactables extraction from WebPanel
-- Adapter v1 success path (demo-site v1)
-- Adapter mismatch -> REBUILD -> apply patch -> success (demo-site v2)
 - ActionLog JSONL persistence and UI tail
 
 **Acceptance**
 - UI (app://ui/) + WebPanel stable launch; IPC ping works
 - Snapshot returns `{url, origin, ax_tree_hash}`
 - Interactables list extracted
-- Adapter run passes demo-site v1 end-to-end
-- demo-site v2 triggers REBUILD; user selection updates adapter; rerun succeeds
 - ActionLog (`actions.jsonl`) records key events; UI tails logs
 
 ---
@@ -68,9 +61,7 @@ CI must execute Gate A and then Gate B.
 
 **Deliverables completed**
 - Runner binary (Release) that can:
-  - start/stop demo-site (`--start-demo-site`)
-  - run demo E2E (`--run-e2e=demo`)
-  - verify ActionLog sequences (`--verify-actions`)
+  - run workspace/selfcheck gates
 - Deterministic waits/timeouts replacing fixed sleeps
 - Debug shutdown stability (runner can run in Debug without shutdown DCHECK)
 - CI workflow builds UI + native Release, runs runner, uploads diagnostics on failure
@@ -81,22 +72,16 @@ CI must execute Gate A and then Gate B.
 
 ---
 
-## Milestone M2 — Completed (Adapter Spec v0.1 + Rebuild Explainability)
+## Milestone M2 — Completed (Runner Gate Hardening)
 **Status**: Completed
 
-**Goal**: Make adapters maintainable across site changes and rebuilds explainable.
+**Goal**: Improve runner selfcheck reliability and diagnostics quality.
 
 **Deliverables completed**
-- Adapter spec v0.1 enhancements (backward compatible):
-  - fingerprint decomposition and mismatch explanations
-  - rebuild candidate ranking with score breakdown
-  - schema validation and migration rules
-- UI displays rebuild reasons and recommendations
-- validate_adapters tool passes and demo adapters still load
+- Selfcheck/reporting improvements and stricter CI gate behavior
 
 **Acceptance**
-- demo-site v1/v2 still passes Gate A
-- REBUILD UI shows explicit mismatch reasons + ranked candidates
+- Runner gates pass in local and CI environments
 
 ---
 

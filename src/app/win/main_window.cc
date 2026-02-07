@@ -91,8 +91,8 @@ namespace aw
 
   MainWindow::MainWindow(AppStartupConfig config) : config_(std::move(config))
   {
-    // MVP defaults: allow automation on local demo-site only.
-    risk_policy_.origin_allowlist = {"http://localhost:5174", "http://127.0.0.1:5174"};
+    // Keep automation constrained to loopback origins by default.
+    risk_policy_.origin_allowlist = {"http://localhost", "http://127.0.0.1"};
     risk_policy_.origin_denylist = {
         "https://pay.google.com",
         "https://www.paypal.com",

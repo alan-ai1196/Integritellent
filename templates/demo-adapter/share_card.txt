@@ -1,3 +1,0 @@
-Integritellent Workbench template: Adapter Demo
-Canvas layout + tabs. Privacy-safe defaults (URLs/content off).
-Import: Settings -> Share Defaults -> Import Template...
