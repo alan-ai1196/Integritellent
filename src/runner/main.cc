@@ -214,6 +214,9 @@ namespace aw::runner
     bool desktop_camera_selfcheck = false;
     bool icon_state_selfcheck = false;
     bool dock_selfcheck = false;
+    bool sidebar_absent_selfcheck = false;
+    bool newtab_default_selfcheck = false;
+    bool empty_workspace_auto_newtab_selfcheck = false;
     bool graph_link_spawn_selfcheck = false;
     bool env_isolation_selfcheck = false;
     bool storage_gc_selfcheck = false;
@@ -335,6 +338,21 @@ namespace aw::runner
       if (a == L"--dock-selfcheck")
       {
         out.dock_selfcheck = true;
+        continue;
+      }
+      if (a == L"--sidebar-absent-selfcheck")
+      {
+        out.sidebar_absent_selfcheck = true;
+        continue;
+      }
+      if (a == L"--newtab-default-selfcheck")
+      {
+        out.newtab_default_selfcheck = true;
+        continue;
+      }
+      if (a == L"--empty-workspace-auto-newtab-selfcheck")
+      {
+        out.empty_workspace_auto_newtab_selfcheck = true;
         continue;
       }
       if (a == L"--graph-link-spawn-selfcheck")
@@ -718,6 +736,9 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
     printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
     printf("  IntegritellentRunner.exe --dock-selfcheck\n");
+    printf("  IntegritellentRunner.exe --sidebar-absent-selfcheck\n");
+    printf("  IntegritellentRunner.exe --newtab-default-selfcheck\n");
+    printf("  IntegritellentRunner.exe --empty-workspace-auto-newtab-selfcheck\n");
     printf("  IntegritellentRunner.exe --graph-link-spawn-selfcheck\n");
     printf("  IntegritellentRunner.exe --env-isolation-selfcheck\n");
     printf("  IntegritellentRunner.exe --storage-gc-selfcheck\n");
@@ -6865,6 +6886,277 @@ namespace aw::runner
     return ok;
   }
 
+  std::optional<std::filesystem::path> ResolveRepoRootForUiSelfcheck()
+  {
+    std::vector<std::filesystem::path> seeds;
+    std::error_code ec;
+    seeds.push_back(std::filesystem::current_path(ec));
+    seeds.push_back(std::filesystem::path(util::GetExeDir()));
+
+    for (const auto &seed : seeds)
+    {
+      if (seed.empty())
+      {
+        continue;
+      }
+      auto cursor = seed;
+      for (int i = 0; i < 8; ++i)
+      {
+        if (std::filesystem::exists(cursor / "apps" / "ui" / "src" / "App.tsx") &&
+            std::filesystem::exists(cursor / "apps" / "ui" / "src" / "styles" / "app.css"))
+        {
+          return cursor;
+        }
+        const auto parent = cursor.parent_path();
+        if (parent.empty() || parent == cursor)
+        {
+          break;
+        }
+        cursor = parent;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool RunSidebarAbsentSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("sidebar_absent_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "sidebar_absent_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+
+    std::string app_tsx;
+    std::string app_css;
+    if (ok)
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err) ||
+          !ReadFileToString(*repo_root / "apps" / "ui" / "src" / "styles" / "app.css", &app_css, &io_err))
+      {
+        ok = false;
+        lines[0] = "sidebar_absent_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag) {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "sidebar_absent_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("data-testid=\"desktop-root\"") != std::string::npos,
+              "desktop_root_testid_present");
+      require(app_tsx.find("className=\"sidebar") == std::string::npos,
+              "app_sidebar_dom_absent");
+      require(app_css.find(".sidebar") == std::string::npos,
+              "sidebar_css_absent");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "sidebar absent selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "sidebar_absent_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  bool RunNewtabDefaultSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("newtab_default_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    std::string app_tsx;
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "newtab_default_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+    else
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err))
+      {
+        ok = false;
+        lines[0] = "newtab_default_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag) {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "newtab_default_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("const DEFAULT_NEW_TAB_URL = \"app://newtab\"") != std::string::npos,
+              "default_newtab_url");
+      require(app_tsx.find("createTabFromPopup(DEFAULT_NEW_TAB_URL)") != std::string::npos,
+              "new_pane_uses_default_newtab");
+      require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
+              "bootstrap_uses_default_newtab");
+      require(app_tsx.find("runNewtabQuery(") != std::string::npos,
+              "newtab_query_handler_present");
+      require(app_tsx.find("isLikelyUrlInput") != std::string::npos &&
+                  app_tsx.find("rankDockMatches") != std::string::npos &&
+                  app_tsx.find("buildNavigationQuery") != std::string::npos,
+              "newtab_query_rules_present");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "newtab default selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "newtab_default_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  bool RunEmptyWorkspaceAutoNewtabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                            std::string *report,
+                                            std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("empty_workspace_auto_newtab_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    std::string app_tsx;
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+    else
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err))
+      {
+        ok = false;
+        lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag) {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("ensureWorkspaceEntryPoint(") != std::string::npos,
+              "ensure_workspace_entry_point_present");
+      require(app_tsx.find("await ensureWorkspaceEntryPoint(") != std::string::npos,
+              "entry_point_called_on_load");
+      require(app_tsx.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
+              "empty_workspace_notice_present");
+      require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
+              "empty_workspace_bootstrap_url");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "empty workspace auto newtab selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "empty_workspace_auto_newtab_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
   bool RunGraphLinkSpawnSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                                   std::string *report,
                                   std::string *error)
@@ -12000,6 +12292,66 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("DOCK SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.sidebar_absent_selfcheck)
+  {
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunSidebarAbsentSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("SIDEBAR ABSENT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("SIDEBAR ABSENT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.newtab_default_selfcheck)
+  {
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunNewtabDefaultSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NEWTAB DEFAULT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NEWTAB DEFAULT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.empty_workspace_auto_newtab_selfcheck)
+  {
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunEmptyWorkspaceAutoNewtabSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("EMPTY WORKSPACE AUTO NEWTAB SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("EMPTY WORKSPACE AUTO NEWTAB SELFCHECK OK\n");
     return 0;
   }
   if (args.graph_link_spawn_selfcheck)
