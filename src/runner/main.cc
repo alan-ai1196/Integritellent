@@ -7136,6 +7136,9 @@ namespace aw::runner
               "bootstrap_reentrancy_guard_present");
       require(app_tsx.find("hasInteractivePanes || hasInteractiveNodes") != std::string::npos,
               "empty_workspace_detection_present");
+      require(app_tsx.find("emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId)") != std::string::npos &&
+                  app_tsx.find("emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId)") != std::string::npos,
+              "bootstrap_guard_lifecycle_present");
       require(app_tsx.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
               "empty_workspace_notice_present");
       require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
