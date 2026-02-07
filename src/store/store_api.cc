@@ -445,13 +445,16 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
 
     bool TabExists(sqlite3 *db, const std::string &tab_id, std::string *error)
     {
-      const char *sql = "SELECT 1 FROM tabs WHERE tab_id=? LIMIT 1";
+      const char *sql =
+          "SELECT 1 FROM desktop_nodes "
+          "WHERE node_type='pane' AND (source_tab_id=? OR node_id=?) LIMIT 1";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
         return false;
       }
       sqlite3_bind_text(stmt.stmt, 1, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, tab_id.c_str(), -1, SQLITE_TRANSIENT);
       const int rc = sqlite3_step(stmt.stmt);
       if (rc == SQLITE_ROW)
       {
@@ -470,7 +473,8 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
 
     bool PaneExists(sqlite3 *db, const std::string &pane_id, std::string *error)
     {
-      const char *sql = "SELECT 1 FROM panes WHERE pane_id=? LIMIT 1";
+      const char *sql =
+          "SELECT 1 FROM desktop_nodes WHERE node_type='pane' AND node_id=? LIMIT 1";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
@@ -553,7 +557,8 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
         return false;
       }
       const char *sql =
-          "SELECT COALESCE(MAX(position), -1) + 1 FROM tabs WHERE workspace_id=?";
+          "SELECT COALESCE(MAX(z_index), -1) + 1 "
+          "FROM desktop_nodes WHERE workspace_id=? AND node_type='pane'";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
@@ -586,7 +591,8 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
         return false;
       }
       const char *sql =
-          "SELECT COALESCE(MAX(z_index), -1) + 1 FROM panes WHERE workspace_id=?";
+          "SELECT COALESCE(MAX(z_index), -1) + 1 "
+          "FROM desktop_nodes WHERE workspace_id=? AND node_type='pane'";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
@@ -679,6 +685,48 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       return false;
     }
 
+    bool UpsertLegacyNodeMapping(sqlite3 *db,
+                                 const std::string &workspace_id,
+                                 const std::string &legacy_kind,
+                                 const std::string &legacy_id,
+                                 const std::string &node_id,
+                                 std::string *error)
+    {
+      if (!db)
+      {
+        if (error)
+        {
+          *error = "db is null";
+        }
+        return false;
+      }
+      if (workspace_id.empty() || legacy_kind.empty() || legacy_id.empty() || node_id.empty())
+      {
+        if (error)
+        {
+          *error = "workspace_id/legacy_kind/legacy_id/node_id are required";
+        }
+        return false;
+      }
+      const char *sql =
+          "INSERT INTO desktop_node_legacy_map (workspace_id, legacy_kind, legacy_id, "
+          "node_id, migrated_at_ms) VALUES (?, ?, ?, ?, ?) "
+          "ON CONFLICT(workspace_id, legacy_kind, legacy_id) DO UPDATE SET "
+          "node_id=excluded.node_id, migrated_at_ms=excluded.migrated_at_ms";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      const int64_t now_ms = NowUnixMs();
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, legacy_kind.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 3, legacy_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 4, node_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(now_ms));
+      return StepDone(db, stmt.stmt, error);
+    }
+
     bool BackfillDesktopNodesFromLegacy(sqlite3 *db, const std::string &workspace_id,
                                         std::string *error)
     {
@@ -689,6 +737,31 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
         return false;
       }
       if (workspace_id.empty())
+      {
+        return true;
+      }
+      std::string has_table_err;
+      const bool has_tabs = HasTable(db, "tabs", &has_table_err);
+      if (!has_table_err.empty())
+      {
+        if (error)
+        {
+          *error = has_table_err;
+        }
+        return false;
+      }
+      has_table_err.clear();
+      const bool has_panes = HasTable(db, "panes", &has_table_err);
+      if (!has_table_err.empty())
+      {
+        if (error)
+        {
+          *error = has_table_err;
+        }
+        return false;
+      }
+      // Legacy tables were removed after v1 migration cleanup; nothing to backfill.
+      if (!has_tabs || !has_panes)
       {
         return true;
       }
@@ -3200,7 +3273,9 @@ WHERE t.workspace_id = ?1;
       return false;
     }
     {
-      const char *sql = "DELETE FROM panes WHERE workspace_id=?";
+      const char *sql =
+          "DELETE FROM pane_env_bindings "
+          "WHERE pane_id IN (SELECT node_id FROM desktop_nodes WHERE workspace_id=?)";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
@@ -3213,7 +3288,48 @@ WHERE t.workspace_id = ?1;
       }
     }
     {
-      const char *sql = "DELETE FROM tabs WHERE workspace_id=?";
+      const char *sql =
+          "DELETE FROM folder_items "
+          "WHERE folder_id IN (SELECT node_id FROM desktop_nodes WHERE workspace_id=?)";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql = "DELETE FROM desktop_edges WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql = "DELETE FROM desktop_node_legacy_map WHERE workspace_id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql = "DELETE FROM desktop_nodes WHERE workspace_id=?";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
@@ -3368,7 +3484,41 @@ WHERE t.workspace_id = ?1;
     row.last_scroll_json = last_scroll_json;
     row.offline_artifacts_json = offline_artifacts_json;
     row.position = next_pos;
-    if (!UpsertTabRow(row, error))
+
+    auto to_optional = [](const std::string &value) -> std::optional<std::string>
+    {
+      if (value.empty())
+      {
+        return std::nullopt;
+      }
+      return value;
+    };
+
+    // Legacy tab.create is now backed by a closed pane placeholder node.
+    DesktopNodeRow placeholder;
+    if (!CreateDesktopNode(workspace_id, "pane", "closed",
+                           to_optional(row.title_last),
+                           to_optional(row.url_last),
+                           std::nullopt,
+                           to_optional(row.color),
+                           false,
+                           to_optional(row.resume_state),
+                           row.last_scroll_json,
+                           row.offline_artifacts_json,
+                           std::nullopt,
+                           120.0 + (static_cast<double>(next_pos) * 36.0),
+                           120.0 + (static_cast<double>(next_pos) * 24.0),
+                           960.0,
+                           640.0,
+                           std::optional<int64_t>(next_pos),
+                           false,
+                           std::optional<std::string>(row.tab_id),
+                           &placeholder,
+                           error))
+    {
+      return false;
+    }
+    if (!UpsertLegacyNodeMapping(db, workspace_id, "tab", row.tab_id, placeholder.node_id, error))
     {
       return false;
     }
@@ -3387,40 +3537,110 @@ WHERE t.workspace_id = ?1;
         *error = "tab_id is required";
       return false;
     }
-    const char *sql =
-        "INSERT INTO tabs (tab_id, workspace_id, title_last, url_last, color, "
-        "resume_state, last_scroll, offline_artifacts, position) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT(tab_id) DO UPDATE SET "
-        "workspace_id=excluded.workspace_id, title_last=excluded.title_last, "
-        "url_last=excluded.url_last, color=excluded.color, "
-        "resume_state=excluded.resume_state, last_scroll=excluded.last_scroll, "
-        "offline_artifacts=excluded.offline_artifacts, position=excluded.position";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error))
-    {
-      return false;
-    }
-    sqlite3_bind_text(stmt.stmt, 1, row.tab_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 2, row.workspace_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 3, row.title_last.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 4, row.url_last.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 5, row.color.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 6, row.resume_state.c_str(), -1, SQLITE_TRANSIENT);
-    if (!BindOptionalText(stmt.stmt, 7, row.last_scroll_json))
+    if (row.workspace_id.empty())
     {
       if (error)
-        *error = sqlite3_errmsg(db);
+        *error = "workspace_id is required";
       return false;
     }
-    if (!BindOptionalText(stmt.stmt, 8, row.offline_artifacts_json))
+    auto to_optional = [](const std::string &value) -> std::optional<std::string>
     {
-      if (error)
-        *error = sqlite3_errmsg(db);
+      if (value.empty())
+      {
+        return std::nullopt;
+      }
+      return value;
+    };
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
       return false;
     }
-    sqlite3_bind_int64(stmt.stmt, 9, static_cast<sqlite3_int64>(row.position));
-    return StepDone(db, stmt.stmt, error);
+    {
+      const char *sql =
+          "UPDATE desktop_nodes "
+          "SET workspace_id=?, title=?, url=?, color=?, resume_state=?, "
+          "last_scroll=?, offline_artifacts=?, updated_at_ms=? "
+          "WHERE node_type='pane' AND (source_tab_id=? OR node_id=?)";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, row.workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!BindOptionalText(stmt.stmt, 2, to_optional(row.title_last)))
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      if (!BindOptionalText(stmt.stmt, 3, to_optional(row.url_last)))
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      if (!BindOptionalText(stmt.stmt, 4, to_optional(row.color)))
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      if (!BindOptionalText(stmt.stmt, 5, to_optional(row.resume_state)))
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      if (!BindOptionalText(stmt.stmt, 6, row.last_scroll_json))
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      if (!BindOptionalText(stmt.stmt, 7, row.offline_artifacts_json))
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      sqlite3_bind_int64(stmt.stmt, 8, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_text(stmt.stmt, 9, row.tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 10, row.tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    if (sqlite3_changes(db) == 0)
+    {
+      DesktopNodeRow placeholder;
+      if (!CreateDesktopNode(row.workspace_id,
+                             "pane",
+                             "closed",
+                             to_optional(row.title_last),
+                             to_optional(row.url_last),
+                             std::nullopt,
+                             to_optional(row.color),
+                             false,
+                             to_optional(row.resume_state),
+                             row.last_scroll_json,
+                             row.offline_artifacts_json,
+                             std::nullopt,
+                             120.0 + (static_cast<double>(row.position) * 36.0),
+                             120.0 + (static_cast<double>(row.position) * 24.0),
+                             960.0,
+                             640.0,
+                             std::optional<int64_t>(row.position),
+                             false,
+                             std::optional<std::string>(row.tab_id),
+                             &placeholder,
+                             error))
+      {
+        return false;
+      }
+    }
+    return txn.Commit(error);
   }
 
   std::optional<TabRow> StoreApi::GetTab(const std::string &tab_id,
@@ -3430,15 +3650,19 @@ WHERE t.workspace_id = ?1;
     if (!db)
       return std::nullopt;
     const char *sql =
-        "SELECT tab_id, workspace_id, title_last, url_last, color, "
-        "resume_state, last_scroll, offline_artifacts, position "
-        "FROM tabs WHERE tab_id=?";
+        "SELECT workspace_id, title, url, color, resume_state, "
+        "last_scroll, offline_artifacts, z_index, source_tab_id, node_id "
+        "FROM desktop_nodes "
+        "WHERE node_type='pane' AND (source_tab_id=? OR node_id=?) "
+        "ORDER BY CASE WHEN state='open' THEN 0 ELSE 1 END, z_index ASC, node_id ASC "
+        "LIMIT 1";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
     {
       return std::nullopt;
     }
     sqlite3_bind_text(stmt.stmt, 1, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt.stmt, 2, tab_id.c_str(), -1, SQLITE_TRANSIENT);
     const int rc = sqlite3_step(stmt.stmt);
     if (rc == SQLITE_DONE)
       return std::nullopt;
@@ -3449,15 +3673,17 @@ WHERE t.workspace_id = ?1;
       return std::nullopt;
     }
     TabRow row;
-    row.tab_id = ColumnText(stmt.stmt, 0);
-    row.workspace_id = ColumnText(stmt.stmt, 1);
-    row.title_last = ColumnText(stmt.stmt, 2);
-    row.url_last = ColumnText(stmt.stmt, 3);
-    row.color = ColumnText(stmt.stmt, 4);
-    row.resume_state = ColumnText(stmt.stmt, 5);
-    row.last_scroll_json = ColumnTextOptional(stmt.stmt, 6);
-    row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 7);
-    row.position = ColumnInt64(stmt.stmt, 8);
+    const auto source_tab = ColumnTextOptional(stmt.stmt, 8);
+    const auto node_id = ColumnText(stmt.stmt, 9);
+    row.tab_id = source_tab && !source_tab->empty() ? *source_tab : node_id;
+    row.workspace_id = ColumnText(stmt.stmt, 0);
+    row.title_last = ColumnTextOptional(stmt.stmt, 1).value_or("");
+    row.url_last = ColumnTextOptional(stmt.stmt, 2).value_or("");
+    row.color = ColumnTextOptional(stmt.stmt, 3).value_or("");
+    row.resume_state = ColumnTextOptional(stmt.stmt, 4).value_or("unloaded");
+    row.last_scroll_json = ColumnTextOptional(stmt.stmt, 5);
+    row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 6);
+    row.position = ColumnInt64(stmt.stmt, 7);
     return row;
   }
 
@@ -3475,30 +3701,42 @@ WHERE t.workspace_id = ?1;
     }
     out->clear();
     const char *sql =
-        "SELECT tab_id, workspace_id, title_last, url_last, color, "
-        "resume_state, last_scroll, offline_artifacts, position "
-        "FROM tabs WHERE workspace_id=? ORDER BY position ASC, tab_id ASC";
+        "SELECT node_id, workspace_id, title, url, color, resume_state, "
+        "last_scroll, offline_artifacts, z_index, source_tab_id "
+        "FROM desktop_nodes "
+        "WHERE workspace_id=? AND node_type='pane' "
+        "ORDER BY z_index ASC, node_id ASC";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
     {
       return false;
     }
     sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    std::unordered_set<std::string> seen;
+    int64_t position = 0;
     while (true)
     {
       const int rc = sqlite3_step(stmt.stmt);
       if (rc == SQLITE_ROW)
       {
+        const auto source_tab = ColumnTextOptional(stmt.stmt, 9);
+        const auto node_id = ColumnText(stmt.stmt, 0);
+        const std::string tab_id =
+            source_tab && !source_tab->empty() ? *source_tab : node_id;
+        if (!seen.insert(tab_id).second)
+        {
+          continue;
+        }
         TabRow row;
-        row.tab_id = ColumnText(stmt.stmt, 0);
+        row.tab_id = tab_id;
         row.workspace_id = ColumnText(stmt.stmt, 1);
-        row.title_last = ColumnText(stmt.stmt, 2);
-        row.url_last = ColumnText(stmt.stmt, 3);
-        row.color = ColumnText(stmt.stmt, 4);
-        row.resume_state = ColumnText(stmt.stmt, 5);
+        row.title_last = ColumnTextOptional(stmt.stmt, 2).value_or("");
+        row.url_last = ColumnTextOptional(stmt.stmt, 3).value_or("");
+        row.color = ColumnTextOptional(stmt.stmt, 4).value_or("");
+        row.resume_state = ColumnTextOptional(stmt.stmt, 5).value_or("unloaded");
         row.last_scroll_json = ColumnTextOptional(stmt.stmt, 6);
         row.offline_artifacts_json = ColumnTextOptional(stmt.stmt, 7);
-        row.position = ColumnInt64(stmt.stmt, 8);
+        row.position = position++;
         out->push_back(std::move(row));
         continue;
       }
@@ -3528,7 +3766,24 @@ WHERE t.workspace_id = ?1;
       return false;
     }
     {
-      const char *sql = "DELETE FROM panes WHERE tab_id=?";
+      const char *sql =
+          "DELETE FROM desktop_nodes "
+          "WHERE node_type='pane' AND (source_tab_id=? OR node_id=?)";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+    {
+      const char *sql =
+          "DELETE FROM desktop_node_legacy_map WHERE legacy_kind='tab' AND legacy_id=?";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
@@ -3541,13 +3796,15 @@ WHERE t.workspace_id = ?1;
       }
     }
     {
-      const char *sql = "DELETE FROM tabs WHERE tab_id=?";
+      const char *sql =
+          "DELETE FROM desktop_node_legacy_map "
+          "WHERE legacy_kind='pane' AND NOT EXISTS "
+          "(SELECT 1 FROM desktop_nodes dn WHERE dn.node_id=desktop_node_legacy_map.node_id)";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
       {
         return false;
       }
-      sqlite3_bind_text(stmt.stmt, 1, tab_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
       {
         return false;
@@ -3606,19 +3863,26 @@ WHERE t.workspace_id = ?1;
     {
       return false;
     }
-    const char *sql = "UPDATE tabs SET position=? WHERE tab_id=?";
+    const char *sql =
+        "UPDATE desktop_nodes "
+        "SET z_index=?, updated_at_ms=? "
+        "WHERE workspace_id=? AND node_type='pane' AND (source_tab_id=? OR node_id=?)";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
     {
       return false;
     }
     int64_t pos = 0;
+    const int64_t now_ms = NowUnixMs();
     for (const auto &tab_id : ordered)
     {
       sqlite3_reset(stmt.stmt);
       sqlite3_clear_bindings(stmt.stmt);
       sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(pos++));
-      sqlite3_bind_text(stmt.stmt, 2, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(now_ms));
+      sqlite3_bind_text(stmt.stmt, 3, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 4, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 5, tab_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
       {
         return false;
@@ -3655,7 +3919,8 @@ WHERE t.workspace_id = ?1;
       }
       return false;
     }
-    if (!TabExists(db, tab_id, error))
+    auto tab = GetTab(tab_id, error);
+    if (!tab)
     {
       if (error && error->empty())
       {
@@ -3674,44 +3939,80 @@ WHERE t.workspace_id = ?1;
       return false;
     }
 
-    PaneRow row;
-    row.pane_id = NewUuidV4();
-    row.workspace_id = workspace_id;
-    row.tab_id = tab_id;
-    row.x = x;
-    row.y = y;
-    row.w = w;
-    row.h = h;
-    row.z_index = next_z;
-    row.is_focused = is_focused;
+    auto to_optional = [](const std::string &value) -> std::optional<std::string>
+    {
+      if (value.empty())
+      {
+        return std::nullopt;
+      }
+      return value;
+    };
 
-    Transaction txn(db, error);
-    if (!txn.ok())
+    DesktopNodeRow node;
+    if (!CreateDesktopNode(workspace_id,
+                           "pane",
+                           "open",
+                           to_optional(tab->title_last),
+                           to_optional(tab->url_last),
+                           std::nullopt,
+                           to_optional(tab->color),
+                           false,
+                           to_optional(tab->resume_state),
+                           tab->last_scroll_json,
+                           tab->offline_artifacts_json,
+                           std::nullopt,
+                           x,
+                           y,
+                           w,
+                           h,
+                           std::optional<int64_t>(next_z),
+                           is_focused,
+                           std::optional<std::string>(tab_id),
+                           &node,
+                           error))
     {
       return false;
     }
-    if (is_focused)
+    if (!UpsertLegacyNodeMapping(db, workspace_id, "pane", node.node_id, node.node_id, error))
     {
-      const char *sql = "UPDATE panes SET is_focused=0 WHERE workspace_id=?";
-      ScopedStmt stmt;
-      if (!Prepare(db, sql, &stmt.stmt, error))
+      return false;
+    }
+    if (!UpsertLegacyNodeMapping(db, workspace_id, "tab", tab_id, node.node_id, error))
+    {
+      return false;
+    }
+
+    // Remove closed placeholders for this tab after creating a real pane.
+    {
+      const char *cleanup_sql =
+          "DELETE FROM desktop_nodes "
+          "WHERE workspace_id=? AND node_type='pane' AND state='closed' "
+          "AND source_tab_id=? AND node_id<>?";
+      ScopedStmt cleanup_stmt;
+      if (!Prepare(db, cleanup_sql, &cleanup_stmt.stmt, error))
       {
         return false;
       }
-      sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
-      if (!StepDone(db, stmt.stmt, error))
+      sqlite3_bind_text(cleanup_stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(cleanup_stmt.stmt, 2, tab_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(cleanup_stmt.stmt, 3, node.node_id.c_str(), -1, SQLITE_TRANSIENT);
+      if (!StepDone(db, cleanup_stmt.stmt, error))
       {
         return false;
       }
     }
-    if (!UpsertPaneRow(row, error))
-    {
-      return false;
-    }
-    if (!txn.Commit(error))
-    {
-      return false;
-    }
+
+    PaneRow row;
+    row.pane_id = node.node_id;
+    row.workspace_id = node.workspace_id;
+    row.tab_id = node.source_tab_id.value_or(node.node_id);
+    row.note = node.note.value_or("");
+    row.x = node.x;
+    row.y = node.y;
+    row.w = node.w;
+    row.h = node.h;
+    row.z_index = node.z_index;
+    row.is_focused = node.is_focused;
     *out = row;
     return true;
   }
@@ -3727,67 +4028,66 @@ WHERE t.workspace_id = ?1;
         *error = "pane_id is required";
       return false;
     }
-    const char *sql =
-        "INSERT INTO panes (pane_id, workspace_id, tab_id, note, x, y, w, h, "
-        "z_index, is_focused) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT(pane_id) DO UPDATE SET "
-        "workspace_id=excluded.workspace_id, tab_id=excluded.tab_id, "
-        "note=excluded.note, x=excluded.x, y=excluded.y, w=excluded.w, h=excluded.h, "
-        "z_index=excluded.z_index, is_focused=excluded.is_focused";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error))
+    auto node = GetDesktopNode(row.pane_id, error);
+    if (!node)
+    {
+      node = DesktopNodeRow{};
+      node->node_id = row.pane_id;
+      node->workspace_id = row.workspace_id;
+      node->node_type = "pane";
+      node->state = "open";
+      node->source_tab_id = row.tab_id.empty() ? std::optional<std::string>(row.pane_id)
+                                               : std::optional<std::string>(row.tab_id);
+      node->created_at_ms = NowUnixMs();
+    }
+    node->workspace_id = row.workspace_id;
+    node->node_type = "pane";
+    node->state = node->state.empty() ? "open" : node->state;
+    node->source_tab_id = row.tab_id.empty() ? std::optional<std::string>(node->node_id)
+                                             : std::optional<std::string>(row.tab_id);
+    node->note = row.note.empty() ? std::nullopt : std::optional<std::string>(row.note);
+    node->x = row.x;
+    node->y = row.y;
+    node->w = row.w;
+    node->h = row.h;
+    node->z_index = row.z_index;
+    node->is_focused = row.is_focused;
+    node->updated_at_ms = NowUnixMs();
+    if (!UpsertDesktopNodeRow(*node, error))
     {
       return false;
     }
-    sqlite3_bind_text(stmt.stmt, 1, row.pane_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 2, row.workspace_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 3, row.tab_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 4, row.note.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_double(stmt.stmt, 5, row.x);
-    sqlite3_bind_double(stmt.stmt, 6, row.y);
-    sqlite3_bind_double(stmt.stmt, 7, row.w);
-    sqlite3_bind_double(stmt.stmt, 8, row.h);
-    sqlite3_bind_int64(stmt.stmt, 9, static_cast<sqlite3_int64>(row.z_index));
-    sqlite3_bind_int(stmt.stmt, 10, row.is_focused ? 1 : 0);
-    return StepDone(db, stmt.stmt, error);
+    if (!UpsertLegacyNodeMapping(db, node->workspace_id, "pane", node->node_id, node->node_id, error))
+    {
+      return false;
+    }
+    if (node->source_tab_id && !node->source_tab_id->empty() &&
+        !UpsertLegacyNodeMapping(db, node->workspace_id, "tab", *node->source_tab_id, node->node_id, error))
+    {
+      return false;
+    }
+    return true;
   }
 
   std::optional<PaneRow> StoreApi::GetPane(const std::string &pane_id,
                                            std::string *error) const
   {
-    sqlite3 *db = DbOrError(db_, error);
-    if (!db)
-      return std::nullopt;
-    const char *sql =
-        "SELECT pane_id, workspace_id, tab_id, note, x, y, w, h, z_index, is_focused "
-        "FROM panes WHERE pane_id=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error))
+    auto node = GetDesktopNode(pane_id, error);
+    if (!node || node->node_type != "pane")
     {
-      return std::nullopt;
-    }
-    sqlite3_bind_text(stmt.stmt, 1, pane_id.c_str(), -1, SQLITE_TRANSIENT);
-    const int rc = sqlite3_step(stmt.stmt);
-    if (rc == SQLITE_DONE)
-      return std::nullopt;
-    if (rc != SQLITE_ROW)
-    {
-      if (error)
-        *error = sqlite3_errmsg(db);
       return std::nullopt;
     }
     PaneRow row;
-    row.pane_id = ColumnText(stmt.stmt, 0);
-    row.workspace_id = ColumnText(stmt.stmt, 1);
-    row.tab_id = ColumnText(stmt.stmt, 2);
-    row.note = ColumnText(stmt.stmt, 3);
-    row.x = ColumnDouble(stmt.stmt, 4);
-    row.y = ColumnDouble(stmt.stmt, 5);
-    row.w = ColumnDouble(stmt.stmt, 6);
-    row.h = ColumnDouble(stmt.stmt, 7);
-    row.z_index = ColumnInt64(stmt.stmt, 8);
-    row.is_focused = sqlite3_column_int(stmt.stmt, 9) != 0;
+    row.pane_id = node->node_id;
+    row.workspace_id = node->workspace_id;
+    row.tab_id = node->source_tab_id.value_or(node->node_id);
+    row.note = node->note.value_or("");
+    row.x = node->x;
+    row.y = node->y;
+    row.w = node->w;
+    row.h = node->h;
+    row.z_index = node->z_index;
+    row.is_focused = node->is_focused;
     return row;
   }
 
@@ -3805,8 +4105,10 @@ WHERE t.workspace_id = ?1;
     }
     out->clear();
     const char *sql =
-        "SELECT pane_id, workspace_id, tab_id, note, x, y, w, h, z_index, is_focused "
-        "FROM panes WHERE workspace_id=? ORDER BY z_index ASC, pane_id ASC";
+        "SELECT node_id, workspace_id, source_tab_id, note, x, y, w, h, z_index, is_focused "
+        "FROM desktop_nodes "
+        "WHERE workspace_id=? AND node_type='pane' "
+        "ORDER BY z_index ASC, node_id ASC";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
     {
@@ -3821,8 +4123,8 @@ WHERE t.workspace_id = ?1;
         PaneRow row;
         row.pane_id = ColumnText(stmt.stmt, 0);
         row.workspace_id = ColumnText(stmt.stmt, 1);
-        row.tab_id = ColumnText(stmt.stmt, 2);
-        row.note = ColumnText(stmt.stmt, 3);
+        row.tab_id = ColumnTextOptional(stmt.stmt, 2).value_or(row.pane_id);
+        row.note = ColumnTextOptional(stmt.stmt, 3).value_or("");
         row.x = ColumnDouble(stmt.stmt, 4);
         row.y = ColumnDouble(stmt.stmt, 5);
         row.w = ColumnDouble(stmt.stmt, 6);
@@ -3843,23 +4145,7 @@ WHERE t.workspace_id = ?1;
 
   bool StoreApi::DeletePane(const std::string &pane_id, std::string *error)
   {
-    sqlite3 *db = DbOrError(db_, error);
-    if (!db)
-      return false;
-    if (pane_id.empty())
-    {
-      if (error)
-        *error = "pane_id is required";
-      return false;
-    }
-    const char *sql = "DELETE FROM panes WHERE pane_id=?";
-    ScopedStmt stmt;
-    if (!Prepare(db, sql, &stmt.stmt, error))
-    {
-      return false;
-    }
-    sqlite3_bind_text(stmt.stmt, 1, pane_id.c_str(), -1, SQLITE_TRANSIENT);
-    return StepDone(db, stmt.stmt, error);
+    return DeleteDesktopNode(pane_id, error);
   }
 
   bool StoreApi::ReorderPanes(const std::string &workspace_id,
@@ -3912,19 +4198,24 @@ WHERE t.workspace_id = ?1;
     {
       return false;
     }
-    const char *sql = "UPDATE panes SET z_index=? WHERE pane_id=?";
+    const char *sql =
+        "UPDATE desktop_nodes SET z_index=?, updated_at_ms=? "
+        "WHERE node_id=? AND workspace_id=? AND node_type='pane'";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
     {
       return false;
     }
     int64_t z = 0;
+    const int64_t now_ms = NowUnixMs();
     for (const auto &pane_id : ordered)
     {
       sqlite3_reset(stmt.stmt);
       sqlite3_clear_bindings(stmt.stmt);
       sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(z++));
-      sqlite3_bind_text(stmt.stmt, 2, pane_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(now_ms));
+      sqlite3_bind_text(stmt.stmt, 3, pane_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 4, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
       {
         return false;
@@ -3954,15 +4245,17 @@ WHERE t.workspace_id = ?1;
       return false;
     }
     const char *sql =
-        "UPDATE panes SET is_focused=CASE WHEN pane_id=? THEN 1 ELSE 0 END "
-        "WHERE workspace_id=?";
+        "UPDATE desktop_nodes "
+        "SET is_focused=CASE WHEN node_id=? THEN 1 ELSE 0 END, updated_at_ms=? "
+        "WHERE workspace_id=? AND node_type='pane'";
     ScopedStmt stmt;
     if (!Prepare(db, sql, &stmt.stmt, error))
     {
       return false;
     }
     sqlite3_bind_text(stmt.stmt, 1, pane_id.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_text(stmt.stmt, 2, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(NowUnixMs()));
+    sqlite3_bind_text(stmt.stmt, 3, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
     return StepDone(db, stmt.stmt, error);
   }
 

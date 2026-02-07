@@ -429,6 +429,16 @@ WHERE dn.node_type = 'pane';
 ALTER TABLE desktop_nodes ADD COLUMN quick_resume_enabled INTEGER NOT NULL DEFAULT 0;
 )sql";
 
+    const char kMigration012[] = R"sql(-- 012_drop_legacy_tab_pane_tables.sql
+DROP INDEX IF EXISTS idx_panes_workspace_id;
+DROP INDEX IF EXISTS idx_panes_tab_id;
+DROP INDEX IF EXISTS idx_panes_workspace_z;
+DROP INDEX IF EXISTS idx_tabs_workspace_id;
+DROP INDEX IF EXISTS idx_tabs_workspace_position;
+DROP TABLE IF EXISTS panes;
+DROP TABLE IF EXISTS tabs;
+)sql";
+
     const MigrationDef kMigrations[] = {
         {1, "001_init", kMigration001},
         {2, "002_indexes", kMigration002},
@@ -441,6 +451,7 @@ ALTER TABLE desktop_nodes ADD COLUMN quick_resume_enabled INTEGER NOT NULL DEFAU
         {9, "009_unified_nodes", kMigration009},
         {10, "010_env_request_context", kMigration010},
         {11, "011_quick_resume_pane_snapshot", kMigration011},
+        {12, "012_drop_legacy_tab_pane_tables", kMigration012},
     };
 
     bool ExecSql(sqlite3 *db, const std::string &sql, std::string *error)
