@@ -36,6 +36,7 @@
 #include "integrations/agent_runtime.h"
 #include "integrations/collab_runtime.h"
 #include "integrations/plugin_runtime.h"
+#include "integrations/ui_settings_schema.h"
 #include "integrations/snapshot_payload.h"
 #include "integrations/storage_governance.h"
 #include "integrations/support_bundle.h"
@@ -214,12 +215,18 @@ namespace aw
       return util::GetAppDataDir() / "ui_settings.json";
     }
 
-    nlohmann::json LoadUiSettings()
+    nlohmann::json LoadUiSettings(bool *normalized_changed = nullptr)
     {
+      bool changed = false;
       nlohmann::json out = nlohmann::json::object();
       auto text = ReadTextFile(GetUiSettingsPath());
       if (!text)
       {
+        integrations::NormalizeUiSettings(&out, &changed, nullptr);
+        if (normalized_changed)
+        {
+          *normalized_changed = changed;
+        }
         return out;
       }
       try
@@ -228,11 +235,12 @@ namespace aw
       }
       catch (...)
       {
-        return nlohmann::json::object();
+        out = nlohmann::json::object();
       }
-      if (!out.is_object())
+      integrations::NormalizeUiSettings(&out, &changed, nullptr);
+      if (normalized_changed)
       {
-        return nlohmann::json::object();
+        *normalized_changed = changed;
       }
       return out;
     }
@@ -2958,7 +2966,13 @@ namespace aw
 
       if (method == "app.getUiSettings")
       {
-        const auto settings = LoadUiSettings();
+        bool settings_migrated = false;
+        auto settings = LoadUiSettings(&settings_migrated);
+        if (settings_migrated)
+        {
+          std::string ignored;
+          WriteUiSettings(settings, &ignored);
+        }
         auto share_defaults = settings.value("share_defaults", nlohmann::json::object());
         if (!share_defaults.is_object())
         {
@@ -3007,6 +3021,10 @@ namespace aw
                          std::string("https://www.bing.com/search?q={query}"));
         resp["max_query_chars"] = settings.value("max_query_chars", 512);
         resp["link_open_mode"] = settings.value("link_open_mode", std::string("child"));
+        resp["settings_schema_version"] =
+            settings.value("settings_schema_version", integrations::kUiSettingsSchemaVersion);
+        resp["locale"] = settings.value("locale", std::string(integrations::kDefaultLocale));
+        resp["supported_locales"] = integrations::SupportedLocalesJson();
         resp["dock_mru"] = nlohmann::json::array();
         if (settings.contains("dock_mru") && settings.at("dock_mru").is_array())
         {
@@ -3039,13 +3057,14 @@ namespace aw
         const bool has_search_engine_template = params.contains("search_engine_url_template");
         const bool has_max_query_chars = params.contains("max_query_chars");
         const bool has_link_open_mode = params.contains("link_open_mode");
+        const bool has_locale = params.contains("locale");
         const bool has_dock_mru = params.contains("dock_mru");
         const bool has_storage_governance = params.contains("storage_governance");
 
         if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack &&
           !has_render_backend && !has_render_auto_fallback &&
           !has_search_engine_template && !has_max_query_chars &&
-          !has_link_open_mode && !has_dock_mru &&
+          !has_link_open_mode && !has_locale && !has_dock_mru &&
           !has_storage_governance)
         {
           callback->Failure(400, "app.setUiSettings: no settings provided");
@@ -3144,6 +3163,17 @@ namespace aw
           settings["link_open_mode"] = mode;
         }
 
+        if (has_locale)
+        {
+          if (!params.at("locale").is_string())
+          {
+            callback->Failure(400, "app.setUiSettings: locale must be string");
+            return true;
+          }
+          settings["locale"] =
+              integrations::NormalizeLocale(params.at("locale").get<std::string>());
+        }
+
         if (has_dock_mru)
         {
           if (!params.at("dock_mru").is_array())
@@ -3183,7 +3213,13 @@ namespace aw
           settings["storage_governance"] = BuildStorageGovernanceJson(settings);
         }
 
+        bool normalized_changed = false;
         std::string err;
+        if (!integrations::NormalizeUiSettings(&settings, &normalized_changed, &err))
+        {
+          callback->Failure(500, err.empty() ? "failed to normalize ui settings" : err.c_str());
+          return true;
+        }
         if (!WriteUiSettings(settings, &err))
         {
           callback->Failure(500, err.empty() ? "failed to write ui settings" : err);
@@ -3210,6 +3246,12 @@ namespace aw
         {
           resp["share_sensitive_prompt_ack"] =
             settings.value("share_sensitive_prompt_ack", false);
+        }
+        if (has_locale || normalized_changed)
+        {
+          resp["locale"] = settings.value("locale", std::string(integrations::kDefaultLocale));
+          resp["settings_schema_version"] =
+              settings.value("settings_schema_version", integrations::kUiSettingsSchemaVersion);
         }
 
         if (has_render_backend)

@@ -131,6 +131,18 @@ P13 adds host-authoritative collaboration endpoints:
 - Without host confirmation, requests degrade to `once+ro`.
 - Read-only guest writes are stored as guest overlay (`guest_overlay_urls`) and do not mutate host pane URL.
 
+## P14 UI Settings Schema/I18n
+
+P14 extends existing app settings IPC with locale/schema normalization:
+
+- `app.getUiSettings`
+  - returns `settings_schema_version`, `locale`, `supported_locales`
+  - payload is normalized before response, and migrated values are persisted
+- `app.setUiSettings`
+  - accepts `locale`
+  - runs schema normalization/migration before write
+  - returns normalized `locale` + `settings_schema_version` when locale/schema changed
+
 ## Compatibility Strategy
 
 - Legacy methods stay available in P1

@@ -64,6 +64,18 @@ P13 adds collaboration v1 foundations:
 - Runner selfcheck:
   - `--collab-selfcheck`
 
+## Phase P14 Baseline
+
+P14 hardens settings/i18n plumbing for v1:
+
+- UI settings schema versioning + migration:
+  - canonical `settings_schema_version`
+  - canonical `locale` (legacy `language` migrated)
+- Native settings normalization module:
+  - `src/integrations/ui_settings_schema.{h,cc}`
+- i18n pipeline bootstrap (v1 en-US only) shared by core UI + plugin pane fallbacks
+- `app://settings` and Settings/About UI expose locale + restart-required semantics
+
 ## Data Model Summary
 
 `desktop_nodes` is the main entity. Each row contains both content and geometry state:

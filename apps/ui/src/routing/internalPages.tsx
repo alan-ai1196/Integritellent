@@ -35,10 +35,14 @@ export type InternalPaneContext = {
     search_engine_presets: string[];
     max_query_chars: number;
     link_open_mode: "child" | "here";
+    locale?: string;
+    supported_locales?: string[];
+    settings_schema_version?: number;
   };
   onUpdateSearchEngineTemplate?: (value: string) => void;
   onUpdateMaxQueryChars?: (value: number) => void;
   onUpdateLinkOpenMode?: (value: "child" | "here") => void;
+  onUpdateLocale?: (value: string) => void;
 };
 
 type InternalPaneRenderer = (context: InternalPaneContext) => React.ReactNode;
@@ -95,6 +99,15 @@ function InternalSettingsPane({ context }: { context: InternalPaneContext }) {
 
   const presets = defaults?.search_engine_presets ?? [];
   const linkMode = defaults?.link_open_mode ?? "child";
+  const locale = defaults?.locale ?? "en-US";
+  const supportedLocales =
+    defaults?.supported_locales && defaults.supported_locales.length
+      ? defaults.supported_locales
+      : ["en-US"];
+  const schemaVersion =
+    typeof defaults?.settings_schema_version === "number"
+      ? String(defaults.settings_schema_version)
+      : "-";
 
   return (
     <div className="internal-pane">
@@ -158,6 +171,21 @@ function InternalSettingsPane({ context }: { context: InternalPaneContext }) {
             <option value="here">Open Here</option>
           </select>
         </label>
+        <label className="field-row">
+          <span>Language</span>
+          <select
+            value={locale}
+            onChange={(event) => context.onUpdateLocale?.(event.target.value)}
+          >
+            {supportedLocales.map((entry) => (
+              <option key={entry} value={entry}>
+                {entry}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="muted">Restart required after language changes.</div>
+        <div className="muted">Settings schema version: {schemaVersion}</div>
       </div>
     </div>
   );

@@ -56,6 +56,7 @@ export type PluginManifestMeta = {
 };
 
 export type PluginRenderCatalog = Record<string, PluginManifestMeta>;
+export type PluginTranslate = (key: string, fallback?: string) => string;
 
 class PluginPaneRegistry {
   private readonly panes = new Map<string, PluginPaneRegistration>();
@@ -93,8 +94,10 @@ function resolvePaneTitle(
 
 export function renderPluginPane(
   context: PluginPaneContext,
-  catalog?: PluginRenderCatalog
+  catalog?: PluginRenderCatalog,
+  translate?: PluginTranslate
 ): React.ReactNode {
+  const t = translate ?? ((_: string, fallback?: string) => fallback ?? "");
   const registration = registry.get(context.route.pluginId);
   if (!registration) {
     const manifest = catalog?.[context.route.pluginId];
@@ -105,14 +108,14 @@ export function renderPluginPane(
         <div className="internal-pane">
           <div className="internal-pane-title">{title}</div>
           <div className="internal-pane-body">
-            <div className="muted">plugin:// route</div>
+            <div className="muted">{t("plugin.pane.route_label", "plugin:// route")}</div>
             <code>{context.route.normalized}</code>
             <div style={{ marginTop: 10 }}>
-              <div className="muted">Plugin</div>
+              <div className="muted">{t("plugin.pane.plugin_label", "Plugin")}</div>
               <div>{manifest.name} ({manifest.version})</div>
             </div>
             <div style={{ marginTop: 10 }}>
-              <div className="muted">Settings</div>
+              <div className="muted">{t("plugin.pane.settings_label", "Settings")}</div>
               <pre className="mono" style={{ whiteSpace: "pre-wrap", marginTop: 6 }}>
                 {JSON.stringify(settings, null, 2)}
               </pre>
@@ -123,9 +126,11 @@ export function renderPluginPane(
     }
     return (
       <div className="internal-pane">
-        <div className="internal-pane-title">Plugin Not Found</div>
+        <div className="internal-pane-title">
+          {t("plugin.not_found.title", "Plugin Not Found")}
+        </div>
         <div className="internal-pane-body">
-          <div className="muted">No pane renderer registered for:</div>
+          <div className="muted">{t("plugin.not_found.body", "No pane renderer registered for:")}</div>
           <code>{context.route.pluginId}</code>
         </div>
       </div>

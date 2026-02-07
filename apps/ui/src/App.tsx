@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   applySearchEngineTemplate,
   buildNavigationQuery,
@@ -31,6 +31,13 @@ import {
   type PluginManifestMeta,
   type PluginMenuItemMeta,
 } from "./routing/pluginRegistry";
+import {
+  createTranslator,
+  DEFAULT_LOCALE,
+  normalizeLocale,
+  SUPPORTED_LOCALES,
+  type AppLocale,
+} from "./i18n";
 import "./styles/app.css";
 
 type SectionKey = "Workbench" | "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
@@ -391,6 +398,9 @@ function isRenderBackend(value: any): value is RenderBackend {
 
 type UiSettingsResponse = {
   ok: boolean;
+  settings_schema_version?: number;
+  locale?: string;
+  supported_locales?: string[];
   developer_mode?: boolean;
   dev_ui_forced?: boolean;
   offline_cache_max_mhtml_mb?: number;
@@ -870,6 +880,10 @@ export function App() {
   const [renderFallbackApplied, setRenderFallbackApplied] = useState<boolean>(false);
   const [renderFallbackReason, setRenderFallbackReason] = useState<string>("");
   const [renderRestartNeeded, setRenderRestartNeeded] = useState<boolean>(false);
+  const [settingsSchemaVersion, setSettingsSchemaVersion] = useState<number>(0);
+  const [uiLocale, setUiLocale] = useState<AppLocale>(DEFAULT_LOCALE);
+  const [supportedLocales, setSupportedLocales] = useState<AppLocale[]>([...SUPPORTED_LOCALES]);
+  const [localeRestartNeeded, setLocaleRestartNeeded] = useState<boolean>(false);
   const [searchEngineUrlTemplate, setSearchEngineUrlTemplate] = useState<string>(
     DEFAULT_SEARCH_ENGINE_URL_TEMPLATE
   );
@@ -893,6 +907,7 @@ export function App() {
   const [storageError, setStorageError] = useState<string>("");
   const [storageGlobalLimitMbDraft, setStorageGlobalLimitMbDraft] = useState<string>("2048");
   const [storageGcIntervalHoursDraft, setStorageGcIntervalHoursDraft] = useState<string>("24");
+  const t = useMemo(() => createTranslator(uiLocale), [uiLocale]);
 
   const [panePreviewModes, setPanePreviewModes] = useState<
     Record<string, PanePreviewMode>
@@ -1286,6 +1301,25 @@ export function App() {
       const forced = Boolean(resp.dev_ui_forced);
       setDeveloperMode(Boolean(resp.developer_mode) || forced);
       setDeveloperModeForced(forced);
+      if (typeof resp.settings_schema_version === "number") {
+        setSettingsSchemaVersion(Math.max(0, Math.floor(resp.settings_schema_version)));
+      } else {
+        setSettingsSchemaVersion(0);
+      }
+      if (Array.isArray(resp.supported_locales)) {
+        const normalized = Array.from(
+          new Set(
+            resp.supported_locales
+              .filter((item): item is string => typeof item === "string")
+              .map((item) => normalizeLocale(item))
+          )
+        );
+        setSupportedLocales(normalized.length ? normalized : [...SUPPORTED_LOCALES]);
+      } else {
+        setSupportedLocales([...SUPPORTED_LOCALES]);
+      }
+      setUiLocale(normalizeLocale(resp.locale));
+      setLocaleRestartNeeded(false);
 
       if (typeof resp.offline_cache_max_mhtml_mb === "number") {
         setOfflineCacheMaxMb(resp.offline_cache_max_mhtml_mb);
@@ -1376,6 +1410,10 @@ export function App() {
     } catch {
       setDeveloperMode(false);
       setDeveloperModeForced(false);
+      setSettingsSchemaVersion(0);
+      setUiLocale(DEFAULT_LOCALE);
+      setSupportedLocales([...SUPPORTED_LOCALES]);
+      setLocaleRestartNeeded(false);
       setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
       setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
       setLinkOpenMode("child");
@@ -4658,6 +4696,9 @@ export function App() {
                               search_engine_presets: [...SEARCH_ENGINE_PRESETS],
                               max_query_chars: maxQueryChars,
                               link_open_mode: linkOpenMode,
+                              locale: uiLocale,
+                              supported_locales: supportedLocales,
+                              settings_schema_version: settingsSchemaVersion
                             },
                             onUpdateSearchEngineTemplate: (value) => {
                               void updateSearchEngineUrlTemplate(value);
@@ -4668,13 +4709,16 @@ export function App() {
                             onUpdateLinkOpenMode: (value) => {
                               void updateLinkOpenModeSetting(value);
                             },
+                            onUpdateLocale: (value) => {
+                              void updateLocaleSetting(value);
+                            }
                           })
                         ) : isPluginRoute && route.kind === "plugin" ? (
                           renderPluginPane({
                             paneId: pane.pane_id,
                             tabId: pane.tab_id,
                             route,
-                          }, pluginCatalog)
+                          }, pluginCatalog, t)
                         ) : showOfflinePreview && tab && activeWorkspaceId ? (
                           <>
                             <iframe
@@ -5723,6 +5767,11 @@ export function App() {
           { label: "Build config", value: info?.build_config },
           { label: "CEF version", value: info?.cef_version },
           {
+            label: "Settings schema version",
+            value: settingsSchemaVersion > 0 ? String(settingsSchemaVersion) : ""
+          },
+          { label: "UI locale", value: uiLocale },
+          {
             label: "DB schema version",
             value: info?.db_schema_version !== undefined ? String(info.db_schema_version) : ""
           },
@@ -5817,7 +5866,46 @@ export function App() {
                           </select>
 
                           <span className="muted" style={{ whiteSpace: "nowrap" }}>
-                            {renderRestartNeeded ? "已保存，需重启生效" : "重启生效"}
+                            {renderRestartNeeded ? "Saved. Restart to apply." : "Restart required"}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="about-row">
+                        <span className="muted">
+                          {t("settings.locale.label", "Language")}
+                        </span>
+                        <span
+                          className="about-value"
+                          style={{
+                            display: "flex",
+                            justifyContent: "flex-end",
+                            alignItems: "center",
+                            gap: 10,
+                            flexWrap: "wrap"
+                          }}
+                        >
+                          <select
+                            value={uiLocale}
+                            onChange={(e) => void updateLocaleSetting(e.target.value)}
+                            title={t(
+                              "settings.locale.description",
+                              "UI language (requires restart)"
+                            )}
+                            style={{ width: 220 }}
+                          >
+                            {supportedLocales.map((locale) => (
+                              <option key={locale} value={locale}>
+                                {locale}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="muted" style={{ whiteSpace: "nowrap" }}>
+                            {localeRestartNeeded
+                              ? t(
+                                "settings.locale.restart_required",
+                                "Saved. Restart to apply."
+                              )
+                              : t("settings.locale.restart_hint", "Restart required")}
                           </span>
                         </span>
                       </div>
@@ -6175,7 +6263,8 @@ export function App() {
                       </div>
                     ) : (
                       <div className="muted" style={{ marginTop: 8 }}>
-                        No plugins loaded. Place plugin manifests under <span className="mono">plugins/</span>.
+                        {t("plugin.none_loaded", "No plugins loaded. Place plugin manifests under")}{" "}
+                        <span className="mono">plugins/</span>.
                       </div>
                     )}
                   </div>
@@ -6707,6 +6796,31 @@ export function App() {
       await nativeCall("app.setUiSettings", { developer_mode: nextEnabled });
     } catch {
       setDeveloperMode(prev);
+    }
+  }
+
+  async function updateLocaleSetting(nextLocaleValue: string) {
+    const nextLocale = normalizeLocale(nextLocaleValue);
+    if (nextLocale === uiLocale) return;
+    const prevLocale = uiLocale;
+    const prevSchemaVersion = settingsSchemaVersion;
+    setUiLocale(nextLocale);
+    setLocaleRestartNeeded(true);
+    try {
+      const resp = await nativeCall<UiSettingsResponse>("app.setUiSettings", {
+        locale: nextLocale
+      });
+      const normalized = normalizeLocale(
+        typeof resp.locale === "string" ? resp.locale : nextLocale
+      );
+      setUiLocale(normalized);
+      if (typeof resp.settings_schema_version === "number") {
+        setSettingsSchemaVersion(Math.max(0, Math.floor(resp.settings_schema_version)));
+      }
+    } catch {
+      setUiLocale(prevLocale);
+      setSettingsSchemaVersion(prevSchemaVersion);
+      setLocaleRestartNeeded(false);
     }
   }
 

@@ -177,6 +177,8 @@ add_executable(Integritellent WIN32
   src/integrations/agent_runtime.h
   src/integrations/collab_runtime.cc
   src/integrations/collab_runtime.h
+  src/integrations/ui_settings_schema.cc
+  src/integrations/ui_settings_schema.h
   src/integrations/plugin_runtime.cc
   src/integrations/plugin_runtime.h
   src/integrations/template_share.cc
@@ -251,6 +253,8 @@ add_executable(IntegritellentRunner
   src/integrations/agent_runtime.h
   src/integrations/collab_runtime.cc
   src/integrations/collab_runtime.h
+  src/integrations/ui_settings_schema.cc
+  src/integrations/ui_settings_schema.h
   src/integrations/plugin_runtime.cc
   src/integrations/plugin_runtime.h
   src/integrations/template_share.cc
