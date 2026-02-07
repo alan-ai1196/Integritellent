@@ -179,6 +179,7 @@ type ShareImportResponse = {
   workspace_id?: string;
   workspace_root?: string;
   imported_content_types?: string[];
+  env_conflict_policy_applied?: string;
 };
 
 type ShareImportOptions = {
@@ -6954,14 +6955,18 @@ export function App() {
       zip_path: zipPath,
       selected_content_types: options?.selectedContentTypes ?? [],
       workspace_conflict_policy: options?.workspaceConflictPolicy ?? "copy",
-      env_conflict_policy: options?.envConflictPolicy ?? "copy"
+      env_conflict_policy: "copy"
     });
     const importedTypes = Array.isArray(resp.imported_content_types)
       ? resp.imported_content_types
       : [];
+    const envPolicy =
+      typeof resp.env_conflict_policy_applied === "string"
+        ? resp.env_conflict_policy_applied
+        : "copy";
     setShareImportBanner(
       importedTypes.length
-        ? `Imported share contents: ${importedTypes.join(", ")}`
+        ? `Imported share contents: ${importedTypes.join(", ")} (env conflicts: ${envPolicy})`
         : "Imported share."
     );
     if (resp.workspace_id) {

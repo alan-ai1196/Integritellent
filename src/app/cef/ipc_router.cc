@@ -3674,6 +3674,7 @@ namespace aw
           resp["workspace_id"] = result.workspace_id;
           resp["workspace_root"] = result.workspace_root.string();
           resp["imported_content_types"] = result.imported_content_types;
+          resp["env_conflict_policy_applied"] = "copy";
           callback->Success(resp.dump());
         }); })
             .detach();

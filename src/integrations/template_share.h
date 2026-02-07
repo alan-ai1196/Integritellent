@@ -37,7 +37,7 @@ struct TemplateImportParams {
   std::filesystem::path appdata_dir;
   std::vector<std::string> selected_content_types;
   std::string workspace_conflict_policy = "copy";  // copy | overwrite
-  std::string env_conflict_policy = "copy";        // copy | overwrite
+  std::string env_conflict_policy = "copy";        // v1: copy only
 };
 
 struct TemplateImportResult {
