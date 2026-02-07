@@ -1,26 +1,55 @@
-# CI / Selfchecks
+# CI and Selfchecks
 
-## Local (match CI)
+## Primary Workflow
 
-1) Build native (Release):
+GitHub Actions workflow: `.github/workflows/e2e.yml`
+
+Pipeline highlights:
+- Build UI (`apps/ui`)
+- Fetch/cache CEF
+- Configure and build native Release
+- Enforce legacy symbol gate (`scripts/check_no_legacy_api.ps1`)
+- Run E2E runner flow and targeted selfchecks
+- Upload diagnostics artifacts on failure
+
+## Recommended Local Commands
 
 ```powershell
-.\scripts\fetch_cef.ps1
-.\scripts\configure.ps1
-.\scripts\build.ps1 -Config Release
+./scripts/configure.ps1 -BuildDir out/build
+./scripts/build.ps1 -BuildDir out/build -Config Release
+./scripts/check_no_legacy_api.ps1
 ```
 
-2) Run runner selfcheck:
+## Selfchecks Covered in CI
 
-```powershell
-.\out\build\bin\Release\IntegritellentRunner.exe --workspace-selfcheck --out-dir=.\out\e2e_runs\base
-```
+Core:
+- `--workspace-selfcheck`
+- `--node-migration-selfcheck`
+- `--desktop-camera-selfcheck`
+- `--desktop-perf-selfcheck`
+- `--native-lifecycle-selfcheck`
 
-## GitHub Actions
+UX and routing:
+- `--dock-selfcheck`
+- `--sidebar-absent-selfcheck`
+- `--newtab-default-selfcheck`
+- `--empty-workspace-auto-newtab-selfcheck`
+- `--graph-link-spawn-selfcheck`
 
-Workflow: `.github/workflows/e2e.yml`
+Data and platform:
+- `--env-isolation-selfcheck`
+- `--storage-gc-selfcheck`
+- `--snapshot-selfcheck`
+- `--share-selfcheck`
+- `--quick-resume-selfcheck`
 
-- Builds `apps/ui` (Vite)
-- Downloads CEF via `scripts/fetch_cef.ps1` (cached)
-- Builds native `Release` with vcpkg
-- Runs runner selfchecks and uploads failure artifacts
+Extension/runtime:
+- `--plugin-selfcheck`
+- `--agent-audit-selfcheck`
+- `--collab-selfcheck`
+- `--single-instance-selfcheck`
+
+## Artifact Policy
+
+On any failure, the workflow uploads the failing selfcheck output directory and diagnostics bundles.
+This is required for rollback, audit, and resume workflows.

@@ -1,106 +1,49 @@
-# Workbench Template (v0)
+# Share and Template Formats
 
 ## Overview
 
-Templates export and import Workbench canvas state. Current share layout keeps a legacy
-`tabs` + `panes` payload for backward compatibility. Exports are privacy-safe by
-default: URLs, scroll, screenshots, and MHTML are excluded unless the user explicitly enables
-them. Import always creates a new workspace in v0.
+Integritellent uses two related export/import formats:
 
-## Zip contents
+1. **Second Desktop share container** (`.integrishare`)
+2. **Template share zip** (`.integritellent-template.zip`)
 
-The primary artifact is `<name>.integritellent-template.zip` with:
+`.integrishare` is the primary typed container for workspace-level transfer.
+Template zips are simplified starter layouts used for onboarding and demos.
 
-- `manifest.json` (canonical JSON metadata)
-- `layout.json` (legacy-compatible tabs + panes layout payload)
-- `offline/` (optional, only if include_screenshot and/or include_mhtml is enabled)
-  - `<tab_id>.png`
-  - `<tab_id>.mhtml`
+## `.integrishare` Container
 
-Additional files written alongside the zip:
+Container requirements:
+- Single zip file
+- Root `manifest.json`
+- Typed payload folders under `contents/<type>/...`
 
-- `README_share.md` (human instructions)
-- `share_card.txt` (short share message)
+Minimum manifest fields:
+- `schema_version`
+- `created_at`
+- `created_by`
+- `contents[]`
+- `hashes`
 
-## manifest.json (example)
+Import behavior:
+- Detect available content types
+- Allow selective import
+- Handle workspace conflicts (overwrite or new copy)
+- Handle environment conflicts with prompt + default create-new behavior
 
-```json
-{
-  "template_version": "0.2",
-  "layout_version": "workbench_v0",
-  "created_at_ms": 1730000000000,
-  "app_version": "0.0.0",
-  "commit": "abc1234",
-  "name": "Getting Started",
-  "description": "Start here with the core workflow.",
-  "workspace_name": "Getting Started",
-  "tab_count": 2,
-  "pane_count": 2,
-  "included": {
-    "urls": false,
-    "scroll": false,
-    "screenshot": false,
-    "mhtml": false
-  },
-  "safety": {
-    "url_sanitized": true,
-    "query_hash_removed": true
-  }
-}
-```
+## Template Zip (`.integritellent-template.zip`)
 
-## layout.json (shape)
+Template zip contains:
+- `manifest.json`
+- `layout.json`
+- optional offline assets
+- side docs: `README_share.md`, `share_card.txt`
 
-```json
-{
-  "layout_version": "workbench_v0",
-  "exported_at_ms": 1730000000000,
-  "workspace": {
-    "name": "My Workspace",
-    "layout_version": "workbench_v0",
-    "ui_prefs": {}
-  },
-  "tabs": [
-    {
-      "tab_id": "uuid",
-      "title_last": "Start Here",
-      "color": "#f97316",
-      "position": 0,
-      "resume_state": "unloaded",
-      "url_last": "https://example.com",
-      "last_scroll": {"y": 1200, "ratio": 0.3, "ts_utc": "2025-01-01T00:00:00.000Z"},
-      "offline_artifacts": {
-        "mhtml_relpath": "offline/<tab_id>.mhtml",
-        "screenshot_relpath": "offline/<tab_id>.png"
-      }
-    }
-  ],
-  "panes": [
-    {
-      "pane_id": "uuid",
-      "tab_id": "uuid",
-      "x": 40,
-      "y": 40,
-      "w": 420,
-      "h": 280,
-      "z_index": 1,
-      "is_focused": true
-    }
-  ]
-}
-```
+Current template layout keeps a legacy-compatible `tabs/panes` payload shape for compatibility with template tooling.
+The runtime converts imported content into the unified desktop node model.
 
-Fields such as `url_last`, `last_scroll`, and `offline_artifacts` are only present when the
-corresponding export toggles are enabled.
+## Safety Defaults
 
-## Safety rules
-
-- URL sanitization is applied when URLs are included (query strings and hashes removed).
-- Offline artifacts are optional and only included when explicitly enabled.
-- Import validates zip entries and rejects path traversal.
-
-## Import behavior
-
-- Import always creates a new workspace (no merge in v0).
-- Offline artifacts are copied into the new workspace using new node-aligned IDs.
-- No live sessions, cookies, or storage are included.
+Default export posture:
+- URL/content inclusion off unless explicitly enabled
+- Sensitive session state excluded by default
+- User-facing prompts required on conflict-sensitive imports

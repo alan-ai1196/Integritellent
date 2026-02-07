@@ -15,6 +15,7 @@ third_party/_downloads/
 **/node_modules/
 apps/ui/dist/
 apps/demo-site/dist/
+**/__pycache__/
 
 # logs/runtime data
 *.log

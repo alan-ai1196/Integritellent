@@ -1,12 +1,14 @@
-Integritellent (portable)
+Integritellent (portable package)
 
 Run:
   Integritellent.exe
 
-Notes:
-  UI assets are bundled in the ui/ folder.
-  Templates live under templates/ (import via Settings -> Share -> Import Template...).
-  Logs live under %APPDATA%\Integritellent\logs.
-  Support bundles: Settings -> Support -> Export Support Bundle.
+Quick references:
+  QUICKSTART.txt
+  README.md
+  docs/
 
-For full documentation, see README.md and docs/.
+Paths:
+  Logs: %APPDATA%\Integritellent\logs
+  Workspace DB: %APPDATA%\Integritellent\workspace\integritellent.db
+  Support bundles: Settings -> Support -> Export Support Bundle

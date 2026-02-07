@@ -1,112 +1,83 @@
-# Second Desktop v1 (Architecture)
+# Second Desktop v1 Architecture
 
-This document tracks the implementation architecture for the Second Desktop v1 refactor.
-It is intentionally versioned with code and migration behavior.
+This document describes the current architecture baseline implemented in the repository.
 
-## Scope
+## 1) Desktop Runtime Model
 
-Second Desktop v1 introduces:
+Second Desktop canvas state is modeled as a graph:
+- `desktop_nodes` for pane/folder/icon-like state
+- `desktop_edges` for reference relationships
+- folder item ordering bindings
+- legacy mapping table for migration traceability
 
-- Unified node graph model for desktop entities
-- Camera-based infinite desktop rendering
-- URL-scheme based pane routing (`app://`, `plugin://`, `http(s)://`)
-- Env isolation via CEF `RequestContext`
-- Share container (`.integrishare`) and selective import
-- Agent/audit/collab/storage governance pipelines
+The runtime treats pane state and geometry as one node entity.
 
-## Phase P1 Baseline
+## 2) Camera and Interaction
 
-P1 establishes the data and contract foundation:
+Canvas behavior:
+- world-coordinate pane placement
+- viewport camera transform (pan + zoom)
+- WASD smooth pan
+- blank-area drag pan
+- edge-aware hit testing (edge hit blocks panning)
 
-- New storage entities:
-  - `desktop_nodes`
-  - `folder_items`
-  - `desktop_edges`
-  - `desktop_node_legacy_map`
-- One-way migration from legacy `tabs` + `panes` to unified node rows
-- IPC vNext skeleton:
-  - `vnext.getState`
-  - `vnext.applyAction`
-  - `vnext.subscribeEvents`
-- Runner selfcheck:
-  - `--node-migration-selfcheck`
+Pane size is rendered in stable pixel dimensions while position maps through camera transform.
 
-Legacy APIs remain active in P1 (dual-stack period).
+## 3) Routing Model
 
-## Phase P12 Baseline
+Pane rendering is selected by URL scheme:
+- `app://...` internal panes
+- `plugin://...` plugin panes
+- `http(s)://...` live web panes
 
-P12 extends the runtime with agent/audit/replay primitives:
+No `pane.kind` switch is used; URL scheme is the routing contract.
 
-- Agent IPC v1:
-  - `agent.getState`
-  - `agent.applyAction`
-  - `agent.subscribeEvents`
-  - `agent.replayActions`
-  - `agent.configureAudit`
-- Mandatory action audit logging (`kind: agent.action`)
-- Cursor-based audit event polling from JSONL log
-- Replay pipeline with node/edge id remapping for deterministic re-apply
-- Runner selfcheck:
-  - `--agent-audit-selfcheck`
+## 4) Pane Lifecycle
 
-## Phase P13 Baseline
+Supported states:
+- `open`
+- `minimized`
+- `closed`
 
-P13 adds collaboration v1 foundations:
+Lifecycle behavior includes icon restore flows and offline-first recovery expectations.
 
-- Collaboration runtime module: `src/integrations/collab_runtime.{h,cc}`
-- Host-authoritative collab session state (URL/scroll/link-click sync)
-- 6-digit pairing code and LAN discovery surface
-- Env permission overlay rules:
-  - default `once+ro`
-  - optional escalation `session/persist` and `rw` with host confirmation
-  - read-only guest writes routed to overlay (`guest_overlay_urls`)
-- Site policy controls (allowlist/denylist)
-- Runner selfcheck:
-  - `--collab-selfcheck`
+## 5) Environment Isolation
 
-## Phase P14 Baseline
+Environment isolation is implemented using CEF `RequestContext` separation.
+Pane-to-environment binding is persisted and managed through native/UI APIs.
 
-P14 hardens settings/i18n plumbing for v1:
+## 6) Share and Import
 
-- UI settings schema versioning + migration:
-  - canonical `settings_schema_version`
-  - canonical `locale` (legacy `language` migrated)
-- Native settings normalization module:
-  - `src/integrations/ui_settings_schema.{h,cc}`
-- i18n pipeline bootstrap (v1 en-US only) shared by core UI + plugin pane fallbacks
-- `app://settings` and Settings/About UI expose locale + restart-required semantics
+Supported data transfer paths:
+- `.integrishare` typed container (primary)
+- template share zip payloads (starter content)
 
-## Data Model Summary
+Import paths include selective content handling and conflict policies.
 
-`desktop_nodes` is the main entity. Each row contains both content and geometry state:
+## 7) Plugins, Agent, Collaboration
 
-- identity: `node_id`, `workspace_id`, `node_type`
-- content: `title`, `url`, `note`, `resume_state`, `offline_artifacts`, `last_scroll`
-- geometry: `x/y/w/h`, `z_index`, `is_focused`
-- lifecycle: `state` (`open|minimized|closed|...`)
-- migration traceability: `source_tab_id`
+v1 capabilities include:
+- plugin commands/panes/settings/context hooks
+- agent read/apply/subscribe + audit/replay flows
+- collaboration baseline (pairing, host authority, sync primitives)
 
-`folder_items` persists folder-local ordering and placeholder snapshot references.
+## 8) Storage Governance
 
-`desktop_edges` persists directional graph links between nodes.
+Storage management includes category accounting, quota checks, GC policy, and degradation behavior.
 
-`desktop_node_legacy_map` records migration mappings from legacy IDs.
+## 9) Verification and Gates
 
-## Migration Rules (P1)
+Runner and CI enforce the baseline through selfchecks including:
+- node migration
+- camera behavior
+- desktop performance guard
+- native lifecycle guard
+- dock/newtab/empty-workspace defaults
+- env/share/storage/plugin/agent/collab checks
 
-Migration `009_unified_nodes` is idempotent and includes:
+## 10) Post-P20 Notes
 
-- `panes` -> `desktop_nodes` (`node_type='pane'`, preserving geometry)
-- `tabs` without panes -> closed pane nodes (`node_id='tab_<tab_id>'`)
-- legacy mapping rows for both `pane` and `tab`
-
-The migration does not delete or rewrite legacy tables in P1.
-
-## Contract Versioning
-
-vNext responses include:
-
-- `contract_version: "vnext-1"`
-- `compat_mode: "dual-stack"` (during migration window)
-
-This allows UI/plugin/agent clients to negotiate behavior without breaking old paths.
+P20 hardened:
+- stale browser-close callback handling for pane/browser identity
+- native lifecycle guardrails and UI-thread safety checks
+- desktop rendering perf guard with metric outputs

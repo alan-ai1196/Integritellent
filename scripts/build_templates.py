@@ -112,7 +112,7 @@ def write_template(root: pathlib.Path, spec):
     manifest_path.write_text(dump_canon(manifest), encoding="utf-8")
 
     readme = [
-        "# Integritellent Workbench Template",
+        "# Integritellent Template",
         "",
         f"Name: {spec['name']}",
         f"Description: {spec['description']}",
@@ -124,14 +124,16 @@ def write_template(root: pathlib.Path, spec):
         "- Screenshot: no",
         "- MHTML: no",
         "",
-        "Import: Settings -> Share Defaults -> Import Template...",
+        "Import:",
+        "- Settings -> Share Defaults -> Import Template...",
         "",
     ]
     (tmpl_dir / "README_share.md").write_text("\n".join(readme), encoding="utf-8")
 
     share_card = [
-        f"Integritellent Workbench template: {spec['name']}",
-        "Canvas layout payload (legacy tabs/panes for compatibility). Privacy-safe defaults (URLs/content off).",
+        f"Integritellent template: {spec['name']}",
+        "Desktop layout payload (legacy-compatible tabs/panes format).",
+        "Privacy defaults: URL/content export disabled.",
         "Import: Settings -> Share Defaults -> Import Template...",
         "",
     ]

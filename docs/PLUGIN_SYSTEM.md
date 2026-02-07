@@ -1,48 +1,39 @@
-# Plugin System v0.1 (Planning Only)
+# Plugin System v1
 
-This document defines the planned plugin contract and host integration. v0 does not ship a runtime.
+## Runtime Status
 
-## plugin.json contract (draft)
+Plugin runtime is enabled in v1 and integrated with:
+- Command Dock command contributions
+- Plugin pane routes (`plugin://<pluginId>/<route...>`)
+- Plugin settings schema storage and migration path
+- Toolbar/context menu contributions (including pane context)
 
-```json
-{
-  "id": "com.example.my-plugin",
-  "name": "My Plugin",
-  "version": "0.1.0",
-  "api_version": "0.1",
-  "entry_js": "dist/index.js",
-  "entry_css": "dist/styles.css",
-  "contributes": {
-    "routes": ["main"],
-    "views": ["my_view"],
-    "commands": ["my_command"]
-  },
-  "permissions": ["workspace.read"]
-}
-```
+## Plugin Manifest Essentials
 
-## Routing design
+Each plugin should declare:
+- `plugin_id` (lowercase, recommended reverse-DNS style)
+- `name`, `version`
+- `commands[]`
+- `panes[]`
+- optional `settings_schema`
+- optional toolbar/context menu items
 
-- Host exposes `app://plugins/<plugin_id>/` to serve plugin assets.
-- UI opens plugins in an iframe routed under `app://plugins/...`.
-- Each plugin is isolated by origin and sandbox settings.
+## Route Contract
 
-## iframe sandbox + postMessage bridge
+- `plugin://<pluginId>/<route...>?<query>#<hash>`
+- `query` parsed through URLSearchParams
+- `hash` is UI state only
+- no sensitive payload blobs in URL
 
-- Sandbox flags: `allow-scripts`, `allow-same-origin` (no top navigation).
-- Host injects a small bridge that negotiates API version.
-- Communication uses `postMessage` with explicit origin checks.
+## Safety and Isolation
 
-## Host API whitelist (v0.1 draft)
+- Plugin state is separated in plugin storage domains
+- Plugin pane rendering goes through host routing boundaries
+- Host-managed command/menu bridges remain auditable
 
-- `plugins.list`
-- `plugins.open`
-- `workspace.queryView`
-- `workspace.getBlock`
-- `ui.openPage`
+## Verification
 
-## v0.1 acceptance gates
+Runner gate:
+- `IntegritellentRunner.exe --plugin-selfcheck --out-dir=<dir>`
 
-- `plugins.list` returns installed plugins.
-- UI can open a plugin route in an iframe.
-- Plugin can call `workspace.queryView` via the host API.
+Expected checks include command visibility, pane route open, and settings read/write.
