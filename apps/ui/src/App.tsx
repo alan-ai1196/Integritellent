@@ -2643,7 +2643,7 @@ export function App() {
     setWorkbenchLoading(true);
     setWorkbenchError("");
     try {
-      const resp = await nativeCall<WorkbenchStateResponse>("state.getWorkbenchState");
+      const resp = await nativeCall<WorkbenchStateResponse>("desktop.getState");
       if (!resp.ok) throw new Error("Failed to load workbench state.");
       const nextWorkspaceId = resp.active_workspace_id ?? "";
       const nextTabs = resp.tabs ?? [];
@@ -2733,14 +2733,14 @@ export function App() {
     emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId);
     try {
       const centered = centeredPaneWorldPosition();
-      const tabResp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+      const tabResp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
         workspace_id: workspaceId,
         title_last: "New Pane",
         url_last: DEFAULT_NEW_TAB_URL,
         color: pickTabColor(),
         resume_state: "unloaded"
       });
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
         workspace_id: workspaceId,
         tab_id: tabResp.tab.tab_id,
         x: centered.x,
@@ -3526,7 +3526,7 @@ export function App() {
       const route = parseNavigablePaneRoute(url);
       const isWebTarget = isWebPaneRoute(route);
       // Create tab with the popup URL
-      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
         workspace_id: activeWorkspaceId,
         title_last: "New Pane",
         url_last: url,
@@ -3556,7 +3556,7 @@ export function App() {
         y = centered.y;
       }
 
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
         x,
@@ -3597,7 +3597,7 @@ export function App() {
     }
     setWorkspaceActionError("");
     try {
-      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
         workspace_id: activeWorkspaceId,
         title_last: "New Pane",
         url_last: DEFAULT_NEW_TAB_URL,
@@ -3612,7 +3612,7 @@ export function App() {
       const centered = centeredPaneWorldPosition();
       const x = centered.x;
       const y = centered.y;
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
         x,
@@ -3642,7 +3642,7 @@ export function App() {
     setActiveTabId(tabId);
     if (!activeWorkspaceId || !tabId) return;
     try {
-      await nativeCall("tab.setActive", { workspace_id: activeWorkspaceId, tab_id: tabId });
+      await nativeCall("desktop.setActiveTab", { workspace_id: activeWorkspaceId, tab_id: tabId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3659,7 +3659,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, url_last: nextUrl } : tab))
     );
     try {
-      await nativeCall("tab.update", { tab_id: tabId, url_last: nextUrl });
+      await nativeCall("desktop.updateTab", { tab_id: tabId, url_last: nextUrl });
       await reconcileEdgeDriftForTab(tabId, nextUrl);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3672,7 +3672,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, title_last: nextTitle } : tab))
     );
     try {
-      await nativeCall("tab.update", { tab_id: tabId, title_last: nextTitle });
+      await nativeCall("desktop.updateTab", { tab_id: tabId, title_last: nextTitle });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3684,7 +3684,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, resume_state: resumeState } : tab))
     );
     try {
-      await nativeCall("tab.update", { tab_id: tabId, resume_state: resumeState });
+      await nativeCall("desktop.updateTab", { tab_id: tabId, resume_state: resumeState });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3756,7 +3756,7 @@ export function App() {
       setActiveTabId(nextTabId);
       // switch active tab in native as well
       if (nextTabId && activeWorkspaceId) {
-        void nativeCall("tab.setActive", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
+        void nativeCall("desktop.setActiveTab", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
           () => { }
         );
       }
@@ -3768,7 +3768,7 @@ export function App() {
         await markNodeEdgesBroken(nodeId);
       }
       await Promise.all(
-        panesToDelete.map((p) => nativeCall("pane.delete", { pane_id: p.pane_id }).catch(() => { }))
+        panesToDelete.map((p) => nativeCall("desktop.deletePane", { pane_id: p.pane_id }).catch(() => { }))
       );
       await Promise.all(
         paneNodeIdsToDelete.map((nodeId) =>
@@ -3780,7 +3780,7 @@ export function App() {
           }).catch(() => { })
         )
       );
-      await nativeCall("tab.delete", { tab_id: tabId });
+      await nativeCall("desktop.deleteTab", { tab_id: tabId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3804,7 +3804,7 @@ export function App() {
       }))
     );
     try {
-      await nativeCall("tab.reorder", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
+      await nativeCall("desktop.reorderTabs", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3856,7 +3856,7 @@ export function App() {
     if (!activeWorkspaceId || !tabId) return;
     try {
       // Panes are layout instances; multiple panes can point at the same tab.
-      const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+      const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
         workspace_id: activeWorkspaceId,
         tab_id: tabId,
         x,
@@ -4079,7 +4079,7 @@ export function App() {
       prev.map((pane) => (pane.pane_id === paneId ? { ...pane, note } : pane))
     );
     try {
-      await nativeCall("pane.update", { pane_id: paneId, note });
+      await nativeCall("desktop.updatePane", { pane_id: paneId, note });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -4153,7 +4153,7 @@ export function App() {
 
   async function persistPaneLayout(pane: WorkbenchPane) {
     try {
-      await nativeCall("pane.update", {
+      await nativeCall("desktop.updatePane", {
         pane_id: pane.pane_id,
         x: pane.x,
         y: pane.y,
@@ -4181,7 +4181,7 @@ export function App() {
       );
     });
     try {
-      await nativeCall("pane.focus", { workspace_id: activeWorkspaceId, pane_id: paneId });
+      await nativeCall("desktop.focusPane", { workspace_id: activeWorkspaceId, pane_id: paneId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -4237,7 +4237,7 @@ export function App() {
       if (node) {
         await markNodeEdgesBroken(node.node_id);
       }
-      await nativeCall("pane.delete", { pane_id: paneId });
+      await nativeCall("desktop.deletePane", { pane_id: paneId });
       if (node) {
         await nativeCall("vnext.applyAction", {
           action: {
@@ -7227,7 +7227,7 @@ export function App() {
 
       let tabId = activeTabId;
       if (!tabId) {
-        const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+        const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
           workspace_id: workspaceId,
           title_last: "New tab",
           url_last: url,
@@ -7236,18 +7236,18 @@ export function App() {
         });
         tabId = resp.tab.tab_id;
       } else {
-        await nativeCall("tab.update", { tab_id: tabId, url_last: url });
+        await nativeCall("desktop.updateTab", { tab_id: tabId, url_last: url });
       }
       if (!tabId) return;
 
-      await nativeCall("tab.setActive", { workspace_id: workspaceId, tab_id: tabId });
+      await nativeCall("desktop.setActiveTab", { workspace_id: workspaceId, tab_id: tabId });
 
       let paneId = workbenchPanes.find((pane) => pane.tab_id === tabId)?.pane_id;
       if (!paneId) {
         const centered = centeredPaneWorldPosition();
         const x = centered.x;
         const y = centered.y;
-        const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+        const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
           workspace_id: workspaceId,
           tab_id: tabId,
           x,
@@ -7259,7 +7259,7 @@ export function App() {
         paneId = resp.pane.pane_id;
         await bindPaneToEnvironment(paneId, effectiveDefaultEnvId());
       } else {
-        await nativeCall("pane.focus", { workspace_id: workspaceId, pane_id: paneId });
+        await nativeCall("desktop.focusPane", { workspace_id: workspaceId, pane_id: paneId });
       }
 
       await loadWorkbenchState();
@@ -7535,7 +7535,7 @@ export function App() {
 
   async function createPaneSnapshot(pane: WorkbenchPane, note = "") {
     try {
-      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>("pane.createSnapshot", {
+      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>("desktop.createPaneSnapshot", {
         pane_id: pane.pane_id,
         note: note || undefined
       });
@@ -7562,7 +7562,7 @@ export function App() {
           created_at_ms?: number;
           updated_at_ms?: number;
         }>;
-      }>("pane.listSnapshots", {
+      }>("desktop.listPaneSnapshots", {
         pane_id: pane.pane_id
       });
       const rows = Array.isArray(listResp.rows) ? listResp.rows : [];
@@ -7580,7 +7580,7 @@ export function App() {
         setDockNotice("No valid pane snapshot id found.");
         return;
       }
-      await nativeCall("pane.restoreSnapshot", {
+      await nativeCall("desktop.restorePaneSnapshot", {
         pane_id: pane.pane_id,
         snapshot_id: latestId
       });
@@ -8112,3 +8112,4 @@ export function App() {
     </div>
   );
 }
+

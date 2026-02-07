@@ -2884,8 +2884,8 @@ namespace aw
       const std::string tab_id = GetStrParam("tab_id");
 
       if (method == "live.attach" || method == "live.detach" || method == "live.setBounds" ||
-        method == "live.navigate" || method == "pane.delete" || method == "pane.focus" ||
-        method == "tab.delete") {
+        method == "live.navigate" || method == "desktop.deletePane" || method == "desktop.focusPane" ||
+        method == "desktop.deleteTab") {
         spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, pane_id, tab_id);
       }
 
@@ -4339,7 +4339,7 @@ namespace aw
         return true;
       }
 
-      if (method == "state.getWorkbenchState")
+      if (method == "desktop.getState")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -5653,7 +5653,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.list")
+      if (method == "desktop.listTabs")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -5685,7 +5685,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.create")
+      if (method == "desktop.createTab")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -5776,7 +5776,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.update")
+      if (method == "desktop.updateTab")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -5915,7 +5915,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.delete")
+      if (method == "desktop.deleteTab")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -5946,7 +5946,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.reorder")
+      if (method == "desktop.reorderTabs")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -5982,7 +5982,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.setActive")
+      if (method == "desktop.setActiveTab")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -6038,7 +6038,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.list")
+      if (method == "desktop.listPanes")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -6070,7 +6070,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.create")
+      if (method == "desktop.createPane")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -6113,7 +6113,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.update")
+      if (method == "desktop.updatePane")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -6205,7 +6205,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.delete")
+      if (method == "desktop.deletePane")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -6239,7 +6239,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.reorderZ")
+      if (method == "desktop.reorderPaneZ")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -6275,7 +6275,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.focus")
+      if (method == "desktop.focusPane")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -6337,7 +6337,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.createSnapshot")
+      if (method == "desktop.createPaneSnapshot")
       {
         if (IsStorageDegradedMode(LoadUiSettings()))
         {
@@ -6523,7 +6523,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.listSnapshots")
+      if (method == "desktop.listPaneSnapshots")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -6572,7 +6572,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.restoreSnapshot")
+      if (method == "desktop.restorePaneSnapshot")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -7636,3 +7636,4 @@ namespace aw
                                   int64_t /*query_id*/) {}
 
 } // namespace aw
+
