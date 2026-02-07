@@ -49,6 +49,21 @@ P12 extends the runtime with agent/audit/replay primitives:
 - Runner selfcheck:
   - `--agent-audit-selfcheck`
 
+## Phase P13 Baseline
+
+P13 adds collaboration v1 foundations:
+
+- Collaboration runtime module: `src/integrations/collab_runtime.{h,cc}`
+- Host-authoritative collab session state (URL/scroll/link-click sync)
+- 6-digit pairing code and LAN discovery surface
+- Env permission overlay rules:
+  - default `once+ro`
+  - optional escalation `session/persist` and `rw` with host confirmation
+  - read-only guest writes routed to overlay (`guest_overlay_urls`)
+- Site policy controls (allowlist/denylist)
+- Runner selfcheck:
+  - `--collab-selfcheck`
+
 ## Data Model Summary
 
 `desktop_nodes` is the main entity. Each row contains both content and geometry state:

@@ -101,6 +101,36 @@ P12 adds agent-facing endpoints on the same transport:
   - optional user/collab event inclusion flags
 - When custom path is set, logs are user-managed (`gc_managed: false`)
 
+## P13 Collaboration API (v1)
+
+P13 adds host-authoritative collaboration endpoints:
+
+- `collab.hostStart`
+- `collab.lanDiscover`
+- `collab.pair`
+- `collab.getState`
+- `collab.setSitePolicies`
+- `collab.requestEnvAccess`
+- `collab.pushEvent`
+
+### Pairing and discovery
+
+- Host starts a session with a generated 6-digit pairing code.
+- Discovery returns live host sessions (`lan_discovery` mode).
+- Guest must provide matching pairing code before sync is enabled.
+
+### Host authoritative sync
+
+- `collab.pushEvent` accepts `navigate|scroll|link_click`.
+- Host state is source-of-truth; blocked URLs (allow/deny list) are rejected.
+- Env permissions default to `once+ro`.
+
+### Env permission overlay
+
+- Permission escalation supports `once|session|persist` and `ro|rw`.
+- Without host confirmation, requests degrade to `once+ro`.
+- Read-only guest writes are stored as guest overlay (`guest_overlay_urls`) and do not mutate host pane URL.
+
 ## Compatibility Strategy
 
 - Legacy methods stay available in P1
