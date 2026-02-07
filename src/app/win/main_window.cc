@@ -46,6 +46,26 @@ namespace aw
       return out;
     }
 
+    std::string SanitizeEnvIdForPath(const std::string &env_id)
+    {
+      std::string out;
+      out.reserve(env_id.size());
+      for (char ch : env_id)
+      {
+        const bool ok =
+            (ch >= 'a' && ch <= 'z') ||
+            (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') ||
+            ch == '-' || ch == '_';
+        out.push_back(ok ? ch : '_');
+      }
+      if (out.empty())
+      {
+        return "env_default";
+      }
+      return out;
+    }
+
     class LambdaTask final : public CefTask
     {
     public:
@@ -62,12 +82,17 @@ namespace aw
       CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
     }
 
+    bool IsUiThread()
+    {
+      return CefCurrentlyOn(TID_UI);
+    }
+
   } // namespace
 
   MainWindow::MainWindow(AppStartupConfig config) : config_(std::move(config))
   {
-    // MVP defaults: allow automation on local demo-site only.
-    risk_policy_.origin_allowlist = {"http://localhost:5174", "http://127.0.0.1:5174"};
+    // Keep automation constrained to loopback origins by default.
+    risk_policy_.origin_allowlist = {"http://localhost", "http://127.0.0.1"};
     risk_policy_.origin_denylist = {
         "https://pay.google.com",
         "https://www.paypal.com",
@@ -303,11 +328,17 @@ namespace aw
       ui_browser_ = browser;
       ProcessExternalCommands();
     }
+    else if (browser && !pane_id.empty())
+    {
+      const int browser_id = browser->GetIdentifier();
+      live_browser_id_to_pane_[browser_id] = pane_id;
+      live_active_browser_id_by_pane_[pane_id] = browser_id;
+    }
     ResizeBrowsers();
   }
 
   void MainWindow::OnBrowserBeforeClose(BrowserRole role,
-                                        CefRefPtr<CefBrowser> /*browser*/,
+                                        CefRefPtr<CefBrowser> browser,
                                         const std::string &pane_id)
   {
     if (role == BrowserRole::kUi)
@@ -316,13 +347,44 @@ namespace aw
       ui_title_.clear();
       ui_ready_ = false;
     }
-    else if (live_manager_)
+    else
     {
-      live_manager_->OnBrowserDestroyed(pane_id);
-    }
-    if (!pane_id.empty())
-    {
-      live_handlers_.erase(pane_id);
+      std::string resolved_pane_id = pane_id;
+      const int browser_id = browser ? browser->GetIdentifier() : -1;
+      if (browser_id > 0)
+      {
+        auto id_it = live_browser_id_to_pane_.find(browser_id);
+        if (id_it != live_browser_id_to_pane_.end())
+        {
+          resolved_pane_id = id_it->second;
+          live_browser_id_to_pane_.erase(id_it);
+        }
+      }
+
+      bool is_active_browser_close = false;
+      if (!resolved_pane_id.empty())
+      {
+        auto active_it = live_active_browser_id_by_pane_.find(resolved_pane_id);
+        if (active_it != live_active_browser_id_by_pane_.end() &&
+            (browser_id <= 0 || active_it->second == browser_id))
+        {
+          is_active_browser_close = true;
+          live_active_browser_id_by_pane_.erase(active_it);
+        }
+      }
+
+      // Ignore stale close callbacks from old browser instances for the same pane_id.
+      if (is_active_browser_close)
+      {
+        if (live_manager_)
+        {
+          live_manager_->OnBrowserDestroyed(resolved_pane_id, browser);
+        }
+        if (!resolved_pane_id.empty())
+        {
+          live_handlers_.erase(resolved_pane_id);
+        }
+      }
     }
 
     browser_count_--;
@@ -386,10 +448,52 @@ namespace aw
     }
   }
 
+  CefRefPtr<CefRequestContext> MainWindow::GetOrCreateEnvRequestContext(const std::string &env_id)
+  {
+    if (!IsUiThread())
+    {
+      spdlog::warn("GetOrCreateEnvRequestContext called off UI thread env_id={}", env_id);
+    }
+    const std::string effective_env = env_id.empty() ? "env_default" : env_id;
+    auto it = env_request_contexts_.find(effective_env);
+    if (it != env_request_contexts_.end() && it->second)
+    {
+      return it->second;
+    }
+
+    const auto cache_dir =
+        util::GetAppDataDir() / "env_cache" / SanitizeEnvIdForPath(effective_env);
+    try
+    {
+      util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      spdlog::warn("GetOrCreateEnvRequestContext ensure dir failed env={} err={}",
+                   effective_env, e.what());
+    }
+
+    CefRequestContextSettings ctx_settings;
+    const auto cache_path = PathToUtf8(cache_dir);
+    CefString(&ctx_settings.cache_path) = cache_path;
+    auto context = CefRequestContext::CreateContext(ctx_settings, nullptr);
+    env_request_contexts_[effective_env] = context;
+    return context;
+  }
+
   CefRefPtr<CefBrowser> MainWindow::CreateLiveBrowser(const std::string &pane_id,
                                                       const CefRect &bounds,
                                                       std::string *error)
   {
+    if (!IsUiThread())
+    {
+      if (error)
+      {
+        *error = "CreateLiveBrowser must run on UI thread";
+      }
+      return nullptr;
+    }
+
     if (!hwnd_)
     {
       if (error)
@@ -405,9 +509,46 @@ namespace aw
     CefBrowserSettings web_settings;
     auto handler = new ClientHandler(BrowserRole::kWeb, this, nullptr, pane_id);
     live_handlers_[pane_id] = handler;
+    std::string env_id = "env_default";
+    if (store_worker_ && !pane_id.empty())
+    {
+      auto future = store_worker_->Post([pane_id](store::StoreApi &api)
+                                        {
+        std::string err;
+        const auto binding = api.GetPaneEnvironmentBinding(pane_id, &err);
+        if (binding && !binding->env_id.empty())
+        {
+          return binding->env_id;
+        }
+        std::vector<store::EnvironmentRow> envs;
+        if (api.ListEnvironments(&envs, &err))
+        {
+          for (const auto& env : envs)
+          {
+            if (env.is_default)
+            {
+              return env.env_id;
+            }
+          }
+          if (!envs.empty())
+          {
+            return envs.front().env_id;
+          }
+        }
+        return std::string("env_default"); });
+      try
+      {
+        env_id = future.get();
+      }
+      catch (const std::exception &e)
+      {
+        spdlog::warn("CreateLiveBrowser env lookup failed pane={} err={}", pane_id, e.what());
+      }
+    }
+    auto request_context = GetOrCreateEnvRequestContext(env_id);
     auto browser =
         CefBrowserHost::CreateBrowserSync(web_info, handler, "about:blank",
-                                          web_settings, nullptr, nullptr);
+                                          web_settings, nullptr, request_context);
     if (!browser && error)
     {
       *error = "CreateBrowserSync failed";
@@ -421,6 +562,12 @@ namespace aw
     {
       return;
     }
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser]()
+                                         { CloseLiveBrowser(browser); }));
+      return;
+    }
     browser->GetHost()->CloseBrowser(false);
   }
 
@@ -430,6 +577,12 @@ namespace aw
   {
     if (!browser)
     {
+      return;
+    }
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser, bounds, visible]()
+                                         { SetLiveBrowserBounds(browser, bounds, visible); }));
       return;
     }
     const auto hwnd = browser->GetHost()->GetWindowHandle();
@@ -456,6 +609,12 @@ namespace aw
   {
     if (!browser)
     {
+      return;
+    }
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser]()
+                                         { FocusLiveBrowser(browser); }));
       return;
     }
     const auto hwnd = browser->GetHost()->GetWindowHandle();
@@ -621,6 +780,72 @@ namespace aw
         detail + " })); })();";
     ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
     spdlog::info("OnPopupRequested dispatched to UI url={} opener_pane_id={}", target_url, opener_pane_id);
+  }
+
+  void MainWindow::OnLinkClickRequested(const std::string &opener_pane_id,
+                                        const std::string &target_url,
+                                        const std::string &anchor_text,
+                                        const std::string &source)
+  {
+    if (!ui_browser_ || target_url.empty())
+    {
+      return;
+    }
+
+    nlohmann::json payload;
+    payload["url"] = target_url;
+    payload["opener_pane_id"] = opener_pane_id;
+    payload["anchor_text"] = anchor_text;
+    payload["source"] = source;
+    const std::string detail = payload.dump();
+    const std::string script =
+        "(function(){ window.dispatchEvent(new CustomEvent('link-click-open-url', { detail: " +
+        detail + " })); })();";
+    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    spdlog::info("OnLinkClickRequested dispatched source={} url={} opener={}",
+                 source, target_url, opener_pane_id);
+  }
+
+  void MainWindow::InjectLinkCaptureScript(CefRefPtr<CefBrowser> browser,
+                                           const std::string &pane_id)
+  {
+    if (!browser || pane_id.empty())
+    {
+      return;
+    }
+    auto frame = browser->GetMainFrame();
+    if (!frame)
+    {
+      return;
+    }
+
+    const std::string pane_json = nlohmann::json(pane_id).dump();
+    const std::string script =
+        "(function(){"
+        "try{"
+        "if(window.__integritellentLinkCaptureInstalled){return;}"
+        "window.__integritellentLinkCaptureInstalled=true;"
+        "const paneId=" +
+        pane_json +
+        ";"
+        "document.addEventListener('click', function(event){"
+        "if(!event||event.defaultPrevented){return;}"
+        "if(event.button!==0){return;}"
+        "if(event.metaKey||event.ctrlKey||event.shiftKey||event.altKey){return;}"
+        "let node=event.target;"
+        "while(node&&node.tagName!=='A'){node=node.parentElement;}"
+        "if(!node){return;}"
+        "const href=node.href||node.getAttribute('href')||'';"
+        "if(!href){return;}"
+        "let text=(node.textContent||'').trim();"
+        "if(text.length>240){text=text.slice(0,240);}"
+        "event.preventDefault();"
+        "const payload='pane='+encodeURIComponent(paneId)+'&href='+encodeURIComponent(href)+'&text='+encodeURIComponent(text);"
+        "window.location.href='integritellent-link://click?'+payload;"
+        "}, true);"
+        "}catch(_err){}"
+        "})();";
+    frame->ExecuteJavaScript(script, frame->GetURL(), 0);
   }
 
   void MainWindow::PersistExternalOpenUrl(const std::string &url)
@@ -908,6 +1133,8 @@ namespace aw
       live_manager_->DetachAll();
     }
     live_handlers_.clear();
+    live_browser_id_to_pane_.clear();
+    live_active_browser_id_by_pane_.clear();
 
     if (ui_browser_)
     {

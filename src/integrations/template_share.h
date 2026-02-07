@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <vector>
 
 #include "nlohmann/json.hpp"
 
@@ -34,12 +35,16 @@ TemplateExportResult ExportTemplateSafe(const TemplateExportParams& params);
 struct TemplateImportParams {
   std::filesystem::path zip_path;
   std::filesystem::path appdata_dir;
+  std::vector<std::string> selected_content_types;
+  std::string workspace_conflict_policy = "copy";  // copy | overwrite
+  std::string env_conflict_policy = "copy";        // v1: copy only
 };
 
 struct TemplateImportResult {
   bool ok = false;
   std::string workspace_id;
   std::filesystem::path workspace_root;
+  std::vector<std::string> imported_content_types;
   std::string error;
 };
 

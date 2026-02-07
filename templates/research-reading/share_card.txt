@@ -1,3 +1,4 @@
-Integritellent Workbench template: Research Reading
-Canvas layout + tabs. Privacy-safe defaults (URLs/content off).
+Integritellent template: Research Reading
+Desktop layout payload (legacy-compatible tabs/panes format).
+Privacy defaults: URL/content export disabled.
 Import: Settings -> Share Defaults -> Import Template...

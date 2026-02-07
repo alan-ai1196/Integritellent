@@ -33,7 +33,7 @@ namespace
     {
       return url.ToString();
     }
-    return "http://localhost:5174/?v=v1";
+    return "https://example.com";
   }
 
   void InitLogging()

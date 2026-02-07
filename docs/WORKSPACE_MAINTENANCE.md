@@ -1,78 +1,36 @@
 # Workspace Maintenance
 
-## Reindex logs
-- IPC (recommended): `workspace.reindexLogs` with `{ from_beginning: boolean }`.
-- IPC (legacy): `workspace.reindex` with `{ from_beginning: boolean }`.
-- UI: Workspace > Runs > Reindex logs.
-- Behavior: from_beginning resets `log_index_state.last_offset` to 0 and replays the log.
-- Progress/diagnostics: `workspace.reindexLogs` returns `{ op_id }` immediately; poll
-  `workspace.getOpStatus({ op_id })` for deterministic success/failed.
+## Recommended Maintenance Commands
 
-## Freeze snapshot (manual)
-- IPC (recommended): `workspace.freezeNow` with optional `{ note: string }`.
-- IPC (legacy): `workspace.createSnapshot` with optional `{ note: string }`.
-- UI: Timeline > Freeze now.
-- Progress/diagnostics: `workspace.freezeNow` returns `{ op_id }` immediately; poll
-  `workspace.getOpStatus({ op_id })`. On success, the status `details` includes
-  `snapshot_id`.
+```powershell
+# Full build gate
+./scripts/build.ps1 -BuildDir out/build -Config Release
 
-## Operation status
-- IPC: `workspace.getOpStatus` with `{ op_id: string }`.
-- Returns: `{ state, message, details, error_code, error, ... }`.
-- Terminal states: `success`, `failed`.
-- Logs: see `Integritellent.log` under the Logs dir printed at startup (AppData root).
+# Legacy symbol ban
+./scripts/check_no_legacy_api.ps1
 
-## Indexer status
-- IPC: `workspace.getIndexerStatus`.
-- UI: Workspace > Indexer status panel (state, last index time, last offset, last error).
-- States: `idle`, `running`, `error`.
+# Core data/layout checks
+out/build/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir=out/selfcheck/workspace
+out/build/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir=out/selfcheck/node_migration
+```
 
-## Export/import bundle
-- Export: `IntegritellentRunner.exe --export-workspace=DIR`
-  - Writes `manifest.json` and `integritellent.db` to `DIR`.
-  - Uses SQLite backup API (safe snapshot).
-  - Copies `workspace/payloads` if it exists.
-- Import: `IntegritellentRunner.exe --import-workspace=DIR`
-  - Validates `manifest.json` and schema version.
-  - Backs up the current workspace dir with a timestamp.
-  - Restores `integritellent.db` and `payloads` if present.
+## Snapshot and Resume Validation
 
-## Selfcheck and repair
-- Selfcheck: `IntegritellentRunner.exe --workspace-selfcheck`
-  - Verifies migrations, seeds required schemas/views if missing.
-  - Orphan semantics by type:
-    - page: `parent_id` may be NULL (top-level page).
-    - paragraph/code: `parent_id` must reference an existing block.
-    - system blocks (run/rebuild/adapter/log_index/etc.): `parent_id` may be NULL; missing parent
-      targets emit WARN (not FAIL).
-  - WARNs for dangling relations and missing-parent system blocks, with recommended repair commands.
-- Repair (report-only): `IntegritellentRunner.exe --workspace-repair`
-  - Re-seeds missing schemas/views (no overwrite).
-  - Resets log offsets when files are truncated.
-  - Reports orphan blocks and dangling relations without deleting user blocks.
-- Repair detach-dangling-relations (safe): `IntegritellentRunner.exe --workspace-repair --mode=detach-dangling-relations`
-  - Deletes relations where `from_id` or `to_id` no longer exists (transactional).
-  - Does not delete or modify blocks.
-- Repair attach-orphans: `IntegritellentRunner.exe --workspace-repair --mode=attach-orphans`
-  - Creates a `Lost+Found` page if needed.
-  - Re-parents missing-parent blocks under `Lost+Found` (no deletion).
-- Repair delete-orphans (explicit): `IntegritellentRunner.exe --workspace-repair --mode=delete-orphans`
-  - Deletes only orphans with no children and no relations.
-  - All other orphans are attached to `Lost+Found` (dangerous; not recommended).
+```powershell
+out/build/bin/Release/IntegritellentRunner.exe --snapshot-selfcheck --out-dir=out/selfcheck/snapshot
+out/build/bin/Release/IntegritellentRunner.exe --quick-resume-selfcheck --out-dir=out/selfcheck/quick_resume
+```
 
-## Lost+Found and system blocks
-- Missing-parent blocks are attached to `Lost+Found` by repair modes.
-- The Page editor renders non-paragraph/code blocks as read-only System block cards (with JSON view).
+## Environment and Share Validation
 
-## Verification commands
-- Pages ordering: `IntegritellentRunner.exe --verify-pages`
-  - Creates/loads "Selfcheck Pages Test", verifies child ordering + persistence.
-  - Output: `VERIFY-PAGES PASS: ...` on success.
-- Indexer daemon: `IntegritellentRunner.exe --verify-indexer-daemon`
-  - Uses a local fixture log to verify tailing, partial-line handling, and idempotency.
-  - Output: `VERIFY-INDEXER-DAEMON PASS: ...` on success.
+```powershell
+out/build/bin/Release/IntegritellentRunner.exe --env-isolation-selfcheck --out-dir=out/selfcheck/env
+out/build/bin/Release/IntegritellentRunner.exe --share-selfcheck --out-dir=out/selfcheck/share
+```
 
-## Payload sidecars
-- Optional payload files live under `workspace/payloads`.
-- Bundles include payloads when present.
-- No automatic deletion policy in this phase.
+## Repair and Recovery Guidance
+
+- Prefer deterministic runner checks before manual DB edits.
+- Keep artifact outputs from failing selfchecks for root-cause analysis.
+- Use support bundle export for reproducible bug reports.
+- Do not bypass migration paths by patching tables directly in production workspaces.

@@ -1,0 +1,50 @@
+{
+  "plugin_id": "com.integritellent.sample",
+  "name": "Sample Plugin",
+  "version": "1.0.0",
+  "commands": [
+    {
+      "id": "sample.open",
+      "label": "Open Sample Plugin Pane",
+      "match_text": "sample plugin pane",
+      "action": "open_plugin_pane",
+      "target_url": "plugin://com.integritellent.sample/home"
+    }
+  ],
+  "panes": [
+    {
+      "route": "home",
+      "title": "Sample Home"
+    }
+  ],
+  "context_menu": [
+    {
+      "id": "sample.context.open",
+      "label": "Open Sample Plugin",
+      "action": "open_plugin_pane",
+      "target_url": "plugin://com.integritellent.sample/home"
+    }
+  ],
+  "toolbar": [
+    {
+      "id": "sample.toolbar.open",
+      "label": "Sample Plugin",
+      "action": "open_plugin_pane",
+      "target_url": "plugin://com.integritellent.sample/home"
+    }
+  ],
+  "settings_schema": {
+    "version": 1,
+    "properties": {
+      "welcome_text": {
+        "type": "string",
+        "default": "Hello from sample plugin"
+      },
+      "show_in_toolbar": {
+        "type": "boolean",
+        "default": true
+      }
+    }
+  }
+}
+

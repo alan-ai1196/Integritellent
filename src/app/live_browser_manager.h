@@ -62,7 +62,10 @@ namespace aw
     bool Forward(const std::string &pane_id, std::string *error);
     bool Reload(const std::string &pane_id, std::string *error);
     bool Stop(const std::string &pane_id, std::string *error);
-    bool SetBounds(const std::string &pane_id, const CefRect &bounds, std::string *error);
+    bool SetBounds(const std::string &pane_id,
+                   const CefRect &bounds,
+                   bool visible,
+                   std::string *error);
 
     void FocusPane(const std::string &pane_id);
     std::string focused_pane_id() const { return focused_pane_id_; }
@@ -75,7 +78,8 @@ namespace aw
                            bool is_loading,
                            bool can_go_back,
                            bool can_go_forward);
-    void OnBrowserDestroyed(const std::string &pane_id);
+    bool OnBrowserDestroyed(const std::string &pane_id,
+                           CefRefPtr<CefBrowser> browser = nullptr);
 
   private:
     struct LiveBrowserEntry

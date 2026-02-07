@@ -24,18 +24,12 @@ jobs:
           cache: "pnpm"
           cache-dependency-path: |
             apps/ui/pnpm-lock.yaml
-            apps/demo-site/pnpm-lock.yaml
 
       - name: Build UI
         shell: pwsh
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
-
-      - name: Install demo-site
-        shell: pwsh
-        run: |
-          pnpm -C apps/demo-site install --frozen-lockfile
 
       - name: Cache CEF
         uses: actions/cache@v4
@@ -65,12 +59,18 @@ jobs:
         run: |
           ./scripts/build.ps1 -BuildDir out/build -Config Release
 
-      - name: Run E2E runner
+      - name: Enforce no legacy IPC symbols
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1
+
+      - name: Bootstrap runner selfcheck root
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          & out/build/bin/Release/IntegritellentRunner.exe --run-e2e=demo --start-demo-site --out-dir="$PWD/out/e2e_runs"
+          $runRoot = Join-Path $PWD "out/e2e_runs/base"
+          New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
+          & out/build/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir="$runRoot"
 
       - name: Resolve E2E run root
         if: always()
@@ -106,6 +106,234 @@ jobs:
             throw "snapshot selfcheck failed"
           }
 
+      - name: Run node migration selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $nodeMigrationRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "node_migration_selfcheck"
+          New-Item -ItemType Directory -Force -Path $nodeMigrationRoot | Out-Null
+          $stdoutPath = Join-Path $nodeMigrationRoot "node_migration_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir="$nodeMigrationRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_NODE_MIGRATION_ROOT=$nodeMigrationRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "node migration selfcheck failed"
+          }
+
+      - name: Run desktop camera selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $cameraRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "desktop_camera_selfcheck"
+          New-Item -ItemType Directory -Force -Path $cameraRoot | Out-Null
+          $stdoutPath = Join-Path $cameraRoot "desktop_camera_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --desktop-camera-selfcheck --out-dir="$cameraRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_DESKTOP_CAMERA_ROOT=$cameraRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "desktop camera selfcheck failed"
+          }
+
+      - name: Run desktop perf selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $perfRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "desktop_perf_selfcheck"
+          New-Item -ItemType Directory -Force -Path $perfRoot | Out-Null
+          $stdoutPath = Join-Path $perfRoot "desktop_perf_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --desktop-perf-selfcheck --out-dir="$perfRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_DESKTOP_PERF_ROOT=$perfRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "desktop perf selfcheck failed"
+          }
+
+      - name: Run native lifecycle selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $nativeRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "native_lifecycle_selfcheck"
+          New-Item -ItemType Directory -Force -Path $nativeRoot | Out-Null
+          $stdoutPath = Join-Path $nativeRoot "native_lifecycle_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --native-lifecycle-selfcheck --out-dir="$nativeRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT=$nativeRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "native lifecycle selfcheck failed"
+          }
+
+      - name: Run icon state selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $iconRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "icon_state_selfcheck"
+          New-Item -ItemType Directory -Force -Path $iconRoot | Out-Null
+          $stdoutPath = Join-Path $iconRoot "icon_state_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --icon-state-selfcheck --out-dir="$iconRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_ICON_STATE_ROOT=$iconRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "icon state selfcheck failed"
+          }
+
+      - name: Run dock selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $dockRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "dock_selfcheck"
+          New-Item -ItemType Directory -Force -Path $dockRoot | Out-Null
+          $stdoutPath = Join-Path $dockRoot "dock_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --dock-selfcheck --out-dir="$dockRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_DOCK_ROOT=$dockRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "dock selfcheck failed"
+          }
+
+      - name: Run sidebar absent selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $sidebarRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "sidebar_absent_selfcheck"
+          New-Item -ItemType Directory -Force -Path $sidebarRoot | Out-Null
+          $stdoutPath = Join-Path $sidebarRoot "sidebar_absent_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --sidebar-absent-selfcheck --out-dir="$sidebarRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_SIDEBAR_ABSENT_ROOT=$sidebarRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "sidebar absent selfcheck failed"
+          }
+
+      - name: Run newtab default selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $newtabRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "newtab_default_selfcheck"
+          New-Item -ItemType Directory -Force -Path $newtabRoot | Out-Null
+          $stdoutPath = Join-Path $newtabRoot "newtab_default_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --newtab-default-selfcheck --out-dir="$newtabRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_NEWTAB_DEFAULT_ROOT=$newtabRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "newtab default selfcheck failed"
+          }
+
+      - name: Run empty workspace auto newtab selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $emptyRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "empty_workspace_auto_newtab_selfcheck"
+          New-Item -ItemType Directory -Force -Path $emptyRoot | Out-Null
+          $stdoutPath = Join-Path $emptyRoot "empty_workspace_auto_newtab_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --empty-workspace-auto-newtab-selfcheck --out-dir="$emptyRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_EMPTY_WORKSPACE_NEWTAB_ROOT=$emptyRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "empty workspace auto newtab selfcheck failed"
+          }
+
+      - name: Run graph link spawn selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $graphRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "graph_link_spawn_selfcheck"
+          New-Item -ItemType Directory -Force -Path $graphRoot | Out-Null
+          $stdoutPath = Join-Path $graphRoot "graph_link_spawn_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --graph-link-spawn-selfcheck --out-dir="$graphRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_GRAPH_LINK_ROOT=$graphRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "graph link spawn selfcheck failed"
+          }
+
+      - name: Run env isolation selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $envRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "env_isolation_selfcheck"
+          New-Item -ItemType Directory -Force -Path $envRoot | Out-Null
+          $stdoutPath = Join-Path $envRoot "env_isolation_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --env-isolation-selfcheck --out-dir="$envRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_ENV_ISOLATION_ROOT=$envRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "env isolation selfcheck failed"
+          }
+
+      - name: Run storage GC selfcheck
+        shell: pwsh
+        env:
+          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $storageRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "storage_gc_selfcheck"
+          New-Item -ItemType Directory -Force -Path $storageRoot | Out-Null
+          $stdoutPath = Join-Path $storageRoot "storage_gc_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --storage-gc-selfcheck --out-dir="$storageRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_STORAGE_GC_ROOT=$storageRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "storage gc selfcheck failed"
+          }
+
       - name: Run share selfcheck
         shell: pwsh
         env:
@@ -132,9 +360,12 @@ jobs:
           if (-not $env:INTEGRITELLENT_RUN_ROOT) {
             throw "INTEGRITELLENT_RUN_ROOT not set"
           }
-          $stdoutPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "livepane_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --livepane-selfcheck 2>&1 |
+          $livepaneRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "livepane_selfcheck"
+          New-Item -ItemType Directory -Force -Path $livepaneRoot | Out-Null
+          $stdoutPath = Join-Path $livepaneRoot "livepane_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --livepane-selfcheck --out-dir="$livepaneRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_LIVEPANE_ROOT=$livepaneRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
             throw "livepane selfcheck failed"
           }
@@ -154,6 +385,57 @@ jobs:
           "INTEGRITELLENT_QUICK_RESUME_ROOT=$qrRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
             throw "quick-resume selfcheck failed"
+          }
+
+      - name: Run plugin selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $pluginRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "plugin_selfcheck"
+          New-Item -ItemType Directory -Force -Path $pluginRoot | Out-Null
+          $stdoutPath = Join-Path $pluginRoot "plugin_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --plugin-selfcheck --out-dir="$pluginRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_PLUGIN_ROOT=$pluginRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "plugin selfcheck failed"
+          }
+
+      - name: Run agent audit selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $agentRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "agent_audit_selfcheck"
+          New-Item -ItemType Directory -Force -Path $agentRoot | Out-Null
+          $stdoutPath = Join-Path $agentRoot "agent_audit_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --agent-audit-selfcheck --out-dir="$agentRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_AGENT_AUDIT_ROOT=$agentRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "agent audit selfcheck failed"
+          }
+
+      - name: Run collab selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $collabRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "collab_selfcheck"
+          New-Item -ItemType Directory -Force -Path $collabRoot | Out-Null
+          $stdoutPath = Join-Path $collabRoot "collab_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --collab-selfcheck --out-dir="$collabRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_COLLAB_ROOT=$collabRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "collab selfcheck failed"
           }
 
       - name: Run single-instance selfcheck
@@ -239,6 +521,123 @@ jobs:
           path: |
             ${{ env.INTEGRITELLENT_SHARE_ROOT }}
 
+      - name: Upload node migration selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_NODE_MIGRATION_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-node-migration-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_NODE_MIGRATION_ROOT }}
+
+      - name: Upload desktop camera selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_DESKTOP_CAMERA_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-desktop-camera-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_DESKTOP_CAMERA_ROOT }}
+
+      - name: Upload desktop perf selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_DESKTOP_PERF_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-desktop-perf-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_DESKTOP_PERF_ROOT }}
+
+      - name: Upload native lifecycle selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-native-lifecycle-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT }}
+
+      - name: Upload livepane selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_LIVEPANE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-livepane-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_LIVEPANE_ROOT }}
+
+      - name: Upload icon state selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_ICON_STATE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-icon-state-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_ICON_STATE_ROOT }}
+
+      - name: Upload dock selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_DOCK_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-dock-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_DOCK_ROOT }}
+
+      - name: Upload sidebar absent selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_SIDEBAR_ABSENT_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-sidebar-absent-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_SIDEBAR_ABSENT_ROOT }}
+
+      - name: Upload newtab default selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_NEWTAB_DEFAULT_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-newtab-default-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_NEWTAB_DEFAULT_ROOT }}
+
+      - name: Upload empty workspace auto newtab selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_EMPTY_WORKSPACE_NEWTAB_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-empty-workspace-auto-newtab-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_EMPTY_WORKSPACE_NEWTAB_ROOT }}
+
+      - name: Upload graph link spawn selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_GRAPH_LINK_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-graph-link-spawn-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_GRAPH_LINK_ROOT }}
+
+      - name: Upload env isolation selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_ENV_ISOLATION_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-env-isolation-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_ENV_ISOLATION_ROOT }}
+
+      - name: Upload storage GC selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_STORAGE_GC_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-storage-gc-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_STORAGE_GC_ROOT }}
+
       - name: Upload quick-resume selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_QUICK_RESUME_ROOT != ''
         uses: actions/upload-artifact@v4
@@ -247,6 +646,33 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_QUICK_RESUME_ROOT }}
+
+      - name: Upload plugin selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_PLUGIN_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-plugin-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_PLUGIN_ROOT }}
+
+      - name: Upload agent audit selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_AGENT_AUDIT_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-agent-audit-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_AGENT_AUDIT_ROOT }}
+
+      - name: Upload collab selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_COLLAB_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-collab-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_COLLAB_ROOT }}
 
       - name: Upload single-instance selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_SINGLE_INSTANCE_ROOT != ''

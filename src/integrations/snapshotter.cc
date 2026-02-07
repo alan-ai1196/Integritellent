@@ -55,13 +55,13 @@ int ReasonPriority(const std::string& reason) {
 }
 
 std::optional<std::string> MapEventTypeToReason(const std::string& event_type) {
-  if (event_type == "adapter_run_start" || event_type == "run_start") {
+  if (event_type == "run_start") {
     return "run_start";
   }
-  if (event_type == "adapter_run_success" || event_type == "run_success") {
+  if (event_type == "run_success") {
     return "run_success";
   }
-  if (event_type == "adapter_run_fail" || event_type == "run_fail") {
+  if (event_type == "run_fail") {
     return "run_fail";
   }
   if (event_type == "rebuild_enter") {

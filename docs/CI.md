@@ -1,35 +1,55 @@
-# CI / E2E
+# CI and Selfchecks
 
-## Local (match CI)
+## Primary Workflow
 
-1) Install demo-site deps (runner will start it):
+GitHub Actions workflow: `.github/workflows/e2e.yml`
 
-```powershell
-pnpm -C apps/demo-site install
-```
+Pipeline highlights:
+- Build UI (`apps/ui`)
+- Fetch/cache CEF
+- Configure and build native Release
+- Enforce legacy symbol gate (`scripts/check_no_legacy_api.ps1`)
+- Run E2E runner flow and targeted selfchecks
+- Upload diagnostics artifacts on failure
 
-2) Build native (Release):
-
-```powershell
-.\scripts\fetch_cef.ps1
-.\scripts\configure.ps1
-.\scripts\build.ps1 -Config Release
-```
-
-3) Run E2E runner:
+## Recommended Local Commands
 
 ```powershell
-.\out\build\bin\Release\IntegritellentRunner.exe --run-e2e=demo --start-demo-site --verify-actions --out-dir=.\out\e2e_runs
+./scripts/configure.ps1 -BuildDir out/build
+./scripts/build.ps1 -BuildDir out/build -Config Release
+./scripts/check_no_legacy_api.ps1
 ```
 
-If the run fails, see `<run_root>/diagnostics/diagnostics.zip`.
+## Selfchecks Covered in CI
 
-## GitHub Actions
+Core:
+- `--workspace-selfcheck`
+- `--node-migration-selfcheck`
+- `--desktop-camera-selfcheck`
+- `--desktop-perf-selfcheck`
+- `--native-lifecycle-selfcheck`
 
-Workflow: `.github/workflows/e2e.yml`
+UX and routing:
+- `--dock-selfcheck`
+- `--sidebar-absent-selfcheck`
+- `--newtab-default-selfcheck`
+- `--empty-workspace-auto-newtab-selfcheck`
+- `--graph-link-spawn-selfcheck`
 
-- Builds `apps/ui` (Vite) and installs `apps/demo-site`
-- Downloads CEF via `scripts/fetch_cef.ps1` (cached)
-- Builds native `Release` with vcpkg
-- Runs: `IntegritellentRunner.exe --run-e2e=demo --start-demo-site --out-dir=out/e2e_runs`
-- Uploads `diagnostics.zip` on failure (falls back to raw logs if zip fails)
+Data and platform:
+- `--env-isolation-selfcheck`
+- `--storage-gc-selfcheck`
+- `--snapshot-selfcheck`
+- `--share-selfcheck`
+- `--quick-resume-selfcheck`
+
+Extension/runtime:
+- `--plugin-selfcheck`
+- `--agent-audit-selfcheck`
+- `--collab-selfcheck`
+- `--single-instance-selfcheck`
+
+## Artifact Policy
+
+On any failure, the workflow uploads the failing selfcheck output directory and diagnostics bundles.
+This is required for rollback, audit, and resume workflows.

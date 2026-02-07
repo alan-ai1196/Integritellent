@@ -171,20 +171,22 @@ add_executable(Integritellent WIN32
   src/integrations/snapshotter.h
   src/integrations/support_bundle.cc
   src/integrations/support_bundle.h
+  src/integrations/storage_governance.cc
+  src/integrations/storage_governance.h
+  src/integrations/agent_runtime.cc
+  src/integrations/agent_runtime.h
+  src/integrations/collab_runtime.cc
+  src/integrations/collab_runtime.h
+  src/integrations/ui_settings_schema.cc
+  src/integrations/ui_settings_schema.h
+  src/integrations/plugin_runtime.cc
+  src/integrations/plugin_runtime.h
   src/integrations/template_share.cc
   src/integrations/template_share.h
   src/integrations/snapshot_payload.cc
   src/integrations/snapshot_payload.h
   src/integrations/workspace_snapshot.cc
   src/integrations/workspace_snapshot.h
-  src/adapters/adapter_spec.cc
-  src/adapters/adapter_spec.h
-  src/adapters/adapter_store.cc
-  src/adapters/adapter_store.h
-  src/adapters/adapter_runtime.cc
-  src/adapters/adapter_runtime.h
-  src/adapters/rebuild_wizard.cc
-  src/adapters/rebuild_wizard.h
   src/audit/action_log.cc
   src/audit/action_log.h
   src/util/app_paths.cc
@@ -237,18 +239,20 @@ add_executable(IntegritellentRunner
   src/integrations/snapshotter.h
   src/integrations/snapshot_payload.cc
   src/integrations/snapshot_payload.h
+  src/integrations/storage_governance.cc
+  src/integrations/storage_governance.h
+  src/integrations/agent_runtime.cc
+  src/integrations/agent_runtime.h
+  src/integrations/collab_runtime.cc
+  src/integrations/collab_runtime.h
+  src/integrations/ui_settings_schema.cc
+  src/integrations/ui_settings_schema.h
+  src/integrations/plugin_runtime.cc
+  src/integrations/plugin_runtime.h
   src/integrations/template_share.cc
   src/integrations/template_share.h
   src/integrations/workspace_snapshot.cc
   src/integrations/workspace_snapshot.h
-  src/adapters/adapter_spec.cc
-  src/adapters/adapter_spec.h
-  src/adapters/adapter_store.cc
-  src/adapters/adapter_store.h
-  src/adapters/adapter_runtime.cc
-  src/adapters/adapter_runtime.h
-  src/adapters/rebuild_wizard.cc
-  src/adapters/rebuild_wizard.h
   src/audit/action_log.cc
   src/audit/action_log.h
   src/util/app_paths.cc

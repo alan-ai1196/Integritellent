@@ -100,6 +100,9 @@ namespace aw
                      ErrorCode errorCode,
                      const CefString &errorText,
                      const CefString &failedUrl) override;
+    void OnLoadEnd(CefRefPtr<CefBrowser> browser,
+                   CefRefPtr<CefFrame> frame,
+                   int httpStatusCode) override;
     void OnLoadingStateChange(CefRefPtr<CefBrowser> browser,
                               bool isLoading,
                               bool canGoBack,

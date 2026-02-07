@@ -1,13 +1,14 @@
-# Integritellent Workbench Template
+# Integritellent Template
 
 Name: Getting Started
 Description: Start here with the core workflow.
 
 Includes:
-- Canvas layout (panes + tabs)
+- Desktop layout payload (legacy-compatible tabs/panes format)
 - URLs: no
 - Scroll: no
 - Screenshot: no
 - MHTML: no
 
-Import: Settings -> Share Defaults -> Import Template...
+Import:
+- Settings -> Share Defaults -> Import Template...

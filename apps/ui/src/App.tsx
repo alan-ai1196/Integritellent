@@ -1,5 +1,43 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  applySearchEngineTemplate,
+  buildNavigationQuery,
+  DEFAULT_MAX_QUERY_CHARS,
+  DEFAULT_SEARCH_ENGINE_URL_TEMPLATE,
+  isLikelyUrlInput,
+  rankDockMatches,
+  SEARCH_ENGINE_PRESETS,
+  type LinkOpenMode,
+} from "./dock/commandDock";
+import {
+  createDesktopCamera,
+  panDesktopCamera,
+  worldToScreen,
+  zoomDesktopCameraAt,
+  type DesktopCameraState,
+} from "./desktop/camera";
+import {
+  isBlankDesktopPress,
+  type HitEdge,
+  type HitIcon,
+  type HitPane,
+} from "./desktop/hitTest";
 import { nativeCall } from "./lib/nativeBridge";
+import { renderInternalPane } from "./routing/internalPages";
+import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
+import {
+  buildPluginPaneUrl,
+  renderPluginPane,
+  type PluginManifestMeta,
+  type PluginMenuItemMeta,
+} from "./routing/pluginRegistry";
+import {
+  createTranslator,
+  DEFAULT_LOCALE,
+  normalizeLocale,
+  SUPPORTED_LOCALES,
+  type AppLocale,
+} from "./i18n";
 import "./styles/app.css";
 
 type SectionKey = "Workbench" | "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
@@ -140,6 +178,14 @@ type ShareImportResponse = {
   ok: boolean;
   workspace_id?: string;
   workspace_root?: string;
+  imported_content_types?: string[];
+  env_conflict_policy_applied?: string;
+};
+
+type ShareImportOptions = {
+  selectedContentTypes: string[];
+  workspaceConflictPolicy: "copy" | "overwrite";
+  envConflictPolicy: "copy";
 };
 
 type BuildInfoResponse = {
@@ -168,7 +214,8 @@ type SettingsSection =
   | "Support"
   | "Share Defaults"
   | "Privacy"
-  | "Developer";
+  | "Developer"
+  | "Plugins";
 
 type WorkbenchWorkspace = {
   workspace_id: string;
@@ -206,6 +253,76 @@ type WorkbenchPane = {
   is_focused: boolean;
 };
 
+type DesktopEdge = {
+  edge_id: string;
+  workspace_id: string;
+  from_node_id: string;
+  to_node_id: string;
+  relation_type: string;
+  label?: string | null;
+  source_url?: string | null;
+  source_anchor_text?: string | null;
+  weakened: boolean;
+  broken: boolean;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+type EnvironmentRow = {
+  env_id: string;
+  name: string;
+  is_default: boolean;
+  metadata?: Record<string, any> | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+type PaneEnvironmentBinding = {
+  pane_id: string;
+  env_id: string;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+type EnvStateResponse = {
+  ok: boolean;
+  default_env_id?: string | null;
+  environments?: EnvironmentRow[];
+  pane_env_bindings?: PaneEnvironmentBinding[];
+};
+
+type DesktopNode = {
+  node_id: string;
+  workspace_id: string;
+  node_type: string;
+  state: string;
+  title?: string | null;
+  url?: string | null;
+  note?: string | null;
+  color?: string | null;
+  quick_resume_enabled?: boolean;
+  resume_state?: string | null;
+  last_scroll?: Record<string, any> | null;
+  offline_artifacts?: Record<string, any> | null;
+  parent_node_id?: string | null;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  z_index: number;
+  is_focused: boolean;
+  source_tab_id?: string | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+};
+
+type VNextStateResponse = {
+  ok: boolean;
+  workspace_id?: string;
+  nodes?: DesktopNode[];
+  edges?: DesktopEdge[];
+};
+
 type LivePaneState = {
   attached: boolean;
   pane_id: string | null;
@@ -238,6 +355,13 @@ type PaneDragState = {
   lastY: number;
   lastW: number;
   lastH: number;
+};
+
+type DesktopPanState = {
+  startMouseX: number;
+  startMouseY: number;
+  startCameraX: number;
+  startCameraY: number;
 };
 
 type PaneHeaderEdit =
@@ -275,11 +399,18 @@ function isRenderBackend(value: any): value is RenderBackend {
 
 type UiSettingsResponse = {
   ok: boolean;
+  settings_schema_version?: number;
+  locale?: string;
+  supported_locales?: string[];
   developer_mode?: boolean;
   dev_ui_forced?: boolean;
   offline_cache_max_mhtml_mb?: number;
   share_defaults?: ShareDefaults;
   share_sensitive_prompt_ack?: boolean;
+  search_engine_url_template?: string;
+  max_query_chars?: number;
+  link_open_mode?: LinkOpenMode;
+  dock_mru?: string[];
 
   // Graphics / rendering
   render_backend?: RenderBackend;            // persisted preference
@@ -289,10 +420,66 @@ type UiSettingsResponse = {
   render_dx12_available?: boolean;           // capability probe
   render_fallback_applied?: boolean;         // whether fallback happened
   render_fallback_reason?: string;           // why fallback happened
+  storage_governance?: StorageGovernanceSettings;
+  storage_usage?: StorageUsageState;
+};
+
+type StorageGovernanceSettings = {
+  global_limit_bytes?: number;
+  gc_interval_hours?: number;
+  silent_gc?: boolean;
+  degraded_mode?: boolean;
+  limits?: Record<string, number>;
+  scopes?: Record<string, number>;
+};
+
+type StorageUsageState = {
+  total_bytes?: number;
+  categories?: Record<string, number>;
+};
+
+type StorageGcCandidate = {
+  category: string;
+  path: string;
+  bytes: number;
+};
+
+type StorageGovernanceResponse = {
+  ok: boolean;
+  storage_governance?: StorageGovernanceSettings;
+  usage?: StorageUsageState;
+  over_quota?: boolean;
+  bytes_to_free?: number;
+  degraded_mode?: boolean;
+  candidates?: StorageGcCandidate[];
+  applied?: boolean;
+  ignored?: boolean;
+  deleted_entries?: number;
+  freed_bytes?: number;
+};
+
+type PluginListResponse = {
+  ok: boolean;
+  warning?: string;
+  plugins?: PluginManifestMeta[];
+};
+
+type PluginSettingsResponse = {
+  ok: boolean;
+  plugin_id: string;
+  schema_version: number;
+  values?: Record<string, any>;
 };
 
 
 type PanePreviewMode = "screenshot" | "offline";
+
+type DockCommand = {
+  id: string;
+  label: string;
+  matchText?: string;
+  run: () => Promise<void>;
+};
 
 type OfflineCacheUiState = {
   op_id: string;
@@ -339,6 +526,19 @@ function parseValueJson(valueJson?: string) {
   }
 }
 
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = value;
+  let idx = 0;
+  while (size >= 1024 && idx < units.length - 1) {
+    size /= 1024;
+    idx += 1;
+  }
+  const rounded = size >= 10 || idx === 0 ? size.toFixed(0) : size.toFixed(1);
+  return `${rounded} ${units[idx]}`;
+}
+
 function propString(props: Record<string, PropertyValue>, key: string) {
   const raw = props[key]?.value_json;
   const parsed = parseValueJson(raw);
@@ -357,6 +557,21 @@ function formatTs(ms?: number | null) {
   return d.toLocaleString();
 }
 
+function formatRelativeMinutes(ms?: number | null) {
+  if (!ms) return "";
+  const diffMs = Date.now() - ms;
+  const diffMin = Math.max(0, Math.floor(diffMs / 60000));
+  if (diffMin < 1) return "just now";
+  if (diffMin === 1) return "1 min ago";
+  if (diffMin < 60) return `${diffMin} min ago`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour === 1) return "1 hour ago";
+  if (diffHour < 24) return `${diffHour} hours ago`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay === 1) return "1 day ago";
+  return `${diffDay} days ago`;
+}
+
 function shortText(value: string, max = 32) {
   if (value.length <= max) return value;
   return `${value.slice(0, max - 3)}...`;
@@ -369,6 +584,15 @@ function normalizeUrlInput(raw: string) {
     return trimmed;
   }
   return `https://${trimmed}`;
+}
+
+function parseNavigablePaneRoute(raw: string) {
+  const direct = parsePaneUrl(raw);
+  if (direct.kind !== "invalid") {
+    return direct;
+  }
+  const normalized = normalizeUrlInput(raw);
+  return parsePaneUrl(normalized);
 }
 
 function templateIncludesLabel(entry: TemplateEntry) {
@@ -500,12 +724,8 @@ export function App() {
   const [nativeStatus, setNativeStatus] = useState<string>("connecting…");
   const [snapshotJson, setSnapshotJson] = useState<string>("");
   const [interactablesJson, setInteractablesJson] = useState<string>("");
-  const [adapterRunJson, setAdapterRunJson] = useState<string>("");
-  const [adapterRunObj, setAdapterRunObj] = useState<any>(null);
-  const [lastAdapterStartUrl, setLastAdapterStartUrl] = useState<string>("");
   const [logsJson, setLogsJson] = useState<string>("");
   const [logFilter, setLogFilter] = useState<string>("");
-  const [rebuildFilter, setRebuildFilter] = useState<string>("");
   const [safeOverride, setSafeOverride] = useState<boolean>(false);
   const [snapshotNote, setSnapshotNote] = useState<string>("");
   const [snapshotModalOpen, setSnapshotModalOpen] = useState<boolean>(false);
@@ -608,8 +828,23 @@ export function App() {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>("");
   const [workbenchTabs, setWorkbenchTabs] = useState<WorkbenchTab[]>([]);
   const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
+  const [desktopNodes, setDesktopNodes] = useState<DesktopNode[]>([]);
+  const [desktopEdges, setDesktopEdges] = useState<DesktopEdge[]>([]);
+  const [environments, setEnvironments] = useState<EnvironmentRow[]>([]);
+  const [defaultEnvId, setDefaultEnvId] = useState<string>("env_default");
+  const [paneEnvBindings, setPaneEnvBindings] = useState<Record<string, string>>({});
+  const [desktopCamera, setDesktopCamera] = useState<DesktopCameraState>(() =>
+    createDesktopCamera()
+  );
+  const [desktopPanActive, setDesktopPanActive] = useState<boolean>(false);
+  const [paneAutoLiveDisabled, setPaneAutoLiveDisabled] = useState<Record<string, boolean>>({});
+  const [paneIconMenu, setPaneIconMenu] = useState<{
+    paneId: string;
+    state: "minimized" | "closed";
+    x: number;
+    y: number;
+  } | null>(null);
   const [activeTabId, setActiveTabId] = useState<string>("");
-  const [workspaceSearch, setWorkspaceSearch] = useState<string>("");
   const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
   const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -618,12 +853,6 @@ export function App() {
   const [tabTitleEdit, setTabTitleEdit] = useState<TabTitleEdit | null>(null);
   const tabTitleEditRef = React.useRef<TabTitleEdit | null>(null);
   const tabTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
-  const [sidebarSectionsOpen, setSidebarSectionsOpen] = useState<Record<string, boolean>>({
-    workbench: true,
-    tabs: true,
-    timeline: true,
-    templates: true
-  });
   const [liveStates, setLiveStates] = useState<Record<string, LivePaneState>>({});
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
@@ -641,6 +870,34 @@ export function App() {
   const [renderFallbackApplied, setRenderFallbackApplied] = useState<boolean>(false);
   const [renderFallbackReason, setRenderFallbackReason] = useState<string>("");
   const [renderRestartNeeded, setRenderRestartNeeded] = useState<boolean>(false);
+  const [settingsSchemaVersion, setSettingsSchemaVersion] = useState<number>(0);
+  const [uiLocale, setUiLocale] = useState<AppLocale>(DEFAULT_LOCALE);
+  const [supportedLocales, setSupportedLocales] = useState<AppLocale[]>([...SUPPORTED_LOCALES]);
+  const [localeRestartNeeded, setLocaleRestartNeeded] = useState<boolean>(false);
+  const [searchEngineUrlTemplate, setSearchEngineUrlTemplate] = useState<string>(
+    DEFAULT_SEARCH_ENGINE_URL_TEMPLATE
+  );
+  const [maxQueryChars, setMaxQueryChars] = useState<number>(DEFAULT_MAX_QUERY_CHARS);
+  const [linkOpenMode, setLinkOpenMode] = useState<LinkOpenMode>("child");
+  const [dockMru, setDockMru] = useState<string[]>([]);
+  const [dockOpen, setDockOpen] = useState<boolean>(false);
+  const [dockQuery, setDockQuery] = useState<string>("");
+  const [dockActiveIndex, setDockActiveIndex] = useState<number>(0);
+  const [dockNotice, setDockNotice] = useState<string>("");
+  const [dockTruncateNoticeShown, setDockTruncateNoticeShown] = useState<boolean>(false);
+  const [plugins, setPlugins] = useState<PluginManifestMeta[]>([]);
+  const [pluginSettingsById, setPluginSettingsById] =
+    useState<Record<string, Record<string, any>>>({});
+  const [pluginWarning, setPluginWarning] = useState<string>("");
+  const [storageGovernance, setStorageGovernance] = useState<StorageGovernanceSettings | null>(null);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageState | null>(null);
+  const [storageCandidates, setStorageCandidates] = useState<StorageGcCandidate[]>([]);
+  const [storageOverQuota, setStorageOverQuota] = useState<boolean>(false);
+  const [storageBusy, setStorageBusy] = useState<boolean>(false);
+  const [storageError, setStorageError] = useState<string>("");
+  const [storageGlobalLimitMbDraft, setStorageGlobalLimitMbDraft] = useState<string>("2048");
+  const [storageGcIntervalHoursDraft, setStorageGcIntervalHoursDraft] = useState<string>("24");
+  const t = useMemo(() => createTranslator(uiLocale), [uiLocale]);
 
   const [panePreviewModes, setPanePreviewModes] = useState<
     Record<string, PanePreviewMode>
@@ -655,29 +912,179 @@ export function App() {
     "Support",
     "Share Defaults",
     "Privacy",
-    "Developer"
+    "Developer",
+    "Plugins"
   ];
   const settingsLabels: Record<SettingsSection, string> = {
     About: "About",
     Support: "Support Bundle",
     "Share Defaults": "Share Defaults",
     Privacy: "Privacy",
-    Developer: "Developer"
+    Developer: "Developer",
+    Plugins: "Plugins"
   };
+  const storageCategoryUsage = storageUsage?.categories ?? {};
+  const storageTotalBytes =
+    typeof storageUsage?.total_bytes === "number" ? storageUsage.total_bytes : 0;
+  const storageCategoryEntries = Object.entries(storageCategoryUsage).sort(
+    (a, b) => b[1] - a[1]
+  );
+  const storagePieColors = [
+    "#0f766e",
+    "#f59e0b",
+    "#2563eb",
+    "#dc2626",
+    "#7c3aed",
+    "#0891b2",
+    "#84cc16",
+    "#f97316",
+    "#4f46e5",
+    "#16a34a"
+  ];
+  const storagePieSegments: string[] = [];
+  let storagePieCursor = 0;
+  storageCategoryEntries.forEach(([_, bytes], idx) => {
+    if (storageTotalBytes <= 0) return;
+    const pct = Math.max(0, (bytes / storageTotalBytes) * 100);
+    if (pct <= 0) return;
+    const start = storagePieCursor;
+    const end = Math.min(100, storagePieCursor + pct);
+    storagePieCursor = end;
+    storagePieSegments.push(
+      `${storagePieColors[idx % storagePieColors.length]} ${start}% ${end}%`
+    );
+  });
+  const storagePieBackground = storagePieSegments.length
+    ? `conic-gradient(${storagePieSegments.join(", ")})`
+    : "conic-gradient(#d1d5db 0% 100%)";
   const activeWorkspace = workspaces.find(
     (workspace) => workspace.workspace_id === activeWorkspaceId
   );
   const sortedWorkbenchTabs = [...workbenchTabs].sort((a, b) => a.position - b.position);
   const sortedWorkbenchPanes = [...workbenchPanes].sort((a, b) => a.z_index - b.z_index);
-  const workspaceQuery = workspaceSearch.trim().toLowerCase();
-  const filteredWorkspaces = [...workspaces]
-    .filter((workspace) => {
-      if (!workspaceQuery) return true;
-      return workspace.name.toLowerCase().includes(workspaceQuery);
+  const paneLifecycleStateById = new Map<string, "open" | "minimized" | "closed">();
+  for (const node of desktopNodes) {
+    if (node.node_type !== "pane") continue;
+    const normalizedState =
+      node.state === "minimized" || node.state === "closed" ? node.state : "open";
+    paneLifecycleStateById.set(node.node_id, normalizedState);
+    if (node.source_tab_id) {
+      paneLifecycleStateById.set(node.source_tab_id, normalizedState);
+    }
+  }
+  const openWorkbenchPanes = sortedWorkbenchPanes.filter((pane) => {
+    const state =
+      paneLifecycleStateById.get(pane.pane_id) ||
+      paneLifecycleStateById.get(pane.tab_id) ||
+      "open";
+    return state === "open";
+  });
+  const iconWorkbenchPanes = sortedWorkbenchPanes
+    .map((pane) => {
+      const state =
+        paneLifecycleStateById.get(pane.pane_id) ||
+        paneLifecycleStateById.get(pane.tab_id) ||
+        "open";
+      if (state === "open") return null;
+      return { pane, state };
     })
-    .sort((a, b) => b.last_opened_at_ms - a.last_opened_at_ms);
-  const focusedPane = workbenchPanes.find((pane) => pane.is_focused) ?? null;
-  const activeTabPanes = workbenchPanes.filter((pane) => pane.tab_id === activeTabId);
+    .filter(
+      (row): row is { pane: WorkbenchPane; state: "minimized" | "closed" } =>
+        Boolean(row)
+    );
+  const hitTestIcons: HitIcon[] = useMemo(
+    () =>
+      iconWorkbenchPanes.map(({ pane }) => {
+        const screen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
+        return {
+          id: pane.pane_id,
+          x: screen.x,
+          y: screen.y,
+          w: 188,
+          h: 34,
+        };
+      }),
+    [iconWorkbenchPanes, desktopCamera]
+  );
+  const paneScreenRectById = useMemo(() => {
+    const next = new Map<
+      string,
+      { x: number; y: number; w: number; h: number; zIndex: number }
+    >();
+    for (const pane of openWorkbenchPanes) {
+      const screen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
+      next.set(pane.pane_id, {
+        x: screen.x,
+        y: screen.y,
+        w: pane.w,
+        h: pane.h,
+        zIndex: pane.z_index,
+      });
+    }
+    return next;
+  }, [openWorkbenchPanes, desktopCamera]);
+  const hitTestPanes: HitPane[] = useMemo(
+    () =>
+      Array.from(paneScreenRectById.entries()).map(([id, rect]) => ({
+        id,
+        x: rect.x,
+        y: rect.y,
+        w: rect.w,
+        h: rect.h,
+        zIndex: rect.zIndex,
+      })),
+    [paneScreenRectById]
+  );
+  const showBrokenEdges =
+    effectiveDeveloperMode && (activeSection === "Workspace" || activeSection === "Timeline");
+  const renderableDesktopEdges = useMemo(
+    () =>
+      desktopEdges
+        .filter((edge) => !edge.broken || showBrokenEdges)
+        .map((edge) => {
+          const fromRect = paneScreenRectById.get(edge.from_node_id);
+          const toRect = paneScreenRectById.get(edge.to_node_id);
+          if (!fromRect || !toRect) {
+            return null;
+          }
+          const label = (edge.label || edge.source_anchor_text || edge.source_url || "").trim();
+          const relativeTime = formatRelativeMinutes(edge.created_at_ms);
+          return {
+            id: edge.edge_id,
+            label,
+            timeLabel: relativeTime,
+            timeTitle: formatTs(edge.created_at_ms),
+            weakened: edge.weakened,
+            broken: edge.broken,
+            from: { x: fromRect.x + fromRect.w / 2, y: fromRect.y + fromRect.h / 2 },
+            to: { x: toRect.x + toRect.w / 2, y: toRect.y + toRect.h / 2 },
+          };
+        })
+        .filter((edge): edge is {
+          id: string;
+          label: string;
+          timeLabel: string;
+          timeTitle: string;
+          weakened: boolean;
+          broken: boolean;
+          from: { x: number; y: number };
+          to: { x: number; y: number };
+        } =>
+          Boolean(edge)
+        ),
+    [desktopEdges, paneScreenRectById, showBrokenEdges]
+  );
+  const hitTestEdges: HitEdge[] = useMemo(
+    () =>
+      renderableDesktopEdges.map((edge) => ({
+        id: edge.id,
+        from: edge.from,
+        to: edge.to,
+      })),
+    [renderableDesktopEdges]
+  );
+  const focusedPane = openWorkbenchPanes.find((pane) => pane.is_focused) ?? null;
+  const activeTabPanes = openWorkbenchPanes.filter((pane) => pane.tab_id === activeTabId);
   const activeTab = workbenchTabs.find((tab) => tab.tab_id === activeTabId) ?? null;
   const activePane = focusedPane ?? activeTabPanes[0] ?? null;
   const activeLiveState = activePane ? liveStates[activePane.pane_id] ?? null : null;
@@ -687,29 +1094,298 @@ export function App() {
     : undefined;
   const activePaneIsOfflinePreview =
     Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
+  const pluginCatalog: Record<string, PluginManifestMeta> = {};
+  for (const plugin of plugins) {
+    if (!plugin?.plugin_id) continue;
+    pluginCatalog[plugin.plugin_id] = {
+      ...plugin,
+      settings: pluginSettingsById[plugin.plugin_id] ?? plugin.settings ?? {}
+    };
+  }
+  const pluginToolbarItems = plugins.flatMap((plugin) =>
+    (plugin.toolbar ?? []).map((item) => ({
+      pluginId: plugin.plugin_id,
+      pluginName: plugin.name,
+      item
+    }))
+  );
+  const pluginContextItems = plugins.flatMap((plugin) =>
+    (plugin.context_menu ?? []).map((item) => ({
+      pluginId: plugin.plugin_id,
+      pluginName: plugin.name,
+      item
+    }))
+  );
+  const pluginDockCommands: DockCommand[] = plugins.flatMap((plugin) =>
+    (plugin.commands ?? []).map((command) => ({
+      id: `plugin-command:${plugin.plugin_id}:${command.id}`,
+      label: command.label || command.id,
+      matchText:
+        command.match_text ||
+        `${plugin.name} ${command.label || command.id}`.toLowerCase(),
+      run: async () => {
+        await executePluginMenuAction(plugin.plugin_id, command);
+      },
+    }))
+  );
+  const dockCommands: DockCommand[] = [
+    {
+      id: "new-pane",
+      label: "New Pane",
+      matchText: "new pane",
+      run: async () => {
+        await createTabFromPopup(DEFAULT_NEW_TAB_URL);
+      },
+    },
+    {
+      id: "workspace-manager",
+      label: "Workspace Manager",
+      matchText: "workspace manager",
+      run: async () => {
+        await createTabFromPopup("app://workspace-manager");
+      },
+    },
+    {
+      id: "settings",
+      label: "Settings",
+      matchText: "settings",
+      run: async () => {
+        await createTabFromPopup("app://settings");
+      },
+    },
+    {
+      id: "section-home",
+      label: "Open Home",
+      matchText: "open home",
+      run: async () => {
+        setActiveSection("Home");
+      },
+    },
+    {
+      id: "section-workbench",
+      label: "Open Workbench",
+      matchText: "open workbench",
+      run: async () => {
+        setActiveSection("Workbench");
+      },
+    },
+    {
+      id: "section-timeline",
+      label: "Open Timeline",
+      matchText: "open timeline",
+      run: async () => {
+        setActiveSection("Timeline");
+      },
+    },
+    {
+      id: "section-templates",
+      label: "Open Templates",
+      matchText: "open templates",
+      run: async () => {
+        setActiveSection("Templates");
+      },
+    },
+    {
+      id: "workspace-create",
+      label: "Workspace: Create",
+      matchText: "workspace create",
+      run: async () => {
+        await createWorkspace();
+      },
+    },
+    {
+      id: "workspace-rename-active",
+      label: "Workspace: Rename Active",
+      matchText: "workspace rename active",
+      run: async () => {
+        if (!activeWorkspace) return;
+        await renameWorkspace(activeWorkspace);
+      },
+    },
+    {
+      id: "workspace-copy-active",
+      label: "Workspace: Copy Active",
+      matchText: "workspace copy active",
+      run: async () => {
+        if (!activeWorkspace) return;
+        await copyWorkspace(activeWorkspace);
+      },
+    },
+    {
+      id: "workspace-set-default-active",
+      label: "Workspace: Set Active Default",
+      matchText: "workspace set active default",
+      run: async () => {
+        if (!activeWorkspaceId) return;
+        await setDefaultWorkspace(activeWorkspaceId);
+      },
+    },
+    {
+      id: "workspace-delete-active",
+      label: "Workspace: Delete Active",
+      matchText: "workspace delete active",
+      run: async () => {
+        if (!activeWorkspace) return;
+        await deleteWorkspace(activeWorkspace);
+      },
+    },
+    ...(effectiveDeveloperMode
+      ? [
+        {
+          id: "section-workspace-data",
+          label: "Open Workspace Data",
+          matchText: "open workspace data",
+          run: async () => {
+            setActiveSection("Workspace");
+          },
+        } satisfies DockCommand,
+      ]
+      : []),
+    {
+      id: "link-open-child",
+      label: "Link Open Mode: Open Child Pane",
+      matchText: "link open mode child",
+      run: async () => {
+        await updateLinkOpenModeSetting("child");
+        setDockNotice("Default link mode updated: Open Child Pane.");
+      },
+    },
+    {
+      id: "link-open-here",
+      label: "Link Open Mode: Open Here",
+      matchText: "link open mode here",
+      run: async () => {
+        await updateLinkOpenModeSetting("here");
+        setDockNotice("Default link mode updated: Open Here.");
+      },
+    },
+    {
+      id: "new-pane-in-environment",
+      label: "New Pane in Environment...",
+      matchText: "new pane in environment",
+      run: async () => {
+        await createTabFromPopup(`app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`);
+      },
+    },
+    {
+      id: "env-manager",
+      label: "Environment Manager",
+      matchText: "environment manager env manager",
+      run: async () => {
+        await createTabFromPopup("app://env/manager");
+      },
+    },
+    {
+      id: "env-create",
+      label: "Environment: Create",
+      matchText: "environment create",
+      run: async () => {
+        await createTabFromPopup("app://env/manager");
+      },
+    },
+    {
+      id: "env-delete",
+      label: "Environment: Delete",
+      matchText: "environment delete",
+      run: async () => {
+        await createTabFromPopup("app://env/manager");
+      },
+    },
+    {
+      id: "env-export-share",
+      label: "Environment: Export (Share)",
+      matchText: "environment export share",
+      run: async () => {
+        await exportEnvironmentMetadataShare();
+      },
+    },
+    {
+      id: "share-import",
+      label: "Import Share...",
+      matchText: "import share",
+      run: async () => {
+        await importShareTemplate();
+      },
+    },
+    {
+      id: "active-pane-go-online",
+      label: "Go Online (Active Pane)",
+      matchText: "go online active pane",
+      run: async () => {
+        if (!activePane) return;
+        setPaneAutoLiveDisabled((prev) => ({ ...prev, [activePane.pane_id]: false }));
+        await attachLive(activePane);
+      },
+    },
+    {
+      id: "active-pane-go-offline",
+      label: "Go Offline (Active Pane)",
+      matchText: "go offline active pane",
+      run: async () => {
+        if (!activePane) return;
+        await detachLive(activePane.pane_id, {
+          skipCache: !isPaneQuickResumeEnabled(activePane),
+        });
+        setPaneAutoLiveDisabled((prev) => ({ ...prev, [activePane.pane_id]: true }));
+        setPanePreviewModes((prev) => ({ ...prev, [activePane.pane_id]: "offline" }));
+      },
+    },
+    {
+      id: "active-pane-toggle-quick-resume",
+      label: "Toggle Quick Resume (Active Pane)",
+      matchText: "toggle quick resume active pane",
+      run: async () => {
+        if (!activePane) return;
+        const enabled = !isPaneQuickResumeEnabled(activePane);
+        await setPaneQuickResumeEnabled(activePane, enabled);
+        setDockNotice(
+          enabled
+            ? "Quick Resume enabled for active pane."
+            : "Quick Resume disabled for active pane."
+        );
+      },
+    },
+    {
+      id: "active-pane-snapshot-create",
+      label: "Create Pane Snapshot (Active Pane)",
+      matchText: "create pane snapshot active pane",
+      run: async () => {
+        if (!activePane) return;
+        await createPaneSnapshot(activePane);
+      },
+    },
+    {
+      id: "active-pane-snapshot-restore-latest",
+      label: "Restore Latest Pane Snapshot (Active Pane)",
+      matchText: "restore latest pane snapshot active pane",
+      run: async () => {
+        if (!activePane) return;
+        await restoreLatestPaneSnapshot(activePane);
+      },
+    },
+    ...pluginDockCommands,
+  ];
+  const rankedDockCommands = rankDockMatches(dockCommands, dockQuery, dockMru);
   const liveTabIds = new Set(
     Object.values(liveStates)
       .filter((state) => state.attached && state.tab_id)
       .map((state) => state.tab_id as string)
   );
 
-  // Derived data for the REBUILD wizard panel (referenced by render helpers below).
-  // Keep these above any closures/JSX that access them to avoid TS TDZ errors.
-  const rebuild =
-    adapterRunObj?.payload?.status === "REBUILD" ? adapterRunObj.payload.rebuild : null;
-  const rebuildCandidates: any[] = rebuild?.candidates ?? [];
-  const rebuildRecommendations: any[] = rebuild?.recommendations ?? [];
-  const reasonDetail = rebuild?.reason_detail ?? null;
-  const partsMismatched: string[] = reasonDetail?.parts_mismatched ?? [];
-  const partsMissing: string[] = reasonDetail?.parts_missing ?? [];
-  const missingElements: string[] = reasonDetail?.missing_elements ?? [];
-  const assertionsFailed: string[] = reasonDetail?.assertions_failed ?? [];
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
   const panesRef = React.useRef<WorkbenchPane[]>([]);
   const draggingTabIdRef = React.useRef<string | null>(null);
   const dragStateRef = React.useRef<PaneDragState | null>(null);
+  const desktopPanRef = React.useRef<DesktopPanState | null>(null);
+  const desktopCameraRef = React.useRef<DesktopCameraState>(desktopCamera);
+  const desktopCameraRafRef = React.useRef<number | null>(null);
+  const desktopCameraPendingRef = React.useRef<DesktopCameraState | null>(null);
+  const desktopWasdKeysRef = React.useRef<Set<string>>(new Set());
+  const desktopWasdRafRef = React.useRef<number | null>(null);
+  const desktopWasdLastTsRef = React.useRef<number>(0);
   const paneHeaderEditRef = React.useRef<PaneHeaderEdit>({ kind: "none" });
   const paneHeaderEditInputRef = React.useRef<HTMLInputElement | null>(null);
+  const dockInputRef = React.useRef<HTMLInputElement | null>(null);
   const paneHeaderClickTimerRef = React.useRef<number | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
   const liveScrollRestoreRef = React.useRef<Record<string, number>>({});
@@ -718,6 +1394,7 @@ export function App() {
   const liveBoundsRafRef = React.useRef<number | null>(null);
   const liveStatesRef = React.useRef<Record<string, LivePaneState>>({});
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
+  const emptyWorkspaceBootstrapInFlightRef = React.useRef<Set<string>>(new Set());
   // Guardrails against ghost re-attachment during pane/tab deletion.
   const closingPanesRef = React.useRef<Set<string>>(new Set());
   const closingTabsRef = React.useRef<Set<string>>(new Set());
@@ -725,6 +1402,39 @@ export function App() {
   // Reduce setBounds spam / overlapping inflight calls.
   const liveBoundsInFlightRef = React.useRef<Set<string>>(new Set());
   const liveBoundsLastSentKeyRef = React.useRef<Record<string, string>>({});
+
+  const queueDesktopCameraUpdate = React.useCallback(
+    (updater: (prev: DesktopCameraState) => DesktopCameraState) => {
+      const base = desktopCameraPendingRef.current ?? desktopCameraRef.current;
+      desktopCameraPendingRef.current = updater(base);
+      if (desktopCameraRafRef.current !== null) {
+        return;
+      }
+      desktopCameraRafRef.current = window.requestAnimationFrame(() => {
+        desktopCameraRafRef.current = null;
+        const next = desktopCameraPendingRef.current;
+        desktopCameraPendingRef.current = null;
+        if (!next) return;
+        setDesktopCamera((prev) => {
+          if (prev.x === next.x && prev.y === next.y && prev.zoom === next.zoom) {
+            return prev;
+          }
+          return next;
+        });
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (desktopCameraRafRef.current !== null) {
+        window.cancelAnimationFrame(desktopCameraRafRef.current);
+        desktopCameraRafRef.current = null;
+      }
+      desktopCameraPendingRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -744,6 +1454,25 @@ export function App() {
       const forced = Boolean(resp.dev_ui_forced);
       setDeveloperMode(Boolean(resp.developer_mode) || forced);
       setDeveloperModeForced(forced);
+      if (typeof resp.settings_schema_version === "number") {
+        setSettingsSchemaVersion(Math.max(0, Math.floor(resp.settings_schema_version)));
+      } else {
+        setSettingsSchemaVersion(0);
+      }
+      if (Array.isArray(resp.supported_locales)) {
+        const normalized = Array.from(
+          new Set(
+            resp.supported_locales
+              .filter((item): item is string => typeof item === "string")
+              .map((item) => normalizeLocale(item))
+          )
+        );
+        setSupportedLocales(normalized.length ? normalized : [...SUPPORTED_LOCALES]);
+      } else {
+        setSupportedLocales([...SUPPORTED_LOCALES]);
+      }
+      setUiLocale(normalizeLocale(resp.locale));
+      setLocaleRestartNeeded(false);
 
       if (typeof resp.offline_cache_max_mhtml_mb === "number") {
         setOfflineCacheMaxMb(resp.offline_cache_max_mhtml_mb);
@@ -757,6 +1486,29 @@ export function App() {
         setShareIncludeMhtml(Boolean(resp.share_defaults.include_mhtml));
       }
       setShareSensitivePromptAck(Boolean(resp.share_sensitive_prompt_ack));
+      if (typeof resp.search_engine_url_template === "string" && resp.search_engine_url_template.trim()) {
+        setSearchEngineUrlTemplate(resp.search_engine_url_template);
+      } else {
+        setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
+      }
+      if (typeof resp.max_query_chars === "number") {
+        const nextCap = Math.max(64, Math.min(4096, Math.floor(resp.max_query_chars)));
+        setMaxQueryChars(nextCap);
+      } else {
+        setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
+      }
+      if (resp.link_open_mode === "here" || resp.link_open_mode === "child") {
+        setLinkOpenMode(resp.link_open_mode);
+      } else {
+        setLinkOpenMode("child");
+      }
+      if (Array.isArray(resp.dock_mru)) {
+        setDockMru(
+          resp.dock_mru.filter((item): item is string => typeof item === "string")
+        );
+      } else {
+        setDockMru([]);
+      }
 
       // ---- Graphics / rendering ----
       if (isRenderBackend(resp.render_backend)) {
@@ -787,21 +1539,143 @@ export function App() {
         setRenderFallbackReason("");
       }
 
+      if (resp.storage_governance && typeof resp.storage_governance === "object") {
+        setStorageGovernance(resp.storage_governance);
+        if (typeof resp.storage_governance.global_limit_bytes === "number") {
+          setStorageGlobalLimitMbDraft(
+            String(Math.max(1, Math.floor(resp.storage_governance.global_limit_bytes / (1024 * 1024))))
+          );
+        }
+        if (typeof resp.storage_governance.gc_interval_hours === "number") {
+          setStorageGcIntervalHoursDraft(String(resp.storage_governance.gc_interval_hours));
+        }
+      } else {
+        setStorageGovernance(null);
+      }
+      if (resp.storage_usage && typeof resp.storage_usage === "object") {
+        setStorageUsage(resp.storage_usage);
+      } else {
+        setStorageUsage(null);
+      }
+
       // loaded from native => not “pending restart”
       setRenderRestartNeeded(false);
     } catch {
       setDeveloperMode(false);
       setDeveloperModeForced(false);
+      setSettingsSchemaVersion(0);
+      setUiLocale(DEFAULT_LOCALE);
+      setSupportedLocales([...SUPPORTED_LOCALES]);
+      setLocaleRestartNeeded(false);
+      setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
+      setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
+      setLinkOpenMode("child");
+      setDockMru([]);
+      setStorageGovernance(null);
+      setStorageUsage(null);
+      setStorageCandidates([]);
+      setStorageOverQuota(false);
+      setStorageError("");
     }
+  }
+
+  async function loadPluginRegistry() {
+    try {
+      const resp = await nativeCall<PluginListResponse>("plugin.list");
+      const rows = Array.isArray(resp.plugins) ? resp.plugins : [];
+      setPlugins(rows);
+      const nextSettings: Record<string, Record<string, any>> = {};
+      for (const plugin of rows) {
+        if (!plugin?.plugin_id) continue;
+        const values =
+          plugin.settings && typeof plugin.settings === "object" ? plugin.settings : {};
+        nextSettings[plugin.plugin_id] = values;
+      }
+      setPluginSettingsById(nextSettings);
+      setPluginWarning(typeof resp.warning === "string" ? resp.warning : "");
+    } catch (e) {
+      setPlugins([]);
+      setPluginSettingsById({});
+      setPluginWarning((e as Error).message);
+    }
+  }
+
+  async function updatePluginSetting(pluginId: string, key: string, value: any) {
+    const prev = pluginSettingsById[pluginId] ?? {};
+    setPluginSettingsById((current) => ({
+      ...current,
+      [pluginId]: {
+        ...prev,
+        [key]: value
+      }
+    }));
+    try {
+      const resp = await nativeCall<PluginSettingsResponse>("plugin.setSettings", {
+        plugin_id: pluginId,
+        values: {
+          [key]: value
+        }
+      });
+      if (resp.values && typeof resp.values === "object") {
+        setPluginSettingsById((current) => ({
+          ...current,
+          [pluginId]: resp.values ?? {}
+        }));
+      }
+      setPluginWarning("");
+    } catch (e) {
+      setPluginSettingsById((current) => ({
+        ...current,
+        [pluginId]: prev
+      }));
+      setPluginWarning((e as Error).message);
+    }
+  }
+
+  async function executePluginMenuAction(
+    pluginId: string,
+    item: { action?: string; target_url?: string; label?: string },
+    pane?: WorkbenchPane
+  ) {
+    const action = item.action ?? "open_plugin_pane";
+    if (action !== "open_plugin_pane") {
+      setDockNotice(`Unsupported plugin action: ${action}`);
+      return;
+    }
+    let targetUrl = (item.target_url ?? "").trim();
+    if (!targetUrl) {
+      targetUrl = buildPluginPaneUrl(pluginId, "home");
+    }
+    if (pane) {
+      targetUrl = targetUrl.replaceAll("{pane_id}", encodeURIComponent(pane.pane_id));
+      targetUrl = targetUrl.replaceAll("{tab_id}", encodeURIComponent(pane.tab_id));
+    }
+    await createTabFromPopup(targetUrl);
   }
 
   useEffect(() => {
     void loadUiSettings();
+    void refreshStorageGovernance();
+    void loadPluginRegistry();
   }, []);
+
+  useEffect(() => {
+    if (activeSection === "Settings" && settingsSection === "Privacy") {
+      void refreshStorageGovernance();
+    }
+    if (activeSection === "Settings" && settingsSection === "Plugins") {
+      void loadPluginRegistry();
+    }
+  }, [activeSection, settingsSection]);
 
   useEffect(() => {
     void loadWorkbenchState();
   }, []);
+
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    void loadDesktopGraphState(activeWorkspaceId);
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
     const handleExitCache = (event: CustomEvent) => {
@@ -839,14 +1713,75 @@ export function App() {
       const { url, opener_pane_id } = customEvent.detail || {};
       if (!url || typeof url !== "string" || !url.trim()) return;
       console.debug("ui:popup-open-url", customEvent.detail);
-      // Create new tab + pane for the popup URL
-      await createTabFromPopup(url.trim(), opener_pane_id);
+      if (linkOpenMode === "here" && opener_pane_id) {
+        await openPopupInCurrentPane(url.trim(), opener_pane_id);
+        return;
+      }
+      // Default mode: create a child pane for popup URLs.
+      const openerPane =
+        panesRef.current.find((pane) => pane.pane_id === opener_pane_id) ??
+        workbenchPanes.find((pane) => pane.pane_id === opener_pane_id) ??
+        null;
+      const created = await createTabFromPopup(url.trim(), opener_pane_id);
+      if (created && openerPane) {
+        await createDesktopReferenceEdge(openerPane, created.pane, url.trim(), "");
+      }
     };
     window.addEventListener("popup-open-url", handlePopupOpenUrl);
     return () => {
       window.removeEventListener("popup-open-url", handlePopupOpenUrl);
     };
-  }, [activeWorkspaceId, workbenchPanes, workbenchTabs]);
+  }, [activeWorkspaceId, workbenchPanes, workbenchTabs, linkOpenMode]);
+
+  useEffect(() => {
+    const handleLinkClickOpenUrl = async (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        url?: string;
+        opener_pane_id?: string;
+        anchor_text?: string;
+        source?: string;
+      }>;
+      const detail = customEvent.detail || {};
+      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
+      if (!targetUrl) return;
+      const openerPaneId =
+        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
+      const anchorText =
+        typeof detail.anchor_text === "string" ? detail.anchor_text.trim() : "";
+
+      if (linkOpenMode === "here" && openerPaneId) {
+        await openPopupInCurrentPane(targetUrl, openerPaneId);
+        return;
+      }
+
+      const openerPane =
+        panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+        workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+        null;
+      const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
+      if (created && openerPane) {
+        await createDesktopReferenceEdge(
+          openerPane,
+          created.pane,
+          targetUrl,
+          anchorText
+        );
+      }
+    };
+    window.addEventListener("link-click-open-url", handleLinkClickOpenUrl);
+    return () => {
+      window.removeEventListener("link-click-open-url", handleLinkClickOpenUrl);
+    };
+  }, [linkOpenMode, workbenchPanes, workbenchTabs, desktopNodes, desktopEdges]);
+
+  useEffect(() => {
+    if (!paneIconMenu) return;
+    const handleDown = () => setPaneIconMenu(null);
+    window.addEventListener("mousedown", handleDown);
+    return () => {
+      window.removeEventListener("mousedown", handleDown);
+    };
+  }, [paneIconMenu]);
 
   useEffect(() => {
     const drainQueue = () => {
@@ -889,6 +1824,24 @@ export function App() {
   }, [workbenchPanes]);
 
   useEffect(() => {
+    const reconcile = async () => {
+      for (const tab of workbenchTabs) {
+        if (!tab.tab_id || !tab.url_last) continue;
+        await reconcileEdgeDriftForTab(tab.tab_id, tab.url_last);
+      }
+    };
+    void reconcile();
+  }, [workbenchTabs, desktopEdges, desktopNodes]);
+
+  useEffect(() => {
+    desktopCameraRef.current = desktopCamera;
+  }, [desktopCamera]);
+
+  useEffect(() => {
+    queueAllLiveBoundsSync();
+  }, [desktopCamera]);
+
+  useEffect(() => {
     const previous = liveStatesRef.current;
     liveStatesRef.current = liveStates;
     for (const [paneId, state] of Object.entries(liveStates)) {
@@ -912,6 +1865,59 @@ export function App() {
   }, [paneHeaderEdit]);
 
   useEffect(() => {
+    if (!dockOpen) return;
+    const id = window.setTimeout(() => {
+      dockInputRef.current?.focus();
+      dockInputRef.current?.select();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [dockOpen]);
+
+  useEffect(() => {
+    if (!rankedDockCommands.length) {
+      setDockActiveIndex(0);
+      return;
+    }
+    setDockActiveIndex((prev) => {
+      if (prev < 0) return 0;
+      if (prev >= rankedDockCommands.length) return rankedDockCommands.length - 1;
+      return prev;
+    });
+  }, [rankedDockCommands.length, dockQuery]);
+
+  useEffect(() => {
+    const handleDockHotkey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && key === "k") {
+        event.preventDefault();
+        setDockOpen((prev) => !prev);
+        setDockNotice("");
+        return;
+      }
+      if (!dockOpen) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDockOpen(false);
+        return;
+      }
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (!rankedDockCommands.length) return;
+        setDockActiveIndex((prev) =>
+          Math.min(rankedDockCommands.length - 1, prev + 1)
+        );
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setDockActiveIndex((prev) => Math.max(0, prev - 1));
+      }
+    };
+    window.addEventListener("keydown", handleDockHotkey);
+    return () => window.removeEventListener("keydown", handleDockHotkey);
+  }, [dockOpen, rankedDockCommands.length]);
+
+  useEffect(() => {
     tabTitleEditRef.current = tabTitleEdit;
   }, [tabTitleEdit]);
 
@@ -925,9 +1931,33 @@ export function App() {
   }, [tabTitleEdit?.tab_id]);
 
   useEffect(() => {
-    if (!activeWorkspaceId) return;
+    if (!desktopNodes.length || !workbenchPanes.length) return;
+    const quickResumePaneIds = new Set<string>();
     for (const pane of workbenchPanes) {
+      const node = findDesktopNodeForPane(pane);
+      if (node?.quick_resume_enabled) {
+        quickResumePaneIds.add(pane.pane_id);
+      }
+    }
+    if (!quickResumePaneIds.size) return;
+    setPanePreviewModes((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const paneId of quickResumePaneIds) {
+        if (next[paneId] !== "offline") {
+          next[paneId] = "offline";
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [desktopNodes, workbenchPanes]);
+
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    for (const pane of openWorkbenchPanes) {
       if (panePreviewModes[pane.pane_id] === "offline") continue;
+      if (paneAutoLiveDisabled[pane.pane_id]) continue;
 
       // prevent attach during pane/tab closing
       if (closingPanesRef.current.has(pane.pane_id)) continue;
@@ -937,9 +1967,24 @@ export function App() {
       const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
       if (!tab) continue;
 
-      void ensureLiveForPane(pane, { url: tab.url_last });
+      const route = parseNavigablePaneRoute(tab.url_last || "");
+      if (!isWebPaneRoute(route)) {
+        if (liveStatesRef.current[pane.pane_id]?.attached) {
+          void detachLive(pane.pane_id, { skipCache: true });
+        }
+        continue;
+      }
+
+      void ensureLiveForPane(pane, { url: route.normalized });
     }
-  }, [activeWorkspaceId, workbenchPanes, workbenchTabs, panePreviewModes, liveStates]);
+  }, [
+    activeWorkspaceId,
+    openWorkbenchPanes,
+    workbenchTabs,
+    panePreviewModes,
+    liveStates,
+    paneAutoLiveDisabled,
+  ]);
 
   useEffect(() => {
     setPanePreviewModes((prev) => {
@@ -1036,7 +2081,13 @@ export function App() {
           const next = prev.map((pane) => {
             if (!maximizedPanes[pane.pane_id]) return pane;
             changed = true;
-            return { ...pane, x: 0, y: 0, w: nextW, h: nextH };
+            return {
+              ...pane,
+              x: desktopCameraRef.current.x,
+              y: desktopCameraRef.current.y,
+              w: nextW,
+              h: nextH,
+            };
           });
           return changed ? next : prev;
         });
@@ -1051,6 +2102,19 @@ export function App() {
 
   useEffect(() => {
     const handleMove = (event: MouseEvent) => {
+      const pan = desktopPanRef.current;
+      if (pan) {
+        const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+        const dx = (event.clientX - pan.startMouseX) / zoom;
+        const dy = (event.clientY - pan.startMouseY) / zoom;
+        queueDesktopCameraUpdate((prev) => ({
+          ...prev,
+          x: pan.startCameraX - dx,
+          y: pan.startCameraY - dy,
+        }));
+        return;
+      }
+
       const drag = dragStateRef.current;
       if (!drag) return;
       const pane = panesRef.current.find((item) => item.pane_id === drag.pane_id);
@@ -1061,11 +2125,15 @@ export function App() {
       const minW = 160;
       const minH = 120;
       if (drag.mode === "move") {
-        let nextX = drag.startX + dx;
-        let nextY = drag.startY + dy;
+        const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+        let nextX = drag.startX + dx / zoom;
+        let nextY = drag.startY + dy / zoom;
         if (bounds) {
-          nextX = Math.max(0, Math.min(nextX, bounds.width - drag.startW));
-          nextY = Math.max(0, Math.min(nextY, bounds.height - drag.startH));
+          const camera = desktopCameraRef.current;
+          const maxX = camera.x + Math.max(0, (bounds.width - drag.startW) / zoom);
+          const maxY = camera.y + Math.max(0, (bounds.height - drag.startH) / zoom);
+          nextX = Math.max(camera.x, Math.min(nextX, maxX));
+          nextY = Math.max(camera.y, Math.min(nextY, maxY));
         }
         drag.lastX = nextX;
         drag.lastY = nextY;
@@ -1078,8 +2146,10 @@ export function App() {
         let nextW = drag.startW + dx;
         let nextH = drag.startH + dy;
         if (bounds) {
-          nextW = Math.min(nextW, bounds.width - drag.startX);
-          nextH = Math.min(nextH, bounds.height - drag.startY);
+          const camera = desktopCameraRef.current;
+          const screenPos = worldToScreen({ x: drag.startX, y: drag.startY }, camera);
+          nextW = Math.min(nextW, bounds.width - screenPos.x);
+          nextH = Math.min(nextH, bounds.height - screenPos.y);
         }
         nextW = Math.max(minW, nextW);
         nextH = Math.max(minH, nextH);
@@ -1095,6 +2165,12 @@ export function App() {
     };
 
     const handleUp = () => {
+      if (desktopPanRef.current) {
+        desktopPanRef.current = null;
+        setDesktopPanActive(false);
+        document.body.style.cursor = "";
+      }
+
       const drag = dragStateRef.current;
       if (!drag) return;
       dragStateRef.current = null;
@@ -1118,7 +2194,88 @@ export function App() {
       window.removeEventListener("mousemove", handleMove);
       window.removeEventListener("mouseup", handleUp);
     };
-  }, []);
+  }, [queueDesktopCameraUpdate]);
+
+  useEffect(() => {
+    const keyToAxis: Record<string, { x: number; y: number }> = {
+      w: { x: 0, y: -1 },
+      a: { x: -1, y: 0 },
+      s: { x: 0, y: 1 },
+      d: { x: 1, y: 0 },
+    };
+
+    const shouldIgnore = (event: KeyboardEvent) => {
+      if (event.repeat) return true;
+      const target = event.target as HTMLElement | null;
+      if (!target) return false;
+      const tag = target.tagName.toLowerCase();
+      if (target.isContentEditable) return true;
+      if (tag === "input" || tag === "textarea" || tag === "select") return true;
+      return false;
+    };
+
+    const tick = (ts: number) => {
+      if (!desktopWasdKeysRef.current.size) {
+        desktopWasdRafRef.current = null;
+        desktopWasdLastTsRef.current = 0;
+        return;
+      }
+      const lastTs = desktopWasdLastTsRef.current || ts;
+      const dt = Math.max(0, Math.min(0.05, (ts - lastTs) / 1000));
+      desktopWasdLastTsRef.current = ts;
+
+      const speedWorldPerSec = 900;
+      let axisX = 0;
+      let axisY = 0;
+      for (const key of desktopWasdKeysRef.current) {
+        const axis = keyToAxis[key];
+        if (!axis) continue;
+        axisX += axis.x;
+        axisY += axis.y;
+      }
+      if (axisX !== 0 || axisY !== 0) {
+        const len = Math.hypot(axisX, axisY) || 1;
+        const moveX = (axisX / len) * speedWorldPerSec * dt;
+        const moveY = (axisY / len) * speedWorldPerSec * dt;
+        queueDesktopCameraUpdate((prev) => panDesktopCamera(prev, moveX, moveY));
+      }
+
+      desktopWasdRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const ensureRaf = () => {
+      if (desktopWasdRafRef.current !== null) return;
+      desktopWasdRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!(key in keyToAxis)) return;
+      if (shouldIgnore(event)) return;
+      desktopWasdKeysRef.current.add(key);
+      ensureRaf();
+      event.preventDefault();
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if (!(key in keyToAxis)) return;
+      desktopWasdKeysRef.current.delete(key);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
+      desktopWasdKeysRef.current.clear();
+      if (desktopWasdRafRef.current !== null) {
+        window.cancelAnimationFrame(desktopWasdRafRef.current);
+      }
+      desktopWasdRafRef.current = null;
+      desktopWasdLastTsRef.current = 0;
+    };
+  }, [queueDesktopCameraUpdate]);
 
   useEffect(() => {
     for (const state of Object.values(liveStates)) {
@@ -1195,21 +2352,6 @@ export function App() {
       void callLive("live.restoreScroll", params, { timeoutMs: 3500, silent: true });
     }
   }, [liveStates, workbenchTabs]);
-
-  useEffect(() => {
-    const defaults = { workbench: true, tabs: true, timeline: true, templates: true };
-    const prefs = activeWorkspace?.ui_prefs;
-    if (
-      prefs &&
-      typeof prefs === "object" &&
-      prefs.sidebar_sections &&
-      typeof prefs.sidebar_sections === "object"
-    ) {
-      setSidebarSectionsOpen({ ...defaults, ...prefs.sidebar_sections });
-    } else {
-      setSidebarSectionsOpen(defaults);
-    }
-  }, [activeWorkspaceId, activeWorkspace?.ui_prefs]);
 
   useEffect(() => {
     if (activeSection !== "Settings") return;
@@ -1529,22 +2671,271 @@ export function App() {
     return code || message;
   }
 
+  async function loadDesktopGraphState(
+    workspaceId: string
+  ): Promise<{ nodes: DesktopNode[]; edges: DesktopEdge[] }> {
+    if (!workspaceId) {
+      setDesktopNodes([]);
+      setDesktopEdges([]);
+      return { nodes: [], edges: [] };
+    }
+    try {
+      const resp = await nativeCall<VNextStateResponse>("vnext.getState", {
+        workspace_id: workspaceId,
+      });
+      if (!resp.ok) {
+        setDesktopNodes([]);
+        setDesktopEdges([]);
+        return { nodes: [], edges: [] };
+      }
+      const nodes = (resp.nodes ?? []).filter(
+        (node) => node.workspace_id === workspaceId
+      );
+      const edges = (resp.edges ?? []).filter(
+        (edge) => edge.workspace_id === workspaceId
+      );
+      const disabled: Record<string, boolean> = {};
+      for (const node of nodes) {
+        if (node.node_type !== "pane") continue;
+        if (node.state === "closed" || node.quick_resume_enabled) {
+          disabled[node.node_id] = true;
+          if (node.source_tab_id) {
+            disabled[node.source_tab_id] = true;
+          }
+        }
+      }
+      setDesktopNodes(nodes);
+      setDesktopEdges(edges);
+      setPaneAutoLiveDisabled(disabled);
+      return { nodes, edges };
+    } catch {
+      // vnext graph is optional during dual-stack window; keep UI usable.
+      setDesktopNodes([]);
+      setDesktopEdges([]);
+      setPaneAutoLiveDisabled({});
+      return { nodes: [], edges: [] };
+    }
+  }
+
   async function loadWorkbenchState() {
     setWorkbenchLoading(true);
     setWorkbenchError("");
     try {
-      const resp = await nativeCall<WorkbenchStateResponse>("state.getWorkbenchState");
+      const resp = await nativeCall<WorkbenchStateResponse>("desktop.getState");
       if (!resp.ok) throw new Error("Failed to load workbench state.");
+      const nextWorkspaceId = resp.active_workspace_id ?? "";
+      const nextTabs = resp.tabs ?? [];
+      const nextPanes = resp.panes ?? [];
       setWorkspaces(resp.workspaces ?? []);
-      setActiveWorkspaceId(resp.active_workspace_id ?? "");
-      setWorkbenchTabs(resp.tabs ?? []);
-      setWorkbenchPanes(resp.panes ?? []);
+      setActiveWorkspaceId(nextWorkspaceId);
+      setWorkbenchTabs(nextTabs);
+      setWorkbenchPanes(nextPanes);
       setActiveTabId(resp.active_tab_id ?? "");
       setLiveStates(normalizeLiveStates(resp.live ?? null));
+      const graph = await loadDesktopGraphState(nextWorkspaceId);
+      await loadEnvState();
+      await ensureWorkspaceEntryPoint(nextWorkspaceId, nextPanes, graph.nodes);
     } catch (e) {
       setWorkbenchError((e as Error).message);
     } finally {
       setWorkbenchLoading(false);
+    }
+  }
+
+  async function loadEnvState() {
+    try {
+      const resp = await nativeCall<EnvStateResponse>("env.list");
+      if (!resp.ok) return;
+      const envs = resp.environments ?? [];
+      const bindings = resp.pane_env_bindings ?? [];
+      const map: Record<string, string> = {};
+      for (const row of bindings) {
+        if (row.pane_id && row.env_id) {
+          map[row.pane_id] = row.env_id;
+        }
+      }
+      setEnvironments(envs);
+      setPaneEnvBindings(map);
+      const fallbackDefault =
+        envs.find((env) => env.is_default)?.env_id || envs[0]?.env_id || "env_default";
+      setDefaultEnvId(resp.default_env_id || fallbackDefault);
+    } catch {
+      // env.list may be unavailable before migration lands.
+    }
+  }
+
+  async function markWorkspaceAutoBootstrap(workspaceId: string) {
+    if (!workspaceId) return;
+    const workspace = workspaces.find((row) => row.workspace_id === workspaceId) ?? null;
+    const basePrefs =
+      workspace?.ui_prefs && typeof workspace.ui_prefs === "object"
+        ? workspace.ui_prefs
+        : {};
+    const nextPrefs = {
+      ...basePrefs,
+      auto_newtab_bootstrap_at_ms: Date.now()
+    };
+    setWorkspaces((prev) =>
+      prev.map((row) =>
+        row.workspace_id === workspaceId
+          ? { ...row, ui_prefs: nextPrefs }
+          : row
+      )
+    );
+    try {
+      await nativeCall("workspace.update", {
+        workspace_id: workspaceId,
+        ui_prefs: nextPrefs
+      });
+    } catch {
+      // Best effort marker for auditability; do not block bootstrap flow.
+    }
+  }
+
+  async function ensureWorkspaceEntryPoint(
+    workspaceId: string,
+    panes: WorkbenchPane[],
+    nodes: DesktopNode[]
+  ) {
+    if (!workspaceId) return;
+    const hasInteractivePanes = panes.some((pane) => pane.workspace_id === workspaceId);
+    const hasInteractiveNodes = nodes.some(
+      (node) => node.workspace_id === workspaceId && (node.node_type === "pane" || node.node_type === "folder")
+    );
+    if (hasInteractivePanes || hasInteractiveNodes) {
+      return;
+    }
+    if (emptyWorkspaceBootstrapInFlightRef.current.has(workspaceId)) {
+      return;
+    }
+    emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId);
+    try {
+      const centered = centeredPaneWorldPosition();
+      const tabResp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
+        workspace_id: workspaceId,
+        title_last: "New Pane",
+        url_last: DEFAULT_NEW_TAB_URL,
+        color: pickTabColor(),
+        resume_state: "unloaded"
+      });
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
+        workspace_id: workspaceId,
+        tab_id: tabResp.tab.tab_id,
+        x: centered.x,
+        y: centered.y,
+        w: DEFAULT_PANE_W,
+        h: DEFAULT_PANE_H,
+        is_focused: true
+      });
+      await bindPaneToEnvironment(paneResp.pane.pane_id, effectiveDefaultEnvId());
+      await markWorkspaceAutoBootstrap(workspaceId);
+      setDockNotice("Workspace was empty. Added a New Pane entry point.");
+      await loadWorkbenchState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    } finally {
+      emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId);
+    }
+  }
+
+  function effectiveDefaultEnvId() {
+    return (
+      defaultEnvId ||
+      environments.find((env) => env.is_default)?.env_id ||
+      environments[0]?.env_id ||
+      "env_default"
+    );
+  }
+
+  async function bindPaneToEnvironment(paneId: string, envId: string) {
+    if (!paneId || !envId) return;
+    try {
+      const resp = await nativeCall<{ ok: boolean; binding?: PaneEnvironmentBinding }>(
+        "env.bindPane",
+        { pane_id: paneId, env_id: envId }
+      );
+      if (resp?.ok && resp.binding) {
+        setPaneEnvBindings((prev) => ({ ...prev, [resp.binding!.pane_id]: resp.binding!.env_id }));
+      } else {
+        setPaneEnvBindings((prev) => ({ ...prev, [paneId]: envId }));
+      }
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function createEnvironment(name: string) {
+    try {
+      await nativeCall("env.create", { name: name.trim() || "Environment", set_default: false });
+      await loadEnvState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function setDefaultEnvironment(envId: string) {
+    try {
+      await nativeCall("env.setDefault", { env_id: envId });
+      await loadEnvState();
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function deleteEnvironment(envId: string) {
+    if (!envId) return;
+    const target = environments.find((row) => row.env_id === envId) ?? null;
+    const confirmed = window.confirm(
+      `Delete environment \"${target?.name || envId}\"?\nThis rebinds affected panes to another environment and cannot be undone.`
+    );
+    if (!confirmed) return;
+    try {
+      await nativeCall("env.delete", { env_id: envId });
+      await loadEnvState();
+      setDockNotice("Environment deleted.");
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function exportEnvironmentMetadataShare() {
+    try {
+      if (!activeWorkspaceId) {
+        throw new Error("Select a workspace before exporting share.");
+      }
+      const params: Record<string, any> = {
+        workspace_id: activeWorkspaceId,
+        name: "Environment Share",
+        description: "Environment metadata export",
+        include_urls: false,
+        include_scroll: false,
+        include_screenshot: false,
+        include_mhtml: false
+      };
+      if (shareOutDir) {
+        params.out_dir = shareOutDir;
+      }
+      const resp = await nativeCall<ShareExportResponse>("share.exportTemplateSafe", params);
+      setShareExportDir(resp.output_dir ?? "");
+      setShareZipPath(resp.zip_path ?? "");
+      setShareReadmePath(resp.readme_path ?? "");
+      setShareShareCardPath(resp.share_card_path ?? "");
+      setShareCardText(resp.share_card_text ?? "");
+      setDockNotice("Share exported. You can import it from Import Share...");
+    } catch (e) {
+      setShareExportError((e as Error).message);
+    }
+  }
+
+  async function openUrlInEnvironment(envId: string, targetUrl: string) {
+    const created = await createTabFromPopup(targetUrl || DEFAULT_NEW_TAB_URL);
+    if (created) {
+      await bindPaneToEnvironment(created.pane.pane_id, envId);
+      const route = parseNavigablePaneRoute(created.tab.url_last);
+      if (isWebPaneRoute(route)) {
+        await attachLive(created.pane, { url: created.tab.url_last, silent: true });
+        await refreshLiveState({ silent: true });
+      }
     }
   }
 
@@ -1727,6 +3118,7 @@ export function App() {
       }));
     }
     setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "screenshot" }));
+    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
     await updateTabResumeState(pane.tab_id, "live_loading");
     if (activeTabId !== pane.tab_id) {
       await setActiveTabRaw(pane.tab_id);
@@ -1734,11 +3126,19 @@ export function App() {
 
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
     const targetUrl = opts?.url ?? tab?.url_last ?? "";
-    if (targetUrl) {
-      console.debug("ui:attach-live:navigate url=", targetUrl);
+    const route = parseNavigablePaneRoute(targetUrl);
+    if (targetUrl && !isWebPaneRoute(route)) {
+      if (!opts?.silent) {
+        setLiveError("Live attach is only available for http(s) URLs.");
+      }
+      await detachLive(pane.pane_id, { skipCache: true });
+      return;
+    }
+    if (targetUrl && isWebPaneRoute(route)) {
+      console.debug("ui:attach-live:navigate url=", route.normalized);
       await callLive(
         "live.navigate",
-        { pane_id: pane.pane_id, url: targetUrl },
+        { pane_id: pane.pane_id, url: route.normalized },
         { timeoutMs: 5000, silent: true }
       );
       await refreshLiveState({ silent: true });
@@ -1749,10 +3149,14 @@ export function App() {
   async function ensureLiveForPane(pane: WorkbenchPane, opts?: { url?: string }) {
     if (!pane?.pane_id) return;
     if (liveStates[pane.pane_id]?.attached) return;
+    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
+    const targetUrl = opts?.url ?? tab?.url_last ?? "";
+    const route = parseNavigablePaneRoute(targetUrl);
+    if (!isWebPaneRoute(route)) return;
     if (liveAttachPendingRef.current.has(pane.pane_id)) return;
     liveAttachPendingRef.current.add(pane.pane_id);
     try {
-      await attachLive(pane, { url: opts?.url, silent: true });
+      await attachLive(pane, { url: route.normalized, silent: true });
     } finally {
       liveAttachPendingRef.current.delete(pane.pane_id);
     }
@@ -1762,7 +3166,8 @@ export function App() {
     setLiveError("");
     if (!paneId) return;
     const prevState = liveStates[paneId];
-    if (!opts?.skipCache && prevState?.attached && prevState.tab_id) {
+    const quickResumeEnabled = isPaneQuickResumeEnabledById(paneId);
+    if (!opts?.skipCache && quickResumeEnabled && prevState?.attached && prevState.tab_id) {
       const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
       if (tab) {
         await startOfflineCache(tab, "live_detach", { paneId });
@@ -1774,10 +3179,12 @@ export function App() {
       const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
       const artifacts = getOfflineArtifacts(tab);
       let nextState = "unloaded";
-      if (hasOfflineMhtml(tab)) {
-        nextState = "offline_ready";
-      } else if (artifacts) {
-        nextState = "offline_unavailable";
+      if (quickResumeEnabled) {
+        if (hasOfflineMhtml(tab)) {
+          nextState = "offline_ready";
+        } else if (artifacts) {
+          nextState = "offline_unavailable";
+        }
       }
       await updateTabResumeState(prevState.tab_id, nextState);
     }
@@ -1791,6 +3198,11 @@ export function App() {
   }
 
   async function navigateLive(paneId: string, url: string) {
+    const route = parseNavigablePaneRoute(url);
+    if (!isWebPaneRoute(route)) {
+      await detachLive(paneId, { skipCache: true });
+      return;
+    }
     const state = liveStates[paneId];
     if (!state?.attached) {
       setLiveError("Live pane is not attached for this pane.");
@@ -1798,42 +3210,10 @@ export function App() {
     }
     const resp = await callLive<{ ok: boolean }>("live.navigate", {
       pane_id: paneId,
-      url
+      url: route.normalized
     });
     if (!resp) return;
     await refreshLiveState({ silent: true });
-  }
-
-  async function updateWorkspacePrefs(nextPrefs: Record<string, any>) {
-    if (!activeWorkspaceId) return;
-    const base =
-      activeWorkspace?.ui_prefs && typeof activeWorkspace.ui_prefs === "object"
-        ? activeWorkspace.ui_prefs
-        : {};
-    const merged = { ...base, ...nextPrefs };
-    setWorkspaces((prev) =>
-      prev.map((workspace) =>
-        workspace.workspace_id === activeWorkspaceId
-          ? { ...workspace, ui_prefs: merged }
-          : workspace
-      )
-    );
-    try {
-      await nativeCall("workspace.update", {
-        workspace_id: activeWorkspaceId,
-        ui_prefs: merged
-      });
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  function toggleSidebarSection(section: "workbench" | "tabs" | "timeline" | "templates") {
-    setSidebarSectionsOpen((prev) => {
-      const next = { ...prev, [section]: !prev[section] };
-      void updateWorkspacePrefs({ sidebar_sections: next });
-      return next;
-    });
   }
 
   async function createWorkspace() {
@@ -1936,7 +3316,11 @@ export function App() {
     setActiveTabId("");
     setWorkbenchTabs([]);
     setWorkbenchPanes([]);
+    setDesktopNodes([]);
+    setDesktopEdges([]);
     setPanePreviewModes({});
+    setPaneAutoLiveDisabled({});
+    setPaneIconMenu(null);
     setOfflineCacheState(null);
     try {
       await nativeCall("workspace.switch", { workspace_id: workspaceId });
@@ -1947,15 +3331,302 @@ export function App() {
     }
   }
 
-  // Default URL for new tabs - keeps new panes live on a known destination.
-  const DEFAULT_NEW_TAB_URL = "https://www.bing.com/";
+  function findDesktopNodeForPane(pane: WorkbenchPane): DesktopNode | null {
+    for (const node of desktopNodes) {
+      if (node.node_type !== "pane") continue;
+      if (node.node_id === pane.pane_id) return node;
+      if (node.source_tab_id && node.source_tab_id === pane.tab_id) return node;
+    }
+    return null;
+  }
+
+  function isPaneQuickResumeEnabled(pane: WorkbenchPane): boolean {
+    const node = findDesktopNodeForPane(pane);
+    return Boolean(node?.quick_resume_enabled);
+  }
+
+  function isPaneQuickResumeEnabledById(paneId: string): boolean {
+    const pane = panesRef.current.find((row) => row.pane_id === paneId);
+    if (!pane) return false;
+    return isPaneQuickResumeEnabled(pane);
+  }
+
+  function mergeDesktopNode(row: DesktopNode) {
+    setDesktopNodes((prev) => {
+      const byId = new Map(prev.map((node) => [node.node_id, node]));
+      byId.set(row.node_id, row);
+      return Array.from(byId.values()).sort((a, b) => a.z_index - b.z_index);
+    });
+  }
+
+  function mergeDesktopEdge(row: DesktopEdge) {
+    setDesktopEdges((prev) => {
+      const byId = new Map(prev.map((edge) => [edge.edge_id, edge]));
+      byId.set(row.edge_id, row);
+      return Array.from(byId.values()).sort((a, b) => a.created_at_ms - b.created_at_ms);
+    });
+  }
+
+  async function updateDesktopEdge(edgeId: string, patch: Partial<DesktopEdge>) {
+    const existing = desktopEdges.find((edge) => edge.edge_id === edgeId);
+    if (!existing) return;
+    const action: Record<string, any> = {
+      type: "edge.update",
+      edge_id: edgeId,
+    };
+    if (patch.label !== undefined) action.label = patch.label;
+    if (patch.source_url !== undefined) action.source_url = patch.source_url;
+    if (patch.source_anchor_text !== undefined) action.source_anchor_text = patch.source_anchor_text;
+    if (patch.weakened !== undefined) action.weakened = patch.weakened;
+    if (patch.broken !== undefined) action.broken = patch.broken;
+    try {
+      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("vnext.applyAction", {
+        action,
+      });
+      if (resp?.ok && resp.edge) {
+        mergeDesktopEdge(resp.edge);
+      } else {
+        mergeDesktopEdge({
+          ...existing,
+          ...patch,
+          updated_at_ms: Date.now(),
+        });
+      }
+    } catch {
+      // Keep UI responsive even if persistence fails; this is reconciled on reload.
+      mergeDesktopEdge({
+        ...existing,
+        ...patch,
+        updated_at_ms: Date.now(),
+      });
+    }
+  }
+
+  async function createDesktopReferenceEdge(
+    openerPane: WorkbenchPane,
+    childPane: WorkbenchPane,
+    sourceUrl: string,
+    anchorText: string
+  ) {
+    if (!activeWorkspaceId) return;
+    const openerTab = workbenchTabs.find((row) => row.tab_id === openerPane.tab_id) ?? null;
+    const childTab = workbenchTabs.find((row) => row.tab_id === childPane.tab_id) ?? null;
+    const fromNode = await ensureDesktopNodeForPane(openerPane, openerTab);
+    const toNode = await ensureDesktopNodeForPane(childPane, childTab);
+    if (!fromNode || !toNode) return;
+
+    const label = (anchorText || sourceUrl).trim();
+    try {
+      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("vnext.applyAction", {
+        action: {
+          type: "edge.create",
+          workspace_id: activeWorkspaceId,
+          from_node_id: fromNode.node_id,
+          to_node_id: toNode.node_id,
+          relation_type: "reference",
+          label,
+          source_url: sourceUrl,
+          source_anchor_text: anchorText || null,
+          weakened: false,
+          broken: false,
+        },
+      });
+      if (resp?.ok && resp.edge) {
+        mergeDesktopEdge(resp.edge);
+      }
+    } catch (e) {
+      setWorkspaceActionError((e as Error).message);
+    }
+  }
+
+  async function reconcileEdgeDriftForTab(tabId: string, currentUrl: string) {
+    if (!tabId) return;
+    const normalizedCurrent = normalizeUrlInput(currentUrl);
+    for (const edge of desktopEdges) {
+      if (edge.broken) continue;
+      const toNode = desktopNodes.find((node) => node.node_id === edge.to_node_id);
+      if (!toNode || toNode.source_tab_id !== tabId) continue;
+      const sourceUrl = (edge.source_url || "").trim();
+      if (!sourceUrl) continue;
+      const normalizedSource = normalizeUrlInput(sourceUrl);
+      const shouldWeaken = normalizedCurrent !== normalizedSource;
+      if (edge.weakened === shouldWeaken) continue;
+      await updateDesktopEdge(edge.edge_id, { weakened: shouldWeaken });
+    }
+  }
+
+  async function markNodeEdgesBroken(nodeId: string) {
+    if (!nodeId) return;
+    const related = desktopEdges.filter(
+      (edge) => !edge.broken && (edge.from_node_id === nodeId || edge.to_node_id === nodeId)
+    );
+    for (const edge of related) {
+      await updateDesktopEdge(edge.edge_id, { broken: true });
+    }
+  }
+
+  async function ensureDesktopNodeForPane(
+    pane: WorkbenchPane,
+    tab: WorkbenchTab | null
+  ): Promise<DesktopNode | null> {
+    const existing = findDesktopNodeForPane(pane);
+    if (existing) return existing;
+    if (!activeWorkspaceId) return null;
+
+    const action: Record<string, any> = {
+      type: "node.create",
+      workspace_id: activeWorkspaceId,
+      node_type: "pane",
+      state: "open",
+      source_tab_id: pane.tab_id,
+      title: tab?.title_last || null,
+      url: tab?.url_last || null,
+      note: pane.note || null,
+      color: tab?.color || null,
+      quick_resume_enabled: false,
+      resume_state: tab?.resume_state || null,
+      last_scroll: tab?.last_scroll || null,
+      offline_artifacts: tab?.offline_artifacts || null,
+      x: pane.x,
+      y: pane.y,
+      w: pane.w,
+      h: pane.h,
+      z_index: pane.z_index,
+      is_focused: pane.is_focused,
+    };
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>(
+      "vnext.applyAction",
+      { action }
+    );
+    if (!resp?.ok || !resp.node) return null;
+    mergeDesktopNode(resp.node);
+    return resp.node;
+  }
+
+  async function setPaneLifecycleState(
+    pane: WorkbenchPane,
+    nextState: "open" | "minimized" | "closed"
+  ) {
+    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
+    const node = await ensureDesktopNodeForPane(pane, tab);
+    if (!node) return;
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>(
+      "vnext.applyAction",
+      {
+        action: {
+          type: "node.update",
+          node_id: node.node_id,
+          state: nextState,
+          x: pane.x,
+          y: pane.y,
+          w: pane.w,
+          h: pane.h,
+          z_index: pane.z_index,
+          is_focused: pane.is_focused,
+        },
+      }
+    );
+    if (resp?.ok && resp.node) {
+      mergeDesktopNode(resp.node);
+    }
+  }
+
+  async function setPaneQuickResumeEnabled(pane: WorkbenchPane, enabled: boolean) {
+    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
+    const node = await ensureDesktopNodeForPane(pane, tab);
+    if (!node) return;
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("vnext.applyAction", {
+      action: {
+        type: "node.update",
+        node_id: node.node_id,
+        quick_resume_enabled: enabled,
+      },
+    });
+    if (resp?.ok && resp.node) {
+      mergeDesktopNode(resp.node);
+    } else {
+      mergeDesktopNode({ ...node, quick_resume_enabled: enabled, updated_at_ms: Date.now() });
+    }
+    if (enabled) {
+      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: true }));
+      setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "offline" }));
+      if (liveStatesRef.current[pane.pane_id]?.attached) {
+        await detachLive(pane.pane_id);
+      }
+      return;
+    }
+    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+  }
+
+  async function restorePaneFromIcon(
+    pane: WorkbenchPane,
+    state: "minimized" | "closed",
+    openHere = false
+  ) {
+    setPaneIconMenu(null);
+    await setPaneLifecycleState(pane, "open");
+    await focusPane(pane.pane_id);
+    if (state === "minimized") {
+      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+      queueLiveBoundsSync(pane.pane_id);
+      return;
+    }
+    setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "offline" }));
+    if (!openHere) {
+      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: true }));
+      return;
+    }
+    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+    await attachLive(pane);
+  }
+
+  const DEFAULT_NEW_TAB_URL = "app://newtab";
   const DEFAULT_PANE_W = 420;
   const DEFAULT_PANE_H = 280;
   const TAB_DRAG_MIME = "application/x-integritellent-tab";
   const POPUP_PANE_CASCADE_OFFSET = 30;
 
+  function screenToWorldPosition(screenX: number, screenY: number) {
+    const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+    return {
+      x: screenX / zoom + desktopCameraRef.current.x,
+      y: screenY / zoom + desktopCameraRef.current.y,
+    };
+  }
+
+  function centeredPaneWorldPosition() {
+    if (!canvasRef.current) {
+      return {
+        x: desktopCameraRef.current.x + 40,
+        y: desktopCameraRef.current.y + 40,
+      };
+    }
+    const bounds = canvasRef.current.getBoundingClientRect();
+    const screenX = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
+    const screenY = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
+    return screenToWorldPosition(screenX, screenY);
+  }
+
+  async function openPopupInCurrentPane(url: string, openerPaneId: string) {
+    const openerPane =
+      panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+      workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+      null;
+    if (!openerPane) {
+      await createTabFromPopup(url);
+      return;
+    }
+    await focusPane(openerPane.pane_id);
+    await commitAddressForPane(openerPane.pane_id, url);
+    setPaneAutoLiveDisabled((prev) => ({ ...prev, [openerPane.pane_id]: false }));
+    setActiveSection("Workbench");
+  }
+
   // Create a new tab + pane from a popup interception (target=_blank, window.open, etc.)
-  async function createTabFromPopup(url: string, openerPaneId?: string) {
+  async function createTabFromPopup(
+    url: string,
+    openerPaneId?: string
+  ): Promise<{ tab: WorkbenchTab; pane: WorkbenchPane } | null> {
     console.debug("ui:create-tab-from-popup:start url=", url, "opener=", openerPaneId);
     if (!activeWorkspaceId) {
       // Need to create a workspace first
@@ -1967,43 +3638,48 @@ export function App() {
         await nativeCall("workspace.switch", { workspace_id: resp.workspace.workspace_id });
         await loadWorkbenchState();
         // Retry with updated state
-        return;
+        return null;
       } catch (e) {
         setWorkspaceActionError((e as Error).message);
-        return;
+        return null;
       }
     }
     setWorkspaceActionError("");
     try {
+      const route = parseNavigablePaneRoute(url);
+      const isWebTarget = isWebPaneRoute(route);
       // Create tab with the popup URL
-      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
         workspace_id: activeWorkspaceId,
-        title_last: "New tab",
+        title_last: "New Pane",
         url_last: url,
         color: pickTabColor(),
-        resume_state: "live_loading"
+        resume_state: isWebTarget ? "live_loading" : "unloaded"
       });
       const tab = resp.tab;
       console.debug("ui:create-tab-from-popup:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
       setWorkbenchTabs((prev) => [...prev, tab]);
 
       // Compute pane position near the opener pane (cascaded offset)
-      let x = 40;
-      let y = 40;
+      let x = desktopCameraRef.current.x + 40;
+      let y = desktopCameraRef.current.y + 40;
       const openerPane = openerPaneId ? workbenchPanes.find((p) => p.pane_id === openerPaneId) : null;
       if (openerPane && canvasRef.current) {
         const bounds = canvasRef.current.getBoundingClientRect();
-        x = Math.min(openerPane.x + POPUP_PANE_CASCADE_OFFSET, bounds.width - DEFAULT_PANE_W - 20);
-        y = Math.min(openerPane.y + POPUP_PANE_CASCADE_OFFSET, bounds.height - DEFAULT_PANE_H - 20);
-        x = Math.max(0, x);
-        y = Math.max(0, y);
+        const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+        const maxX = desktopCameraRef.current.x + Math.max(0, (bounds.width - DEFAULT_PANE_W - 20) / zoom);
+        const maxY = desktopCameraRef.current.y + Math.max(0, (bounds.height - DEFAULT_PANE_H - 20) / zoom);
+        x = Math.min(openerPane.x + POPUP_PANE_CASCADE_OFFSET, maxX);
+        y = Math.min(openerPane.y + POPUP_PANE_CASCADE_OFFSET, maxY);
+        x = Math.max(desktopCameraRef.current.x, x);
+        y = Math.max(desktopCameraRef.current.y, y);
       } else if (canvasRef.current) {
-        const bounds = canvasRef.current.getBoundingClientRect();
-        x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
-        y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
+        const centered = centeredPaneWorldPosition();
+        x = centered.x;
+        y = centered.y;
       }
 
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
         x,
@@ -2015,47 +3691,51 @@ export function App() {
       const pane = paneResp.pane;
       console.debug("ui:create-tab-from-popup:pane-created pane_id=", pane.pane_id);
       setWorkbenchPanes((prev) => [...prev, pane]);
+      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
 
       // Select the new tab and navigate live
       await selectTab(tab.tab_id, { skipCache: true });
       await focusPane(pane.pane_id);
       await ensureLiveForPane(pane, { url });
       console.debug("ui:create-tab-from-popup:done activeTabId=", tab.tab_id);
+      return { tab, pane };
     } catch (e) {
       console.error("ui:create-tab-from-popup:error", e);
       setWorkspaceActionError((e as Error).message);
+      return null;
     }
   }
 
-  async function createWorkbenchTab() {
+  async function createWorkbenchTab(forceEnvPicker = false) {
     console.debug("ui:create-tab:start");
     if (!activeWorkspaceId) {
       setWorkspaceActionError("Create a workspace first.");
       return;
     }
+    if (forceEnvPicker) {
+      const target = encodeURIComponent(DEFAULT_NEW_TAB_URL);
+      await createTabFromPopup(`app://env/select?target=${target}`);
+      return;
+    }
     setWorkspaceActionError("");
     try {
-      // Create tab with default bing URL so Live is immediately available
-      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
         workspace_id: activeWorkspaceId,
-        title_last: "New tab",
+        title_last: "New Pane",
         url_last: DEFAULT_NEW_TAB_URL,
         color: pickTabColor(),
-        resume_state: "live_loading"
+        resume_state: "unloaded"
       });
       const tab = resp.tab;
       console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
       setWorkbenchTabs((prev) => [...prev, tab]);
 
-      // Auto-create pane for the new tab so Live is immediately available.
-      let x = 40;
-      let y = 40;
-      if (canvasRef.current) {
-        const bounds = canvasRef.current.getBoundingClientRect();
-        x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
-        y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
-      }
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+      // Auto-create pane for the new entry at centered viewport coordinates.
+      const centered = centeredPaneWorldPosition();
+      const x = centered.x;
+      const y = centered.y;
+      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
         x,
@@ -2067,6 +3747,8 @@ export function App() {
       const pane = paneResp.pane;
       console.debug("ui:create-tab:pane-created pane_id=", pane.pane_id);
       setWorkbenchPanes((prev) => [...prev, pane]);
+      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
 
       // Select the new tab (making it activeTab)
       await selectTab(tab.tab_id, { skipCache: true });
@@ -2083,7 +3765,7 @@ export function App() {
     setActiveTabId(tabId);
     if (!activeWorkspaceId || !tabId) return;
     try {
-      await nativeCall("tab.setActive", { workspace_id: activeWorkspaceId, tab_id: tabId });
+      await nativeCall("desktop.setActiveTab", { workspace_id: activeWorkspaceId, tab_id: tabId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2094,32 +3776,14 @@ export function App() {
     await setActiveTabRaw(tabId);
   }
 
-  async function activateTabFromSidebar(tabId: string) {
-    if (!tabId) return;
-    await selectTab(tabId, { skipCache: true });
-    const panesForTab = workbenchPanes.filter((pane) => pane.tab_id === tabId);
-    if (panesForTab.length) {
-      const target = panesForTab.find((pane) => pane.is_focused) ?? panesForTab[0];
-      await focusPane(target.pane_id);
-      return;
-    }
-    let x = 40;
-    let y = 40;
-    if (canvasRef.current) {
-      const bounds = canvasRef.current.getBoundingClientRect();
-      x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
-      y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
-    }
-    await createPaneForTab(tabId, x, y);
-  }
-
   async function updateTabUrl(tabId: string, nextUrl: string) {
     if (!tabId) return;
     setWorkbenchTabs((prev) =>
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, url_last: nextUrl } : tab))
     );
     try {
-      await nativeCall("tab.update", { tab_id: tabId, url_last: nextUrl });
+      await nativeCall("desktop.updateTab", { tab_id: tabId, url_last: nextUrl });
+      await reconcileEdgeDriftForTab(tabId, nextUrl);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2131,7 +3795,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, title_last: nextTitle } : tab))
     );
     try {
-      await nativeCall("tab.update", { tab_id: tabId, title_last: nextTitle });
+      await nativeCall("desktop.updateTab", { tab_id: tabId, title_last: nextTitle });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2143,7 +3807,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, resume_state: resumeState } : tab))
     );
     try {
-      await nativeCall("tab.update", { tab_id: tabId, resume_state: resumeState });
+      await nativeCall("desktop.updateTab", { tab_id: tabId, resume_state: resumeState });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2159,6 +3823,9 @@ export function App() {
 
     const wasActive = activeTabId === tabId;
     const panesToDelete = workbenchPanes.filter((p) => p.tab_id === tabId);
+    const paneNodeIdsToDelete = panesToDelete
+      .map((pane) => findDesktopNodeForPane(pane)?.node_id)
+      .filter((nodeId): nodeId is string => Boolean(nodeId));
 
     // choose next active tab if needed
     const nextTab = workbenchTabs.find((t) => t.tab_id !== tabId);
@@ -2198,12 +3865,21 @@ export function App() {
       for (const p of panesToDelete) delete next[p.pane_id];
       return next;
     });
+    setPaneAutoLiveDisabled((prev) => {
+      if (panesToDelete.length === 0) return prev;
+      const next = { ...prev };
+      for (const p of panesToDelete) delete next[p.pane_id];
+      return next;
+    });
+    setDesktopNodes((prev) =>
+      prev.filter((row) => !paneNodeIdsToDelete.includes(row.node_id))
+    );
 
     if (wasActive) {
       setActiveTabId(nextTabId);
       // switch active tab in native as well
       if (nextTabId && activeWorkspaceId) {
-        void nativeCall("tab.setActive", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
+        void nativeCall("desktop.setActiveTab", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
           () => { }
         );
       }
@@ -2211,10 +3887,23 @@ export function App() {
 
     // 3) finally, call native to delete panes and tab
     try {
+      for (const nodeId of paneNodeIdsToDelete) {
+        await markNodeEdgesBroken(nodeId);
+      }
       await Promise.all(
-        panesToDelete.map((p) => nativeCall("pane.delete", { pane_id: p.pane_id }).catch(() => { }))
+        panesToDelete.map((p) => nativeCall("desktop.deletePane", { pane_id: p.pane_id }).catch(() => { }))
       );
-      await nativeCall("tab.delete", { tab_id: tabId });
+      await Promise.all(
+        paneNodeIdsToDelete.map((nodeId) =>
+          nativeCall("vnext.applyAction", {
+            action: {
+              type: "node.delete",
+              node_id: nodeId,
+            },
+          }).catch(() => { })
+        )
+      );
+      await nativeCall("desktop.deleteTab", { tab_id: tabId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2238,7 +3927,7 @@ export function App() {
       }))
     );
     try {
-      await nativeCall("tab.reorder", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
+      await nativeCall("desktop.reorderTabs", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2290,7 +3979,7 @@ export function App() {
     if (!activeWorkspaceId || !tabId) return;
     try {
       // Panes are layout instances; multiple panes can point at the same tab.
-      const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+      const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
         workspace_id: activeWorkspaceId,
         tab_id: tabId,
         x,
@@ -2301,6 +3990,8 @@ export function App() {
       });
       const pane = resp.pane;
       setWorkbenchPanes((prev) => [...prev, pane]);
+      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
       await focusPane(pane.pane_id);
       const tab = workbenchTabs.find((row) => row.tab_id === tabId);
       await ensureLiveForPane(pane, { url: tab?.url_last });
@@ -2328,7 +4019,55 @@ export function App() {
     let y = event.clientY - bounds.top - DEFAULT_PANE_H / 2;
     x = Math.max(0, Math.min(x, bounds.width - DEFAULT_PANE_W));
     y = Math.max(0, Math.min(y, bounds.height - DEFAULT_PANE_H));
-    await createPaneForTab(tabId, x, y);
+    const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
+    const worldX = x / zoom + desktopCameraRef.current.x;
+    const worldY = y / zoom + desktopCameraRef.current.y;
+    await createPaneForTab(tabId, worldX, worldY);
+  }
+
+  function toCanvasLocalPoint(clientX: number, clientY: number) {
+    if (!canvasRef.current) return null;
+    const bounds = canvasRef.current.getBoundingClientRect();
+    return {
+      x: clientX - bounds.left,
+      y: clientY - bounds.top,
+    };
+  }
+
+  function handleCanvasMouseDown(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    setPaneIconMenu(null);
+    const point = toCanvasLocalPoint(event.clientX, event.clientY);
+    if (!point) return;
+
+    const shouldPan = isBlankDesktopPress({
+      point,
+      panes: hitTestPanes,
+      icons: hitTestIcons,
+      edges: hitTestEdges,
+      edgeThresholdPx: 10,
+    });
+    if (!shouldPan) {
+      return;
+    }
+
+    desktopPanRef.current = {
+      startMouseX: event.clientX,
+      startMouseY: event.clientY,
+      startCameraX: desktopCameraRef.current.x,
+      startCameraY: desktopCameraRef.current.y,
+    };
+    setDesktopPanActive(true);
+    document.body.style.cursor = "grabbing";
+    event.preventDefault();
+  }
+
+  function handleCanvasWheel(event: React.WheelEvent<HTMLDivElement>) {
+    const point = toCanvasLocalPoint(event.clientX, event.clientY);
+    if (!point) return;
+    const zoomDelta = event.deltaY < 0 ? 1.08 : 0.92;
+    queueDesktopCameraUpdate((prev) => zoomDesktopCameraAt(prev, zoomDelta, point));
+    event.preventDefault();
   }
 
   function isInteractiveTarget(target: EventTarget | null) {
@@ -2463,7 +4202,7 @@ export function App() {
       prev.map((pane) => (pane.pane_id === paneId ? { ...pane, note } : pane))
     );
     try {
-      await nativeCall("pane.update", { pane_id: paneId, note });
+      await nativeCall("desktop.updatePane", { pane_id: paneId, note });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2537,7 +4276,7 @@ export function App() {
 
   async function persistPaneLayout(pane: WorkbenchPane) {
     try {
-      await nativeCall("pane.update", {
+      await nativeCall("desktop.updatePane", {
         pane_id: pane.pane_id,
         x: pane.x,
         y: pane.y,
@@ -2565,7 +4304,7 @@ export function App() {
       );
     });
     try {
-      await nativeCall("pane.focus", { workspace_id: activeWorkspaceId, pane_id: paneId });
+      await nativeCall("desktop.focusPane", { workspace_id: activeWorkspaceId, pane_id: paneId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2574,6 +4313,11 @@ export function App() {
   async function deletePane(paneId: string) {
     if (!paneId) return;
     setWorkspaceActionError("");
+    if (paneIconMenu?.paneId === paneId) {
+      setPaneIconMenu(null);
+    }
+    const pane = panesRef.current.find((item) => item.pane_id === paneId) || null;
+    const node = pane ? findDesktopNodeForPane(pane) : null;
 
     // 1)first marking as closing，block ensure/attach/bounds
     closingPanesRef.current.add(paneId);
@@ -2604,10 +4348,28 @@ export function App() {
       delete next[paneId];
       return next;
     });
+    setPaneAutoLiveDisabled((prev) => {
+      if (!(paneId in prev)) return prev;
+      const next = { ...prev };
+      delete next[paneId];
+      return next;
+    });
 
     // 4) finally call native to delete
     try {
-      await nativeCall("pane.delete", { pane_id: paneId });
+      if (node) {
+        await markNodeEdgesBroken(node.node_id);
+      }
+      await nativeCall("desktop.deletePane", { pane_id: paneId });
+      if (node) {
+        await nativeCall("vnext.applyAction", {
+          action: {
+            type: "node.delete",
+            node_id: node.node_id,
+          },
+        });
+      }
+      setDesktopNodes((prev) => prev.filter((row) => row.node_id !== node?.node_id));
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -2615,7 +4377,25 @@ export function App() {
 
 
   async function minimizePane(pane: WorkbenchPane) {
-    await deletePane(pane.pane_id);
+    setPaneIconMenu(null);
+    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
+    await setPaneLifecycleState(pane, "minimized");
+    const state = liveStatesRef.current[pane.pane_id];
+    if (state?.attached) {
+      await callLive("live.setBounds", {
+        pane_id: pane.pane_id,
+        bounds: { x: 0, y: 0, w: 1, h: 1 },
+        visible: false,
+      }, { silent: true, timeoutMs: 1200 });
+    }
+  }
+
+  async function closePaneToIcon(pane: WorkbenchPane) {
+    setPaneIconMenu(null);
+    await detachLive(pane.pane_id, { skipCache: !isPaneQuickResumeEnabled(pane) });
+    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: true }));
+    setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "offline" }));
+    await setPaneLifecycleState(pane, "closed");
   }
 
   async function toggleMaximizePane(pane: WorkbenchPane) {
@@ -2642,7 +4422,13 @@ export function App() {
       ...prev,
       [pane.pane_id]: { x: pane.x, y: pane.y, w: pane.w, h: pane.h }
     }));
-    const maximized = { ...pane, x: 0, y: 0, w: nextW, h: nextH };
+    const maximized = {
+      ...pane,
+      x: desktopCameraRef.current.x,
+      y: desktopCameraRef.current.y,
+      w: nextW,
+      h: nextH,
+    };
     setWorkbenchPanes((prev) =>
       prev.map((row) => (row.pane_id === pane.pane_id ? maximized : row))
     );
@@ -2682,12 +4468,68 @@ export function App() {
               </div>
             ) : (
               <div
-                className={`workbench-canvas ${draggingTabId ? "dragging" : ""}`}
+                className={`workbench-canvas ${draggingTabId ? "dragging" : ""} ${desktopPanActive ? "panning" : ""}`}
                 ref={canvasRef}
                 onDragOver={handleCanvasDragOver}
                 onDrop={(event) => void handleCanvasDrop(event)}
+                onMouseDown={handleCanvasMouseDown}
+                onWheel={handleCanvasWheel}
               >
-                {sortedWorkbenchPanes.map((pane) => {
+                {renderableDesktopEdges.length ? (
+                  <svg className="desktop-edge-layer" aria-hidden="true">
+                    {renderableDesktopEdges.map((edge) => (
+                      <g
+                        key={edge.id}
+                        className={`desktop-edge ${edge.weakened ? "weakened" : ""} ${edge.broken ? "broken" : ""}`}
+                      >
+                        <title>{edge.timeTitle}</title>
+                        <line
+                          x1={edge.from.x}
+                          y1={edge.from.y}
+                          x2={edge.to.x}
+                          y2={edge.to.y}
+                        />
+                        {edge.label ? (
+                          <text
+                            x={(edge.from.x + edge.to.x) * 0.5}
+                            y={(edge.from.y + edge.to.y) * 0.5}
+                          >
+                            {edge.timeLabel ? `${edge.label} · ${edge.timeLabel}` : edge.label}
+                          </text>
+                        ) : null}
+                      </g>
+                    ))}
+                  </svg>
+                ) : null}
+                {iconWorkbenchPanes.map(({ pane, state }) => {
+                  const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
+                  const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
+                  const title = (typeof pane.note === "string" && pane.note.trim())
+                    ? pane.note
+                    : tab?.title_last || tab?.url_last || "Pane";
+                  return (
+                    <button
+                      key={`icon_${pane.pane_id}`}
+                      className={`pane-icon ${state}`}
+                      style={{ left: paneScreen.x, top: paneScreen.y, zIndex: pane.z_index + 2000 }}
+                      title={title}
+                      onClick={() => void restorePaneFromIcon(pane, state)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        setPaneIconMenu({
+                          paneId: pane.pane_id,
+                          state,
+                          x: event.clientX,
+                          y: event.clientY,
+                        });
+                      }}
+                    >
+                      <span className="pane-icon-title">{title}</span>
+                    </button>
+                  );
+                })}
+                {openWorkbenchPanes.map((pane) => {
+                  const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
                   const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
                   const resumeState = getEffectiveResumeState(tab);
                   const paneLive = liveStates[pane.pane_id] ?? null;
@@ -2710,6 +4552,10 @@ export function App() {
                     ? "Reload disabled: pane is not live."
                     : "Reload";
                   const artifacts = getOfflineArtifacts(tab);
+                  const route = parseNavigablePaneRoute(tab?.url_last || "");
+                  const isWebRoute = isWebPaneRoute(route);
+                  const isInternalRoute = route.kind === "internal";
+                  const isPluginRoute = route.kind === "plugin";
                   const screenshotRel =
                     artifacts && typeof artifacts.screenshot_relpath === "string"
                       ? artifacts.screenshot_relpath
@@ -2719,6 +4565,7 @@ export function App() {
                       ? offlineAssetUrl(activeWorkspaceId, screenshotRel)
                       : "";
                   const canOfflinePreview =
+                    isWebRoute &&
                     resumeState === "offline_ready" &&
                     artifacts &&
                     typeof artifacts.mhtml_relpath === "string";
@@ -2729,7 +4576,13 @@ export function App() {
                     !isLivePane &&
                     Boolean(activeWorkspaceId);
                   const paneNote = typeof pane.note === "string" ? pane.note : "";
-                  const paneTitleText = tab?.title_last || "Untitled tab";
+                  const routeTitle =
+                    route.kind === "internal"
+                      ? `app://${route.page}`
+                      : route.kind === "plugin"
+                        ? `plugin://${route.pluginId}`
+                        : "Untitled tab";
+                  const paneTitleText = tab?.title_last || routeTitle;
                   const paneDisplayName =
                     paneNote.trim().length > 0 ? paneNote : paneTitleText;
                   const isAddressEditing =
@@ -2737,7 +4590,11 @@ export function App() {
                   const isNoteEditing =
                     paneHeaderEdit.kind === "note" && paneHeaderEdit.pane_id === pane.pane_id;
                   const isHeaderEditing = isAddressEditing || isNoteEditing;
-                  const showLiveAttach = !isLivePane;
+                  const quickResumeEnabled = isPaneQuickResumeEnabled(pane);
+                  const quickResumeTitle = quickResumeEnabled
+                    ? "Quick Resume enabled (click to disable)"
+                    : "Quick Resume disabled (click to enable)";
+                  const showLiveAttach = isWebRoute && !isLivePane;
                   const showPreviewToggle = Boolean(canOfflinePreview) && !isLivePane;
                   const previewToggleTitle = showOfflinePreview
                     ? "Show screenshot"
@@ -2748,8 +4605,8 @@ export function App() {
                       className={`pane ${pane.is_focused ? "focused" : ""} ${isLivePane ? "live" : ""
                         }`}
                       style={{
-                        left: pane.x,
-                        top: pane.y,
+                        left: paneScreen.x,
+                        top: paneScreen.y,
                         width: pane.w,
                         height: pane.h,
                         zIndex: pane.z_index
@@ -2885,6 +4742,36 @@ export function App() {
                         ) : null}
                         {!isAddressEditing ? (
                           <div className="pane-header-right">
+                          {pluginToolbarItems.length ? (
+                            <button
+                              className="pane-control-button"
+                              aria-label="Plugin toolbar action"
+                              title={pluginToolbarItems[0].item.label || "Plugin Action"}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                const first = pluginToolbarItems[0];
+                                void executePluginMenuAction(first.pluginId, first.item, pane);
+                              }}
+                            >
+                              <span className="pane-control-icon" aria-hidden="true">PLG</span>
+                            </button>
+                          ) : null}
+                          {isWebRoute ? (
+                            <button
+                              className={`pane-control-button ${quickResumeEnabled ? "active" : ""}`}
+                              aria-label="Toggle Quick Resume"
+                              title={quickResumeTitle}
+                              onMouseDown={(event) => event.stopPropagation()}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void focusPane(pane.pane_id);
+                                void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
+                              }}
+                            >
+                              <span className="pane-control-icon" aria-hidden="true">QR</span>
+                            </button>
+                          ) : null}
                           {showLiveAttach ? (
                             <button
                               className="pane-control-button"
@@ -2949,15 +4836,12 @@ export function App() {
                           </button>
                           <button
                             className="pane-control-button close"
-                            aria-label="Close tab"
-                            title="Close tab"
-                            disabled={!tab?.tab_id}
+                            aria-label="Close pane"
+                            title="Close pane"
                             onMouseDown={(event) => event.stopPropagation()}
                             onClick={(event) => {
                               event.stopPropagation();
-                              if (tab?.tab_id) {
-                                void deleteTab(tab.tab_id);
-                              }
+                              void closePaneToIcon(pane);
                             }}
                           >
                             <span className="pane-control-icon" aria-hidden="true">&#10005;</span>
@@ -2977,7 +4861,94 @@ export function App() {
                         }}
                       >
                         {/* When live is attached, don't render screenshot/preview underneath - native browser overlays this area */}
-                        {isLivePane ? null : showOfflinePreview && tab && activeWorkspaceId ? (
+                        {isLivePane ? null : isInternalRoute && route.kind === "internal" ? (
+                          renderInternalPane({
+                            paneId: pane.pane_id,
+                            tabId: pane.tab_id,
+                            route,
+                            workspaces: workspaces.map((workspace) => ({
+                              workspace_id: workspace.workspace_id,
+                              name: workspace.name,
+                              is_default: workspace.is_default,
+                            })),
+                            activeWorkspaceId,
+                            onSwitchWorkspace: (workspaceId) => {
+                              void switchWorkspace(workspaceId);
+                            },
+                            onCreateWorkspace: () => {
+                              void createWorkspace();
+                            },
+                            environments: environments.map((env) => ({
+                              env_id: env.env_id,
+                              name: env.name,
+                              is_default: env.is_default,
+                            })),
+                            paneEnvId: paneEnvBindings[pane.pane_id] || defaultEnvId,
+                            onCreateEnvironment: (name) => {
+                              void createEnvironment(name);
+                            },
+                            onSetDefaultEnvironment: (envId) => {
+                              void setDefaultEnvironment(envId);
+                            },
+                            onDeleteEnvironment: (envId) => {
+                              void deleteEnvironment(envId);
+                            },
+                            onBindPaneEnvironment: (paneId, envId) => {
+                              void bindPaneToEnvironment(paneId, envId);
+                            },
+                            onOpenUrlInEnvironment: (envId, targetUrl) => {
+                              void openUrlInEnvironment(envId, targetUrl);
+                            },
+                            onExportShare: () => {
+                              void exportEnvironmentMetadataShare();
+                            },
+                            onImportShare: () => {
+                              void importShareTemplate();
+                            },
+                            uiSettings: {
+                              search_engine_url_template: searchEngineUrlTemplate,
+                              search_engine_presets: [...SEARCH_ENGINE_PRESETS],
+                              max_query_chars: maxQueryChars,
+                              link_open_mode: linkOpenMode,
+                              locale: uiLocale,
+                              supported_locales: supportedLocales,
+                              settings_schema_version: settingsSchemaVersion
+                            },
+                            newtab: {
+                              mru_commands: dockMru
+                            },
+                            onUpdateSearchEngineTemplate: (value) => {
+                              void updateSearchEngineUrlTemplate(value);
+                            },
+                            onUpdateMaxQueryChars: (value) => {
+                              void updateMaxQueryCharsSetting(value);
+                            },
+                            onUpdateLinkOpenMode: (value) => {
+                              void updateLinkOpenModeSetting(value);
+                            },
+                            onUpdateLocale: (value) => {
+                              void updateLocaleSetting(value);
+                            },
+                            onSubmitNewtabQuery: (paneId, query) => {
+                              void runNewtabQuery(paneId, query);
+                            },
+                            onRunMruCommand: (commandId) => {
+                              void runDockCommandById(commandId);
+                            },
+                            onOpenNewPaneInEnvironment: () => {
+                              void createTabFromPopup(
+                                `app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`,
+                                pane.pane_id
+                              );
+                            }
+                          })
+                        ) : isPluginRoute && route.kind === "plugin" ? (
+                          renderPluginPane({
+                            paneId: pane.pane_id,
+                            tabId: pane.tab_id,
+                            route,
+                          }, pluginCatalog, t)
+                        ) : showOfflinePreview && tab && activeWorkspaceId ? (
                           <>
                             <iframe
                               className="pane-offline-frame"
@@ -2988,7 +4959,7 @@ export function App() {
                               <span>Offline preview</span>
                             </div>
                           </>
-                        ) : !isLivePane ? (
+                        ) : (
                           <>
                             {screenshotUrl ? (
                               <img
@@ -3000,7 +4971,7 @@ export function App() {
                               <div className="pane-empty muted">No preview yet</div>
                             )}
                           </>
-                        ) : null}
+                        )}
                       </div>
                       <div
                         className="pane-resize"
@@ -3009,7 +4980,72 @@ export function App() {
                     </div>
                   );
                 })}
-                {!sortedWorkbenchPanes.length ? (
+                {paneIconMenu ? (
+                  <div
+                    className="pane-icon-menu"
+                    style={{ left: paneIconMenu.x, top: paneIconMenu.y }}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onMouseLeave={() => setPaneIconMenu(null)}
+                  >
+                    <button
+                      onClick={() => {
+                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
+                        if (target) {
+                          void restorePaneFromIcon(target, paneIconMenu.state, false);
+                        }
+                      }}
+                    >
+                      Open
+                    </button>
+                    <button
+                      onClick={() => {
+                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
+                        if (target) {
+                          void restorePaneFromIcon(target, paneIconMenu.state, true);
+                        }
+                      }}
+                    >
+                      Open Here
+                    </button>
+                    {pluginContextItems.map(({ pluginId, item }) => (
+                      <button
+                        key={`plugin-context-${pluginId}-${item.id}`}
+                        onClick={() => {
+                          const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
+                          if (target) {
+                            void executePluginMenuAction(pluginId, item, target);
+                          }
+                          setPaneIconMenu(null);
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                    <button
+                      onClick={() => {
+                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
+                        if (target) {
+                          void closePaneToIcon(target);
+                        }
+                      }}
+                    >
+                      Delete
+                    </button>
+                    <button
+                      className="danger"
+                      onClick={() => {
+                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
+                        if (target) {
+                          void deletePane(target.pane_id);
+                        }
+                        setPaneIconMenu(null);
+                      }}
+                    >
+                      Permanently Delete
+                    </button>
+                  </div>
+                ) : null}
+                {!openWorkbenchPanes.length && !iconWorkbenchPanes.length ? (
                   <div className="workbench-empty canvas-empty">
                     <div className="workbench-empty-title">Drag a tab into the canvas</div>
                     <div className="muted">
@@ -3169,18 +5205,18 @@ export function App() {
 
         return (
           <div className="workspace-shell">
-            <div className="card workspace-sidebar">
+            <div className="card workspace-nav-panel">
               <div className="section-title">Schemas</div>
               {workspaceError ? <div className="muted">{workspaceError}</div> : null}
-              <div className="sidebar-list">
+              <div className="workspace-nav-list">
                 {workspaceSchemas.map((schema) => (
                   <button
                     key={schema.schema_id}
-                    className={`sidebar-item ${workspaceSchemaId === schema.schema_id ? "active" : ""
+                    className={`workspace-nav-item ${workspaceSchemaId === schema.schema_id ? "active" : ""
                       }`}
                     onClick={() => setWorkspaceSchemaId(schema.schema_id)}
                   >
-                    <div className="sidebar-title">{schema.name ?? schema.schema_id}</div>
+                    <div className="workspace-nav-title">{schema.name ?? schema.schema_id}</div>
                     <div className="muted">{schema.schema_id}</div>
                   </button>
                 ))}
@@ -3190,15 +5226,15 @@ export function App() {
               </div>
               <div className="divider" />
               <div className="section-title">Views</div>
-              <div className="sidebar-list">
+              <div className="workspace-nav-list">
                 {workspaceViews.map((view) => (
                   <button
                     key={view.view_id}
-                    className={`sidebar-item ${workspaceViewId === view.view_id ? "active" : ""
+                    className={`workspace-nav-item ${workspaceViewId === view.view_id ? "active" : ""
                       }`}
                     onClick={() => setWorkspaceViewId(view.view_id)}
                   >
-                    <div className="sidebar-title">{view.name ?? view.view_id}</div>
+                    <div className="workspace-nav-title">{view.name ?? view.view_id}</div>
                     <div className="muted">{view.view_type}</div>
                   </button>
                 ))}
@@ -3960,6 +5996,11 @@ export function App() {
           { label: "Build config", value: info?.build_config },
           { label: "CEF version", value: info?.cef_version },
           {
+            label: "Settings schema version",
+            value: settingsSchemaVersion > 0 ? String(settingsSchemaVersion) : ""
+          },
+          { label: "UI locale", value: uiLocale },
+          {
             label: "DB schema version",
             value: info?.db_schema_version !== undefined ? String(info.db_schema_version) : ""
           },
@@ -4054,7 +6095,46 @@ export function App() {
                           </select>
 
                           <span className="muted" style={{ whiteSpace: "nowrap" }}>
-                            {renderRestartNeeded ? "已保存，需重启生效" : "重启生效"}
+                            {renderRestartNeeded ? "Saved. Restart to apply." : "Restart required"}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="about-row">
+                        <span className="muted">
+                          {t("settings.locale.label", "Language")}
+                        </span>
+                        <span
+                          className="about-value"
+                          style={{
+                            display: "flex",
+                            justifyContent: "flex-end",
+                            alignItems: "center",
+                            gap: 10,
+                            flexWrap: "wrap"
+                          }}
+                        >
+                          <select
+                            value={uiLocale}
+                            onChange={(e) => void updateLocaleSetting(e.target.value)}
+                            title={t(
+                              "settings.locale.description",
+                              "UI language (requires restart)"
+                            )}
+                            style={{ width: 220 }}
+                          >
+                            {supportedLocales.map((locale) => (
+                              <option key={locale} value={locale}>
+                                {locale}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="muted" style={{ whiteSpace: "nowrap" }}>
+                            {localeRestartNeeded
+                              ? t(
+                                "settings.locale.restart_required",
+                                "Saved. Restart to apply."
+                              )
+                              : t("settings.locale.restart_hint", "Restart required")}
                           </span>
                         </span>
                       </div>
@@ -4226,13 +6306,196 @@ export function App() {
                 </div>
               ) : null}
               {settingsSection === "Privacy" ? (
-                <div className="card">
-                  <div className="workspace-header">
-                    <div>Privacy</div>
+                <div className="settings-stack">
+                  <div className="card">
+                    <div className="workspace-header">
+                      <div>Privacy</div>
+                    </div>
+                    <div className="muted" style={{ marginTop: 6 }}>
+                      Template exports default to privacy-safe settings. Enable URLs, scroll,
+                      screenshots, or MHTML in Share Defaults only when you intend to share them.
+                    </div>
                   </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Template exports default to privacy-safe settings. Enable URLs, scroll,
-                    screenshots, or MHTML in Share Defaults only when you intend to share them.
+                  <div className="card">
+                    <div className="workspace-header">
+                      <div>Storage Governance</div>
+                      <div className="spacer" />
+                      <span className="muted">
+                        {storageGovernance?.degraded_mode ? "Degraded mode active" : "Normal"}
+                      </span>
+                    </div>
+                    <div className="field-row" style={{ marginTop: 10 }}>
+                      <label className="field" style={{ minWidth: 220 }}>
+                        <span className="muted">Global quota (MB)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={storageGlobalLimitMbDraft}
+                          onChange={(e) => setStorageGlobalLimitMbDraft(e.target.value)}
+                        />
+                      </label>
+                      <label className="field" style={{ minWidth: 220 }}>
+                        <span className="muted">GC interval (hours)</span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={storageGcIntervalHoursDraft}
+                          onChange={(e) => setStorageGcIntervalHoursDraft(e.target.value)}
+                        />
+                      </label>
+                      <button onClick={() => void applyStorageGovernanceSettings()} disabled={storageBusy}>
+                        Apply
+                      </button>
+                    </div>
+                    <div className="field-row" style={{ marginTop: 10, alignItems: "flex-start" }}>
+                      <div
+                        style={{
+                          width: 120,
+                          height: 120,
+                          borderRadius: "50%",
+                          border: "1px solid rgba(15, 23, 42, 0.18)",
+                          background: storagePieBackground,
+                          flexShrink: 0
+                        }}
+                      />
+                      <div style={{ flex: 1 }}>
+                        <div className="muted">
+                          Used: {formatBytes(storageTotalBytes)} /{" "}
+                          {formatBytes(storageGovernance?.global_limit_bytes ?? 0)}
+                        </div>
+                        <div className="muted" style={{ marginTop: 4 }}>
+                          Over quota: {storageOverQuota ? "yes" : "no"}
+                        </div>
+                        <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
+                          {storageCategoryEntries.map(([category, bytes], idx) => (
+                            <div key={category} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                              <span
+                                style={{
+                                  width: 10,
+                                  height: 10,
+                                  borderRadius: 999,
+                                  background: storagePieColors[idx % storagePieColors.length],
+                                  display: "inline-block"
+                                }}
+                              />
+                              <span className="mono" style={{ minWidth: 180 }}>
+                                {category}
+                              </span>
+                              <span>{formatBytes(bytes)}</span>
+                            </div>
+                          ))}
+                          {!storageCategoryEntries.length ? (
+                            <div className="muted">No tracked storage yet.</div>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="field-row" style={{ marginTop: 12 }}>
+                      <button onClick={() => void runStorageGc(true, false)} disabled={storageBusy}>
+                        Run GC Now
+                      </button>
+                      <button
+                        className="danger"
+                        onClick={() => void runStorageGc(false, true)}
+                        disabled={storageBusy}
+                      >
+                        Ignore GC (enter degraded)
+                      </button>
+                      <button onClick={() => void refreshStorageGovernance()} disabled={storageBusy}>
+                        Refresh
+                      </button>
+                    </div>
+                    {storageCandidates.length ? (
+                      <div className="muted" style={{ marginTop: 10 }}>
+                        GC candidates:{" "}
+                        {storageCandidates.slice(0, 4).map((item) => item.category).join(", ")}
+                        {storageCandidates.length > 4 ? "..." : ""}
+                      </div>
+                    ) : null}
+                    {storageError ? <div className="muted" style={{ marginTop: 8 }}>{storageError}</div> : null}
+                  </div>
+                </div>
+              ) : null}
+              {settingsSection === "Plugins" ? (
+                <div className="settings-stack">
+                  <div className="card">
+                    <div className="workspace-header">
+                      <div>Plugins</div>
+                      <div className="spacer" />
+                      <button onClick={() => void loadPluginRegistry()}>Refresh</button>
+                    </div>
+                    {pluginWarning ? (
+                      <div className="muted" style={{ marginTop: 8 }}>{pluginWarning}</div>
+                    ) : null}
+                    {plugins.length ? (
+                      <div className="template-list" style={{ marginTop: 12 }}>
+                        {plugins.map((plugin) => {
+                          const properties = plugin.settings_schema?.properties ?? {};
+                          const values = pluginSettingsById[plugin.plugin_id] ?? plugin.settings ?? {};
+                          return (
+                            <div key={plugin.plugin_id} className="template-card">
+                              <div className="template-title">{plugin.name}</div>
+                              <div className="muted">{plugin.plugin_id} · v{plugin.version}</div>
+                              <div className="template-meta">
+                                Commands: {(plugin.commands ?? []).length} · Panes: {(plugin.panes ?? []).length}
+                              </div>
+                              {Object.entries(properties).map(([key, field]) => {
+                                const value = values[key] ?? field.default ?? "";
+                                if (field.type === "boolean") {
+                                  return (
+                                    <label key={`${plugin.plugin_id}-${key}`} className="checkbox" style={{ marginTop: 8 }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(value)}
+                                        onChange={(event) =>
+                                          void updatePluginSetting(plugin.plugin_id, key, event.target.checked)
+                                        }
+                                      />
+                                      <span>{key}</span>
+                                    </label>
+                                  );
+                                }
+                                if (field.type === "number" || field.type === "integer") {
+                                  return (
+                                    <label key={`${plugin.plugin_id}-${key}`} className="share-field" style={{ marginTop: 8 }}>
+                                      <span className="muted">{key}</span>
+                                      <input
+                                        type="number"
+                                        value={String(value)}
+                                        onChange={(event) => {
+                                          const raw = event.target.value;
+                                          const parsed =
+                                            field.type === "integer" ? parseInt(raw, 10) : parseFloat(raw);
+                                          if (Number.isFinite(parsed)) {
+                                            void updatePluginSetting(plugin.plugin_id, key, parsed);
+                                          }
+                                        }}
+                                      />
+                                    </label>
+                                  );
+                                }
+                                return (
+                                  <label key={`${plugin.plugin_id}-${key}`} className="share-field" style={{ marginTop: 8 }}>
+                                    <span className="muted">{key}</span>
+                                    <input
+                                      value={String(value)}
+                                      onChange={(event) =>
+                                        void updatePluginSetting(plugin.plugin_id, key, event.target.value)
+                                      }
+                                    />
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="muted" style={{ marginTop: 8 }}>
+                        {t("plugin.none_loaded", "No plugins loaded. Place plugin manifests under")}{" "}
+                        <span className="mono">plugins/</span>.
+                      </div>
+                    )}
                   </div>
                 </div>
               ) : null}
@@ -4315,18 +6578,6 @@ export function App() {
                             </div>
                           </label>
                           <div className="dev-buttons">
-                            <button onClick={() => openUrl("http://localhost:5174/?v=v1")}>
-                              Demo v1
-                            </button>
-                            <button onClick={() => openUrl("http://localhost:5174/?v=v2")}>
-                              Demo v2
-                            </button>
-                            <button onClick={() => runAdapter("http://localhost:5174/?v=v1")}>
-                              Run Adapter v1
-                            </button>
-                            <button onClick={() => runAdapter("http://localhost:5174/?v=v2")}>
-                              Run Adapter v2
-                            </button>
                             <button
                               onClick={async () => {
                                 const next = !safeOverride;
@@ -4339,124 +6590,6 @@ export function App() {
                           </div>
                         </div>
                       </div>
-                      <div className="card">
-                        <div className="workspace-header">
-                          <div>Adapter run</div>
-                        </div>
-                        {adapterRunJson ? (
-                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                            {adapterRunJson}
-                          </pre>
-                        ) : (
-                          <div className="muted" style={{ marginTop: 6 }}>
-                            Run an adapter to see output.
-                          </div>
-                        )}
-                      </div>
-                      {rebuild ? (
-                        <div className="card">
-                          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                            <div>REBUILD wizard</div>
-                            <input
-                              style={{ flex: 1 }}
-                              value={rebuildFilter}
-                              onChange={(e) => setRebuildFilter(e.target.value)}
-                              placeholder="filter candidates"
-                            />
-                          </div>
-                          <div className="muted" style={{ marginTop: 6 }}>
-                            element: <span className="mono">{rebuild.element_name}</span> ·
-                            reason: <span className="mono">{rebuild.reason}</span>
-                          </div>
-                          {reasonDetail ? (
-                            <div
-                              className="muted"
-                              style={{
-                                marginTop: 6,
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 4
-                              }}
-                            >
-                              {partsMismatched.length ? (
-                                <div>
-                                  fingerprint mismatch:{" "}
-                                  <span className="mono">{partsMismatched.join(", ")}</span>
-                                </div>
-                              ) : null}
-                              {partsMissing.length ? (
-                                <div>
-                                  fingerprint parts missing:{" "}
-                                  <span className="mono">{partsMissing.join(", ")}</span>
-                                </div>
-                              ) : null}
-                              {missingElements.length ? (
-                                <div>
-                                  missing elements:{" "}
-                                  <span className="mono">{missingElements.join(", ")}</span>
-                                </div>
-                              ) : null}
-                              {assertionsFailed.length ? (
-                                <div>
-                                  assertions failed:{" "}
-                                  <span className="mono">{assertionsFailed.join(", ")}</span>
-                                </div>
-                              ) : null}
-                            </div>
-                          ) : null}
-                          {rebuildRecommendations.length ? (
-                            <div
-                              style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 6,
-                                marginTop: 10
-                              }}
-                            >
-                              <div className="muted">top recommendations</div>
-                              {rebuildRecommendations.slice(0, 10).map((c, idx) => (
-                                <button
-                                  key={`rec-${c.element_id ?? idx}`}
-                                  onClick={() => applyRebuildChoice(c)}
-                                >
-                                  {c.role} - {c.name} (score{" "}
-                                  {c.score_total?.toFixed?.(2) ?? c.score_total})
-                                </button>
-                              ))}
-                            </div>
-                          ) : null}
-                          <div
-                            style={{
-                              display: "flex",
-                              flexDirection: "column",
-                              gap: 6,
-                              marginTop: 10
-                            }}
-                          >
-                            {rebuildCandidates
-                              .filter((c) => {
-                                const text = `${c.role ?? ""} ${c.name ?? ""}`.toLowerCase();
-                                return rebuildFilter
-                                  ? text.includes(rebuildFilter.toLowerCase())
-                                  : true;
-                              })
-                              .slice(0, 50)
-                              .map((c, idx) => (
-                                <button
-                                  key={`${c.element_id ?? idx}`}
-                                  onClick={() => applyRebuildChoice(c)}
-                                >
-                                  {c.role} - {c.name}
-                                </button>
-                              ))}
-                          </div>
-                          {rebuildCandidates.length > 50 ? (
-                            <div className="muted" style={{ marginTop: 8 }}>
-                              showing first 50 candidates
-                            </div>
-                          ) : null}
-                        </div>
-                      ) : null}
                       <div className="card">
                         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                           <div>ActionLog tail</div>
@@ -4654,14 +6787,69 @@ export function App() {
     setShareImportError("");
     try {
       const pick = await nativeCall<PickPathResponse>("shell.pickFile", {
-        title: "Select Template Zip",
-        filter_name: "Integritellent Template",
-        filter_pattern: "*.integritellent-template.zip"
+        title: "Select Integritellent Share",
+        filter_name: "Integritellent Share",
+        filter_pattern: "*.integrishare;*.integritellent-template.zip"
       });
       if (pick.canceled || !pick.path) {
         return;
       }
-      await importTemplateZip(pick.path);
+      const importWorkspaceLayout = window.confirm(
+        "Import workspace layout?\nOK = import workspace layout\nCancel = skip workspace layout"
+      );
+      const importEnvMetadata = window.confirm(
+        "Import environment metadata?\nOK = import env metadata\nCancel = skip env metadata"
+      );
+      let importOfflineAssets = false;
+      let importWorkspaceSnapshots = false;
+      let importPaneSnapshots = false;
+      if (importWorkspaceLayout) {
+        importOfflineAssets = window.confirm(
+          "Import offline assets (MHTML/screenshots) with workspace layout?\nOK = import\nCancel = skip"
+        );
+        importWorkspaceSnapshots = window.confirm(
+          "Import workspace snapshots?\nOK = import\nCancel = skip"
+        );
+        importPaneSnapshots = window.confirm(
+          "Import pane snapshots?\nOK = import\nCancel = skip"
+        );
+      }
+
+      const selectedContentTypes: string[] = [];
+      if (importWorkspaceLayout) selectedContentTypes.push("workspace_layout");
+      if (importEnvMetadata) selectedContentTypes.push("env_metadata");
+      if (importOfflineAssets) selectedContentTypes.push("offline_assets");
+      if (importWorkspaceSnapshots) selectedContentTypes.push("snapshots_workspace");
+      if (importPaneSnapshots) selectedContentTypes.push("snapshots_pane");
+
+      if (!selectedContentTypes.length) {
+        setShareImportError("Import canceled: no content type selected.");
+        return;
+      }
+
+      const workspaceConflictPolicy: "copy" | "overwrite" = importWorkspaceLayout &&
+          window.confirm(
+            "Workspace name conflict policy:\nOK = overwrite existing workspace with same name\nCancel = import as new copy"
+          )
+        ? "overwrite"
+        : "copy";
+      let envConflictPolicy: "copy" = "copy";
+      if (importEnvMetadata) {
+        const continueImport = window.confirm(
+          "Environment conflicts are imported as NEW COPY by default.\nExisting environments are never overwritten in v1.\n\nContinue?"
+        );
+        if (!continueImport) {
+          setShareImportError("Import canceled before environment conflict handling.");
+          return;
+        }
+        envConflictPolicy = "copy";
+      }
+
+      await importTemplateZip(pick.path, {
+        selectedContentTypes,
+        workspaceConflictPolicy,
+        envConflictPolicy
+      });
     } catch (e) {
       setShareImportError((e as Error).message);
     } finally {
@@ -4669,12 +6857,24 @@ export function App() {
     }
   }
 
-  async function importTemplateZip(zipPath: string) {
+  async function importTemplateZip(zipPath: string, options?: ShareImportOptions) {
     const resp = await nativeCall<ShareImportResponse>("share.importTemplateSafe", {
-      zip_path: zipPath
+      zip_path: zipPath,
+      selected_content_types: options?.selectedContentTypes ?? [],
+      workspace_conflict_policy: options?.workspaceConflictPolicy ?? "copy",
+      env_conflict_policy: "copy"
     });
+    const importedTypes = Array.isArray(resp.imported_content_types)
+      ? resp.imported_content_types
+      : [];
+    const envPolicy =
+      typeof resp.env_conflict_policy_applied === "string"
+        ? resp.env_conflict_policy_applied
+        : "copy";
     setShareImportBanner(
-      "Imported template into a new workspace. Privacy defaults were respected."
+      importedTypes.length
+        ? `Imported share contents: ${importedTypes.join(", ")} (env conflicts: ${envPolicy})`
+        : "Imported share."
     );
     if (resp.workspace_id) {
       await nativeCall("workspace.switch", { workspace_id: resp.workspace_id });
@@ -4705,6 +6905,199 @@ export function App() {
     } catch {
       setDeveloperMode(prev);
     }
+  }
+
+  async function updateLocaleSetting(nextLocaleValue: string) {
+    const nextLocale = normalizeLocale(nextLocaleValue);
+    if (nextLocale === uiLocale) return;
+    const prevLocale = uiLocale;
+    const prevSchemaVersion = settingsSchemaVersion;
+    setUiLocale(nextLocale);
+    setLocaleRestartNeeded(true);
+    try {
+      const resp = await nativeCall<UiSettingsResponse>("app.setUiSettings", {
+        locale: nextLocale
+      });
+      const normalized = normalizeLocale(
+        typeof resp.locale === "string" ? resp.locale : nextLocale
+      );
+      setUiLocale(normalized);
+      if (typeof resp.settings_schema_version === "number") {
+        setSettingsSchemaVersion(Math.max(0, Math.floor(resp.settings_schema_version)));
+      }
+    } catch {
+      setUiLocale(prevLocale);
+      setSettingsSchemaVersion(prevSchemaVersion);
+      setLocaleRestartNeeded(false);
+    }
+  }
+
+  async function updateSearchEngineUrlTemplate(nextTemplate: string) {
+    const sanitized = nextTemplate.trim() || DEFAULT_SEARCH_ENGINE_URL_TEMPLATE;
+    const prev = searchEngineUrlTemplate;
+    setSearchEngineUrlTemplate(sanitized);
+    try {
+      await nativeCall("app.setUiSettings", { search_engine_url_template: sanitized });
+    } catch {
+      setSearchEngineUrlTemplate(prev);
+    }
+  }
+
+  async function updateMaxQueryCharsSetting(nextCap: number) {
+    const prev = maxQueryChars;
+    const sanitized = Math.max(64, Math.min(4096, Math.floor(nextCap)));
+    setMaxQueryChars(sanitized);
+    try {
+      await nativeCall("app.setUiSettings", { max_query_chars: sanitized });
+    } catch {
+      setMaxQueryChars(prev);
+    }
+  }
+
+  async function updateLinkOpenModeSetting(nextMode: LinkOpenMode) {
+    const mode: LinkOpenMode = nextMode === "here" ? "here" : "child";
+    const prev = linkOpenMode;
+    setLinkOpenMode(mode);
+    try {
+      await nativeCall("app.setUiSettings", { link_open_mode: mode });
+    } catch {
+      setLinkOpenMode(prev);
+    }
+  }
+
+  async function persistDockMru(next: string[]) {
+    const normalized = Array.from(new Set(next.filter((item) => item && item.trim().length > 0)))
+      .slice(0, 40);
+    setDockMru(normalized);
+    try {
+      await nativeCall("app.setUiSettings", { dock_mru: normalized });
+    } catch {
+      // Ignore persistence failures; the in-memory MRU still improves ranking this session.
+    }
+  }
+
+  async function refreshStorageGovernance() {
+    try {
+      const resp = await nativeCall<StorageGovernanceResponse>("storage.getGovernance");
+      if (resp.storage_governance) {
+        setStorageGovernance(resp.storage_governance);
+      }
+      if (resp.usage) {
+        setStorageUsage(resp.usage);
+      }
+      setStorageOverQuota(Boolean(resp.over_quota));
+      setStorageCandidates(Array.isArray(resp.candidates) ? resp.candidates : []);
+    } catch (e) {
+      setStorageError((e as Error).message);
+    }
+  }
+
+  async function applyStorageGovernanceSettings() {
+    setStorageBusy(true);
+    setStorageError("");
+    try {
+      const globalLimitMb = Math.max(1, parseInt(storageGlobalLimitMbDraft || "0", 10) || 2048);
+      const gcIntervalHours = Math.max(1, parseInt(storageGcIntervalHoursDraft || "0", 10) || 24);
+      const next: StorageGovernanceSettings = {
+        ...(storageGovernance ?? {}),
+        global_limit_bytes: globalLimitMb * 1024 * 1024,
+        gc_interval_hours: gcIntervalHours
+      };
+      await nativeCall("app.setUiSettings", { storage_governance: next });
+      await refreshStorageGovernance();
+    } catch (e) {
+      setStorageError((e as Error).message);
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function runStorageGc(approve: boolean, ignore: boolean) {
+    setStorageBusy(true);
+    setStorageError("");
+    try {
+      await nativeCall<StorageGovernanceResponse>("storage.runGc", {
+        approve,
+        ignore
+      });
+      await refreshStorageGovernance();
+      await loadUiSettings();
+    } catch (e) {
+      setStorageError((e as Error).message);
+    } finally {
+      setStorageBusy(false);
+    }
+  }
+
+  async function rememberDockCommand(commandId: string) {
+    if (!commandId) return;
+    const next = [commandId, ...dockMru.filter((id) => id !== commandId)];
+    await persistDockMru(next);
+  }
+
+  function closeDockPanel() {
+    setDockOpen(false);
+    setDockQuery("");
+    setDockActiveIndex(0);
+  }
+
+  async function executeDockCommand(command: DockCommand | null) {
+    if (!command) return;
+    await rememberDockCommand(command.id);
+    await command.run();
+  }
+
+  async function runDockCommand(command: DockCommand | null) {
+    if (!command) return;
+    await executeDockCommand(command);
+    closeDockPanel();
+  }
+
+  async function runDockCommandById(commandId: string) {
+    if (!commandId) return;
+    const command = dockCommands.find((entry) => entry.id === commandId) ?? null;
+    if (!command) return;
+    await executeDockCommand(command);
+  }
+
+  async function runNewtabQuery(paneId: string, rawQuery: string) {
+    const matches = rankDockMatches(dockCommands, rawQuery, dockMru);
+    if (matches.length) {
+      await executeDockCommand(matches[0]);
+      return;
+    }
+    const built = buildNavigationQuery(rawQuery, maxQueryChars);
+    if (!built.queryForNav) return;
+    if (built.truncated && !dockTruncateNoticeShown) {
+      setDockNotice(
+        `Query was truncated to ${built.maxChars} chars. You can change this in app://settings.`
+      );
+      setDockTruncateNoticeShown(true);
+    }
+    if (isLikelyUrlInput(built.queryForNav)) {
+      const normalized = normalizeUrlInput(built.queryForNav);
+      await rememberDockCommand("open-url");
+      await createTabFromPopup(normalized, paneId || undefined);
+      return;
+    }
+    const searchUrl = applySearchEngineTemplate(
+      searchEngineUrlTemplate,
+      built.queryForNav
+    );
+    await rememberDockCommand("search-web");
+    await createTabFromPopup(searchUrl, paneId || undefined);
+  }
+
+  async function submitDockQuery() {
+    setDockNotice("");
+    if (rankedDockCommands.length) {
+      const candidate = rankedDockCommands[dockActiveIndex] ?? rankedDockCommands[0];
+      await runDockCommand(candidate);
+      return;
+    }
+
+    await runNewtabQuery("", dockQuery);
+    closeDockPanel();
   }
 
   async function updateOfflineCacheMaxMb(nextValue: number) {
@@ -4845,7 +7238,7 @@ export function App() {
 
       let tabId = activeTabId;
       if (!tabId) {
-        const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
+        const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
           workspace_id: workspaceId,
           title_last: "New tab",
           url_last: url,
@@ -4854,22 +7247,18 @@ export function App() {
         });
         tabId = resp.tab.tab_id;
       } else {
-        await nativeCall("tab.update", { tab_id: tabId, url_last: url });
+        await nativeCall("desktop.updateTab", { tab_id: tabId, url_last: url });
       }
       if (!tabId) return;
 
-      await nativeCall("tab.setActive", { workspace_id: workspaceId, tab_id: tabId });
+      await nativeCall("desktop.setActiveTab", { workspace_id: workspaceId, tab_id: tabId });
 
       let paneId = workbenchPanes.find((pane) => pane.tab_id === tabId)?.pane_id;
       if (!paneId) {
-        let x = 40;
-        let y = 40;
-        if (canvasRef.current) {
-          const bounds = canvasRef.current.getBoundingClientRect();
-          x = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
-          y = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
-        }
-        const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("pane.create", {
+        const centered = centeredPaneWorldPosition();
+        const x = centered.x;
+        const y = centered.y;
+        const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
           workspace_id: workspaceId,
           tab_id: tabId,
           x,
@@ -4879,8 +7268,9 @@ export function App() {
           is_focused: true
         });
         paneId = resp.pane.pane_id;
+        await bindPaneToEnvironment(paneId, effectiveDefaultEnvId());
       } else {
-        await nativeCall("pane.focus", { workspace_id: workspaceId, pane_id: paneId });
+        await nativeCall("desktop.focusPane", { workspace_id: workspaceId, pane_id: paneId });
       }
 
       await loadWorkbenchState();
@@ -5154,6 +7544,65 @@ export function App() {
     }
   }
 
+  async function createPaneSnapshot(pane: WorkbenchPane, note = "") {
+    try {
+      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>("desktop.createPaneSnapshot", {
+        pane_id: pane.pane_id,
+        note: note || undefined
+      });
+      const snapshotId = resp?.snapshot_id ?? "";
+      if (snapshotId) {
+        setDockNotice(`Pane snapshot created: ${shortText(snapshotId, 12)}`);
+      } else {
+        setDockNotice("Pane snapshot created.");
+      }
+      return snapshotId;
+    } catch (e) {
+      const message = (e as Error).message;
+      setDockNotice(`Pane snapshot failed: ${message}`);
+      throw e;
+    }
+  }
+
+  async function restoreLatestPaneSnapshot(pane: WorkbenchPane) {
+    try {
+      const listResp = await nativeCall<{
+        ok: boolean;
+        rows?: Array<{
+          snapshot_id?: string;
+          created_at_ms?: number;
+          updated_at_ms?: number;
+        }>;
+      }>("desktop.listPaneSnapshots", {
+        pane_id: pane.pane_id
+      });
+      const rows = Array.isArray(listResp.rows) ? listResp.rows : [];
+      if (!rows.length) {
+        setDockNotice("No pane snapshots found for active pane.");
+        return;
+      }
+      rows.sort((a, b) => {
+        const aTs = a.updated_at_ms ?? a.created_at_ms ?? 0;
+        const bTs = b.updated_at_ms ?? b.created_at_ms ?? 0;
+        return bTs - aTs;
+      });
+      const latestId = rows[0]?.snapshot_id ?? "";
+      if (!latestId) {
+        setDockNotice("No valid pane snapshot id found.");
+        return;
+      }
+      await nativeCall("desktop.restorePaneSnapshot", {
+        pane_id: pane.pane_id,
+        snapshot_id: latestId
+      });
+      await loadWorkbenchState();
+      setDockNotice(`Restored pane snapshot: ${shortText(latestId, 12)}`);
+    } catch (e) {
+      setDockNotice(`Pane snapshot restore failed: ${(e as Error).message}`);
+      throw e;
+    }
+  }
+
   async function restoreSnapshot(snapshotId: string) {
     if (!snapshotId) return;
     setRestoreBusy(true);
@@ -5222,25 +7671,6 @@ export function App() {
     } catch (e) {
       setSnapshotListError((e as Error).message);
     }
-  }
-
-  async function runAdapter(startUrl: string) {
-    const r = await nativeCall("runAdapter", { adapter_id: "demo-site", start_url: startUrl });
-    setLastAdapterStartUrl(startUrl);
-    setAdapterRunObj(r);
-    setAdapterRunJson(JSON.stringify(r, null, 2));
-  }
-
-  async function applyRebuildChoice(c: any) {
-    const rr = await nativeCall("rebuildAdapter", {
-      adapter_id: rebuild.adapter_id,
-      element_name: rebuild.element_name,
-      role: c.role,
-      name: c.name,
-      start_url: lastAdapterStartUrl || url
-    });
-    setAdapterRunObj(rr);
-    setAdapterRunJson(JSON.stringify(rr, null, 2));
   }
 
   async function refreshWorkspaceView(viewId?: string) {
@@ -5519,283 +7949,79 @@ export function App() {
 
   return (
     <div className="app">
-      <div className="app-shell">
-        <aside className="sidebar">
-          <div className="sidebar-header">
-            <div className="brand">
-              <div className="brand-title">Integritellent</div>
-              <div className="brand-subtitle">Public v0</div>
-            </div>
-            {effectiveDeveloperMode ? <span className="dev-pill">Developer</span> : null}
-          </div>
-          <div className="sidebar-block workspace-switcher">
-            <div className="sidebar-block-header">
-              <div className="sidebar-title">Workspaces</div>
-              <button
-                className="mini-button"
-                onClick={() => void createWorkspace()}
-                disabled={workspaceCreating}
-              >
-                {workspaceCreating ? "..." : "New"}
-              </button>
-            </div>
-            <input
-              value={workspaceSearch}
-              onChange={(e) => setWorkspaceSearch(e.target.value)}
-              placeholder="Search workspaces"
-            />
-            <div className="workspace-list">
-              {filteredWorkspaces.map((workspace) => {
-                const isActive = workspace.workspace_id === activeWorkspaceId;
-                const lastOpened = workspace.last_opened_at_ms
-                  ? formatTs(workspace.last_opened_at_ms)
-                  : "";
-                return (
-                  <div
-                    key={workspace.workspace_id}
-                    className={`workspace-item ${isActive ? "active" : ""}`}
-                  >
-                    <button
-                      className="workspace-select"
-                      onClick={() => void switchWorkspace(workspace.workspace_id)}
-                    >
-                      <span className="workspace-name">{workspace.name}</span>
-                      {workspace.is_default ? (
-                        <span className="workspace-badge">Default</span>
-                      ) : null}
-                    </button>
-                    <div className="workspace-meta muted">
-                      {lastOpened ? `Opened ${lastOpened}` : "Not opened yet"}
-                    </div>
-                    <div className="workspace-actions">
-                      <button onClick={() => void renameWorkspace(workspace)}>Rename</button>
-                      <button onClick={() => void copyWorkspace(workspace)}>Copy</button>
-                      <button
-                        onClick={() => void setDefaultWorkspace(workspace.workspace_id)}
-                        disabled={workspace.is_default}
-                      >
-                        Set default
-                      </button>
-                      <button onClick={() => void deleteWorkspace(workspace)}>Delete</button>
-                    </div>
-                  </div>
-                );
-              })}
-              {!filteredWorkspaces.length ? (
-                <div className="muted" style={{ marginTop: 8 }}>
-                  No workspaces yet.
-                </div>
-              ) : null}
-            </div>
-            {workspaceActionError ? (
-              <div className="muted" style={{ marginTop: 6 }}>
-                {workspaceActionError}
-              </div>
-            ) : null}
-          </div>
-          <div className="sidebar-section">
-            <button
-              className="sidebar-section-header"
-              onClick={() => toggleSidebarSection("workbench")}
-            >
-              <span>Workbench</span>
-              <span className={`chevron ${sidebarSectionsOpen.workbench ? "open" : ""}`}>
-                &gt;
-              </span>
-            </button>
-            {sidebarSectionsOpen.workbench ? (
-              <div className="sidebar-section-body">
-                <button
-                  className={`sidebar-link ${activeSection === "Workbench" ? "active" : ""}`}
-                  onClick={() => setActiveSection("Workbench")}
-                >
-                  Open Workbench
-                </button>
-              </div>
-            ) : null}
-          </div>
-          <div className="sidebar-section">
-            <button
-              className="sidebar-section-header"
-              onClick={() => toggleSidebarSection("tabs")}
-            >
-              <span>Tabs</span>
-              <span className={`chevron ${sidebarSectionsOpen.tabs ? "open" : ""}`}>
-                &gt;
-              </span>
-            </button>
-            {sidebarSectionsOpen.tabs ? (
-              <div className="sidebar-section-body">
-                <button
-                  className="sidebar-link"
-                  onClick={() => void createWorkbenchTab()}
-                  disabled={!activeWorkspaceId}
-                >
-                  New tab
-                </button>
-                <div className="tab-list">
-                  {sortedWorkbenchTabs.map((tab) => {
-                    const hasPane = workbenchPanes.some((pane) => pane.tab_id === tab.tab_id);
-                    const isMinimized = !hasPane;
-                    const isTabEditing = tabTitleEdit?.tab_id === tab.tab_id;
-                    return (
-                      <div
-                        key={tab.tab_id}
-                        className={`tab-row ${activeTabId === tab.tab_id ? "active" : ""} ${isMinimized ? "minimized" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""} ${isTabEditing ? "editing" : ""
-                          }`}
-                        draggable={!isTabEditing}
-                        onDragStart={(event) => !isTabEditing && handleTabDragStart(tab.tab_id, event)}
-                        onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
-                        onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
-                        onDragEnd={handleTabDragEnd}
-                        onClick={() => !isTabEditing && void activateTabFromSidebar(tab.tab_id)}
-                      >
-                        <span
-                          className="tab-color"
-                          style={{ background: tab.color || "#94a3b8" }}
-                        />
-                        {isTabEditing ? (
-                          <input
-                            ref={tabTitleEditInputRef}
-                            className="tab-title-input"
-                            value={tabTitleEdit?.value ?? ""}
-                            onChange={(e) => updateTabTitleEditValue(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                void commitTabTitleEdit();
-                              } else if (e.key === "Escape") {
-                                e.preventDefault();
-                                clearTabTitleEdit();
-                              }
-                            }}
-                            onBlur={() => void commitTabTitleEdit()}
-                            onClick={(e) => e.stopPropagation()}
-                            spellCheck={false}
-                            aria-label="Edit URL"
-                            placeholder="https://example.com"
-                          />
-                        ) : (
-                          <span
-                            className="tab-title"
-                            onDoubleClick={(e) => {
-                              e.stopPropagation();
-                              beginTabTitleEdit(tab);
-                            }}
-                          >
-                            {tab.title_last || "Untitled tab"}
-                          </span>
-                        )}
-                        {isMinimized ? (
-                          <span className="status-dot minimized" title="Minimized (no pane)" />
-                        ) : null}
-                        <button
-                          className="tab-close"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void deleteTab(tab.tab_id);
-                          }}
-                        >
-                          x
-                        </button>
-                      </div>
-                    );
-                  })}
-                  {!sortedWorkbenchTabs.length ? (
-                    <div className="muted" style={{ marginTop: 6 }}>
-                      No tabs yet.
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-          </div>
-          <div className="sidebar-section">
-            <button
-              className="sidebar-section-header"
-              onClick={() => toggleSidebarSection("timeline")}
-            >
-              <span>Snapshots / Timeline</span>
-              <span className={`chevron ${sidebarSectionsOpen.timeline ? "open" : ""}`}>
-                &gt;
-              </span>
-            </button>
-            {sidebarSectionsOpen.timeline ? (
-              <div className="sidebar-section-body">
-                <button
-                  className={`sidebar-link ${activeSection === "Timeline" ? "active" : ""}`}
-                  onClick={() => setActiveSection("Timeline")}
-                >
-                  Open timeline
-                </button>
-                {snapshotLastId ? (
-                  <div className="muted sidebar-meta">
-                    Last snapshot: {shortText(snapshotLastId, 12)}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          <div className="sidebar-section">
-            <button
-              className="sidebar-section-header"
-              onClick={() => toggleSidebarSection("templates")}
-            >
-              <span>Templates</span>
-              <span className={`chevron ${sidebarSectionsOpen.templates ? "open" : ""}`}>
-                &gt;
-              </span>
-            </button>
-            {sidebarSectionsOpen.templates ? (
-              <div className="sidebar-section-body">
-                <button
-                  className={`sidebar-link ${activeSection === "Templates" ? "active" : ""}`}
-                  onClick={() => setActiveSection("Templates")}
-                >
-                  Open templates
-                </button>
-              </div>
-            ) : null}
-          </div>
-          {effectiveDeveloperMode ? (
-            <div className="sidebar-section">
-              <button className="sidebar-section-header" onClick={() => setActiveSection("Workspace")}>
-                <span>Workspace Data</span>
-                <span className="chevron open">&gt;</span>
-              </button>
-              <div className="sidebar-section-body">
-                <button
-                  className={`sidebar-link ${activeSection === "Workspace" ? "active" : ""}`}
-                  onClick={() => setActiveSection("Workspace")}
-                >
-                  Open workspace data
-                </button>
-              </div>
-            </div>
-          ) : null}
-          <div className="sidebar-footer">
-            <div className="section-title">Settings</div>
-            {settingsTabs.map((section) => (
-              <button
-                key={section}
-                className={`sidebar-link ${activeSection === "Settings" && settingsSection === section
-                  ? "active"
-                  : ""
-                  }`}
-                onClick={() => {
-                  setActiveSection("Settings");
-                  setSettingsSection(section);
-                }}
-              >
-                {settingsLabels[section]}
-              </button>
-            ))}
-          </div>
-        </aside>
+      <div className="app-shell" data-testid="desktop-root">
         <div className="main">
           <div className={contentClassName}>{tabContent}</div>
         </div>
       </div>
+      <button
+        className="command-dock-fab"
+        title="Open Command Dock (Ctrl/Cmd+K)"
+        onClick={() => {
+          setDockOpen(true);
+          setDockNotice("");
+        }}
+      >
+        SD
+      </button>
+      {dockOpen ? (
+        <div
+          className="command-dock-overlay"
+          onMouseDown={() => {
+            closeDockPanel();
+          }}
+        >
+          <div
+            className="command-dock"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="command-dock-title">Command Dock</div>
+            <input
+              ref={dockInputRef}
+              className="command-dock-input"
+              value={dockQuery}
+              onChange={(event) => {
+                setDockQuery(event.target.value);
+                setDockActiveIndex(0);
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void submitDockQuery();
+                }
+              }}
+              placeholder="Type command, URL, or search query"
+              spellCheck={false}
+            />
+            <div className="command-dock-list">
+              {rankedDockCommands.length ? (
+                rankedDockCommands.slice(0, 8).map((command, index) => (
+                  <button
+                    key={command.id}
+                    className={`command-dock-item ${index === dockActiveIndex ? "active" : ""}`}
+                    onMouseEnter={() => setDockActiveIndex(index)}
+                    onClick={() => {
+                      void runDockCommand(command);
+                    }}
+                  >
+                    <span>{command.label}</span>
+                  </button>
+                ))
+              ) : (
+                <div className="muted">
+                  Press Enter to open URL or search using your configured template.
+                </div>
+              )}
+            </div>
+            <div className="command-dock-footer muted">
+              <span>Mode: {linkOpenMode === "here" ? "Open Here" : "Open Child Pane"}</span>
+              <span> · </span>
+              <span>Search cap: {maxQueryChars}</span>
+            </div>
+            {dockNotice ? <div className="command-dock-notice">{dockNotice}</div> : null}
+          </div>
+        </div>
+      ) : null}
       {snapshotModalOpen ? (
         <div className="modal-backdrop">
           <div className="modal">
@@ -5878,3 +8104,4 @@ export function App() {
     </div>
   );
 }
+

@@ -2,11 +2,11 @@ Integritellent Quickstart
 
 1) Unzip the portable package.
 2) Launch Integritellent.exe.
-3) Create or switch workspaces from the sidebar.
-4) Add tabs, drag into the canvas to create panes, and arrange your Workbench.
-5) Use "Freeze" to capture offline snapshots (MHTML + screenshot).
-6) Offline preview is available on frozen tabs; panes stay live by default.
-7) Templates: Export/Import from Templates (privacy defaults are OFF).
-8) Timeline snapshots remain available for historical review.
+3) Open Command Dock (Ctrl/Cmd+K) and run "New Pane".
+4) Use the new pane entry (`app://newtab`) to open a URL, command, or search query.
+5) Pan and zoom the desktop camera to arrange panes.
+6) Use pane controls to minimize/close/restore with offline-first behavior.
+7) Use Share import/export for workspace transfer.
+8) Use Environments to isolate site sessions when needed.
 
-More guidance is available in README.md and docs/.
+For full details, see README.md and docs/.

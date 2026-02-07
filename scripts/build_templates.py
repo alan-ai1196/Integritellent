@@ -112,26 +112,28 @@ def write_template(root: pathlib.Path, spec):
     manifest_path.write_text(dump_canon(manifest), encoding="utf-8")
 
     readme = [
-        "# Integritellent Workbench Template",
+        "# Integritellent Template",
         "",
         f"Name: {spec['name']}",
         f"Description: {spec['description']}",
         "",
         "Includes:",
-        "- Canvas layout (panes + tabs)",
+        "- Canvas layout payload (legacy tabs/panes format for compatibility)",
         "- URLs: no",
         "- Scroll: no",
         "- Screenshot: no",
         "- MHTML: no",
         "",
-        "Import: Settings -> Share Defaults -> Import Template...",
+        "Import:",
+        "- Settings -> Share Defaults -> Import Template...",
         "",
     ]
     (tmpl_dir / "README_share.md").write_text("\n".join(readme), encoding="utf-8")
 
     share_card = [
-        f"Integritellent Workbench template: {spec['name']}",
-        "Canvas layout + tabs. Privacy-safe defaults (URLs/content off).",
+        f"Integritellent template: {spec['name']}",
+        "Desktop layout payload (legacy-compatible tabs/panes format).",
+        "Privacy defaults: URL/content export disabled.",
         "Import: Settings -> Share Defaults -> Import Template...",
         "",
     ]
@@ -173,19 +175,6 @@ def main():
                 {"tab_index": 0, "x": 40, "y": 40, "w": 380, "h": 240, "z": 1},
                 {"tab_index": 1, "x": 460, "y": 80, "w": 380, "h": 240, "z": 2},
                 {"tab_index": 2, "x": 240, "y": 320, "w": 420, "h": 260, "z": 3},
-            ],
-        },
-        {
-            "id": "demo-adapter",
-            "name": "Adapter Demo",
-            "description": "Notes for building and testing adapters.",
-            "tabs": [
-                {"title": "Checklist", "color": "#0ea5e9"},
-                {"title": "Test Targets", "color": "#ef4444"},
-            ],
-            "panes": [
-                {"tab_index": 0, "x": 60, "y": 50, "w": 420, "h": 280, "z": 1},
-                {"tab_index": 1, "x": 520, "y": 170, "w": 420, "h": 280, "z": 2},
             ],
         },
     ]

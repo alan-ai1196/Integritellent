@@ -16,6 +16,7 @@
 #include "app/operation_manager.h"
 #include "bridge/risk_policy.h"
 #include "include/cef_browser.h"
+#include "include/cef_request_context.h"
 
 namespace aw
 {
@@ -86,6 +87,12 @@ namespace aw
                           const std::string &target_url,
                           const std::string &disposition,
                           bool user_gesture);
+    void OnLinkClickRequested(const std::string &opener_pane_id,
+                              const std::string &target_url,
+                              const std::string &anchor_text,
+                              const std::string &source);
+    void InjectLinkCaptureScript(CefRefPtr<CefBrowser> browser,
+                                 const std::string &pane_id);
 
     LiveBrowserManager *live_manager() const { return live_manager_.get(); }
     aw::app::OfflineCacheManager *offline_cache_manager() const
@@ -130,6 +137,7 @@ namespace aw
     void DispatchExternalOpenUrl(const std::string &url);
     void PersistExternalOpenUrl(const std::string &url);
     void ActivateWindow();
+    CefRefPtr<CefRequestContext> GetOrCreateEnvRequestContext(const std::string &env_id);
 
     enum class ExternalCommandKind
     {
@@ -162,6 +170,9 @@ namespace aw
     std::unique_ptr<aw::app::OfflineCacheManager> offline_cache_manager_;
     bool exit_cache_pending_ = false;
     std::unordered_map<std::string, CefRefPtr<ClientHandler>> live_handlers_;
+    std::unordered_map<int, std::string> live_browser_id_to_pane_;
+    std::unordered_map<std::string, int> live_active_browser_id_by_pane_;
+    std::unordered_map<std::string, CefRefPtr<CefRequestContext>> env_request_contexts_;
     std::shared_ptr<store::StoreWorker> store_worker_;
     std::unique_ptr<integrations::LogIndexerService> log_indexer_;
     std::unique_ptr<integrations::Snapshotter> snapshotter_;

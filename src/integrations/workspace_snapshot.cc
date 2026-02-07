@@ -95,12 +95,31 @@ bool CreateSnapshotBlock(store::StoreApi& api,
     return false;
   }
 
+  std::string relation_from_id = kWorkspaceRootBlockId;
+  std::string relation_type = kWorkspaceSnapshotRelation;
+  std::string scope = params.scope.empty() ? "workspace" : params.scope;
+  if (scope == "pane") {
+    if (!params.scope_id || params.scope_id->empty()) {
+      if (error) *error = "pane scope requires scope_id";
+      return false;
+    }
+    relation_from_id = *params.scope_id;
+    relation_type = kPaneSnapshotRelation;
+  } else {
+    scope = "workspace";
+    if (params.scope_id && !params.scope_id->empty()) {
+      relation_from_id = *params.scope_id;
+    }
+  }
+
   store::PropertyMap props;
   if (!params.title.empty()) {
     props["_title"] = TextProp(params.title);
   }
   props["_kind"] = TextProp(params.kind);
   props["_reason"] = TextProp(params.reason);
+  props["_scope"] = TextProp(scope);
+  props["_scope_id"] = TextProp(relation_from_id);
   props["_pinned"] = BoolProp(params.pinned);
   if (params.note && !params.note->empty()) {
     props["_note"] = TextProp(*params.note);
@@ -121,7 +140,7 @@ bool CreateSnapshotBlock(store::StoreApi& api,
     return false;
   }
 
-  if (!api.AddRelation(kWorkspaceRootBlockId, snapshot_id, kWorkspaceSnapshotRelation,
+  if (!api.AddRelation(relation_from_id, snapshot_id, relation_type,
                        error)) {
     api.DeleteBlock(snapshot_id, false, nullptr);
     RemovePayloadFile(snapshot_id);

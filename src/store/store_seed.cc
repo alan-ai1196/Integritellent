@@ -177,11 +177,6 @@ bool SeedWorkspace(StoreApi& api, std::string* error) {
       {"_started_at", {{"type", "timestamp"}}},
       {"_ended_at", {{"type", "timestamp"}}},
   };
-  const nlohmann::json adapter_props = {
-      {"_title", {{"type", "text"}}},
-      {"_status", {{"type", "text"}}},
-      {"_origin", {{"type", "text"}}},
-  };
   const nlohmann::json page_props = {
       {"_title", {{"type", "text"}}},
   };
@@ -207,8 +202,6 @@ bool SeedWorkspace(StoreApi& api, std::string* error) {
        BuildSchemaJson("runs", "Runs", "run", "_title", runs_props)},
       {"rebuilds", "Rebuilds",
        BuildSchemaJson("rebuilds", "Rebuilds", "rebuild", "_title", rebuild_props)},
-      {"adapters", "Adapters",
-       BuildSchemaJson("adapters", "Adapters", "adapter", "_title", adapter_props)},
       {"pages", "Pages", BuildSchemaJson("pages", "Pages", "page", "_title", page_props)},
       {"snapshots", "Snapshots",
        BuildSchemaJson("snapshots", "Snapshots", "snapshot", "_title",
@@ -225,7 +218,6 @@ bool SeedWorkspace(StoreApi& api, std::string* error) {
       "_title", "_status", "_origin", "_url", "_started_at", "_ended_at"};
   const nlohmann::json rebuild_columns = {
       "_title", "_status", "_reason", "_patch_summary", "_started_at", "_ended_at"};
-  const nlohmann::json adapter_columns = {"_title", "_status", "_origin"};
   const nlohmann::json page_columns = {"_title"};
   const nlohmann::json snapshot_columns = {"_kind", "_reason", "_pinned", "_note"};
   const nlohmann::json empty_filters = nlohmann::json::array();
@@ -258,12 +250,6 @@ bool SeedWorkspace(StoreApi& api, std::string* error) {
        "table",
        BuildViewJson("rebuilds_all", "rebuilds", "All Rebuilds", "table",
                      rebuild_columns, empty_filters, sort_started_desc, 50)},
-      {"adapters_all",
-       "adapters",
-       "All Adapters",
-       "table",
-       BuildViewJson("adapters_all", "adapters", "All Adapters", "table",
-                     adapter_columns, empty_filters, sort_title_asc, 50)},
       {"pages_all",
        "pages",
        "All Pages",

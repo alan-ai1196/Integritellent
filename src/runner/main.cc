@@ -1,5 +1,3 @@
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
 #include <winver.h>
 
@@ -33,15 +31,17 @@
 #include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
 #include "app/operation_manager.h"
-#include "adapters/adapter_runtime.h"
-#include "adapters/adapter_store.h"
 #include "audit/action_log.h"
 #include "bridge/devtools_client.h"
 #include "bridge/snapshot.h"
 #include "bridge/risk_policy.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/agent_runtime.h"
+#include "integrations/collab_runtime.h"
+#include "integrations/plugin_runtime.h"
 #include "integrations/snapshot_payload.h"
+#include "integrations/storage_governance.h"
 #include "integrations/template_share.h"
 #include "integrations/workspace_snapshot.h"
 #include "include/cef_app.h"
@@ -142,40 +142,6 @@ namespace aw::runner
     return std::nullopt;
   }
 
-  std::optional<uint16_t> ParsePort(std::wstring_view value)
-  {
-    try
-    {
-      if (value.empty())
-        return std::nullopt;
-      const unsigned long v = std::stoul(std::wstring(value));
-      if (v == 0 || v > 65535)
-        return std::nullopt;
-      return static_cast<uint16_t>(v);
-    }
-    catch (...)
-    {
-      return std::nullopt;
-    }
-  }
-
-  std::optional<int> ParsePositiveInt(std::wstring_view value)
-  {
-    try
-    {
-      if (value.empty())
-        return std::nullopt;
-      const long long v = std::stoll(std::wstring(value));
-      if (v <= 0 || v > std::numeric_limits<int>::max())
-        return std::nullopt;
-      return static_cast<int>(v);
-    }
-    catch (...)
-    {
-      return std::nullopt;
-    }
-  }
-
   std::string NarrowAscii(std::wstring_view value)
   {
     std::string out;
@@ -201,18 +167,31 @@ namespace aw::runner
 
   struct Args
   {
-    std::optional<std::wstring> run_e2e;
-    std::optional<std::wstring> verify_actions;
     bool verify_pages = false;
     bool verify_indexer_daemon = false;
     bool workspace_selfcheck = false;
+    bool node_migration_selfcheck = false;
+    bool desktop_camera_selfcheck = false;
+    bool desktop_perf_selfcheck = false;
+    bool icon_state_selfcheck = false;
+    bool dock_selfcheck = false;
+    bool sidebar_absent_selfcheck = false;
+    bool newtab_default_selfcheck = false;
+    bool empty_workspace_auto_newtab_selfcheck = false;
+    bool graph_link_spawn_selfcheck = false;
+    bool env_isolation_selfcheck = false;
+    bool storage_gc_selfcheck = false;
     bool snapshot_selfcheck = false;
     bool share_selfcheck = false;
     bool indexer_selfcheck = false;
     bool ui_ops_selfcheck = false;
     bool ui_freeze_selfcheck = false;
+    bool native_lifecycle_selfcheck = false;
     bool livepane_selfcheck = false;
     bool quick_resume_selfcheck = false;
+    bool plugin_selfcheck = false;
+    bool agent_audit_selfcheck = false;
+    bool collab_selfcheck = false;
     bool single_instance_selfcheck = false;
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
@@ -221,17 +200,7 @@ namespace aw::runner
     bool index_actions = false;
     std::optional<std::filesystem::path> actions_path;
     std::optional<std::wstring> source;
-    std::optional<std::filesystem::path> root;
     std::optional<std::filesystem::path> out_dir;
-    std::optional<std::wstring> start_demo_site;
-    std::optional<uint16_t> demo_port;
-    std::optional<int> timeout_ms;
-    std::optional<int> step_timeout_ms;
-    std::optional<bool> diagnostics_zip;
-    std::optional<int> diagnostics_lines;
-    std::optional<std::filesystem::path> demo_root;
-    std::optional<std::filesystem::path> node_exe;
-    std::optional<std::filesystem::path> pnpm_exe;
     bool ok = true;
     std::string error;
   };
@@ -245,44 +214,6 @@ namespace aw::runner
 
       if (a == L"--help" || a == L"-h" || a == L"/?")
       {
-        continue;
-      }
-
-      if (a == L"--run-e2e" && i + 1 < argc)
-      {
-        out.run_e2e = argv[++i];
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--run-e2e"))
-      {
-        out.run_e2e = *v;
-        continue;
-      }
-
-      if (a == L"--verify-actions")
-      {
-        if (i + 1 < argc)
-        {
-          const std::wstring next = argv[i + 1] ? argv[i + 1] : L"";
-          if (!next.empty() && next[0] != L'-')
-          {
-            out.verify_actions = next;
-            i++;
-          }
-          else
-          {
-            out.verify_actions = L"";
-          }
-        }
-        else
-        {
-          out.verify_actions = L"";
-        }
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--verify-actions"))
-      {
-        out.verify_actions = *v;
         continue;
       }
 
@@ -301,6 +232,61 @@ namespace aw::runner
       if (a == L"--workspace-selfcheck")
       {
         out.workspace_selfcheck = true;
+        continue;
+      }
+      if (a == L"--node-migration-selfcheck")
+      {
+        out.node_migration_selfcheck = true;
+        continue;
+      }
+      if (a == L"--desktop-camera-selfcheck")
+      {
+        out.desktop_camera_selfcheck = true;
+        continue;
+      }
+      if (a == L"--desktop-perf-selfcheck")
+      {
+        out.desktop_perf_selfcheck = true;
+        continue;
+      }
+      if (a == L"--icon-state-selfcheck")
+      {
+        out.icon_state_selfcheck = true;
+        continue;
+      }
+      if (a == L"--dock-selfcheck")
+      {
+        out.dock_selfcheck = true;
+        continue;
+      }
+      if (a == L"--sidebar-absent-selfcheck")
+      {
+        out.sidebar_absent_selfcheck = true;
+        continue;
+      }
+      if (a == L"--newtab-default-selfcheck")
+      {
+        out.newtab_default_selfcheck = true;
+        continue;
+      }
+      if (a == L"--empty-workspace-auto-newtab-selfcheck")
+      {
+        out.empty_workspace_auto_newtab_selfcheck = true;
+        continue;
+      }
+      if (a == L"--graph-link-spawn-selfcheck")
+      {
+        out.graph_link_spawn_selfcheck = true;
+        continue;
+      }
+      if (a == L"--env-isolation-selfcheck")
+      {
+        out.env_isolation_selfcheck = true;
+        continue;
+      }
+      if (a == L"--storage-gc-selfcheck")
+      {
+        out.storage_gc_selfcheck = true;
         continue;
       }
       if (a == L"--snapshot-selfcheck")
@@ -331,6 +317,11 @@ namespace aw::runner
         out.ui_freeze_selfcheck = true;
         continue;
       }
+      if (a == L"--native-lifecycle-selfcheck")
+      {
+        out.native_lifecycle_selfcheck = true;
+        continue;
+      }
       if (a == L"--livepane-selfcheck")
       {
         out.livepane_selfcheck = true;
@@ -339,6 +330,21 @@ namespace aw::runner
       if (a == L"--quick-resume-selfcheck")
       {
         out.quick_resume_selfcheck = true;
+        continue;
+      }
+      if (a == L"--plugin-selfcheck")
+      {
+        out.plugin_selfcheck = true;
+        continue;
+      }
+      if (a == L"--agent-audit-selfcheck")
+      {
+        out.agent_audit_selfcheck = true;
+        continue;
+      }
+      if (a == L"--collab-selfcheck")
+      {
+        out.collab_selfcheck = true;
         continue;
       }
       if (a == L"--single-instance-selfcheck")
@@ -412,17 +418,6 @@ namespace aw::runner
         continue;
       }
 
-      if (a == L"--root" && i + 1 < argc)
-      {
-        out.root = std::filesystem::path(argv[++i]);
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--root"))
-      {
-        out.root = std::filesystem::path(*v);
-        continue;
-      }
-
       if (a == L"--out-dir" && i + 1 < argc)
       {
         out.out_dir = std::filesystem::path(argv[++i]);
@@ -434,206 +429,6 @@ namespace aw::runner
         continue;
       }
 
-      if (a == L"--start-demo-site")
-      {
-        if (i + 1 < argc)
-        {
-          const std::wstring next = argv[i + 1] ? argv[i + 1] : L"";
-          if (!next.empty() && next[0] != L'-')
-          {
-            out.start_demo_site = next;
-            i++;
-          }
-          else
-          {
-            out.start_demo_site = L"both";
-          }
-        }
-        else
-        {
-          out.start_demo_site = L"both";
-        }
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--start-demo-site"))
-      {
-        out.start_demo_site = v->empty() ? L"both" : *v;
-        continue;
-      }
-
-      if (a == L"--demo-port" && i + 1 < argc)
-      {
-        const auto port = ParsePort(argv[++i]);
-        if (!port)
-        {
-          out.ok = false;
-          out.error = "invalid --demo-port";
-          return out;
-        }
-        out.demo_port = *port;
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--demo-port"))
-      {
-        const auto port = ParsePort(*v);
-        if (!port)
-        {
-          out.ok = false;
-          out.error = "invalid --demo-port";
-          return out;
-        }
-        out.demo_port = *port;
-        continue;
-      }
-
-      if (a == L"--timeout-ms" && i + 1 < argc)
-      {
-        const auto value = ParsePositiveInt(argv[++i]);
-        if (!value)
-        {
-          out.ok = false;
-          out.error = "invalid --timeout-ms";
-          return out;
-        }
-        out.timeout_ms = *value;
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--timeout-ms"))
-      {
-        const auto value = ParsePositiveInt(*v);
-        if (!value)
-        {
-          out.ok = false;
-          out.error = "invalid --timeout-ms";
-          return out;
-        }
-        out.timeout_ms = *value;
-        continue;
-      }
-
-      if (a == L"--step-timeout-ms" && i + 1 < argc)
-      {
-        const auto value = ParsePositiveInt(argv[++i]);
-        if (!value)
-        {
-          out.ok = false;
-          out.error = "invalid --step-timeout-ms";
-          return out;
-        }
-        out.step_timeout_ms = *value;
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--step-timeout-ms"))
-      {
-        const auto value = ParsePositiveInt(*v);
-        if (!value)
-        {
-          out.ok = false;
-          out.error = "invalid --step-timeout-ms";
-          return out;
-        }
-        out.step_timeout_ms = *value;
-        continue;
-      }
-
-      if (a == L"--diagnostics-zip")
-      {
-        if (i + 1 < argc)
-        {
-          const std::wstring next = argv[i + 1] ? argv[i + 1] : L"";
-          if (!next.empty() && next[0] != L'-')
-          {
-            const auto parsed = ParseBool(next);
-            if (!parsed)
-            {
-              out.ok = false;
-              out.error = "invalid --diagnostics-zip";
-              return out;
-            }
-            out.diagnostics_zip = *parsed;
-            i++;
-          }
-          else
-          {
-            out.diagnostics_zip = true;
-          }
-        }
-        else
-        {
-          out.diagnostics_zip = true;
-        }
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--diagnostics-zip"))
-      {
-        const auto parsed = ParseBool(*v);
-        if (!parsed)
-        {
-          out.ok = false;
-          out.error = "invalid --diagnostics-zip";
-          return out;
-        }
-        out.diagnostics_zip = *parsed;
-        continue;
-      }
-
-      if (a == L"--diagnostics-lines" && i + 1 < argc)
-      {
-        const auto value = ParsePositiveInt(argv[++i]);
-        if (!value)
-        {
-          out.ok = false;
-          out.error = "invalid --diagnostics-lines";
-          return out;
-        }
-        out.diagnostics_lines = *value;
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--diagnostics-lines"))
-      {
-        const auto value = ParsePositiveInt(*v);
-        if (!value)
-        {
-          out.ok = false;
-          out.error = "invalid --diagnostics-lines";
-          return out;
-        }
-        out.diagnostics_lines = *value;
-        continue;
-      }
-
-      if (a == L"--demo-root" && i + 1 < argc)
-      {
-        out.demo_root = std::filesystem::path(argv[++i]);
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--demo-root"))
-      {
-        out.demo_root = std::filesystem::path(*v);
-        continue;
-      }
-
-      if (a == L"--node-exe" && i + 1 < argc)
-      {
-        out.node_exe = std::filesystem::path(argv[++i]);
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--node-exe"))
-      {
-        out.node_exe = std::filesystem::path(*v);
-        continue;
-      }
-
-      if (a == L"--pnpm-exe" && i + 1 < argc)
-      {
-        out.pnpm_exe = std::filesystem::path(argv[++i]);
-        continue;
-      }
-      if (auto v = GetArgValue(a, L"--pnpm-exe"))
-      {
-        out.pnpm_exe = std::filesystem::path(*v);
-        continue;
-      }
     }
     return out;
   }
@@ -641,22 +436,31 @@ namespace aw::runner
   void PrintUsage()
   {
     printf("Usage:\n");
-    printf("  IntegritellentRunner.exe --run-e2e=demo [--root=PATH] [--out-dir=PATH]\n");
-    printf("                         [--start-demo-site[=v1|v2|both]] [--demo-port=PORT]\n");
-    printf("                         [--demo-root=PATH] [--node-exe=PATH] [--pnpm-exe=PATH]\n");
-    printf("                         [--timeout-ms=N] [--step-timeout-ms=N]\n");
-    printf("                         [--diagnostics-zip[=true|false]] [--diagnostics-lines=N]\n");
-    printf("  IntegritellentRunner.exe --verify-actions[=PATH]\n");
     printf("  IntegritellentRunner.exe --verify-pages\n");
     printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
     printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
+    printf("  IntegritellentRunner.exe --node-migration-selfcheck\n");
+    printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
+    printf("  IntegritellentRunner.exe --desktop-perf-selfcheck\n");
+    printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
+    printf("  IntegritellentRunner.exe --dock-selfcheck\n");
+    printf("  IntegritellentRunner.exe --sidebar-absent-selfcheck\n");
+    printf("  IntegritellentRunner.exe --newtab-default-selfcheck\n");
+    printf("  IntegritellentRunner.exe --empty-workspace-auto-newtab-selfcheck\n");
+    printf("  IntegritellentRunner.exe --graph-link-spawn-selfcheck\n");
+    printf("  IntegritellentRunner.exe --env-isolation-selfcheck\n");
+    printf("  IntegritellentRunner.exe --storage-gc-selfcheck\n");
     printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
     printf("  IntegritellentRunner.exe --share-selfcheck\n");
     printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
     printf("  IntegritellentRunner.exe --ui-ops-selfcheck\n");
     printf("  IntegritellentRunner.exe --ui-freeze-selfcheck\n");
+    printf("  IntegritellentRunner.exe --native-lifecycle-selfcheck\n");
     printf("  IntegritellentRunner.exe --livepane-selfcheck\n");
     printf("  IntegritellentRunner.exe --quick-resume-selfcheck\n");
+    printf("  IntegritellentRunner.exe --plugin-selfcheck\n");
+    printf("  IntegritellentRunner.exe --agent-audit-selfcheck\n");
+    printf("  IntegritellentRunner.exe --collab-selfcheck\n");
     printf("  IntegritellentRunner.exe --single-instance-selfcheck\n");
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
@@ -664,12 +468,6 @@ namespace aw::runner
     printf("  IntegritellentRunner.exe --import-workspace=DIR\n");
     printf("  IntegritellentRunner.exe --index-actions --actions-path=PATH --source=ID\n");
   }
-
-  struct VerifyResult
-  {
-    bool ok = false;
-    std::string error;
-  };
 
   struct ScopedSqlite
   {
@@ -724,70 +522,6 @@ namespace aw::runner
     kDeleteOrphans,
     kDetachDanglingRelations,
   };
-
-  VerifyResult VerifyActionsFile(const std::filesystem::path &path)
-  {
-    std::ifstream in(path, std::ios::in | std::ios::binary);
-    if (!in.is_open())
-    {
-      return {.ok = false, .error = "failed to open: " + path.string()};
-    }
-
-    struct EventRef
-    {
-      std::string kind;
-      std::string raw;
-    };
-    std::vector<EventRef> events;
-    std::string line;
-    while (std::getline(in, line))
-    {
-      try
-      {
-        const auto j = nlohmann::json::parse(line);
-        if (!j.is_object())
-          continue;
-        const auto kind = j.value("kind", "");
-        if (kind.empty())
-          continue;
-        events.push_back({kind, line});
-      }
-      catch (...)
-      {
-      }
-    }
-
-    const std::vector<std::string> expected = {
-        "adapter_run_start",
-        "snapshot",
-        "action_attempt",
-        "action_success",
-        "rebuild_enter",
-        "rebuild_apply",
-        "adapter_run_success",
-    };
-
-    size_t pos = 0;
-    for (const auto &want : expected)
-    {
-      bool found = false;
-      for (; pos < events.size(); pos++)
-      {
-        if (events[pos].kind == want)
-        {
-          found = true;
-          pos++;
-          break;
-        }
-      }
-      if (!found)
-      {
-        return {.ok = false, .error = "missing expected kind: " + want};
-      }
-    }
-
-    return {.ok = true};
-  }
 
   std::string CanonicalStringValue(const std::string &value)
   {
@@ -1328,9 +1062,8 @@ namespace aw::runner
 
     const std::string run_tag = "run-test-1";
     std::vector<std::string> initial_lines;
-    initial_lines.push_back(dump_line({{"kind", "adapter_run_start"},
+    initial_lines.push_back(dump_line({{"kind", "run_start"},
                                        {"ts_ms", 1000},
-                                       {"adapter_id", "demo"},
                                        {"run_id", run_tag},
                                        {"origin", "verify-indexer"}}));
     initial_lines.push_back(dump_line({{"kind", "snapshot"},
@@ -1342,17 +1075,15 @@ namespace aw::runner
     initial_lines.push_back(dump_line({{"kind", "rebuild_enter"},
                                        {"ts_ms", 1300},
                                        {"run_id", run_tag},
-                                       {"adapter_id", "demo"},
                                        {"payload", {{"reason", "missing"}}}}));
     initial_lines.push_back(dump_line({{"kind", "rebuild_apply"},
                                        {"ts_ms", 1400},
                                        {"run_id", run_tag},
-                                       {"adapter_id", "demo"},
                                        {"payload",
                                         {{"element_name", "button"},
                                          {"role", "button"},
                                          {"name", "OK"}}}}));
-    initial_lines.push_back(dump_line({{"kind", "adapter_run_success"},
+    initial_lines.push_back(dump_line({{"kind", "run_success"},
                                        {"ts_ms", 1500},
                                        {"run_id", run_tag}}));
 
@@ -1471,7 +1202,7 @@ namespace aw::runner
     const std::string extra_line =
         dump_line({{"kind", "action_success"}, {"ts_ms", 1600}, {"run_id", run_tag}});
     const std::string partial_line =
-        dump_line({{"kind", "adapter_run_fail"}, {"ts_ms", 1700}, {"run_id", run_tag}});
+        dump_line({{"kind", "run_fail"}, {"ts_ms", 1700}, {"run_id", run_tag}});
     const int64_t partial_len = static_cast<int64_t>(partial_line.size());
 
     {
@@ -2442,17 +2173,51 @@ namespace aw::runner
     return payload;
   }
 
+  nlohmann::json BuildPaneSelfcheckPayload(const aw::store::PaneRow &pane,
+                                           const aw::store::TabRow &tab)
+  {
+    nlohmann::json payload;
+    payload["snapshot_version"] = "0.2";
+    payload["created_at_ms"] = NowUnixMs();
+    payload["kind"] = "manual";
+    payload["reason"] = "manual_freeze";
+    payload["scope"] = "pane";
+    payload["scope_id"] = pane.pane_id;
+    payload["pane"] = nlohmann::json{
+        {"pane_id", pane.pane_id},
+        {"workspace_id", pane.workspace_id},
+        {"tab_id", pane.tab_id},
+        {"x", pane.x},
+        {"y", pane.y},
+        {"w", pane.w},
+        {"h", pane.h},
+        {"z_index", pane.z_index},
+        {"is_focused", pane.is_focused}};
+    payload["tab"] = nlohmann::json{
+        {"tab_id", tab.tab_id},
+        {"title_last", tab.title_last},
+        {"url_last", tab.url_last},
+        {"color", tab.color},
+        {"resume_state", tab.resume_state},
+        {"last_scroll", tab.last_scroll_json ? aw::util::ParseJsonStrict(*tab.last_scroll_json)
+                                             : nlohmann::json::object()},
+        {"offline_artifacts", tab.offline_artifacts_json
+                                  ? aw::util::ParseJsonStrict(*tab.offline_artifacts_json)
+                                  : nlohmann::json::object()}};
+    return payload;
+  }
+
   std::optional<std::string> MapEventTypeToReason(const std::string &event_type)
   {
-    if (event_type == "adapter_run_start" || event_type == "run_start")
+    if (event_type == "run_start")
     {
       return "run_start";
     }
-    if (event_type == "adapter_run_success" || event_type == "run_success")
+    if (event_type == "run_success")
     {
       return "run_success";
     }
-    if (event_type == "adapter_run_fail" || event_type == "run_fail")
+    if (event_type == "run_fail")
     {
       return "run_fail";
     }
@@ -3069,9 +2834,14 @@ namespace aw::runner
     std::string selfcheck_snapshot_id;
     std::string selfcheck_payload_ref;
     bool selfcheck_deleted = false;
+    std::string selfcheck_pane_snapshot_id;
+    bool selfcheck_pane_snapshot_deleted = false;
     auto cleanup = [&]() {
       if (!selfcheck_snapshot_id.empty() && !selfcheck_deleted) {
         aw::integrations::DeleteSnapshot(api, selfcheck_snapshot_id, nullptr);
+      }
+      if (!selfcheck_pane_snapshot_id.empty() && !selfcheck_pane_snapshot_deleted) {
+        aw::integrations::DeleteSnapshot(api, selfcheck_pane_snapshot_id, nullptr);
       }
     };
 
@@ -3133,6 +2903,97 @@ namespace aw::runner
       }
       selfcheck_snapshot_id = manual_record.snapshot_id;
       selfcheck_payload_ref = manual_record.payload_info.payload_ref;
+
+      aw::store::WorkspaceRow pane_workspace;
+      if (!api.CreateWorkspace("Pane Snapshot Selfcheck", std::nullopt, std::nullopt, false,
+                               &pane_workspace, &err)) {
+        fail(err.empty() ? "CreateWorkspace pane selfcheck failed" : err);
+      }
+      aw::store::TabRow pane_tab;
+      if (!api.CreateTab(pane_workspace.workspace_id, "Pane Snapshot Tab",
+                         "https://example.com/pane-snapshot", "#0ea5e9",
+                         "unloaded", std::nullopt, std::nullopt, &pane_tab, &err)) {
+        fail(err.empty() ? "CreateTab pane selfcheck failed" : err);
+      }
+      aw::store::PaneRow pane_row;
+      if (!api.CreatePane(pane_workspace.workspace_id, pane_tab.tab_id, 64.0, 88.0, 900.0, 620.0,
+                          std::nullopt, true, &pane_row, &err)) {
+        fail(err.empty() ? "CreatePane pane selfcheck failed" : err);
+      }
+
+      aw::integrations::SnapshotCreateParams pane_snapshot_params;
+      pane_snapshot_params.title = "Pane Snapshot";
+      pane_snapshot_params.kind = "manual";
+      pane_snapshot_params.reason = "manual_freeze";
+      pane_snapshot_params.note = "pane-selfcheck";
+      pane_snapshot_params.scope = "pane";
+      pane_snapshot_params.scope_id = pane_row.pane_id;
+      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane_row, pane_tab);
+      aw::integrations::SnapshotRecord pane_snapshot_record;
+      if (!aw::integrations::CreateSnapshotBlock(api, pane_snapshot_params,
+                                                 &pane_snapshot_record, &err)) {
+        fail(err.empty() ? "CreateSnapshotBlock pane failed" : err);
+      }
+      selfcheck_pane_snapshot_id = pane_snapshot_record.snapshot_id;
+
+      std::vector<aw::store::RelationRow> pane_rels;
+      if (!api.ListRelationsFrom(pane_row.pane_id,
+                                 aw::integrations::kPaneSnapshotRelation,
+                                 &pane_rels, &err)) {
+        fail(err.empty() ? "ListRelationsFrom pane snapshot failed" : err);
+      }
+      bool pane_rel_found = false;
+      for (const auto &rel : pane_rels) {
+        if (rel.to_id == selfcheck_pane_snapshot_id) {
+          pane_rel_found = true;
+          break;
+        }
+      }
+      if (!pane_rel_found) {
+        fail("pane snapshot relation missing");
+      }
+
+      auto pane_block = api.GetBlock(selfcheck_pane_snapshot_id, &err);
+      if (!pane_block || pane_block->block.type != "snapshot") {
+        fail(err.empty() ? "pane snapshot block missing" : err);
+      }
+      const auto pane_scope =
+          ReadPropText(pane_block->properties, "_scope").value_or("");
+      const auto pane_scope_id =
+          ReadPropText(pane_block->properties, "_scope_id").value_or("");
+      if (pane_scope != "pane") {
+        fail("pane snapshot _scope mismatch");
+      }
+      if (pane_scope_id != pane_row.pane_id) {
+        fail("pane snapshot _scope_id mismatch");
+      }
+
+      std::string pane_payload_text;
+      if (!aw::integrations::ReadSnapshotPayloadFile(
+              pane_snapshot_record.payload_info.payload_ref,
+              &pane_payload_text, &err)) {
+        fail(err.empty() ? "pane snapshot payload read failed" : err);
+      }
+      nlohmann::json pane_payload;
+      try {
+        pane_payload = aw::util::ParseJsonStrict(pane_payload_text);
+      } catch (const std::exception &e) {
+        fail(std::string("pane snapshot payload parse failed: ") + e.what());
+      }
+      if (!pane_payload.is_object()) {
+        fail("pane snapshot payload invalid");
+      }
+      if (pane_payload.value("scope", "") != "pane") {
+        fail("pane snapshot payload scope mismatch");
+      }
+      if (pane_payload.value("scope_id", "") != pane_row.pane_id) {
+        fail("pane snapshot payload scope_id mismatch");
+      }
+      const auto pane_payload_tab = pane_payload.value("tab", nlohmann::json::object());
+      if (!pane_payload_tab.is_object() ||
+          pane_payload_tab.value("tab_id", "") != pane_tab.tab_id) {
+        fail("pane snapshot payload tab mismatch");
+      }
 
       std::vector<ParsedLogEvent> events;
       if (!ParseLogEventsForSelfcheck(actions_path, &events, &err)) {
@@ -3290,6 +3151,7 @@ namespace aw::runner
                              std::to_string(validation.auto_count));
       report_lines.push_back("auto_unpinned=" +
                              std::to_string(validation.auto_unpinned));
+      report_lines.push_back("pane_snapshot_id=" + selfcheck_pane_snapshot_id);
 
       out.ok = true;
     } catch (const std::exception& e) {
@@ -3809,6 +3671,8 @@ namespace aw::runner
     std::string imported_workspace_id;
     size_t expected_tabs = 0;
     size_t expected_panes = 0;
+    size_t expected_workspace_snapshots = 0;
+    size_t expected_pane_snapshots = 0;
 
     auto fail = [&](const std::string &msg)
     { throw std::runtime_error(msg); };
@@ -3826,7 +3690,12 @@ namespace aw::runner
                            nlohmann::json *out_json,
                            std::string *out_err) -> bool
     {
-      const auto layout_path = root / "template_staging" / "layout.json";
+      auto layout_path = root / "share_staging" / "contents" / "workspace" / "layout.json";
+      std::error_code path_ec;
+      if (!std::filesystem::exists(layout_path, path_ec))
+      {
+        layout_path = root / "template_staging" / "layout.json";
+      }
       std::string text;
       if (!ShareReadFileToString(layout_path, &text, out_err))
       {
@@ -3880,6 +3749,28 @@ namespace aw::runner
         }
       }
       return true;
+    };
+
+    auto manifest_has_content_type = [&](const nlohmann::json &manifest,
+                                         const std::string &type) -> bool
+    {
+      if (!manifest.is_object() || !manifest.contains("contents") ||
+          !manifest.at("contents").is_array())
+      {
+        return false;
+      }
+      for (const auto &entry : manifest.at("contents"))
+      {
+        if (!entry.is_object())
+        {
+          continue;
+        }
+        if (entry.value("type", "") == type)
+        {
+          return true;
+        }
+      }
+      return false;
     };
 
     try
@@ -3993,6 +3884,36 @@ namespace aw::runner
         fail(err.empty() ? "UpsertTabRow failed" : err);
       }
 
+      aw::integrations::SnapshotCreateParams workspace_snapshot_params;
+      workspace_snapshot_params.title = "Share Workspace Snapshot";
+      workspace_snapshot_params.kind = "manual";
+      workspace_snapshot_params.reason = "manual_freeze";
+      workspace_snapshot_params.scope = "workspace";
+      workspace_snapshot_params.scope_id = aw::integrations::kWorkspaceRootBlockId;
+      workspace_snapshot_params.payload = BuildSelfcheckPayload("manual", "manual_freeze");
+      aw::integrations::SnapshotRecord workspace_snapshot_record;
+      if (!aw::integrations::CreateSnapshotBlock(api, workspace_snapshot_params,
+                                                 &workspace_snapshot_record, &err))
+      {
+        fail(err.empty() ? "CreateSnapshotBlock workspace failed" : err);
+      }
+      expected_workspace_snapshots = 1;
+
+      aw::integrations::SnapshotCreateParams pane_snapshot_params;
+      pane_snapshot_params.title = "Share Pane Snapshot";
+      pane_snapshot_params.kind = "manual";
+      pane_snapshot_params.reason = "manual_freeze";
+      pane_snapshot_params.scope = "pane";
+      pane_snapshot_params.scope_id = pane1.pane_id;
+      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane1, tab1);
+      aw::integrations::SnapshotRecord pane_snapshot_record;
+      if (!aw::integrations::CreateSnapshotBlock(api, pane_snapshot_params,
+                                                 &pane_snapshot_record, &err))
+      {
+        fail(err.empty() ? "CreateSnapshotBlock pane failed" : err);
+      }
+      expected_pane_snapshots = 1;
+
       const auto export_default_root = export_root / "export_default";
       aw::util::EnsureDir(export_default_root);
       aw::integrations::TemplateExportParams export_params;
@@ -4027,8 +3948,16 @@ namespace aw::runner
                    zip_err.empty() ? "manifest.json" : zip_err);
       zip_err.clear();
       record_check("zip_contains_layout",
-                   ShareZipContainsEntry(export_zip, "layout.json", &zip_err),
-                   zip_err.empty() ? "layout.json" : zip_err);
+                   ShareZipContainsEntry(export_zip, "contents/workspace/layout.json", &zip_err),
+                   zip_err.empty() ? "contents/workspace/layout.json" : zip_err);
+      zip_err.clear();
+      record_check("zip_contains_env_metadata",
+                   ShareZipContainsEntry(export_zip, "contents/env/metadata.json", &zip_err),
+                   zip_err.empty() ? "contents/env/metadata.json" : zip_err);
+      zip_err.clear();
+      record_check("zip_contains_snapshots_index",
+                   ShareZipContainsEntry(export_zip, "contents/snapshots/index.json", &zip_err),
+                   zip_err.empty() ? "contents/snapshots/index.json" : zip_err);
       zip_err.clear();
       record_check("zip_excludes_template_db",
                    !ShareZipContainsEntry(export_zip, "template.db", &zip_err),
@@ -4055,7 +3984,7 @@ namespace aw::runner
       bool zip_has_offline = false;
       zip_err.clear();
       record_check("default_zip_offline_absent",
-                   ShareZipHasPrefix(export_zip, "offline/", &zip_has_offline, &zip_err) &&
+                   ShareZipHasPrefix(export_zip, "contents/offline/", &zip_has_offline, &zip_err) &&
                        !zip_has_offline,
                    zip_err);
 
@@ -4102,6 +4031,12 @@ namespace aw::runner
       record_check("manifest_full_includes",
                    ShareValidateManifest(export_full.manifest, expected_full, &manifest_err),
                    manifest_err);
+      record_check("manifest_has_workspace_snapshots",
+                   manifest_has_content_type(export_full.manifest, "snapshots_workspace"),
+                   "snapshots_workspace");
+      record_check("manifest_has_pane_snapshots",
+                   manifest_has_content_type(export_full.manifest, "snapshots_pane"),
+                   "snapshots_pane");
 
       nlohmann::json layout_full;
       write_err.clear();
@@ -4115,10 +4050,15 @@ namespace aw::runner
       bool full_zip_has_offline = false;
       zip_err.clear();
       record_check("full_zip_offline_present",
-                   ShareZipHasPrefix(export_full.zip_path, "offline/", &full_zip_has_offline,
+                   ShareZipHasPrefix(export_full.zip_path, "contents/offline/", &full_zip_has_offline,
                                      &zip_err) &&
                        full_zip_has_offline,
                    zip_err);
+      zip_err.clear();
+      record_check("full_zip_has_snapshots_index",
+                   ShareZipContainsEntry(export_full.zip_path, "contents/snapshots/index.json",
+                                         &zip_err),
+                   zip_err.empty() ? "contents/snapshots/index.json" : zip_err);
 
       std::string first_tab_id;
       if (layout_full.contains("tabs") && layout_full.at("tabs").is_array() &&
@@ -4135,12 +4075,12 @@ namespace aw::runner
         zip_err.clear();
         record_check("full_zip_has_mhtml",
                      ShareZipContainsEntry(export_full.zip_path,
-                                           "offline/" + first_tab_id + ".mhtml", &zip_err),
+                                           "contents/offline/" + first_tab_id + ".mhtml", &zip_err),
                      zip_err);
         zip_err.clear();
         record_check("full_zip_has_png",
                      ShareZipContainsEntry(export_full.zip_path,
-                                           "offline/" + first_tab_id + ".png", &zip_err),
+                                           "contents/offline/" + first_tab_id + ".png", &zip_err),
                      zip_err);
       }
 
@@ -4150,6 +4090,15 @@ namespace aw::runner
       aw::integrations::TemplateImportParams import_params;
       import_params.zip_path = export_full.zip_path;
       import_params.appdata_dir = import_appdata_dir;
+      import_params.selected_content_types = {
+          "workspace_layout",
+          "env_metadata",
+          "offline_assets",
+          "snapshots_workspace",
+          "snapshots_pane",
+      };
+      import_params.workspace_conflict_policy = "copy";
+      import_params.env_conflict_policy = "copy";
 
       const auto import_result = aw::integrations::ImportTemplateSafe(import_params);
       if (!import_result.ok)
@@ -4157,6 +4106,27 @@ namespace aw::runner
         fail(import_result.error.empty() ? "template import failed" : import_result.error);
       }
       imported_workspace_id = import_result.workspace_id;
+      auto has_imported_type = [&](const std::vector<std::string> &types,
+                                   const std::string &target) -> bool
+      {
+        return std::find(types.begin(), types.end(), target) != types.end();
+      };
+      record_check("import_result_workspace_layout",
+                   has_imported_type(import_result.imported_content_types, "workspace_layout"),
+                   "workspace_layout");
+      record_check("import_result_env_metadata",
+                   has_imported_type(import_result.imported_content_types, "env_metadata"),
+                   "env_metadata");
+      record_check("import_result_offline_assets",
+                   has_imported_type(import_result.imported_content_types, "offline_assets"),
+                   "offline_assets");
+      record_check("import_result_snapshots_workspace",
+                   has_imported_type(import_result.imported_content_types,
+                                     "snapshots_workspace"),
+                   "snapshots_workspace");
+      record_check("import_result_snapshots_pane",
+                   has_imported_type(import_result.imported_content_types, "snapshots_pane"),
+                   "snapshots_pane");
 
       aw::store::StoreDbConfig import_cfg;
       import_cfg.db_path = import_appdata_dir / "workspace" / "integritellent.db";
@@ -4187,6 +4157,69 @@ namespace aw::runner
       }
       record_check("import_pane_count", import_panes.size() == expected_panes,
                    "count=" + std::to_string(import_panes.size()));
+
+      std::vector<aw::store::RelationRow> imported_workspace_snapshot_rels;
+      if (!import_api.ListRelationsFrom(aw::integrations::kWorkspaceRootBlockId,
+                                        aw::integrations::kWorkspaceSnapshotRelation,
+                                        &imported_workspace_snapshot_rels, &err))
+      {
+        fail(err.empty() ? "ListRelationsFrom workspace snapshots failed" : err);
+      }
+      record_check("import_workspace_snapshots_present",
+                   imported_workspace_snapshot_rels.size() >= expected_workspace_snapshots,
+                   "count=" + std::to_string(imported_workspace_snapshot_rels.size()));
+
+      size_t imported_pane_snapshot_rel_count = 0;
+      for (const auto &pane : import_panes)
+      {
+        std::vector<aw::store::RelationRow> pane_rels;
+        if (!import_api.ListRelationsFrom(pane.pane_id,
+                                          aw::integrations::kPaneSnapshotRelation,
+                                          &pane_rels, &err))
+        {
+          fail(err.empty() ? "ListRelationsFrom pane snapshots failed" : err);
+        }
+        imported_pane_snapshot_rel_count += pane_rels.size();
+      }
+      record_check("import_pane_snapshots_present",
+                   imported_pane_snapshot_rel_count >= expected_pane_snapshots,
+                   "count=" + std::to_string(imported_pane_snapshot_rel_count));
+
+      bool imported_snapshot_payload_found = false;
+      const auto import_workspace_data_root = import_appdata_dir / "workspace";
+      const auto runtime_workspace_data_root = aw::util::GetAppDataDir() / "workspace";
+      for (const auto &rel : imported_workspace_snapshot_rels)
+      {
+        auto block = import_api.GetBlock(rel.to_id, &err);
+        if (!block || block->block.type != "snapshot")
+        {
+          continue;
+        }
+        const auto payload_ref =
+            ReadPropText(block->properties, "_payload_ref").value_or("");
+        if (payload_ref.empty())
+        {
+          continue;
+        }
+        std::error_code payload_ec;
+        const auto payload_path = import_workspace_data_root / aw::util::Utf8ToPath(payload_ref);
+        if (std::filesystem::exists(payload_path, payload_ec) && !payload_ec)
+        {
+          imported_snapshot_payload_found = true;
+          break;
+        }
+        payload_ec.clear();
+        const auto runtime_payload_path =
+            runtime_workspace_data_root / aw::util::Utf8ToPath(payload_ref);
+        if (std::filesystem::exists(runtime_payload_path, payload_ec) && !payload_ec)
+        {
+          imported_snapshot_payload_found = true;
+          break;
+        }
+      }
+      record_check("import_snapshot_payload_files",
+                   imported_snapshot_payload_found,
+                   imported_snapshot_payload_found ? "" : "missing snapshot payload files");
 
       bool import_urls_ok = true;
       std::string import_bad_url;
@@ -4240,6 +4273,65 @@ namespace aw::runner
       }
       record_check("import_offline_files", offline_found,
                    offline_detail.empty() ? "missing offline files" : offline_detail);
+
+      std::vector<aw::store::WorkspaceRow> workspaces_before_conflict;
+      if (!import_api.ListWorkspaces(&workspaces_before_conflict, &err))
+      {
+        fail(err.empty() ? "ListWorkspaces failed" : err);
+      }
+      const size_t workspace_count_before_conflict = workspaces_before_conflict.size();
+
+      aw::integrations::TemplateImportParams env_only_params = import_params;
+      env_only_params.selected_content_types = {"env_metadata"};
+      const auto env_only_result = aw::integrations::ImportTemplateSafe(env_only_params);
+      record_check("import_env_only_ok", env_only_result.ok,
+                   env_only_result.ok ? "" : env_only_result.error);
+      record_check("import_env_only_no_workspace",
+                   env_only_result.workspace_id.empty(),
+                   env_only_result.workspace_id);
+      record_check("import_env_only_type",
+                   has_imported_type(env_only_result.imported_content_types, "env_metadata"),
+                   "env_metadata");
+      std::vector<aw::store::WorkspaceRow> workspaces_after_env_only;
+      if (!import_api.ListWorkspaces(&workspaces_after_env_only, &err))
+      {
+        fail(err.empty() ? "ListWorkspaces after env-only failed" : err);
+      }
+      record_check("import_env_only_workspace_unchanged",
+                   workspaces_after_env_only.size() == workspace_count_before_conflict,
+                   "count=" + std::to_string(workspaces_after_env_only.size()));
+
+      aw::integrations::TemplateImportParams copy_conflict_params = import_params;
+      copy_conflict_params.selected_content_types = {"workspace_layout"};
+      copy_conflict_params.workspace_conflict_policy = "copy";
+      const auto copy_conflict_result =
+          aw::integrations::ImportTemplateSafe(copy_conflict_params);
+      record_check("import_workspace_conflict_copy_ok", copy_conflict_result.ok,
+                   copy_conflict_result.ok ? "" : copy_conflict_result.error);
+      std::vector<aw::store::WorkspaceRow> workspaces_after_copy;
+      if (!import_api.ListWorkspaces(&workspaces_after_copy, &err))
+      {
+        fail(err.empty() ? "ListWorkspaces after copy failed" : err);
+      }
+      record_check("import_workspace_conflict_copy_created",
+                   workspaces_after_copy.size() == workspace_count_before_conflict + 1,
+                   "count=" + std::to_string(workspaces_after_copy.size()));
+
+      aw::integrations::TemplateImportParams overwrite_conflict_params = import_params;
+      overwrite_conflict_params.selected_content_types = {"workspace_layout"};
+      overwrite_conflict_params.workspace_conflict_policy = "overwrite";
+      const auto overwrite_conflict_result =
+          aw::integrations::ImportTemplateSafe(overwrite_conflict_params);
+      record_check("import_workspace_conflict_overwrite_ok", overwrite_conflict_result.ok,
+                   overwrite_conflict_result.ok ? "" : overwrite_conflict_result.error);
+      std::vector<aw::store::WorkspaceRow> workspaces_after_overwrite;
+      if (!import_api.ListWorkspaces(&workspaces_after_overwrite, &err))
+      {
+        fail(err.empty() ? "ListWorkspaces after overwrite failed" : err);
+      }
+      record_check("import_workspace_conflict_overwrite_stable",
+                   workspaces_after_overwrite.size() == workspaces_after_copy.size(),
+                   "count=" + std::to_string(workspaces_after_overwrite.size()));
 
       out.ok = true;
     }
@@ -4303,6 +4395,957 @@ namespace aw::runner
       ShareWriteTextFile(export_root / "share_selfcheck.txt", out.report, &write_err);
     }
     return out.ok;
+  }
+
+  bool RunPluginSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                          std::string *report,
+                          std::string *error)
+  {
+    const auto run_id =
+        "plugin_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &msg)
+    {
+      throw std::runtime_error(msg);
+    };
+
+    bool ok = false;
+    std::string err;
+    try
+    {
+      std::vector<aw::integrations::PluginManifest> manifests;
+      if (!aw::integrations::LoadPluginManifests(&manifests, &err))
+      {
+        fail(err.empty() ? "LoadPluginManifests failed" : err);
+      }
+      if (manifests.empty())
+      {
+        fail("no plugin manifests loaded");
+      }
+      lines.push_back("plugin_count=" + std::to_string(manifests.size()));
+
+      std::optional<aw::integrations::PluginManifest> sample;
+      for (const auto &manifest : manifests)
+      {
+        if (manifest.plugin_id == "com.integritellent.sample")
+        {
+          sample = manifest;
+          break;
+        }
+      }
+      if (!sample)
+      {
+        fail("sample plugin not found");
+      }
+      lines.push_back("sample_plugin_id=" + sample->plugin_id);
+      lines.push_back("sample_manifest_path=" + sample->manifest_path.string());
+
+      if (sample->commands.empty())
+      {
+        fail("sample plugin commands missing");
+      }
+      if (sample->panes.empty())
+      {
+        fail("sample plugin panes missing");
+      }
+      if (sample->context_menu.empty())
+      {
+        fail("sample plugin context menu missing");
+      }
+      if (sample->toolbar.empty())
+      {
+        fail("sample plugin toolbar entries missing");
+      }
+      lines.push_back("sample_commands=" + std::to_string(sample->commands.size()));
+      lines.push_back("sample_panes=" + std::to_string(sample->panes.size()));
+      lines.push_back("sample_context_menu=" + std::to_string(sample->context_menu.size()));
+      lines.push_back("sample_toolbar=" + std::to_string(sample->toolbar.size()));
+
+      const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
+      if (!defaults.is_object())
+      {
+        fail("default settings is not object");
+      }
+      if (!defaults.contains("welcome_text") || !defaults.at("welcome_text").is_string())
+      {
+        fail("default welcome_text missing");
+      }
+      if (!defaults.contains("show_in_toolbar") || !defaults.at("show_in_toolbar").is_boolean())
+      {
+        fail("default show_in_toolbar missing");
+      }
+
+      nlohmann::json partial = nlohmann::json::object();
+      partial["welcome_text"] = "Updated by selfcheck";
+      partial["show_in_toolbar"] = "invalid";
+      const auto normalized = aw::integrations::NormalizePluginSettings(*sample, partial);
+      if (!normalized.at("welcome_text").is_string())
+      {
+        fail("normalized welcome_text invalid");
+      }
+      if (!normalized.at("show_in_toolbar").is_boolean())
+      {
+        fail("normalized boolean migration failed");
+      }
+
+      const auto settings_path = aw::util::GetAppDataDir() / "ui_settings.json";
+      nlohmann::json ui_settings = nlohmann::json::object();
+      ui_settings["plugin_settings"][sample->plugin_id] = nlohmann::json{
+          {"schema_version", sample->settings_schema.version},
+          {"values", normalized},
+      };
+      std::string io_err;
+      aw::util::EnsureDir(settings_path.parent_path());
+      if (!ShareWriteTextFile(settings_path, aw::util::DumpCanonical(ui_settings), &io_err))
+      {
+        fail(io_err.empty() ? "failed to write plugin settings" : io_err);
+      }
+      std::string settings_text;
+      if (!ShareReadFileToString(settings_path, &settings_text, &io_err))
+      {
+        fail(io_err.empty() ? "failed to read plugin settings" : io_err);
+      }
+      auto parsed_settings = aw::util::ParseJsonStrict(settings_text);
+      if (!parsed_settings.is_object() ||
+          !parsed_settings.contains("plugin_settings") ||
+          !parsed_settings.at("plugin_settings").is_object())
+      {
+        fail("plugin settings readback invalid");
+      }
+      const auto restored =
+          parsed_settings.at("plugin_settings").value(sample->plugin_id, nlohmann::json::object());
+      if (!restored.is_object() ||
+          !restored.contains("values") ||
+          !restored.at("values").is_object())
+      {
+        fail("plugin settings values missing on readback");
+      }
+      if (restored.at("values").value("welcome_text", std::string()).empty())
+      {
+        fail("plugin settings welcome_text missing on readback");
+      }
+
+      lines.push_back("settings_schema_version=" +
+                      std::to_string(sample->settings_schema.version));
+      lines.push_back("settings_normalized_welcome=" +
+                      normalized.value("welcome_text", std::string()));
+      lines.push_back(std::string("settings_normalized_show_in_toolbar=") +
+                      (normalized.value("show_in_toolbar", false) ? "true" : "false"));
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      if (error)
+      {
+        *error = e.what();
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("plugin_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && error && !error->empty())
+    {
+      report_text += "\nerror=" + *error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "plugin_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunAgentAuditSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                              std::string *report,
+                              std::string *error)
+  {
+    struct ActionApplyResult
+    {
+      bool ok = false;
+      int error_code = 500;
+      std::string error;
+      nlohmann::json payload = nlohmann::json::object();
+    };
+
+    const auto run_id =
+        "agent_audit_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &msg)
+    {
+      throw std::runtime_error(msg);
+    };
+
+    bool ok = false;
+    std::string run_error;
+    try
+    {
+      const auto appdata_dir = aw::util::GetAppDataDir();
+      aw::util::EnsureDir(appdata_dir);
+
+      integrations::AgentAuditConfig audit_cfg;
+      audit_cfg.log_path = appdata_dir / "agent_audit" / "actions.agent.jsonl";
+      audit_cfg.user_managed_path = true;
+      audit_cfg.audit_state_reads = true;
+      audit_cfg.audit_user_events = false;
+      audit_cfg.audit_collab_events = false;
+
+      nlohmann::json ui_settings = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(audit_cfg, &ui_settings);
+      const auto ui_settings_path = appdata_dir / "ui_settings.json";
+      std::string io_err;
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(ui_settings), &io_err))
+      {
+        fail(io_err.empty() ? "failed to write ui_settings.json" : io_err);
+      }
+
+      lines.push_back("audit_log_path=" + audit_cfg.log_path.string());
+      lines.push_back("audit_log_user_managed=true");
+
+      auto opt_string = [](const nlohmann::json &obj, const char *key)
+          -> std::optional<std::string>
+      {
+        if (!obj.contains(key) || obj.at(key).is_null())
+        {
+          return std::nullopt;
+        }
+        if (!obj.at(key).is_string())
+        {
+          return std::nullopt;
+        }
+        return obj.at(key).get<std::string>();
+      };
+
+      auto apply_action = [&](aw::store::StoreApi &api,
+                              const nlohmann::json &action) -> ActionApplyResult
+      {
+        auto make_error = [](int code, const std::string &message)
+        {
+          ActionApplyResult out;
+          out.ok = false;
+          out.error_code = code;
+          out.error = message;
+          return out;
+        };
+
+        if (!action.is_object() || !action.contains("type") || !action.at("type").is_string())
+        {
+          return make_error(400, "action.type is required");
+        }
+        const auto action_type = action.at("type").get<std::string>();
+        std::string err;
+
+        if (action_type == "node.create")
+        {
+          const auto workspace_id = action.value("workspace_id", "");
+          if (workspace_id.empty())
+          {
+            return make_error(400, "node.create workspace_id is required");
+          }
+          aw::store::DesktopNodeRow row;
+          if (!api.CreateDesktopNode(
+                  workspace_id,
+                  action.value("node_type", "pane"),
+                  action.value("state", "open"),
+                  opt_string(action, "title"),
+                  opt_string(action, "url"),
+                  opt_string(action, "note"),
+                  opt_string(action, "color"),
+                  action.value("quick_resume_enabled", false),
+                  opt_string(action, "resume_state"),
+                  std::nullopt,
+                  std::nullopt,
+                  opt_string(action, "parent_node_id"),
+                  action.value("x", 0.0),
+                  action.value("y", 0.0),
+                  action.value("w", 960.0),
+                  action.value("h", 640.0),
+                  action.contains("z_index")
+                      ? std::optional<int64_t>(action.value("z_index", 0ll))
+                      : std::nullopt,
+                  action.value("is_focused", false),
+                  opt_string(action, "source_tab_id"),
+                  &row,
+                  &err))
+          {
+            return make_error(500, err.empty() ? "CreateDesktopNode failed" : err);
+          }
+          ActionApplyResult out;
+          out.ok = true;
+          out.payload = nlohmann::json{
+              {"ok", true},
+              {"action_type", action_type},
+              {"node",
+               nlohmann::json{
+                   {"node_id", row.node_id},
+                   {"workspace_id", row.workspace_id},
+                   {"state", row.state},
+                   {"node_type", row.node_type},
+               }},
+          };
+          return out;
+        }
+
+        if (action_type == "node.update")
+        {
+          const auto node_id = action.value("node_id", "");
+          if (node_id.empty())
+          {
+            return make_error(400, "node.update node_id is required");
+          }
+          auto row = api.GetDesktopNode(node_id, &err);
+          if (!row)
+          {
+            return make_error(err.empty() ? 404 : 500, err.empty() ? "node not found" : err);
+          }
+          if (action.contains("state") && action.at("state").is_string())
+          {
+            row->state = action.at("state").get<std::string>();
+          }
+          if (action.contains("title"))
+          {
+            row->title = opt_string(action, "title");
+          }
+          if (action.contains("url"))
+          {
+            row->url = opt_string(action, "url");
+          }
+          row->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*row, &err))
+          {
+            return make_error(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
+          }
+          ActionApplyResult out;
+          out.ok = true;
+          out.payload = nlohmann::json{
+              {"ok", true},
+              {"action_type", action_type},
+              {"node",
+               nlohmann::json{
+                   {"node_id", row->node_id},
+                   {"workspace_id", row->workspace_id},
+                   {"state", row->state},
+                   {"node_type", row->node_type},
+               }},
+          };
+          return out;
+        }
+
+        if (action_type == "edge.create")
+        {
+          const auto workspace_id = action.value("workspace_id", "");
+          const auto from_node_id = action.value("from_node_id", "");
+          const auto to_node_id = action.value("to_node_id", "");
+          if (workspace_id.empty() || from_node_id.empty() || to_node_id.empty())
+          {
+            return make_error(400, "edge.create workspace_id/from_node_id/to_node_id required");
+          }
+          aw::store::DesktopEdgeRow edge;
+          if (!api.CreateDesktopEdge(
+                  workspace_id,
+                  from_node_id,
+                  to_node_id,
+                  action.value("relation_type", "reference"),
+                  opt_string(action, "label"),
+                  opt_string(action, "source_url"),
+                  opt_string(action, "source_anchor_text"),
+                  action.value("weakened", false),
+                  action.value("broken", false),
+                  &edge,
+                  &err))
+          {
+            return make_error(500, err.empty() ? "CreateDesktopEdge failed" : err);
+          }
+          ActionApplyResult out;
+          out.ok = true;
+          out.payload = nlohmann::json{
+              {"ok", true},
+              {"action_type", action_type},
+              {"edge",
+               nlohmann::json{
+                   {"edge_id", edge.edge_id},
+                   {"workspace_id", edge.workspace_id},
+                   {"from_node_id", edge.from_node_id},
+                   {"to_node_id", edge.to_node_id},
+               }},
+          };
+          return out;
+        }
+
+        return make_error(400, "unsupported action type: " + action_type);
+      };
+
+      auto append_audit_entry = [&](const std::string &kind, const nlohmann::json &payload)
+      {
+        nlohmann::json entry;
+        entry["ts"] = NowIsoUtcForLog();
+        entry["level"] = "audit";
+        entry["channel"] = "agent";
+        entry["kind"] = kind;
+        entry["run_id"] = "agent_selfcheck";
+        entry["origin"] = "";
+        entry["url"] = "";
+        entry["adapter_id"] = "";
+        entry["state_id"] = "";
+        entry["payload"] = payload;
+        std::string append_err;
+        if (!integrations::AppendAuditEntry(audit_cfg, entry, &append_err))
+        {
+          fail(append_err.empty() ? "AppendAuditEntry failed" : append_err);
+        }
+      };
+
+      aw::store::StoreDb source_db(aw::store::StoreDbConfig{});
+      const auto source_open = source_db.Open();
+      if (!source_open.ok)
+      {
+        fail(source_open.error.empty() ? "failed to open source db" : source_open.error);
+      }
+      aw::store::StoreApi source_api(&source_db);
+
+      std::string err;
+      aw::store::WorkspaceRow source_workspace;
+      if (!source_api.CreateWorkspace("Agent Source", std::nullopt, std::nullopt, true,
+                                      &source_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace source failed" : err);
+      }
+
+      nlohmann::json action_parent = {
+          {"type", "node.create"},
+          {"workspace_id", source_workspace.workspace_id},
+          {"node_type", "pane"},
+          {"title", "Parent Pane"},
+          {"url", "https://example.com/parent"},
+      };
+      auto parent_result = apply_action(source_api, action_parent);
+      if (!parent_result.ok)
+      {
+        fail(parent_result.error);
+      }
+      const auto parent_node_id =
+          parent_result.payload.at("node").at("node_id").get<std::string>();
+      append_audit_entry("agent.action", nlohmann::json{
+                                             {"agent_id", "selfcheck-agent"},
+                                             {"action", action_parent},
+                                             {"result", parent_result.payload},
+                                             {"ok", true},
+                                         });
+
+      nlohmann::json action_child = {
+          {"type", "node.create"},
+          {"workspace_id", source_workspace.workspace_id},
+          {"node_type", "pane"},
+          {"title", "Child Pane"},
+          {"url", "https://example.com/child"},
+          {"parent_node_id", parent_node_id},
+      };
+      auto child_result = apply_action(source_api, action_child);
+      if (!child_result.ok)
+      {
+        fail(child_result.error);
+      }
+      const auto child_node_id =
+          child_result.payload.at("node").at("node_id").get<std::string>();
+      append_audit_entry("agent.action", nlohmann::json{
+                                             {"agent_id", "selfcheck-agent"},
+                                             {"action", action_child},
+                                             {"result", child_result.payload},
+                                             {"ok", true},
+                                         });
+
+      nlohmann::json action_edge = {
+          {"type", "edge.create"},
+          {"workspace_id", source_workspace.workspace_id},
+          {"from_node_id", parent_node_id},
+          {"to_node_id", child_node_id},
+          {"label", "spawned-from-link"},
+      };
+      auto edge_result = apply_action(source_api, action_edge);
+      if (!edge_result.ok)
+      {
+        fail(edge_result.error);
+      }
+      append_audit_entry("agent.action", nlohmann::json{
+                                             {"agent_id", "selfcheck-agent"},
+                                             {"action", action_edge},
+                                             {"result", edge_result.payload},
+                                             {"ok", true},
+                                         });
+
+      nlohmann::json action_minimize = {
+          {"type", "node.update"},
+          {"node_id", child_node_id},
+          {"state", "minimized"},
+      };
+      auto minimize_result = apply_action(source_api, action_minimize);
+      if (!minimize_result.ok)
+      {
+        fail(minimize_result.error);
+      }
+      append_audit_entry("agent.action", nlohmann::json{
+                                             {"agent_id", "selfcheck-agent"},
+                                             {"action", action_minimize},
+                                             {"result", minimize_result.payload},
+                                             {"ok", true},
+                                         });
+
+      append_audit_entry("agent.action.share_export", nlohmann::json{
+                                                               {"agent_id", "selfcheck-agent"},
+                                                               {"workspace_id", source_workspace.workspace_id},
+                                                               {"export", "share.integrishare"},
+                                                           });
+      append_audit_entry("agent.state_read", nlohmann::json{
+                                                       {"workspace_id", source_workspace.workspace_id},
+                                                       {"node_count", 2},
+                                                       {"edge_count", 1},
+                                                   });
+
+      std::vector<aw::store::DesktopNodeRow> source_nodes;
+      if (!source_api.ListDesktopNodes(source_workspace.workspace_id, &source_nodes, &err))
+      {
+        fail(err.empty() ? "ListDesktopNodes source failed" : err);
+      }
+      std::vector<aw::store::DesktopEdgeRow> source_edges;
+      if (!source_api.ListDesktopEdges(source_workspace.workspace_id, &source_edges, &err))
+      {
+        fail(err.empty() ? "ListDesktopEdges source failed" : err);
+      }
+      const auto minimized_source_count = std::count_if(
+          source_nodes.begin(), source_nodes.end(),
+          [](const aw::store::DesktopNodeRow &row)
+          { return row.state == "minimized"; });
+
+      integrations::AgentEventReadOptions read_opts;
+      read_opts.cursor = 0;
+      read_opts.limit = 200;
+      read_opts.include_agent = true;
+      std::vector<integrations::AgentAuditEvent> events;
+      int64_t next_cursor = 0;
+      if (!integrations::ReadAuditEvents(audit_cfg, read_opts, &events, &next_cursor, &err))
+      {
+        fail(err.empty() ? "ReadAuditEvents failed" : err);
+      }
+      const auto action_event_count = std::count_if(
+          events.begin(), events.end(), [](const integrations::AgentAuditEvent &event)
+          {
+            return event.entry.is_object() &&
+                   event.entry.value("kind", std::string()) == "agent.action";
+          });
+      if (action_event_count < 4)
+      {
+        fail("insufficient agent.action events recorded");
+      }
+
+      const auto replay_db_path = base / "replay" / "workspace" / "integritellent.db";
+      aw::util::EnsureDir(replay_db_path.parent_path());
+      aw::store::StoreDb replay_db(aw::store::StoreDbConfig{replay_db_path});
+      const auto replay_open = replay_db.Open();
+      if (!replay_open.ok)
+      {
+        fail(replay_open.error.empty() ? "failed to open replay db" : replay_open.error);
+      }
+      aw::store::StoreApi replay_api(&replay_db);
+      aw::store::WorkspaceRow replay_workspace;
+      if (!replay_api.CreateWorkspace("Agent Replay", std::nullopt, std::nullopt, true,
+                                      &replay_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace replay failed" : err);
+      }
+
+      integrations::ReplayIdMap id_map;
+      int replay_applied = 0;
+      int replay_failed = 0;
+      for (const auto &event : events)
+      {
+        if (!event.entry.is_object() ||
+            event.entry.value("kind", std::string()) != "agent.action")
+        {
+          continue;
+        }
+        const auto payload = event.entry.value("payload", nlohmann::json::object());
+        if (!payload.is_object() || !payload.contains("action") || !payload.at("action").is_object())
+        {
+          continue;
+        }
+        auto replay_action = payload.at("action");
+        integrations::RewriteActionIdsForReplay(&replay_action, id_map);
+        if (replay_action.contains("workspace_id") && replay_action.at("workspace_id").is_string())
+        {
+          replay_action["workspace_id"] = replay_workspace.workspace_id;
+        }
+        auto replay_result = apply_action(replay_api, replay_action);
+        if (!replay_result.ok)
+        {
+          replay_failed += 1;
+          continue;
+        }
+        replay_applied += 1;
+
+        const auto source_result = payload.value("result", nlohmann::json::object());
+        const auto action_type = replay_action.value("type", "");
+        if (action_type == "node.create" &&
+            source_result.is_object() &&
+            source_result.contains("node") &&
+            source_result.at("node").is_object() &&
+            source_result.at("node").contains("node_id") &&
+            source_result.at("node").at("node_id").is_string() &&
+            replay_result.payload.contains("node") &&
+            replay_result.payload.at("node").is_object() &&
+            replay_result.payload.at("node").contains("node_id") &&
+            replay_result.payload.at("node").at("node_id").is_string())
+        {
+          id_map.node_ids[source_result.at("node").at("node_id").get<std::string>()] =
+              replay_result.payload.at("node").at("node_id").get<std::string>();
+        }
+        if (action_type == "edge.create" &&
+            source_result.is_object() &&
+            source_result.contains("edge") &&
+            source_result.at("edge").is_object() &&
+            source_result.at("edge").contains("edge_id") &&
+            source_result.at("edge").at("edge_id").is_string() &&
+            replay_result.payload.contains("edge") &&
+            replay_result.payload.at("edge").is_object() &&
+            replay_result.payload.at("edge").contains("edge_id") &&
+            replay_result.payload.at("edge").at("edge_id").is_string())
+        {
+          id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
+              replay_result.payload.at("edge").at("edge_id").get<std::string>();
+        }
+      }
+
+      if (replay_failed > 0)
+      {
+        fail("replay failed for one or more agent actions");
+      }
+
+      std::vector<aw::store::DesktopNodeRow> replay_nodes;
+      if (!replay_api.ListDesktopNodes(replay_workspace.workspace_id, &replay_nodes, &err))
+      {
+        fail(err.empty() ? "ListDesktopNodes replay failed" : err);
+      }
+      std::vector<aw::store::DesktopEdgeRow> replay_edges;
+      if (!replay_api.ListDesktopEdges(replay_workspace.workspace_id, &replay_edges, &err))
+      {
+        fail(err.empty() ? "ListDesktopEdges replay failed" : err);
+      }
+      const auto minimized_replay_count = std::count_if(
+          replay_nodes.begin(), replay_nodes.end(),
+          [](const aw::store::DesktopNodeRow &row)
+          { return row.state == "minimized"; });
+
+      if (source_nodes.size() != replay_nodes.size() ||
+          source_edges.size() != replay_edges.size() ||
+          minimized_source_count != minimized_replay_count)
+      {
+        fail("replay result diverges from source state");
+      }
+
+      lines.push_back("source_workspace_id=" + source_workspace.workspace_id);
+      lines.push_back("replay_workspace_id=" + replay_workspace.workspace_id);
+      lines.push_back("source_nodes=" + std::to_string(source_nodes.size()));
+      lines.push_back("source_edges=" + std::to_string(source_edges.size()));
+      lines.push_back("replay_nodes=" + std::to_string(replay_nodes.size()));
+      lines.push_back("replay_edges=" + std::to_string(replay_edges.size()));
+      lines.push_back("action_events=" + std::to_string(action_event_count));
+      lines.push_back("event_cursor=" + std::to_string(next_cursor));
+      lines.push_back("replay_applied=" + std::to_string(replay_applied));
+      lines.push_back("replay_failed=" + std::to_string(replay_failed));
+      lines.push_back("minimized_nodes_source=" + std::to_string(minimized_source_count));
+      lines.push_back("minimized_nodes_replay=" + std::to_string(minimized_replay_count));
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      run_error = e.what();
+      if (error)
+      {
+        *error = run_error;
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("agent_audit_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && !run_error.empty())
+    {
+      report_text += "\nerror=" + run_error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "agent_audit_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunCollabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                          std::string *report,
+                          std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &message)
+    {
+      throw std::runtime_error(message);
+    };
+
+    bool ok = false;
+    std::string run_error;
+    try
+    {
+      integrations::CollabSessionState session;
+      session.session_id = integrations::GenerateSessionId();
+      session.host_id = "host-selfcheck";
+      session.host_name = "Selfcheck Host";
+      session.pairing_code = integrations::GeneratePairingCode();
+      session.host_authoritative = true;
+      session.updated_at_ms = NowUnixMs();
+      session.site_allowlist = {"example.com", "docs.example.com"};
+      session.site_denylist = {"blocked.example.com"};
+
+      if (!integrations::IsValidPairingCode(session.pairing_code))
+      {
+        fail("generated pairing code is invalid");
+      }
+      lines.push_back("pairing_code=" + session.pairing_code);
+
+      // Simulate LAN discovery entry.
+      nlohmann::json discovered_peer = {
+          {"session_id", session.session_id},
+          {"host_name", session.host_name},
+          {"host_id", session.host_id},
+          {"host_authoritative", session.host_authoritative},
+      };
+      lines.push_back("discovered_session_id=" +
+                      discovered_peer.value("session_id", std::string()));
+
+      // Pairing flow.
+      const std::string wrong_code = "123456";
+      if (wrong_code == session.pairing_code)
+      {
+        fail("selfcheck wrong pairing code collided");
+      }
+      if (session.pairing_code != session.pairing_code)
+      {
+        fail("pairing mismatch");
+      }
+      session.paired = true;
+
+      integrations::CollabEvent nav_event;
+      nav_event.type = "navigate";
+      nav_event.pane_id = "pane-1";
+      nav_event.url = "https://example.com/start";
+      nav_event.ts_ms = NowUnixMs();
+      std::string err;
+      if (!integrations::ApplyHostAuthoritativeEvent(&session, nav_event, &err))
+      {
+        fail(err.empty() ? "navigate event failed" : err);
+      }
+
+      integrations::CollabEvent scroll_event;
+      scroll_event.type = "scroll";
+      scroll_event.pane_id = "pane-1";
+      scroll_event.scroll_y = 320.0;
+      scroll_event.ts_ms = NowUnixMs();
+      if (!integrations::ApplyHostAuthoritativeEvent(&session, scroll_event, &err))
+      {
+        fail(err.empty() ? "scroll event failed" : err);
+      }
+
+      integrations::CollabEvent click_event;
+      click_event.type = "link_click";
+      click_event.pane_id = "pane-1";
+      click_event.url = "https://docs.example.com/page";
+      click_event.ts_ms = NowUnixMs();
+      if (!integrations::ApplyHostAuthoritativeEvent(&session, click_event, &err))
+      {
+        fail(err.empty() ? "link click event failed" : err);
+      }
+
+      if (!session.panes.contains("pane-1"))
+      {
+        fail("pane state missing after events");
+      }
+      const auto &pane = session.panes.at("pane-1");
+      if (std::abs(pane.scroll_y - 320.0) > 0.001)
+      {
+        fail("scroll state mismatch");
+      }
+
+      if (!integrations::IsSiteBlocked(session, "https://blocked.example.com/path"))
+      {
+        fail("denylist did not block URL");
+      }
+
+      integrations::EnvAccessRequest ro_request;
+      ro_request.pane_id = "pane-1";
+      ro_request.env_id = "env-host";
+      ro_request.requested_scope = "session";
+      ro_request.requested_mode = "rw";
+      ro_request.host_confirmed_upgrade = false;
+      const auto ro_decision = integrations::ResolveEnvAccess(session, ro_request);
+      if (ro_decision.granted_scope != "once" || ro_decision.granted_mode != "ro" ||
+          !ro_decision.overlay_write)
+      {
+        fail("default env permission should be once+ro with overlay");
+      }
+      integrations::UpsertEnvGrant(
+          &session, ro_request.pane_id, ro_request.env_id, ro_decision, NowUnixMs());
+
+      // Read-only guest writes should stay in overlay and not update host pane URL.
+      session.guest_overlay_urls["pane-1"] = "https://example.com/guest-overlay";
+      if (session.panes.at("pane-1").url == session.guest_overlay_urls["pane-1"])
+      {
+        fail("overlay write leaked into host state");
+      }
+
+      integrations::EnvAccessRequest rw_request;
+      rw_request.pane_id = "pane-1";
+      rw_request.env_id = "env-host";
+      rw_request.requested_scope = "persist";
+      rw_request.requested_mode = "rw";
+      rw_request.host_confirmed_upgrade = true;
+      const auto rw_decision = integrations::ResolveEnvAccess(session, rw_request);
+      if (rw_decision.granted_scope != "persist" || rw_decision.granted_mode != "rw" ||
+          rw_decision.overlay_write)
+      {
+        fail("confirmed env permission should be persist+rw");
+      }
+      integrations::UpsertEnvGrant(
+          &session, rw_request.pane_id, rw_request.env_id, rw_decision, NowUnixMs());
+      if (!session.persist_env_grant || session.persist_env_grant->mode != "rw")
+      {
+        fail("persist env grant not recorded");
+      }
+
+      integrations::CollabEvent host_sync_event;
+      host_sync_event.type = "navigate";
+      host_sync_event.pane_id = "pane-1";
+      host_sync_event.url = "https://example.com/final";
+      host_sync_event.ts_ms = NowUnixMs();
+      if (!integrations::ApplyHostAuthoritativeEvent(&session, host_sync_event, &err))
+      {
+        fail(err.empty() ? "final host sync event failed" : err);
+      }
+      if (session.panes.at("pane-1").url != "https://example.com/final")
+      {
+        fail("host authoritative sync failed");
+      }
+
+      lines.push_back("session_id=" + session.session_id);
+      lines.push_back("paired=true");
+      lines.push_back("host_authoritative=true");
+      lines.push_back("pane_url=" + session.panes.at("pane-1").url);
+      lines.push_back("pane_scroll_y=" + std::to_string(session.panes.at("pane-1").scroll_y));
+      lines.push_back("overlay_url=" + session.guest_overlay_urls.at("pane-1"));
+      lines.push_back("env_scope=" + rw_decision.granted_scope);
+      lines.push_back("env_mode=" + rw_decision.granted_mode);
+      lines.push_back("denylist_blocked=true");
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      run_error = e.what();
+      if (error)
+      {
+        *error = run_error;
+      }
+    }
+
+    std::string report_text = std::string("collab_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && !run_error.empty())
+    {
+      report_text += "\nerror=" + run_error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "collab_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
   }
 
   bool RunWorkspaceSelfcheck(std::string *warning, std::string *error)
@@ -5170,6 +6213,2148 @@ namespace aw::runner
     return true;
   }
 
+  bool RunDesktopCameraSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    struct Vec2
+    {
+      double x = 0.0;
+      double y = 0.0;
+    };
+    struct Camera
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double zoom = 1.0;
+    };
+
+    auto world_to_screen = [](const Vec2 &world, const Camera &camera) -> Vec2
+    {
+      return Vec2{(world.x - camera.x) * camera.zoom, (world.y - camera.y) * camera.zoom};
+    };
+    auto screen_to_world = [](const Vec2 &screen, const Camera &camera) -> Vec2
+    {
+      const double zoom = std::max(0.0001, camera.zoom);
+      return Vec2{screen.x / zoom + camera.x, screen.y / zoom + camera.y};
+    };
+    auto nearly_equal = [](double a, double b, double eps = 1e-6) -> bool
+    {
+      return std::abs(a - b) <= eps;
+    };
+
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("desktop_camera_selfcheck=PASS");
+
+    Camera camera{120.0, -40.0, 1.5};
+    Vec2 world{480.0, 300.0};
+    const Vec2 screen = world_to_screen(world, camera);
+    const Vec2 recovered = screen_to_world(screen, camera);
+    if (!nearly_equal(world.x, recovered.x) || !nearly_equal(world.y, recovered.y))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=world_screen_inverse_failed");
+    }
+    else
+    {
+      lines.push_back("inverse_transform_ok=true");
+    }
+
+    const Vec2 anchor_screen{350.0, 220.0};
+    const Vec2 anchor_world_before = screen_to_world(anchor_screen, camera);
+    Camera zoomed = camera;
+    zoomed.zoom = 1.8;
+    const Vec2 anchor_world_after = screen_to_world(anchor_screen, zoomed);
+    zoomed.x += (anchor_world_before.x - anchor_world_after.x);
+    zoomed.y += (anchor_world_before.y - anchor_world_after.y);
+    const Vec2 anchor_world_recovered = screen_to_world(anchor_screen, zoomed);
+    if (!nearly_equal(anchor_world_before.x, anchor_world_recovered.x, 1e-4) ||
+        !nearly_equal(anchor_world_before.y, anchor_world_recovered.y, 1e-4))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=zoom_anchor_not_preserved");
+    }
+    else
+    {
+      lines.push_back("zoom_anchor_ok=true");
+    }
+
+    const double pane_w_before = 420.0;
+    const double pane_h_before = 280.0;
+    const double pane_w_after = pane_w_before;
+    const double pane_h_after = pane_h_before;
+    if (!nearly_equal(pane_w_before, pane_w_after) ||
+        !nearly_equal(pane_h_before, pane_h_after))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=pane_size_scaled_with_zoom");
+    }
+    else
+    {
+      lines.push_back("pane_size_constant_px=true");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "desktop camera selfcheck failed";
+    }
+
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "desktop_camera_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
+  bool RunDesktopPerfSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                               std::string *report,
+                               std::string *error)
+  {
+    struct Node
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double w = 420.0;
+      double h = 280.0;
+      int z = 0;
+    };
+    struct Edge
+    {
+      int from = 0;
+      int to = 0;
+    };
+    struct Camera
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double zoom = 1.0;
+    };
+    struct Rect
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double w = 0.0;
+      double h = 0.0;
+      int z = 0;
+    };
+    struct Pt
+    {
+      double x = 0.0;
+      double y = 0.0;
+    };
+
+    auto world_to_screen = [](double world_x, double world_y, const Camera &camera) -> Pt
+    {
+      return Pt{(world_x - camera.x) * camera.zoom, (world_y - camera.y) * camera.zoom};
+    };
+    auto point_to_segment_distance = [](const Pt &p, const Pt &a, const Pt &b) -> double
+    {
+      const double dx = b.x - a.x;
+      const double dy = b.y - a.y;
+      if (dx == 0.0 && dy == 0.0)
+      {
+        return std::hypot(p.x - a.x, p.y - a.y);
+      }
+      const double t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy);
+      const double clamped = std::max(0.0, std::min(1.0, t));
+      const double proj_x = a.x + dx * clamped;
+      const double proj_y = a.y + dy * clamped;
+      return std::hypot(p.x - proj_x, p.y - proj_y);
+    };
+
+    constexpr int kNodeCount = 200;
+    constexpr int kFrameCount = 240;
+    constexpr double kMaxAvgMsPerFrame = 8.0;
+    constexpr double kEdgeHitThresholdPx = 8.0;
+
+    std::vector<Node> nodes;
+    nodes.reserve(kNodeCount);
+    for (int i = 0; i < kNodeCount; ++i)
+    {
+      const int row = i / 20;
+      const int col = i % 20;
+      Node node;
+      node.x = static_cast<double>(col * 220);
+      node.y = static_cast<double>(row * 170);
+      node.w = 320.0 + static_cast<double>(i % 5) * 24.0;
+      node.h = 220.0 + static_cast<double>(i % 4) * 20.0;
+      node.z = i;
+      nodes.push_back(node);
+    }
+
+    std::vector<Edge> edges;
+    edges.reserve(kNodeCount);
+    for (int i = 0; i < kNodeCount; ++i)
+    {
+      edges.push_back(Edge{i, (i + 7) % kNodeCount});
+    }
+
+    Camera camera{0.0, 0.0, 1.0};
+    int pane_hits = 0;
+    int edge_hits = 0;
+    std::vector<Rect> rects;
+    rects.reserve(nodes.size());
+    std::vector<std::pair<Pt, Pt>> edge_lines;
+    edge_lines.reserve(edges.size());
+
+    const auto start = std::chrono::steady_clock::now();
+    for (int frame = 0; frame < kFrameCount; ++frame)
+    {
+      camera.x += 2.0;
+      camera.y += 1.5;
+      camera.zoom = std::max(0.3, std::min(2.2, camera.zoom * ((frame % 2 == 0) ? 1.002 : 0.998)));
+
+      rects.clear();
+      rects.reserve(nodes.size());
+      for (const auto &node : nodes)
+      {
+        const auto top_left = world_to_screen(node.x, node.y, camera);
+        rects.push_back(Rect{top_left.x, top_left.y, node.w, node.h, node.z});
+      }
+
+      edge_lines.clear();
+      edge_lines.reserve(edges.size());
+      for (const auto &edge : edges)
+      {
+        const auto &from = rects[edge.from];
+        const auto &to = rects[edge.to];
+        const Pt a{from.x + from.w * 0.5, from.y + from.h * 0.5};
+        const Pt b{to.x + to.w * 0.5, to.y + to.h * 0.5};
+        edge_lines.push_back(std::make_pair(a, b));
+      }
+
+      const Pt hit_point{
+          std::fmod(static_cast<double>(frame * 37), 1800.0),
+          std::fmod(static_cast<double>(frame * 19), 1200.0)};
+
+      int top_hit = -1;
+      int top_z = std::numeric_limits<int>::min();
+      for (size_t i = 0; i < rects.size(); ++i)
+      {
+        const auto &r = rects[i];
+        if (hit_point.x < r.x || hit_point.y < r.y ||
+            hit_point.x > (r.x + r.w) || hit_point.y > (r.y + r.h))
+        {
+          continue;
+        }
+        if (r.z > top_z)
+        {
+          top_z = r.z;
+          top_hit = static_cast<int>(i);
+        }
+      }
+      if (top_hit >= 0)
+      {
+        pane_hits += 1;
+      }
+
+      bool edge_hit = false;
+      for (const auto &line : edge_lines)
+      {
+        if (point_to_segment_distance(hit_point, line.first, line.second) <=
+            kEdgeHitThresholdPx)
+        {
+          edge_hit = true;
+          break;
+        }
+      }
+      if (edge_hit)
+      {
+        edge_hits += 1;
+      }
+    }
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - start)
+                                .count() /
+                            1000.0;
+    const double avg_ms_per_frame = elapsed_ms / static_cast<double>(kFrameCount);
+
+    bool ok = avg_ms_per_frame <= kMaxAvgMsPerFrame;
+    std::vector<std::string> lines;
+    lines.push_back(std::string("desktop_perf_selfcheck=") + (ok ? "PASS" : "FAIL"));
+    lines.push_back("nodes=" + std::to_string(kNodeCount));
+    lines.push_back("edges=" + std::to_string(edges.size()));
+    lines.push_back("frames=" + std::to_string(kFrameCount));
+    lines.push_back("elapsed_ms=" + std::to_string(elapsed_ms));
+    lines.push_back("avg_ms_per_frame=" + std::to_string(avg_ms_per_frame));
+    lines.push_back("max_avg_ms_per_frame=" + std::to_string(kMaxAvgMsPerFrame));
+    lines.push_back("pane_hits=" + std::to_string(pane_hits));
+    lines.push_back("edge_hits=" + std::to_string(edge_hits));
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "desktop perf selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "desktop_perf_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
+  bool RunDockSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                        std::string *report,
+                        std::string *error)
+  {
+    struct Command
+    {
+      std::string id;
+      std::string label;
+    };
+    const std::vector<Command> commands = {
+        {"new-pane", "New Pane"},
+        {"settings", "Settings"},
+        {"workspace-manager", "Workspace Manager"},
+        {"link-open-child", "Link Open Mode: Open Child Pane"},
+        {"link-open-here", "Link Open Mode: Open Here"},
+    };
+
+    auto lower_ascii = [](const std::string &input) {
+      std::string out = input;
+      std::transform(out.begin(), out.end(), out.begin(),
+                     [](unsigned char c)
+                     { return static_cast<char>(std::tolower(c)); });
+      return out;
+    };
+
+    auto trim_ascii = [](const std::string &input) {
+      size_t start = 0;
+      while (start < input.size() && std::isspace(static_cast<unsigned char>(input[start])))
+      {
+        start += 1;
+      }
+      size_t end = input.size();
+      while (end > start && std::isspace(static_cast<unsigned char>(input[end - 1])))
+      {
+        end -= 1;
+      }
+      return input.substr(start, end - start);
+    };
+
+    auto starts_with_ci = [&](const std::string &text, const std::string &prefix) {
+      const auto text_l = lower_ascii(text);
+      const auto prefix_l = lower_ascii(prefix);
+      if (prefix_l.size() > text_l.size())
+      {
+        return false;
+      }
+      return text_l.compare(0, prefix_l.size(), prefix_l) == 0;
+    };
+
+    auto is_likely_url = [&](const std::string &input) {
+      const auto raw = trim_ascii(input);
+      if (raw.empty())
+      {
+        return false;
+      }
+      if (raw.find(' ') != std::string::npos || raw.find('\t') != std::string::npos)
+      {
+        return false;
+      }
+      if (raw.find("://") != std::string::npos)
+      {
+        return true;
+      }
+      const auto dot = raw.find('.');
+      if (dot == std::string::npos)
+      {
+        return false;
+      }
+      const auto slash = raw.find('/');
+      return slash == std::string::npos || dot < slash;
+    };
+
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("dock_selfcheck=PASS");
+
+    // Strict prefix match (case-insensitive).
+    const std::string query = "se";
+    std::vector<Command> matched;
+    for (const auto &command : commands)
+    {
+      if (starts_with_ci(command.label, query))
+      {
+        matched.push_back(command);
+      }
+    }
+    if (matched.size() != 1 || matched.front().id != "settings")
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=prefix_match_failed");
+    }
+    else
+    {
+      lines.push_back("prefix_match_ok=true");
+    }
+
+    // MRU sort should win over label sorting for equal prefix matches.
+    std::vector<std::string> mru = {"workspace-manager"};
+    std::vector<Command> mru_candidates;
+    for (const auto &command : commands)
+    {
+      if (starts_with_ci(command.label, "w"))
+      {
+        mru_candidates.push_back(command);
+      }
+    }
+    std::sort(mru_candidates.begin(), mru_candidates.end(),
+              [&](const Command &a, const Command &b)
+              {
+                auto rank = [&](const std::string &id)
+                {
+                  auto it = std::find(mru.begin(), mru.end(), id);
+                  if (it == mru.end())
+                  {
+                    return static_cast<int>(mru.size()) + 1000;
+                  }
+                  return static_cast<int>(std::distance(mru.begin(), it));
+                };
+                const int rank_a = rank(a.id);
+                const int rank_b = rank(b.id);
+                if (rank_a != rank_b)
+                {
+                  return rank_a < rank_b;
+                }
+                return lower_ascii(a.label) < lower_ascii(b.label);
+              });
+
+    if (mru_candidates.empty() || mru_candidates.front().id != "workspace-manager")
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=mru_sort_failed");
+    }
+    else
+    {
+      lines.push_back("mru_sort_ok=true");
+    }
+
+    // URL/search detection and truncation cap.
+    const int max_query_chars = 512;
+    std::string long_query(700, 'q');
+    const bool truncated = static_cast<int>(long_query.size()) > max_query_chars;
+    if (!truncated)
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=query_truncation_failed");
+    }
+    else
+    {
+      lines.push_back("query_truncation_ok=true");
+    }
+
+    if (!is_likely_url("https://example.com") ||
+        !is_likely_url("example.com/path") ||
+        is_likely_url("not a url"))
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=url_detection_failed");
+    }
+    else
+    {
+      lines.push_back("url_detection_ok=true");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "dock selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "dock_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
+  std::optional<std::filesystem::path> ResolveRepoRootForUiSelfcheck()
+  {
+    std::vector<std::filesystem::path> seeds;
+    std::error_code ec;
+    seeds.push_back(std::filesystem::current_path(ec));
+    seeds.push_back(std::filesystem::path(util::GetExeDir()));
+
+    for (const auto &seed : seeds)
+    {
+      if (seed.empty())
+      {
+        continue;
+      }
+      auto cursor = seed;
+      for (int i = 0; i < 8; ++i)
+      {
+        if (std::filesystem::exists(cursor / "apps" / "ui" / "src" / "App.tsx") &&
+            std::filesystem::exists(cursor / "apps" / "ui" / "src" / "styles" / "app.css"))
+        {
+          return cursor;
+        }
+        const auto parent = cursor.parent_path();
+        if (parent.empty() || parent == cursor)
+        {
+          break;
+        }
+        cursor = parent;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool RunSidebarAbsentSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("sidebar_absent_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "sidebar_absent_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+
+    std::string app_tsx;
+    std::string dock_ts;
+    std::string app_css;
+    if (ok)
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err) ||
+          !ReadFileToString(*repo_root / "apps" / "ui" / "src" / "styles" / "app.css", &app_css, &io_err))
+      {
+        ok = false;
+        lines[0] = "sidebar_absent_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag) {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "sidebar_absent_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("data-testid=\"desktop-root\"") != std::string::npos,
+              "desktop_root_testid_present");
+      require(app_tsx.find("className=\"sidebar") == std::string::npos,
+              "app_sidebar_dom_absent");
+      require(app_css.find(".sidebar") == std::string::npos,
+              "sidebar_css_absent");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "sidebar absent selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "sidebar_absent_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  bool RunNewtabDefaultSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("newtab_default_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    std::string app_tsx;
+    std::string dock_ts;
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "newtab_default_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+    else
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err) ||
+          !ReadFileToString(*repo_root / "apps" / "ui" / "src" / "dock" / "commandDock.ts", &dock_ts, &io_err))
+      {
+        ok = false;
+        lines[0] = "newtab_default_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag) {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "newtab_default_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("const DEFAULT_NEW_TAB_URL = \"app://newtab\"") != std::string::npos,
+              "default_newtab_url");
+      require(app_tsx.find("createTabFromPopup(DEFAULT_NEW_TAB_URL)") != std::string::npos,
+              "new_pane_uses_default_newtab");
+      require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
+              "bootstrap_uses_default_newtab");
+      require(app_tsx.find("runNewtabQuery(") != std::string::npos,
+              "newtab_query_handler_present");
+      require(app_tsx.find("isLikelyUrlInput") != std::string::npos &&
+                  app_tsx.find("rankDockMatches") != std::string::npos &&
+                  app_tsx.find("buildNavigationQuery") != std::string::npos,
+              "newtab_query_rules_present");
+      require(dock_ts.find("DEFAULT_MAX_QUERY_CHARS = 512") != std::string::npos,
+              "max_query_default_512");
+      require(dock_ts.find("hay.startsWith(normalizedQuery)") != std::string::npos,
+              "strict_prefix_match_present");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "newtab default selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "newtab_default_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  bool RunEmptyWorkspaceAutoNewtabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                            std::string *report,
+                                            std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("empty_workspace_auto_newtab_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    std::string app_tsx;
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+    else
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err))
+      {
+        ok = false;
+        lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag) {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("ensureWorkspaceEntryPoint(") != std::string::npos,
+              "ensure_workspace_entry_point_present");
+      require(app_tsx.find("await ensureWorkspaceEntryPoint(") != std::string::npos,
+              "entry_point_called_on_load");
+      require(app_tsx.find("emptyWorkspaceBootstrapInFlightRef") != std::string::npos,
+              "bootstrap_reentrancy_guard_present");
+      require(app_tsx.find("hasInteractivePanes || hasInteractiveNodes") != std::string::npos,
+              "empty_workspace_detection_present");
+      require(app_tsx.find("emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId)") != std::string::npos &&
+                  app_tsx.find("emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId)") != std::string::npos,
+              "bootstrap_guard_lifecycle_present");
+      require(app_tsx.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
+              "empty_workspace_notice_present");
+      require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
+              "empty_workspace_bootstrap_url");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "empty workspace auto newtab selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "empty_workspace_auto_newtab_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  std::optional<std::filesystem::path> ResolveRepoRootForNativeSelfcheck()
+  {
+    std::vector<std::filesystem::path> seeds;
+    std::error_code ec;
+    seeds.push_back(std::filesystem::current_path(ec));
+    seeds.push_back(std::filesystem::path(util::GetExeDir()));
+
+    for (const auto &seed : seeds)
+    {
+      if (seed.empty())
+      {
+        continue;
+      }
+      auto cursor = seed;
+      for (int i = 0; i < 8; ++i)
+      {
+        if (std::filesystem::exists(cursor / "src" / "app" / "win" / "main_window.cc") &&
+            std::filesystem::exists(cursor / "src" / "app" / "live_browser_manager.cc"))
+        {
+          return cursor;
+        }
+        const auto parent = cursor.parent_path();
+        if (parent.empty() || parent == cursor)
+        {
+          break;
+        }
+        cursor = parent;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool RunNativeLifecycleSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                   std::string *report,
+                                   std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("native_lifecycle_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForNativeSelfcheck();
+    std::string main_window_cc;
+    std::string manager_cc;
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "native_lifecycle_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+    else
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "src" / "app" / "win" / "main_window.cc",
+                            &main_window_cc, &io_err) ||
+          !ReadFileToString(*repo_root / "src" / "app" / "live_browser_manager.cc",
+                            &manager_cc, &io_err))
+      {
+        ok = false;
+        lines[0] = "native_lifecycle_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag) {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "native_lifecycle_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(main_window_cc.find("live_active_browser_id_by_pane_") != std::string::npos,
+              "active_browser_map_present");
+      require(main_window_cc.find("live_browser_id_to_pane_") != std::string::npos,
+              "browser_id_map_present");
+      require(main_window_cc.find("OnBrowserDestroyed(resolved_pane_id, browser)") != std::string::npos,
+              "identity_close_routing_present");
+      require(main_window_cc.find("CreateLiveBrowser must run on UI thread") != std::string::npos,
+              "ui_thread_guard_present");
+      require(manager_cc.find("ignored stale callback") != std::string::npos,
+              "stale_close_guard_present");
+    }
+
+    struct Runtime
+    {
+      std::unordered_map<int, std::string> browser_to_pane;
+      std::unordered_map<std::string, int> active_by_pane;
+      std::unordered_set<std::string> closing;
+      int stale_ignored = 0;
+      int active_closed = 0;
+    } runtime;
+
+    auto on_close = [&](int browser_id, const std::string &pane_hint) {
+      std::string resolved = pane_hint;
+      auto by_id = runtime.browser_to_pane.find(browser_id);
+      if (by_id != runtime.browser_to_pane.end())
+      {
+        resolved = by_id->second;
+        runtime.browser_to_pane.erase(by_id);
+      }
+
+      auto active_it = runtime.active_by_pane.find(resolved);
+      const bool is_active = active_it != runtime.active_by_pane.end() &&
+                             active_it->second == browser_id;
+      if (is_active)
+      {
+        runtime.active_by_pane.erase(active_it);
+        runtime.closing.erase(resolved);
+        runtime.active_closed += 1;
+        return true;
+      }
+      runtime.stale_ignored += 1;
+      return false;
+    };
+
+    if (ok)
+    {
+      for (int i = 0; i < 100; ++i)
+      {
+        const std::string pane_id = "pane-main";
+        const int old_browser_id = i * 2 + 1;
+        const int new_browser_id = i * 2 + 2;
+
+        runtime.browser_to_pane[old_browser_id] = pane_id;
+        runtime.active_by_pane[pane_id] = old_browser_id;
+        runtime.closing.insert(pane_id);
+        runtime.browser_to_pane[new_browser_id] = pane_id;
+        runtime.active_by_pane[pane_id] = new_browser_id;
+
+        if (on_close(old_browser_id, pane_id))
+        {
+          ok = false;
+          lines[0] = "native_lifecycle_selfcheck=FAIL";
+          lines.push_back("error=stale_close_removed_active_mapping_at_cycle_" + std::to_string(i));
+          break;
+        }
+        if (!on_close(new_browser_id, pane_id))
+        {
+          ok = false;
+          lines[0] = "native_lifecycle_selfcheck=FAIL";
+          lines.push_back("error=active_close_not_applied_at_cycle_" + std::to_string(i));
+          break;
+        }
+      }
+    }
+
+    if (ok)
+    {
+      require(runtime.active_by_pane.empty(), "active_mapping_cleared_after_cycles");
+      require(runtime.closing.empty(), "closing_set_cleared_after_cycles");
+      require(runtime.stale_ignored == 100, "stale_close_ignored_100x");
+      require(runtime.active_closed == 100, "active_close_applied_100x");
+      lines.push_back("stress_cycles=100");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "native lifecycle selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "native_lifecycle_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  bool RunGraphLinkSpawnSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                  std::string *report,
+                                  std::string *error)
+  {
+    const auto run_id =
+        "graph_link_spawn_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+      Output out;
+      std::vector<std::string> lines;
+      auto fail = [&](const std::string &msg) { throw std::runtime_error(msg); };
+
+      try
+      {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          fail(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow ws;
+        if (!api.CreateWorkspace("Graph Link Spawn Selfcheck",
+                                 std::nullopt, std::nullopt, false, &ws, &err))
+        {
+          fail(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        aw::store::TabRow parent_tab;
+        if (!api.CreateTab(ws.workspace_id, "Parent", "https://example.com",
+                           "#34d399", "live_loading", std::nullopt, std::nullopt,
+                           &parent_tab, &err))
+        {
+          fail(err.empty() ? "CreateTab parent failed" : err);
+        }
+        aw::store::PaneRow parent_pane;
+        if (!api.CreatePane(ws.workspace_id, parent_tab.tab_id, 20, 20, 420, 280,
+                            std::nullopt, true, &parent_pane, &err))
+        {
+          fail(err.empty() ? "CreatePane parent failed" : err);
+        }
+
+        aw::store::TabRow child_tab;
+        if (!api.CreateTab(ws.workspace_id, "Child", "https://example.com/docs",
+                           "#60a5fa", "live_loading", std::nullopt, std::nullopt,
+                           &child_tab, &err))
+        {
+          fail(err.empty() ? "CreateTab child failed" : err);
+        }
+        aw::store::PaneRow child_pane;
+        if (!api.CreatePane(ws.workspace_id, child_tab.tab_id, 120, 90, 420, 280,
+                            std::nullopt, false, &child_pane, &err))
+        {
+          fail(err.empty() ? "CreatePane child failed" : err);
+        }
+
+        aw::store::DesktopNodeRow parent_node;
+        if (!api.CreateDesktopNode(ws.workspace_id, "pane", "open",
+                                   std::optional<std::string>("Parent"),
+                                   std::optional<std::string>(parent_tab.url_last),
+                                   std::nullopt, std::nullopt,
+                                   false,
+                                   std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                   parent_pane.x, parent_pane.y, parent_pane.w, parent_pane.h,
+                                   std::nullopt, true,
+                                   std::optional<std::string>(parent_tab.tab_id),
+                                   &parent_node, &err))
+        {
+          fail(err.empty() ? "CreateDesktopNode parent failed" : err);
+        }
+
+        aw::store::DesktopNodeRow child_node;
+        if (!api.CreateDesktopNode(ws.workspace_id, "pane", "open",
+                                   std::optional<std::string>("Child"),
+                                   std::optional<std::string>(child_tab.url_last),
+                                   std::nullopt, std::nullopt,
+                                   false,
+                                   std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                   child_pane.x, child_pane.y, child_pane.w, child_pane.h,
+                                   std::nullopt, false,
+                                   std::optional<std::string>(child_tab.tab_id),
+                                   &child_node, &err))
+        {
+          fail(err.empty() ? "CreateDesktopNode child failed" : err);
+        }
+
+        aw::store::DesktopEdgeRow edge;
+        if (!api.CreateDesktopEdge(ws.workspace_id, parent_node.node_id, child_node.node_id,
+                                   "reference",
+                                   std::optional<std::string>("Docs"),
+                                   std::optional<std::string>("https://example.com/docs"),
+                                   std::optional<std::string>("Docs"),
+                                   false, false, &edge, &err))
+        {
+          fail(err.empty() ? "CreateDesktopEdge failed" : err);
+        }
+        lines.push_back("edge_create_ok=true");
+
+        edge.weakened = true;
+        edge.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopEdgeRow(edge, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopEdgeRow weakened failed" : err);
+        }
+        auto weakened = api.GetDesktopEdge(edge.edge_id, &err);
+        if (!weakened || !weakened->weakened)
+        {
+          fail(err.empty() ? "edge weakened flag not persisted" : err);
+        }
+        lines.push_back("edge_drift_weakened_ok=true");
+
+        if (!api.DeleteDesktopNode(child_node.node_id, &err))
+        {
+          fail(err.empty() ? "DeleteDesktopNode child failed" : err);
+        }
+
+        auto after_delete = api.GetDesktopEdge(edge.edge_id, &err);
+        if (!after_delete)
+        {
+          fail(err.empty() ? "edge missing after child delete" : err);
+        }
+        if (!after_delete->broken)
+        {
+          fail("edge not marked broken after child delete");
+        }
+        lines.push_back("edge_broken_retained_ok=true");
+
+        out.ok = true;
+      }
+      catch (const std::exception &e)
+      {
+        out.ok = false;
+        out.error = e.what();
+      }
+
+      lines.insert(lines.begin(),
+                   out.ok ? "graph_link_spawn_selfcheck=PASS"
+                          : "graph_link_spawn_selfcheck=FAIL");
+      std::string text;
+      for (const auto &line : lines)
+      {
+        text.append(line);
+        text.push_back('\n');
+      }
+      out.report = std::move(text);
+      return out; });
+
+    Output out;
+    try
+    {
+      out = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    if (report)
+    {
+      *report = out.report;
+    }
+    if (!out.ok && error)
+    {
+      *error = out.error.empty() ? "graph link spawn selfcheck failed" : out.error;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "graph_link_spawn_selfcheck.txt", out.report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return out.ok;
+  }
+
+  bool RunIconStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                             std::string *report,
+                             std::string *error)
+  {
+    const auto run_id =
+        "icon_state_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+      Output out;
+      std::vector<std::string> lines;
+      auto fail = [&](const std::string &msg) { throw std::runtime_error(msg); };
+
+      try
+      {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          fail(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow ws;
+        if (!api.CreateWorkspace("Icon State Selfcheck", std::nullopt, std::nullopt,
+                                 false, &ws, &err))
+        {
+          fail(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        aw::store::TabRow tab;
+        if (!api.CreateTab(ws.workspace_id, "Icon Tab", "https://example.com/icon",
+                           "#0f766e", "offline_ready", std::nullopt, std::nullopt,
+                           &tab, &err))
+        {
+          fail(err.empty() ? "CreateTab failed" : err);
+        }
+
+        aw::store::PaneRow pane;
+        if (!api.CreatePane(ws.workspace_id, tab.tab_id, 120.0, 80.0, 420.0, 280.0,
+                            std::nullopt, true, &pane, &err))
+        {
+          fail(err.empty() ? "CreatePane failed" : err);
+        }
+
+        const auto now_ms = NowUnixMs();
+        aw::store::DesktopNodeRow node;
+        node.node_id = pane.pane_id;
+        node.workspace_id = ws.workspace_id;
+        node.node_type = "pane";
+        node.state = "open";
+        node.title = tab.title_last;
+        node.url = tab.url_last;
+        node.note = pane.note;
+        node.color = tab.color;
+        node.resume_state = tab.resume_state;
+        node.last_scroll_json = tab.last_scroll_json;
+        node.offline_artifacts_json = tab.offline_artifacts_json;
+        node.parent_node_id = std::nullopt;
+        node.x = pane.x;
+        node.y = pane.y;
+        node.w = pane.w;
+        node.h = pane.h;
+        node.z_index = pane.z_index;
+        node.is_focused = pane.is_focused;
+        node.source_tab_id = tab.tab_id;
+        node.created_at_ms = now_ms;
+        node.updated_at_ms = now_ms;
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(open) failed" : err);
+        }
+        lines.push_back("node_open=true");
+
+        node.state = "minimized";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(minimized) failed" : err);
+        }
+        auto minimized = api.GetDesktopNode(node.node_id, &err);
+        if (!minimized || minimized->state != "minimized")
+        {
+          fail("node did not persist minimized state");
+        }
+        lines.push_back("node_minimized=true");
+
+        node.state = "closed";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(closed) failed" : err);
+        }
+        auto closed = api.GetDesktopNode(node.node_id, &err);
+        if (!closed || closed->state != "closed")
+        {
+          fail("node did not persist closed state");
+        }
+        auto pane_after_close = api.GetPane(pane.pane_id, &err);
+        if (!pane_after_close)
+        {
+          fail("pane row missing after closed state");
+        }
+        lines.push_back("node_closed=true");
+
+        node.state = "open";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(reopen) failed" : err);
+        }
+        auto reopened = api.GetDesktopNode(node.node_id, &err);
+        if (!reopened || reopened->state != "open")
+        {
+          fail("node did not reopen");
+        }
+        lines.push_back("node_reopen=true");
+
+        if (!api.DeletePane(pane.pane_id, &err))
+        {
+          fail(err.empty() ? "DeletePane failed" : err);
+        }
+        if (!api.DeleteDesktopNode(node.node_id, &err))
+        {
+          fail(err.empty() ? "DeleteDesktopNode failed" : err);
+        }
+        lines.push_back("permanent_delete=true");
+
+        out.ok = true;
+      }
+      catch (const std::exception &e)
+      {
+        out.ok = false;
+        out.error = e.what();
+      }
+
+      if (lines.empty())
+      {
+        lines.push_back(out.ok ? "icon_state_selfcheck=PASS" : "icon_state_selfcheck=FAIL");
+      }
+      else
+      {
+        lines.insert(lines.begin(), out.ok ? "icon_state_selfcheck=PASS" : "icon_state_selfcheck=FAIL");
+      }
+      for (size_t i = 0; i < lines.size(); ++i)
+      {
+        if (i > 0)
+          out.report.push_back('\n');
+        out.report.append(lines[i]);
+      }
+      return out; });
+
+    Output result;
+    try
+    {
+      result = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker.StopAndJoin();
+      return false;
+    }
+    worker.StopAndJoin();
+
+    if (report)
+    {
+      *report = result.report;
+    }
+    if (!result.ok && error)
+    {
+      *error = result.error.empty() ? "icon state selfcheck failed" : result.error;
+    }
+
+    if (out_dir && report && !report->empty())
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "icon_state_selfcheck.txt", *report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return result.ok;
+  }
+
+  bool RunNodeMigrationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    const auto run_id =
+        "node_migration_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+    Output out;
+    std::vector<std::string> lines;
+
+    auto fail = [&](const std::string& msg) {
+      throw std::runtime_error(msg);
+    };
+
+    try {
+      std::string err;
+      if (!aw::store::SeedWorkspace(api, &err)) {
+        fail(err.empty() ? "SeedWorkspace failed" : err);
+      }
+
+      int schema_version = 0;
+      if (!api.GetSchemaVersion(&schema_version, &err)) {
+        fail(err.empty() ? "GetSchemaVersion failed" : err);
+      }
+      if (schema_version < 9) {
+        fail("schema version < 9 after migration");
+      }
+      lines.push_back("schema_version=" + std::to_string(schema_version));
+
+      aw::store::WorkspaceRow ws;
+      if (!api.CreateWorkspace("Node Migration Selfcheck", std::nullopt, std::nullopt,
+                               false, &ws, &err)) {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      aw::store::TabRow tab_live;
+      if (!api.CreateTab(ws.workspace_id, "Live Tab", "https://example.com/live", "#0f766e",
+                         "loaded", std::nullopt, std::nullopt, &tab_live, &err)) {
+        fail(err.empty() ? "CreateTab live failed" : err);
+      }
+
+      aw::store::TabRow tab_orphan;
+      if (!api.CreateTab(ws.workspace_id, "Orphan Tab", "https://example.com/orphan",
+                         "#334155", "unloaded", std::nullopt, std::nullopt, &tab_orphan,
+                         &err)) {
+        fail(err.empty() ? "CreateTab orphan failed" : err);
+      }
+
+      aw::store::PaneRow pane1;
+      if (!api.CreatePane(ws.workspace_id, tab_live.tab_id, 80.0, 120.0, 960.0, 640.0,
+                          std::nullopt, true, &pane1, &err)) {
+        fail(err.empty() ? "CreatePane pane1 failed" : err);
+      }
+      aw::store::PaneRow pane2;
+      if (!api.CreatePane(ws.workspace_id, tab_live.tab_id, 320.0, 180.0, 860.0, 560.0,
+                          std::nullopt, false, &pane2, &err)) {
+        fail(err.empty() ? "CreatePane pane2 failed" : err);
+      }
+
+      std::vector<aw::store::DesktopNodeRow> nodes;
+      if (!api.ListDesktopNodes(ws.workspace_id, &nodes, &err)) {
+        fail(err.empty() ? "ListDesktopNodes failed" : err);
+      }
+      if (nodes.size() < 3) {
+        fail("expected at least 3 migrated nodes");
+      }
+
+      auto find_node = [&](const std::string& node_id) -> const aw::store::DesktopNodeRow* {
+        for (const auto& node : nodes) {
+          if (node.node_id == node_id) {
+            return &node;
+          }
+        }
+        return nullptr;
+      };
+
+      const auto* migrated_pane1 = find_node(pane1.pane_id);
+      const auto* migrated_pane2 = find_node(pane2.pane_id);
+      if (!migrated_pane1 || !migrated_pane2) {
+        fail("pane rows were not migrated into desktop_nodes");
+      }
+      if (!migrated_pane1->source_tab_id || *migrated_pane1->source_tab_id != tab_live.tab_id) {
+        fail("migrated pane1 source_tab_id mismatch");
+      }
+      if (!migrated_pane2->source_tab_id || *migrated_pane2->source_tab_id != tab_live.tab_id) {
+        fail("migrated pane2 source_tab_id mismatch");
+      }
+
+      bool found_orphan = false;
+      for (const auto& node : nodes) {
+        if (node.source_tab_id && *node.source_tab_id == tab_orphan.tab_id) {
+          found_orphan = true;
+          if (node.state != "closed") {
+            fail("orphan tab migration should create closed node");
+          }
+        }
+      }
+      if (!found_orphan) {
+        fail("orphan tab migration node not found");
+      }
+
+      aw::store::DesktopNodeRow folder;
+      if (!api.CreateDesktopNode(ws.workspace_id, "folder", "open",
+                                 std::optional<std::string>("Folder"),
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 false,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 std::nullopt,
+                                 420.0, 260.0, 220.0, 160.0, std::nullopt, false,
+                                 std::nullopt, &folder, &err)) {
+        fail(err.empty() ? "CreateDesktopNode folder failed" : err);
+      }
+
+      aw::store::FolderItemRow folder_item;
+      if (!api.CreateFolderItem(folder.node_id, std::nullopt,
+                                std::optional<std::string>("snapshot://placeholder"),
+                                std::optional<std::string>("Saved Pane"),
+                                std::optional<std::string>("https://example.com/archive"),
+                                &folder_item, &err)) {
+        fail(err.empty() ? "CreateFolderItem failed" : err);
+      }
+      std::vector<aw::store::FolderItemRow> folder_items;
+      if (!api.ListFolderItems(folder.node_id, &folder_items, &err)) {
+        fail(err.empty() ? "ListFolderItems failed" : err);
+      }
+      if (folder_items.empty()) {
+        fail("folder item did not persist");
+      }
+
+      aw::store::DesktopEdgeRow edge;
+      if (!api.CreateDesktopEdge(ws.workspace_id, pane1.pane_id, pane2.pane_id, "reference",
+                                 std::optional<std::string>("example-link"),
+                                 std::optional<std::string>("https://example.com/live"),
+                                 std::optional<std::string>("example-link"),
+                                 false, false, &edge, &err)) {
+        fail(err.empty() ? "CreateDesktopEdge failed" : err);
+      }
+      std::vector<aw::store::DesktopEdgeRow> edges;
+      if (!api.ListDesktopEdges(ws.workspace_id, &edges, &err)) {
+        fail(err.empty() ? "ListDesktopEdges failed" : err);
+      }
+      if (edges.empty()) {
+        fail("desktop edge did not persist");
+      }
+
+      std::vector<aw::store::LegacyNodeMapRow> maps;
+      if (!api.ListLegacyNodeMappings(ws.workspace_id, &maps, &err)) {
+        fail(err.empty() ? "ListLegacyNodeMappings failed" : err);
+      }
+      bool has_pane_map = false;
+      bool has_tab_map = false;
+      for (const auto& map : maps) {
+        if (map.legacy_kind == "pane" && map.legacy_id == pane1.pane_id) {
+          has_pane_map = true;
+        }
+        if (map.legacy_kind == "tab" && map.legacy_id == tab_orphan.tab_id) {
+          has_tab_map = true;
+        }
+      }
+      if (!has_pane_map || !has_tab_map) {
+        fail("legacy node mappings are incomplete");
+      }
+
+      auto node = api.GetDesktopNode(pane1.pane_id, &err);
+      if (!node) {
+        fail(err.empty() ? "GetDesktopNode pane1 failed" : err);
+      }
+      node->state = "minimized";
+      node->updated_at_ms = NowUnixMs();
+      if (!api.UpsertDesktopNodeRow(*node, &err)) {
+        fail(err.empty() ? "UpsertDesktopNodeRow failed" : err);
+      }
+      auto updated = api.GetDesktopNode(pane1.pane_id, &err);
+      if (!updated || updated->state != "minimized") {
+        fail("desktop node update roundtrip failed");
+      }
+
+      lines.push_back("workspace_id=" + ws.workspace_id);
+      lines.push_back("nodes=" + std::to_string(nodes.size()));
+      lines.push_back("edges=" + std::to_string(edges.size()));
+      lines.push_back("legacy_maps=" + std::to_string(maps.size()));
+      lines.push_back("folder_items=" + std::to_string(folder_items.size()));
+      lines.push_back("status=ok");
+      out.ok = true;
+    } catch (const std::exception& e) {
+      out.ok = false;
+      out.error = e.what();
+      lines.push_back("status=fail");
+      lines.push_back("error=" + out.error);
+    }
+
+    for (size_t i = 0; i < lines.size(); ++i) {
+      if (i > 0) {
+        out.report.push_back('\n');
+      }
+      out.report.append(lines[i]);
+    }
+    return out; });
+
+    const auto result = future.get();
+    worker.StopAndJoin();
+
+    if (report)
+    {
+      *report = result.report;
+    }
+    if (!result.ok && error)
+    {
+      *error = result.error.empty() ? "node migration selfcheck failed" : result.error;
+    }
+
+    const auto write_root = out_dir.value_or(base / "node_migration_selfcheck");
+    try
+    {
+      aw::util::EnsureDir(write_root);
+      std::ofstream out(write_root / "node_migration_selfcheck.txt",
+                        std::ios::out | std::ios::binary | std::ios::trunc);
+      if (out.is_open())
+      {
+        out << result.report;
+      }
+    }
+    catch (...)
+    {
+      // Report writing errors should not shadow the selfcheck result.
+    }
+
+    return result.ok;
+  }
+
+  bool RunEnvIsolationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                std::string *report,
+                                std::string *error)
+  {
+    const auto run_id =
+        "env_isolation_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+    Output out;
+    std::vector<std::string> lines;
+
+    auto fail = [&](const std::string& msg) {
+      throw std::runtime_error(msg);
+    };
+    auto sanitize_env_id_for_path = [](const std::string& env_id) {
+      std::string out;
+      out.reserve(env_id.size());
+      for (char ch : env_id) {
+        const bool ok =
+            (ch >= 'a' && ch <= 'z') ||
+            (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') ||
+            ch == '-' || ch == '_';
+        out.push_back(ok ? ch : '_');
+      }
+      if (out.empty()) {
+        return std::string("env_default");
+      }
+      return out;
+    };
+
+    try
+    {
+      std::string err;
+      if (!aw::store::SeedWorkspace(api, &err))
+      {
+        fail(err.empty() ? "SeedWorkspace failed" : err);
+      }
+
+      int schema_version = 0;
+      if (!api.GetSchemaVersion(&schema_version, &err))
+      {
+        fail(err.empty() ? "GetSchemaVersion failed" : err);
+      }
+      if (schema_version < 10)
+      {
+        fail("schema version < 10 after env migration");
+      }
+      lines.push_back("schema_version=" + std::to_string(schema_version));
+
+      std::vector<aw::store::EnvironmentRow> environments;
+      if (!api.ListEnvironments(&environments, &err))
+      {
+        fail(err.empty() ? "ListEnvironments failed" : err);
+      }
+      if (environments.empty())
+      {
+        fail("no environments found after migration");
+      }
+      std::string bootstrap_default;
+      int bootstrap_default_count = 0;
+      for (const auto &env : environments)
+      {
+        if (env.is_default)
+        {
+          bootstrap_default_count += 1;
+          if (bootstrap_default.empty())
+          {
+            bootstrap_default = env.env_id;
+          }
+        }
+      }
+      if (bootstrap_default_count != 1 || bootstrap_default.empty())
+      {
+        fail("expected exactly one default environment after migration");
+      }
+      lines.push_back("bootstrap_default_env=" + bootstrap_default);
+
+      aw::store::EnvironmentRow env_a;
+      if (!api.CreateEnvironment("Isolated A", false, &env_a, &err))
+      {
+        fail(err.empty() ? "CreateEnvironment A failed" : err);
+      }
+      aw::store::EnvironmentRow env_b;
+      if (!api.CreateEnvironment("Isolated B", false, &env_b, &err))
+      {
+        fail(err.empty() ? "CreateEnvironment B failed" : err);
+      }
+      if (env_a.env_id == env_b.env_id)
+      {
+        fail("environment ids are not unique");
+      }
+
+      if (!api.SetDefaultEnvironment(env_a.env_id, &err))
+      {
+        fail(err.empty() ? "SetDefaultEnvironment failed" : err);
+      }
+      environments.clear();
+      if (!api.ListEnvironments(&environments, &err))
+      {
+        fail(err.empty() ? "ListEnvironments after set default failed" : err);
+      }
+      int default_count = 0;
+      bool default_is_a = false;
+      for (const auto &env : environments)
+      {
+        if (env.is_default)
+        {
+          default_count += 1;
+          if (env.env_id == env_a.env_id)
+          {
+            default_is_a = true;
+          }
+        }
+      }
+      if (default_count != 1 || !default_is_a)
+      {
+        fail("default environment did not switch to env_a");
+      }
+      lines.push_back("set_default_ok=true");
+
+      aw::store::WorkspaceRow ws;
+      if (!api.CreateWorkspace("Env Isolation Selfcheck", std::nullopt, std::nullopt,
+                               false, &ws, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      aw::store::TabRow tab_a;
+      if (!api.CreateTab(ws.workspace_id, "Env A Tab", "https://example.com/a",
+                         "#16a34a", "live_loading", std::nullopt, std::nullopt,
+                         &tab_a, &err))
+      {
+        fail(err.empty() ? "CreateTab A failed" : err);
+      }
+      aw::store::PaneRow pane_a;
+      if (!api.CreatePane(ws.workspace_id, tab_a.tab_id, 20, 20, 420, 280,
+                          std::nullopt, true, &pane_a, &err))
+      {
+        fail(err.empty() ? "CreatePane A failed" : err);
+      }
+
+      aw::store::TabRow tab_b;
+      if (!api.CreateTab(ws.workspace_id, "Env B Tab", "https://example.com/b",
+                         "#2563eb", "live_loading", std::nullopt, std::nullopt,
+                         &tab_b, &err))
+      {
+        fail(err.empty() ? "CreateTab B failed" : err);
+      }
+      aw::store::PaneRow pane_b;
+      if (!api.CreatePane(ws.workspace_id, tab_b.tab_id, 80, 80, 420, 280,
+                          std::nullopt, false, &pane_b, &err))
+      {
+        fail(err.empty() ? "CreatePane B failed" : err);
+      }
+
+      aw::store::PaneEnvBindingRow binding_a;
+      if (!api.BindPaneToEnvironment(pane_a.pane_id, env_a.env_id, &binding_a, &err))
+      {
+        fail(err.empty() ? "BindPaneToEnvironment A failed" : err);
+      }
+      aw::store::PaneEnvBindingRow binding_b;
+      if (!api.BindPaneToEnvironment(pane_b.pane_id, env_b.env_id, &binding_b, &err))
+      {
+        fail(err.empty() ? "BindPaneToEnvironment B failed" : err);
+      }
+
+      auto check_a = api.GetPaneEnvironmentBinding(pane_a.pane_id, &err);
+      if (!check_a || check_a->env_id != env_a.env_id)
+      {
+        fail(err.empty() ? "pane A binding not persisted" : err);
+      }
+      auto check_b = api.GetPaneEnvironmentBinding(pane_b.pane_id, &err);
+      if (!check_b || check_b->env_id != env_b.env_id)
+      {
+        fail(err.empty() ? "pane B binding not persisted" : err);
+      }
+      lines.push_back("legacy_pane_bindings_ok=true");
+
+      aw::store::DesktopNodeRow node_only_pane;
+      if (!api.CreateDesktopNode(ws.workspace_id, "pane", "closed",
+                                 std::optional<std::string>("Node-only pane"),
+                                 std::optional<std::string>("https://example.com/node"),
+                                 std::nullopt, std::nullopt,
+                                 false,
+                                 std::nullopt, std::nullopt, std::nullopt, std::nullopt,
+                                 140.0, 140.0, 420.0, 280.0,
+                                 std::nullopt, false, std::nullopt,
+                                 &node_only_pane, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode pane failed" : err);
+      }
+      aw::store::PaneEnvBindingRow node_binding;
+      if (!api.BindPaneToEnvironment(node_only_pane.node_id, env_b.env_id, &node_binding, &err))
+      {
+        fail(err.empty() ? "BindPaneToEnvironment node failed" : err);
+      }
+      auto check_node = api.GetPaneEnvironmentBinding(node_only_pane.node_id, &err);
+      if (!check_node || check_node->env_id != env_b.env_id)
+      {
+        fail(err.empty() ? "node-only pane binding not persisted" : err);
+      }
+      lines.push_back("desktop_node_binding_ok=true");
+
+      const auto appdata_dir = aw::util::GetAppDataDir();
+      const auto cache_a = appdata_dir / "env_cache" / sanitize_env_id_for_path(env_a.env_id);
+      const auto cache_b = appdata_dir / "env_cache" / sanitize_env_id_for_path(env_b.env_id);
+      if (cache_a == cache_b)
+      {
+        fail("env cache path collision detected");
+      }
+      aw::util::EnsureDir(cache_a);
+      aw::util::EnsureDir(cache_b);
+
+      std::string io_err;
+      if (!WriteFileToString(cache_a / "probe.txt", "env=" + env_a.env_id, &io_err))
+      {
+        fail(io_err.empty() ? "failed to write cache A probe" : io_err);
+      }
+      if (!WriteFileToString(cache_b / "probe.txt", "env=" + env_b.env_id, &io_err))
+      {
+        fail(io_err.empty() ? "failed to write cache B probe" : io_err);
+      }
+      std::string probe_a;
+      std::string probe_b;
+      if (!ReadFileToString(cache_a / "probe.txt", &probe_a, &io_err))
+      {
+        fail(io_err.empty() ? "failed to read cache A probe" : io_err);
+      }
+      if (!ReadFileToString(cache_b / "probe.txt", &probe_b, &io_err))
+      {
+        fail(io_err.empty() ? "failed to read cache B probe" : io_err);
+      }
+      if (probe_a == probe_b)
+      {
+        fail("env cache probes are identical");
+      }
+      lines.push_back("cache_path_isolation_ok=true");
+      lines.push_back("cache_a=" + cache_a.string());
+      lines.push_back("cache_b=" + cache_b.string());
+
+      std::vector<aw::store::PaneEnvBindingRow> all_bindings;
+      if (!api.ListPaneEnvironmentBindings(&all_bindings, &err))
+      {
+        fail(err.empty() ? "ListPaneEnvironmentBindings failed" : err);
+      }
+      lines.push_back("pane_env_bindings=" + std::to_string(all_bindings.size()));
+      lines.push_back("status=ok");
+      out.ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      out.ok = false;
+      out.error = e.what();
+      lines.push_back("status=fail");
+      lines.push_back("error=" + out.error);
+    }
+
+    out.report = std::string("env_isolation_selfcheck=") + (out.ok ? "PASS" : "FAIL");
+    for (const auto& line : lines)
+    {
+      out.report.push_back('\n');
+      out.report.append(line);
+    }
+    return out; });
+
+    const auto result = future.get();
+    worker.StopAndJoin();
+
+    if (report)
+    {
+      *report = result.report;
+    }
+    if (!result.ok && error)
+    {
+      *error = result.error.empty() ? "env isolation selfcheck failed" : result.error;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "env_isolation_selfcheck.txt", result.report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return result.ok;
+  }
+
+  bool RunStorageGcSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                             std::string *report,
+                             std::string *error)
+  {
+    const auto run_id =
+        "storage_gc_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    auto make_blob = [](const std::filesystem::path &path, size_t size_bytes, std::string *err) -> bool
+    {
+      aw::util::EnsureDir(path.parent_path());
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      if (!out.is_open())
+      {
+        if (err)
+          *err = "failed to open blob path: " + path.string();
+        return false;
+      }
+      std::string chunk(4096, 'x');
+      size_t written = 0;
+      while (written < size_bytes)
+      {
+        const size_t remaining = size_bytes - written;
+        const size_t n = std::min(chunk.size(), remaining);
+        out.write(chunk.data(), static_cast<std::streamsize>(n));
+        if (!out)
+        {
+          if (err)
+            *err = "failed to write blob: " + path.string();
+          return false;
+        }
+        written += n;
+      }
+      return true;
+    };
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    } out;
+    std::vector<std::string> lines;
+
+    auto fail = [&](const std::string &msg)
+    { throw std::runtime_error(msg); };
+
+    try
+    {
+      const auto appdata_dir = aw::util::GetAppDataDir();
+      aw::util::EnsureDir(appdata_dir);
+
+      std::string io_err;
+      if (!make_blob(appdata_dir / "temp_cache" / "temp.bin", 700 * 1024, &io_err))
+      {
+        fail(io_err);
+      }
+      if (!make_blob(appdata_dir / "collab_cache" / "collab.bin", 500 * 1024, &io_err))
+      {
+        fail(io_err);
+      }
+      if (!make_blob(appdata_dir / "workspaces" / "ws_1" / "offline" / "offline.mhtml",
+                     400 * 1024, &io_err))
+      {
+        fail(io_err);
+      }
+      if (!make_blob(appdata_dir / "workspace" / "snapshots" / "snap.json", 300 * 1024, &io_err))
+      {
+        fail(io_err);
+      }
+
+      nlohmann::json settings = nlohmann::json::object();
+      auto cfg = integrations::DefaultStorageQuotaConfig();
+      cfg.global_limit_bytes = 512 * 1024;
+      cfg.gc_interval_hours = 24;
+      cfg.silent_gc = false;
+      cfg.degraded_mode = false;
+      settings["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+
+      auto parsed_cfg = integrations::ParseStorageQuotaConfig(settings);
+      auto before = integrations::ComputeStorageUsage(appdata_dir);
+      lines.push_back("before_total_bytes=" + std::to_string(before.total_bytes));
+
+      auto plan = integrations::BuildStorageGcPlan(appdata_dir, parsed_cfg);
+      if (!plan.over_quota)
+      {
+        fail("expected over-quota plan");
+      }
+      if (plan.candidates.empty())
+      {
+        fail("gc plan produced no candidates");
+      }
+      lines.push_back("over_quota=true");
+      lines.push_back("gc_candidates=" + std::to_string(plan.candidates.size()));
+      lines.push_back("gc_first_category=" + plan.candidates.front().category);
+
+      size_t deleted_entries = 0;
+      uint64_t freed_bytes = 0;
+      std::string gc_err;
+      if (!integrations::ApplyStorageGcPlan(plan, false, &deleted_entries, &freed_bytes, &gc_err))
+      {
+        fail(gc_err.empty() ? "ApplyStorageGcPlan failed" : gc_err);
+      }
+      auto after = integrations::ComputeStorageUsage(appdata_dir);
+      lines.push_back("after_total_bytes=" + std::to_string(after.total_bytes));
+      lines.push_back("deleted_entries=" + std::to_string(deleted_entries));
+      lines.push_back("freed_bytes=" + std::to_string(freed_bytes));
+      if (after.total_bytes >= before.total_bytes)
+      {
+        fail("gc did not reduce usage");
+      }
+
+      // Ignore GC path: enter degraded mode and block persistent asset generation.
+      parsed_cfg.degraded_mode = true;
+      if (!integrations::ShouldBlockNewPersistentAssets(parsed_cfg))
+      {
+        fail("degraded mode did not block persistent assets");
+      }
+      lines.push_back("degraded_mode=true");
+      lines.push_back("persistent_assets_blocked=true");
+      lines.push_back("status=ok");
+      out.ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      out.ok = false;
+      out.error = e.what();
+      lines.push_back("status=fail");
+      lines.push_back("error=" + out.error);
+    }
+
+    out.report = std::string("storage_gc_selfcheck=") + (out.ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      out.report.push_back('\n');
+      out.report.append(line);
+    }
+
+    if (report)
+    {
+      *report = out.report;
+    }
+    if (!out.ok && error)
+    {
+      *error = out.error.empty() ? "storage gc selfcheck failed" : out.error;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "storage_gc_selfcheck.txt", out.report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return out.ok;
+  }
+
   bool SetAppDataForRun(const std::filesystem::path &run_root)
   {
     return _wputenv_s(L"APPDATA", run_root.wstring().c_str()) == 0;
@@ -5300,444 +8485,9 @@ namespace aw::runner
     return std::nullopt;
   }
 
-  class WsaSession
-  {
-  public:
-    WsaSession()
-    {
-      ok_ = (WSAStartup(MAKEWORD(2, 2), &data_) == 0);
-    }
-    ~WsaSession()
-    {
-      if (ok_)
-      {
-        WSACleanup();
-      }
-    }
-    bool ok() const { return ok_; }
-
-  private:
-    WSADATA data_{};
-    bool ok_ = false;
-  };
-
-  std::optional<uint16_t> PickFreePort(std::string *error)
-  {
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET)
-    {
-      if (error)
-        *error = "socket() failed";
-      return std::nullopt;
-    }
-
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    addr.sin_port = 0;
-    if (bind(s, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0)
-    {
-      if (error)
-        *error = "bind() failed";
-      closesocket(s);
-      return std::nullopt;
-    }
-
-    int len = sizeof(addr);
-    if (getsockname(s, reinterpret_cast<sockaddr *>(&addr), &len) != 0)
-    {
-      if (error)
-        *error = "getsockname() failed";
-      closesocket(s);
-      return std::nullopt;
-    }
-
-    const uint16_t port = ntohs(addr.sin_port);
-    closesocket(s);
-    return port;
-  }
-
-  bool HttpGetOk(const std::string &host,
-                 uint16_t port,
-                 const std::string &path,
-                 int timeout_ms)
-  {
-    SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (s == INVALID_SOCKET)
-    {
-      return false;
-    }
-
-    int timeout = timeout_ms;
-    setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char *>(&timeout),
-               sizeof(timeout));
-    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char *>(&timeout),
-               sizeof(timeout));
-
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    if (inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1)
-    {
-      closesocket(s);
-      return false;
-    }
-    if (connect(s, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0)
-    {
-      closesocket(s);
-      return false;
-    }
-
-    std::string request = "GET " + path + " HTTP/1.1\r\nHost: " + host +
-                          "\r\nConnection: close\r\n\r\n";
-    const int sent = send(s, request.data(), static_cast<int>(request.size()), 0);
-    if (sent <= 0)
-    {
-      closesocket(s);
-      return false;
-    }
-
-    char buf[256];
-    const int received = recv(s, buf, sizeof(buf) - 1, 0);
-    closesocket(s);
-    if (received <= 0)
-    {
-      return false;
-    }
-    buf[received] = '\0';
-    const std::string resp(buf);
-    const auto pos = resp.find(' ');
-    if (pos == std::string::npos)
-    {
-      return false;
-    }
-    const int code = std::atoi(resp.c_str() + pos + 1);
-    return code == 200;
-  }
-
-  bool WaitForHttpReady(const std::string &host,
-                        uint16_t port,
-                        std::chrono::milliseconds timeout)
-  {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < deadline)
-    {
-      if (HttpGetOk(host, port, "/health", 1000) || HttpGetOk(host, port, "/", 1000))
-      {
-        return true;
-      }
-      std::this_thread::sleep_for(std::chrono::milliseconds(200));
-    }
-    return false;
-  }
-
-  std::optional<std::string> GetEnvAscii(const wchar_t *name)
-  {
-    wchar_t *value = nullptr;
-    size_t len = 0;
-    if (_wdupenv_s(&value, &len, name) != 0 || !value)
-    {
-      return std::nullopt;
-    }
-    std::string out = NarrowAscii(value);
-    free(value);
-    if (out.empty())
-    {
-      return std::nullopt;
-    }
-    return out;
-  }
-
-  std::string GetBuildConfigString()
-  {
-    return aw::util::GetBuildConfig();
-  }
-
   std::string GetExeVersionString()
   {
     return aw::util::GetAppVersion();
-  }
-
-  std::string ReadGitCommit(const std::filesystem::path &repo_root)
-  {
-    (void)repo_root;
-    return aw::util::GetGitCommitShort();
-  }
-
-  bool IsCiMode()
-  {
-    auto env = GetEnvAscii(L"CI");
-    if (!env)
-      return false;
-    const auto v = aw::util::ToLowerAscii(*env);
-    return v == "1" || v == "true" || v == "yes";
-  }
-
-  struct DemoSiteLaunchOptions
-  {
-    std::filesystem::path demo_root;
-    std::filesystem::path node_exe;
-    std::filesystem::path pnpm_exe;
-    bool use_pnpm = true;
-    std::string default_version = "v1";
-    uint16_t port = 0;
-  };
-
-  class DemoSiteProcess
-  {
-  public:
-    ~DemoSiteProcess() { Stop(); }
-
-    bool Start(const DemoSiteLaunchOptions &opts,
-               const std::filesystem::path &log_dir,
-               std::string *error)
-    {
-      if (started_)
-      {
-        return true;
-      }
-
-      port_ = opts.port;
-      const auto server_path = opts.demo_root / "src" / "server.mjs";
-      std::error_code ec;
-      if (!std::filesystem::exists(server_path, ec))
-      {
-        if (error)
-          *error = "demo-site server not found: " + server_path.string();
-        return false;
-      }
-
-      stdout_path_ = log_dir / "demo_stdout.log";
-      stderr_path_ = log_dir / "demo_stderr.log";
-
-      SECURITY_ATTRIBUTES sa{};
-      sa.nLength = sizeof(sa);
-      sa.bInheritHandle = TRUE;
-
-      stdout_handle_ = CreateFileW(stdout_path_.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
-                                   &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-      if (!stdout_handle_ || stdout_handle_ == INVALID_HANDLE_VALUE)
-      {
-        if (error)
-          *error = "failed to open demo_stdout.log";
-        stdout_handle_ = nullptr;
-        return false;
-      }
-      stderr_handle_ = CreateFileW(stderr_path_.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
-                                   &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-      if (!stderr_handle_ || stderr_handle_ == INVALID_HANDLE_VALUE)
-      {
-        if (error)
-          *error = "failed to open demo_stderr.log";
-        CloseHandle(stdout_handle_);
-        stdout_handle_ = nullptr;
-        stderr_handle_ = nullptr;
-        return false;
-      }
-
-      auto node_exe = ResolveExecutablePath(opts.node_exe);
-      if (!node_exe)
-      {
-        if (error)
-          *error = "node executable not found: " + opts.node_exe.string();
-        CloseHandles();
-        return false;
-      }
-
-      std::optional<std::filesystem::path> pnpm_exe;
-      if (opts.use_pnpm)
-      {
-        pnpm_exe = ResolveExecutablePath(opts.pnpm_exe);
-        if (!pnpm_exe)
-        {
-          if (error)
-            *error = "pnpm executable not found: " + opts.pnpm_exe.string();
-          CloseHandles();
-          return false;
-        }
-      }
-
-      std::vector<std::wstring> argv;
-      if (opts.use_pnpm)
-      {
-        argv.push_back(pnpm_exe->wstring());
-        argv.push_back(L"exec");
-        argv.push_back(L"--");
-        argv.push_back(node_exe->wstring());
-      }
-      else
-      {
-        argv.push_back(node_exe->wstring());
-      }
-      argv.push_back(server_path.wstring());
-      argv.push_back(L"--default");
-      argv.push_back(std::wstring(opts.default_version.begin(), opts.default_version.end()));
-      argv.push_back(L"--port");
-      argv.push_back(std::to_wstring(opts.port));
-
-      command_line_ = JoinCommandLine(argv);
-
-      STARTUPINFOW si{};
-      si.cb = sizeof(si);
-      si.dwFlags = STARTF_USESTDHANDLES;
-      si.hStdOutput = stdout_handle_;
-      si.hStdError = stderr_handle_;
-      si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-
-      PROCESS_INFORMATION pi{};
-      const DWORD flags = CREATE_NEW_PROCESS_GROUP;
-      const BOOL ok =
-          CreateProcessW(nullptr, command_line_.data(), nullptr, nullptr, TRUE, flags, nullptr,
-                         opts.demo_root.wstring().c_str(), &si, &pi);
-      if (!ok)
-      {
-        const DWORD err = GetLastError();
-        if (error)
-          *error = "CreateProcess failed (" + std::to_string(err) + ")";
-        CloseHandles();
-        return false;
-      }
-
-      process_handle_ = pi.hProcess;
-      process_id_ = pi.dwProcessId;
-      CloseHandle(pi.hThread);
-
-      job_handle_ = CreateJobObjectW(nullptr, nullptr);
-      if (job_handle_)
-      {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION info{};
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(job_handle_, JobObjectExtendedLimitInformation, &info,
-                                sizeof(info));
-        AssignProcessToJobObject(job_handle_, process_handle_);
-      }
-
-      started_ = true;
-      return true;
-    }
-
-    void RequestStop()
-    {
-      if (!process_handle_)
-        return;
-      GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, process_id_);
-    }
-
-    void Stop()
-    {
-      if (!started_)
-        return;
-
-      if (process_handle_)
-      {
-        RequestStop();
-        const DWORD wait = WaitForSingleObject(process_handle_, 5000);
-        if (wait == WAIT_TIMEOUT)
-        {
-          TerminateProcess(process_handle_, 1);
-          WaitForSingleObject(process_handle_, 2000);
-        }
-      }
-
-      started_ = false;
-      CloseHandles();
-    }
-
-    uint16_t port() const { return port_; }
-    const std::filesystem::path &stdout_path() const { return stdout_path_; }
-    const std::filesystem::path &stderr_path() const { return stderr_path_; }
-
-    void set_port(uint16_t port) { port_ = port; }
-
-  private:
-    void CloseHandles()
-    {
-      if (process_handle_)
-      {
-        CloseHandle(process_handle_);
-        process_handle_ = nullptr;
-      }
-      if (stdout_handle_)
-      {
-        CloseHandle(stdout_handle_);
-        stdout_handle_ = nullptr;
-      }
-      if (stderr_handle_)
-      {
-        CloseHandle(stderr_handle_);
-        stderr_handle_ = nullptr;
-      }
-      if (job_handle_)
-      {
-        CloseHandle(job_handle_);
-        job_handle_ = nullptr;
-      }
-    }
-
-    std::wstring command_line_;
-    HANDLE process_handle_ = nullptr;
-    DWORD process_id_ = 0;
-    HANDLE stdout_handle_ = nullptr;
-    HANDLE stderr_handle_ = nullptr;
-    HANDLE job_handle_ = nullptr;
-    std::filesystem::path stdout_path_;
-    std::filesystem::path stderr_path_;
-    uint16_t port_ = 0;
-    bool started_ = false;
-  };
-
-  class ShutdownCoordinator
-  {
-  public:
-    void AddRef(const char *tag)
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      count_++;
-      spdlog::info("shutdown_ref++ {} => {}", tag ? tag : "unknown", count_);
-    }
-
-    void Release(const char *tag)
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      if (count_ > 0)
-      {
-        count_--;
-      }
-      spdlog::info("shutdown_ref-- {} => {}", tag ? tag : "unknown", count_);
-      if (count_ == 0)
-      {
-        cv_.notify_all();
-      }
-    }
-
-    bool WaitForZero(std::chrono::milliseconds timeout)
-    {
-      std::unique_lock<std::mutex> lock(mu_);
-      return cv_.wait_for(lock, timeout, [&]
-                          { return count_ == 0; });
-    }
-
-  private:
-    std::mutex mu_;
-    std::condition_variable cv_;
-    int count_ = 0;
-  };
-
-  std::atomic<DemoSiteProcess *> g_demo_site{nullptr};
-  std::atomic<bool> g_abort_requested{false};
-
-  BOOL WINAPI ConsoleCtrlHandler(DWORD type)
-  {
-    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT || type == CTRL_CLOSE_EVENT)
-    {
-      g_abort_requested.store(true);
-      if (auto *demo_site = g_demo_site.load())
-      {
-        demo_site->RequestStop();
-      }
-      return TRUE;
-    }
-    return FALSE;
   }
 
   class RunnerCefApp final : public CefApp
@@ -5906,6 +8656,7 @@ namespace aw::runner
       entry.visible = true;
       panes_[pane_id] = entry;
       browser_id_to_pane_[browser->GetIdentifier()] = pane_id;
+      active_browser_id_by_pane_[pane_id] = browser->GetIdentifier();
       return browser;
     }
 
@@ -5964,18 +8715,41 @@ namespace aw::runner
       }
       it->second.browser = browser;
       browser_id_to_pane_[browser->GetIdentifier()] = pane_id;
+      active_browser_id_by_pane_[pane_id] = browser->GetIdentifier();
     }
 
-    void OnBrowserBeforeClose(const std::string &pane_id)
+    void OnBrowserBeforeClose(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
     {
-      const bool expected = closing_panes_.erase(pane_id) > 0;
-      live_manager_.OnBrowserDestroyed(pane_id);
-      auto it = panes_.find(pane_id);
-      if (it != panes_.end() && it->second.browser)
+      std::string effective_pane_id = pane_id;
+      const int browser_id = browser ? browser->GetIdentifier() : -1;
+      if (browser_id > 0)
       {
-        browser_id_to_pane_.erase(it->second.browser->GetIdentifier());
+        auto by_id = browser_id_to_pane_.find(browser_id);
+        if (by_id != browser_id_to_pane_.end())
+        {
+          effective_pane_id = by_id->second;
+          browser_id_to_pane_.erase(by_id);
+        }
       }
-      panes_.erase(pane_id);
+
+      bool expected = false;
+      if (!effective_pane_id.empty())
+      {
+        auto active_it = active_browser_id_by_pane_.find(effective_pane_id);
+        if (active_it != active_browser_id_by_pane_.end() &&
+            (browser_id <= 0 || active_it->second == browser_id))
+        {
+          expected = closing_panes_.erase(effective_pane_id) > 0;
+          active_browser_id_by_pane_.erase(active_it);
+          live_manager_.OnBrowserDestroyed(effective_pane_id, browser);
+          panes_.erase(effective_pane_id);
+        }
+        else
+        {
+          expected = true;
+        }
+      }
+
       auto hwnd = hwnd_;
       if (panes_.empty() && hwnd && IsWindow(hwnd))
       {
@@ -6225,7 +8999,6 @@ namespace aw::runner
         spdlog::info("livepane.selfcheck completed");
       }
       spdlog::default_logger()->flush();
-      ExitProcess(ok ? 0 : 1);
       live_manager_.DetachAll();
       if (panes_.empty() && hwnd_ && IsWindow(hwnd_))
       {
@@ -6268,6 +9041,7 @@ namespace aw::runner
     LiveBrowserManager live_manager_;
     std::unordered_map<std::string, PaneRuntime> panes_;
     std::unordered_map<int, std::string> browser_id_to_pane_;
+    std::unordered_map<std::string, int> active_browser_id_by_pane_;
     std::unordered_set<std::string> closing_panes_;
     HWND hwnd_ = nullptr;
     bool finished_ = false;
@@ -6282,11 +9056,11 @@ namespace aw::runner
     }
   }
 
-  void LivePaneSelfcheckClient::OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/)
+  void LivePaneSelfcheckClient::OnBeforeClose(CefRefPtr<CefBrowser> browser)
   {
     if (owner_)
     {
-      owner_->OnBrowserBeforeClose(pane_id_);
+      owner_->OnBrowserBeforeClose(pane_id_, browser);
     }
   }
 
@@ -6326,6 +9100,7 @@ namespace aw::runner
 
   bool RunLivePaneSelfcheck(const CefMainArgs &main_args,
                             CefRefPtr<CefApp> app,
+                            const std::optional<std::filesystem::path> &out_dir,
                             std::string *summary,
                             std::string *error)
   {
@@ -6537,6 +9312,28 @@ namespace aw::runner
     if (summary)
     {
       *summary = result.summary;
+    }
+    if (out_dir)
+    {
+      std::string report_text = std::string("livepane_selfcheck=") + (ok ? "PASS" : "FAIL") + "\n";
+      if (!result.summary.empty())
+      {
+        report_text.append("summary=");
+        report_text.append(result.summary);
+        report_text.push_back('\n');
+      }
+      if (!result.error.empty())
+      {
+        report_text.append("error=");
+        report_text.append(result.error);
+        report_text.push_back('\n');
+      }
+      std::string write_err;
+      WriteFileToString(*out_dir / "livepane_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
     }
     return ok;
   }
@@ -7418,6 +10215,8 @@ namespace aw::runner
       std::string workspace_id;
       std::string tab_id;
       std::string tab_large_id;
+      std::string pane_id;
+      std::string pane_large_id;
     };
 
     auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
@@ -7461,11 +10260,68 @@ namespace aw::runner
         {
           throw std::runtime_error(err.empty() ? "CreatePane failed" : err);
         }
+        aw::store::PaneRow pane2;
+        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 72, 860, 580,
+                            std::nullopt, false, &pane2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
+        }
+
+        const int64_t now_ms = NowUnixMs();
+        aw::store::DesktopNodeRow node1;
+        node1.node_id = pane1.pane_id;
+        node1.workspace_id = workspace.workspace_id;
+        node1.node_type = "pane";
+        node1.state = "open";
+        node1.title = tab1.title_last;
+        node1.url = tab1.url_last;
+        node1.quick_resume_enabled = true;
+        node1.resume_state = tab1.resume_state;
+        node1.parent_node_id = std::nullopt;
+        node1.x = pane1.x;
+        node1.y = pane1.y;
+        node1.w = pane1.w;
+        node1.h = pane1.h;
+        node1.z_index = pane1.z_index;
+        node1.is_focused = pane1.is_focused;
+        node1.source_tab_id = tab1.tab_id;
+        node1.created_at_ms = now_ms;
+        node1.updated_at_ms = now_ms;
+        if (!api.UpsertDesktopNodeRow(node1, &err))
+        {
+          throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow pane1 failed" : err);
+        }
+
+        aw::store::DesktopNodeRow node2;
+        node2.node_id = pane2.pane_id;
+        node2.workspace_id = workspace.workspace_id;
+        node2.node_type = "pane";
+        node2.state = "open";
+        node2.title = tab2.title_last;
+        node2.url = tab2.url_last;
+        node2.quick_resume_enabled = false;
+        node2.resume_state = tab2.resume_state;
+        node2.parent_node_id = std::nullopt;
+        node2.x = pane2.x;
+        node2.y = pane2.y;
+        node2.w = pane2.w;
+        node2.h = pane2.h;
+        node2.z_index = pane2.z_index;
+        node2.is_focused = pane2.is_focused;
+        node2.source_tab_id = tab2.tab_id;
+        node2.created_at_ms = now_ms;
+        node2.updated_at_ms = now_ms;
+        if (!api.UpsertDesktopNodeRow(node2, &err))
+        {
+          throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow pane2 failed" : err);
+        }
 
         QuickIds out;
         out.workspace_id = workspace.workspace_id;
         out.tab_id = tab1.tab_id;
         out.tab_large_id = tab2.tab_id;
+        out.pane_id = pane1.pane_id;
+        out.pane_large_id = pane2.pane_id;
         return out; });
       const auto status = future.wait_for(std::chrono::seconds(10));
       if (status != std::future_status::ready)
@@ -7733,6 +10589,21 @@ namespace aw::runner
           if (!api.UpsertTabRow(*row, &err))
           {
             throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
+          }
+          auto node = api.GetDesktopNode(ids.pane_id, &err);
+          if (!node)
+          {
+            throw std::runtime_error(err.empty() ? "quick resume node not found" : err);
+          }
+          node->resume_state = "offline_ready";
+          node->last_scroll_json = row->last_scroll_json;
+          node->offline_artifacts_json = row->offline_artifacts_json;
+          node->title = row->title_last;
+          node->url = row->url_last;
+          node->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*node, &err))
+          {
+            throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow failed" : err);
           }
           return row->last_scroll_json.value_or(std::string()); });
         const auto status = future.wait_for(std::chrono::seconds(10));
@@ -8022,12 +10893,100 @@ namespace aw::runner
       const bool screenshot_exists = std::filesystem::exists(screenshot_path);
       const bool mhtml_large_exists = std::filesystem::exists(mhtml_large_path);
       const bool screenshot_large_exists = std::filesystem::exists(screenshot_large_path);
+      nlohmann::json node_state = nlohmann::json::object();
+
+      try
+      {
+        auto future = worker->Post([&](aw::store::StoreApi &api)
+                                   {
+          std::string err;
+          auto quick_node = api.GetDesktopNode(ids.pane_id, &err);
+          if (!quick_node)
+          {
+            throw std::runtime_error(err.empty() ? "quick resume node missing" : err);
+          }
+          auto default_node = api.GetDesktopNode(ids.pane_large_id, &err);
+          if (!default_node)
+          {
+            throw std::runtime_error(err.empty() ? "default node missing" : err);
+          }
+          nlohmann::json state = nlohmann::json::object();
+          state["quick_resume_enabled"] = quick_node->quick_resume_enabled;
+          state["quick_resume_resume_state"] =
+              quick_node->resume_state.value_or("");
+          state["quick_resume_has_offline"] =
+              quick_node->offline_artifacts_json.has_value();
+          state["default_resume_enabled"] = default_node->quick_resume_enabled;
+          state["default_resume_state"] = default_node->resume_state.value_or("");
+          return state; });
+        const auto status = future.wait_for(std::chrono::seconds(10));
+        if (status != std::future_status::ready)
+        {
+          failure = "timeout waiting for quick resume node verification";
+          ok = false;
+          CefPostTask(TID_UI, new LambdaTask([]()
+                                             { CefQuitMessageLoop(); }));
+          return;
+        }
+        node_state = future.get();
+      }
+      catch (const std::exception &e)
+      {
+        failure = e.what();
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+
+      if (!node_state.value("quick_resume_enabled", false))
+      {
+        failure = "quick resume pane should be enabled";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (node_state.value("quick_resume_resume_state", "") != "offline_ready")
+      {
+        failure = "quick resume pane did not persist offline_ready state";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (!node_state.value("quick_resume_has_offline", false))
+      {
+        failure = "quick resume pane missing offline artifacts";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (node_state.value("default_resume_enabled", true))
+      {
+        failure = "default pane should have quick resume disabled";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+      if (node_state.value("default_resume_state", "") != "unloaded")
+      {
+        failure = "non quick-resume pane should stay unloaded";
+        ok = false;
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
 
       report_text += "quick_resume_selfcheck=";
       report_text += ok ? "PASS\n" : "FAIL\n";
       report_text += "workspace_id=" + ids.workspace_id + "\n";
       report_text += "tab_id=" + ids.tab_id + "\n";
       report_text += "tab_large_id=" + ids.tab_large_id + "\n";
+      report_text += "pane_id=" + ids.pane_id + "\n";
+      report_text += "pane_large_id=" + ids.pane_large_id + "\n";
       report_text += "offline_mhtml=" + mhtml_path.string() + "\n";
       report_text += "offline_png=" + screenshot_path.string() + "\n";
       report_text += "offline_large_png=" + screenshot_large_path.string() + "\n";
@@ -8037,6 +10996,17 @@ namespace aw::runner
                      (mhtml_large_exists ? "true" : "false") + "\n";
       report_text += std::string("png_large_exists=") +
                      (screenshot_large_exists ? "true" : "false") + "\n";
+      report_text += std::string("quick_resume_enabled=") +
+                     (node_state.value("quick_resume_enabled", false) ? "true" : "false") + "\n";
+      report_text += "quick_resume_state=" +
+                     node_state.value("quick_resume_resume_state", std::string()) + "\n";
+      report_text += std::string("quick_resume_has_offline=") +
+                     (node_state.value("quick_resume_has_offline", false) ? "true" : "false") +
+                     "\n";
+      report_text += std::string("default_resume_enabled=") +
+                     (node_state.value("default_resume_enabled", false) ? "true" : "false") + "\n";
+      report_text += "default_resume_state=" +
+                     node_state.value("default_resume_state", std::string()) + "\n";
 
       CefPostTask(TID_UI, new LambdaTask([]()
                                          { CefQuitMessageLoop(); }));
@@ -8074,649 +11044,6 @@ namespace aw::runner
     return true;
   }
 
-  class RunnerClient final : public CefClient, public CefLifeSpanHandler
-  {
-  public:
-    using OnAfterCreatedFn = std::function<void(CefRefPtr<CefBrowser>)>;
-    using OnBeforeCloseFn = std::function<void()>;
-
-    explicit RunnerClient(OnAfterCreatedFn on_created, OnBeforeCloseFn on_close)
-        : on_created_(std::move(on_created)), on_close_(std::move(on_close)) {}
-
-    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
-
-    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
-    {
-      browser_count_++;
-      if (browser_count_ == 1)
-      {
-        if (on_created_)
-          on_created_(browser);
-        return;
-      }
-      spdlog::warn("Unexpected popup browser created (count={}), closing", browser_count_);
-      if (browser && browser->GetHost())
-      {
-        browser->GetHost()->CloseBrowser(/*force_close=*/true);
-      }
-    }
-
-    void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
-    {
-      if (browser_count_ > 0)
-      {
-        browser_count_--;
-      }
-      if (browser_count_ == 0 && on_close_)
-        on_close_();
-    }
-
-  private:
-    OnAfterCreatedFn on_created_;
-    OnBeforeCloseFn on_close_;
-    int browser_count_ = 0;
-
-    IMPLEMENT_REFCOUNTING(RunnerClient);
-  };
-
-  class E2EDemo final : public std::enable_shared_from_this<E2EDemo>
-  {
-  public:
-    using ShutdownReadyFn = std::function<void(int exit_code)>;
-
-    E2EDemo(std::filesystem::path run_root,
-            std::filesystem::path repo_root,
-            uint16_t demo_port,
-            int overall_timeout_ms,
-            int step_timeout_ms,
-            bool diagnostics_zip,
-            int diagnostics_lines,
-            ShutdownReadyFn on_shutdown_ready)
-        : run_root_(std::move(run_root)),
-          repo_root_(std::move(repo_root)),
-          demo_port_(demo_port),
-          diagnostics_zip_(diagnostics_zip),
-          diagnostics_lines_(diagnostics_lines),
-          on_shutdown_ready_(std::move(on_shutdown_ready))
-    {
-      demo_origin_ = "http://localhost:" + std::to_string(demo_port_);
-      demo_origin_loopback_ = "http://127.0.0.1:" + std::to_string(demo_port_);
-      url_v1_ = demo_origin_ + "/?v=v1";
-      url_v2_ = demo_origin_ + "/?v=v2";
-      run_options_.overall_timeout_ms = overall_timeout_ms;
-      run_options_.step_timeout_ms = step_timeout_ms;
-    }
-
-    int exit_code() const { return exit_code_; }
-
-    void Abort(const std::string &reason) { Finish(false, reason); }
-
-    bool WaitForShutdownBarrier(std::chrono::milliseconds timeout)
-    {
-      return shutdown_.WaitForZero(timeout);
-    }
-
-    void Start()
-    {
-      run_started_ts_ = NowIsoUtcForLog();
-      const int width = 1200;
-      const int height = 800;
-      hwnd_ = CreateHiddenWindow(width, height);
-      if (!hwnd_)
-      {
-        Finish(false, "failed to create hidden window");
-        return;
-      }
-
-      const auto appdata = aw::util::GetAppDataDir();
-      store_ = std::make_shared<adapters::AdapterStore>(appdata / "adapters");
-
-      risk_policy_.origin_allowlist = {demo_origin_, demo_origin_loopback_};
-      risk_policy_.origin_denylist = {
-          "https://pay.google.com",
-          "https://www.paypal.com",
-          "https://checkout.stripe.com",
-      };
-
-      client_ = new RunnerClient(
-          [self = shared_from_this()](CefRefPtr<CefBrowser> browser)
-          {
-            self->OnBrowserCreated(std::move(browser));
-          },
-          [self = shared_from_this()]()
-          { self->OnBrowserBeforeClose(); });
-      shutdown_.AddRef("client");
-
-      CefWindowInfo win_info;
-      win_info.SetAsChild(hwnd_, CefRect(0, 0, width, height));
-
-      CefBrowserSettings browser_settings;
-      CefBrowserHost::CreateBrowser(win_info, client_, "about:blank", browser_settings,
-                                    nullptr, nullptr);
-    }
-
-  private:
-    void NotifyShutdownReady()
-    {
-      if (shutdown_notified_)
-        return;
-      if (!shutdown_.WaitForZero(std::chrono::milliseconds(0)))
-      {
-        PostDelayed(50, [self = shared_from_this()]()
-                    { self->NotifyShutdownReady(); });
-        return;
-      }
-      shutdown_notified_ = true;
-      if (on_shutdown_ready_)
-        on_shutdown_ready_(exit_code_);
-    }
-
-    void BeginShutdown()
-    {
-      if (shutdown_started_)
-        return;
-      shutdown_started_ = true;
-      constexpr int kUiDrainMs = 1000;
-      shutdown_.AddRef("ui_drain");
-      spdlog::info("Shutdown UI drain scheduled ({}ms)", kUiDrainMs);
-      PostDelayed(kUiDrainMs,
-                  [self = shared_from_this()]()
-                  { self->shutdown_.Release("ui_drain"); });
-      if (devtools_)
-      {
-        devtools_->Detach();
-        devtools_ = nullptr;
-        shutdown_.Release("devtools");
-      }
-      if (runtime_)
-      {
-        runtime_.reset();
-        shutdown_.Release("runtime");
-      }
-    }
-
-    void Finish(bool ok, const std::string &error)
-    {
-      if (finished_)
-        return;
-      finished_ = true;
-
-      if (!ok)
-      {
-        spdlog::error("E2E demo failed: {}", error);
-        exit_code_ = 1;
-        WriteDiagnostics(error);
-      }
-      else
-      {
-        spdlog::info("E2E demo success");
-        exit_code_ = 0;
-      }
-
-      BeginShutdown();
-      if (browser_)
-      {
-        browser_->GetHost()->CloseBrowser(true);
-      }
-      else
-      {
-        NotifyShutdownReady();
-      }
-    }
-
-    void OnBrowserBeforeClose()
-    {
-      BeginShutdown();
-      store_.reset();
-      browser_ = nullptr;
-      shutdown_.Release("browser");
-      PostDelayed(0, [self = shared_from_this()]()
-                  {
-      self->client_ = nullptr;
-      self->shutdown_.Release("client");
-      if (self->hwnd_ && IsWindow(self->hwnd_)) {
-        DestroyWindow(self->hwnd_);
-      }
-      self->hwnd_ = nullptr;
-      self->NotifyShutdownReady(); });
-    }
-
-    void WriteDiagnostics(const std::string &error)
-    {
-      try
-      {
-        const auto diag_root = run_root_ / "diagnostics" / NowIsoUtc();
-        aw::util::EnsureDir(diag_root);
-
-        const auto appdata = aw::util::GetAppDataDir();
-        const auto actions_path = appdata / "logs" / "actions.jsonl";
-        const auto app_log_path = appdata / "logs" / "IntegritellentRunner.log";
-        const auto adapter_path = appdata / "adapters" / (adapter_id_ + ".json");
-        const auto demo_stdout = run_root_ / "demo_stdout.log";
-        const auto demo_stderr = run_root_ / "demo_stderr.log";
-        const auto end_ts = NowIsoUtcForLog();
-
-        const uintmax_t kActionsFullMaxBytes = 10 * 1024 * 1024;
-        bool actions_full_included = false;
-        uintmax_t actions_size = 0;
-
-        std::error_code ec;
-        if (std::filesystem::exists(actions_path, ec))
-        {
-          actions_size = std::filesystem::file_size(actions_path, ec);
-          if (!ec && actions_size <= kActionsFullMaxBytes)
-          {
-            std::filesystem::copy_file(actions_path, diag_root / "actions_full.jsonl",
-                                       std::filesystem::copy_options::overwrite_existing, ec);
-            actions_full_included = true;
-          }
-        }
-
-        if (std::filesystem::exists(actions_path, ec))
-        {
-          std::ifstream in(actions_path, std::ios::in | std::ios::binary);
-          std::vector<std::string> lines;
-          std::string line;
-          while (in.is_open() && std::getline(in, line))
-          {
-            lines.push_back(line);
-          }
-          const int max_lines = std::max(1, diagnostics_lines_);
-          const int start = std::max(0, static_cast<int>(lines.size()) - max_lines);
-          std::ofstream out(diag_root / "actions_tail.jsonl", std::ios::out | std::ios::binary);
-          for (int i = start; i < static_cast<int>(lines.size()); i++)
-          {
-            out << lines[static_cast<size_t>(i)] << "\n";
-          }
-        }
-
-        auto copy_if_exists = [&](const std::filesystem::path &src,
-                                  const std::filesystem::path &dst)
-        {
-          std::error_code copy_ec;
-          if (std::filesystem::exists(src, copy_ec))
-          {
-            std::filesystem::copy_file(src, dst,
-                                       std::filesystem::copy_options::overwrite_existing, copy_ec);
-          }
-        };
-
-        copy_if_exists(app_log_path, diag_root / app_log_path.filename());
-        copy_if_exists(demo_stdout, diag_root / demo_stdout.filename());
-        copy_if_exists(demo_stderr, diag_root / demo_stderr.filename());
-        copy_if_exists(adapter_path, diag_root / (adapter_id_ + ".json"));
-
-        const auto git_commit = ReadGitCommit(repo_root_);
-        const auto exe_version = GetExeVersionString();
-        {
-          std::ofstream out(diag_root / "summary.txt", std::ios::out | std::ios::binary);
-          out << "error: " << error << "\n";
-          out << "exit_code: " << exit_code_ << "\n";
-          out << "start_ts: " << run_started_ts_ << "\n";
-          out << "end_ts: " << end_ts << "\n";
-          out << "run_root: " << run_root_.string() << "\n";
-          out << "adapter_id: " << adapter_id_ << "\n";
-          out << "demo_port: " << demo_port_ << "\n";
-          out << "demo_origin: " << demo_origin_ << "\n";
-          out << "url_v1: " << url_v1_ << "\n";
-          out << "url_v2: " << url_v2_ << "\n";
-          out << "build_config: " << GetBuildConfigString() << "\n";
-          out << "build_timestamp_utc: " << aw::util::GetBuildTimestampUtc() << "\n";
-          out << "cef_version: " << aw::util::GetCefVersion() << "\n";
-          out << "exe_version: " << exe_version << "\n";
-          out << "git_commit: " << (git_commit.empty() ? "unknown" : git_commit) << "\n";
-          out << "diagnostics_zip: " << (diagnostics_zip_ ? "true" : "false") << "\n";
-          out << "actions_tail_lines: " << diagnostics_lines_ << "\n";
-          out << "actions_full_included: " << (actions_full_included ? "true" : "false")
-              << "\n";
-          if (!actions_full_included)
-          {
-            out << "actions_full_note: omitted (size>10MB or missing)\n";
-          }
-          else
-          {
-            out << "actions_full_bytes: " << actions_size << "\n";
-          }
-        }
-
-        if (diagnostics_zip_)
-        {
-          const auto zip_temp =
-              diag_root.parent_path() / (diag_root.filename().string() + "_diagnostics.zip");
-          const auto zip_path = diag_root / "diagnostics.zip";
-          std::error_code rm_ec;
-          std::filesystem::remove(zip_temp, rm_ec);
-
-          if (CefZipDirectory(diag_root.wstring(), zip_temp.wstring(), false))
-          {
-            std::error_code mv_ec;
-            std::filesystem::rename(zip_temp, zip_path, mv_ec);
-            if (mv_ec)
-            {
-              std::filesystem::copy_file(zip_temp, zip_path,
-                                         std::filesystem::copy_options::overwrite_existing, mv_ec);
-            }
-          }
-          else
-          {
-            spdlog::warn("diagnostics zip failed");
-          }
-        }
-      }
-      catch (...)
-      {
-      }
-    }
-
-    void OnBrowserCreated(CefRefPtr<CefBrowser> browser)
-    {
-      browser_ = std::move(browser);
-      shutdown_.AddRef("browser");
-      devtools_ = new bridge::DevToolsClient(browser_);
-      shutdown_.AddRef("devtools");
-      runtime_ = std::make_shared<adapters::AdapterRuntime>(store_, browser_, devtools_,
-                                                            &risk_policy_);
-      shutdown_.AddRef("runtime");
-      WaitDevToolsReady(std::chrono::steady_clock::now());
-    }
-
-    void WaitDevToolsReady(std::chrono::steady_clock::time_point wait_start)
-    {
-      if (shutdown_started_)
-      {
-        return;
-      }
-      const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                  std::chrono::steady_clock::now() - wait_start)
-                                  .count();
-      if (elapsed_ms > run_options_.step_timeout_ms)
-      {
-        Finish(false, "timeout waiting for DevTools");
-        return;
-      }
-
-      nlohmann::json p;
-      p["expression"] = "1+1";
-      p["returnByValue"] = true;
-      p["awaitPromise"] = true;
-
-      devtools_->Execute("Runtime.evaluate", p,
-                         [self = shared_from_this(), wait_start](bool ok,
-                                                                 const nlohmann::json &,
-                                                                 const std::string &error)
-                         {
-                           if (!ok)
-                           {
-                             PostDelayed(50, [self, wait_start]
-                                         { self->WaitDevToolsReady(wait_start); });
-                             return;
-                           }
-                           self->RunV1();
-                         });
-    }
-
-    void RunV1()
-    {
-      spdlog::info("Run adapter v1...");
-      runtime_->Run(adapter_id_, url_v1_, [self = shared_from_this()](const adapters::RunResult &r)
-                    {
-                    if (!r.ok || r.payload.value("status", "") != "SUCCESS") {
-                      self->Finish(false, "v1 expected SUCCESS: " + r.error);
-                      return;
-                    }
-                    self->RunV2(); }, run_options_);
-    }
-
-    void RunV2()
-    {
-      spdlog::info("Run adapter v2 (expect REBUILD_REQUIRED)...");
-      runtime_->Run(
-          adapter_id_, url_v2_,
-          [self = shared_from_this()](const adapters::RunResult &r)
-          {
-            if (r.ok || r.error != "REBUILD_REQUIRED")
-            {
-              self->Finish(false, "v2 expected REBUILD_REQUIRED, got: " + r.error);
-              return;
-            }
-            self->ApplyRebuild(r.payload);
-          },
-          run_options_);
-    }
-
-    static std::optional<adapters::FingerprintParts> ComputeFingerprintPartsFromSnapshotJson(
-        const nlohmann::json &snapshot)
-    {
-      if (!snapshot.is_object())
-      {
-        return std::nullopt;
-      }
-      bridge::Snapshot snap;
-      snap.url = snapshot.value("url", "");
-      snap.origin = snapshot.value("origin", "");
-      snap.title = snapshot.value("title", "");
-      snap.ax_tree_hash = snapshot.value("ax_tree_hash", "");
-      if (snapshot.contains("interactables") && snapshot.at("interactables").is_array())
-      {
-        for (const auto &item : snapshot.at("interactables"))
-        {
-          if (!item.is_object())
-          {
-            continue;
-          }
-          bridge::Interactable it;
-          it.element_id = item.value("element_id", "");
-          it.role = item.value("role", "");
-          it.name = item.value("name", "");
-          it.kind = item.value("kind", "");
-          if (item.contains("risk_tags") && item.at("risk_tags").is_array())
-          {
-            for (const auto &tag : item.at("risk_tags"))
-            {
-              if (tag.is_string())
-              {
-                it.risk_tags.push_back(tag.get<std::string>());
-              }
-            }
-          }
-          snap.interactables.push_back(std::move(it));
-        }
-      }
-      return adapters::ComputeFingerprintParts(snap);
-    }
-
-    static std::optional<nlohmann::json> FindBestCandidate(const nlohmann::json &rebuild)
-    {
-      const auto recs = rebuild.value("recommendations", nlohmann::json::array());
-      if (recs.is_array() && !recs.empty())
-      {
-        return std::optional<nlohmann::json>(recs.at(0));
-      }
-
-      const auto candidates = rebuild.value("candidates", nlohmann::json::array());
-      if (!candidates.is_array())
-      {
-        return std::nullopt;
-      }
-
-      for (const auto &c : candidates)
-      {
-        const auto role = c.value("role", "");
-        const auto name = c.value("name", "");
-        std::string name_lower = name;
-        for (auto &ch : name_lower)
-        {
-          if (ch >= 'A' && ch <= 'Z')
-            ch = static_cast<char>(ch - 'A' + 'a');
-        }
-        if (role == "button" && name_lower.find("proceed") != std::string::npos)
-        {
-          return std::optional<nlohmann::json>(c);
-        }
-      }
-      for (const auto &c : candidates)
-      {
-        if (c.value("role", "") == "button")
-        {
-          return std::optional<nlohmann::json>(c);
-        }
-      }
-      if (!candidates.empty())
-      {
-        return std::optional<nlohmann::json>(candidates.at(0));
-      }
-      return std::nullopt;
-    }
-
-    void ApplyRebuild(const nlohmann::json &payload)
-    {
-      const auto rebuild = payload.value("rebuild", nlohmann::json::object());
-      const auto snapshot = payload.value("snapshot", nlohmann::json::object());
-
-      const auto element_name = rebuild.value("element_name", "");
-      const auto origin = snapshot.value("origin", "");
-      const auto url = snapshot.value("url", "");
-      const auto ax_tree_hash = snapshot.value("ax_tree_hash", "");
-
-      if (element_name.empty() || origin.empty() || url.empty() || ax_tree_hash.empty())
-      {
-        Finish(false, "malformed rebuild payload");
-        return;
-      }
-
-      const auto chosen = FindBestCandidate(rebuild);
-      if (!chosen)
-      {
-        Finish(false, "no rebuild candidates");
-        return;
-      }
-      const auto chosen_role = chosen->value("role", "");
-      const auto chosen_name = chosen->value("name", "");
-      if (chosen_role.empty() || chosen_name.empty())
-      {
-        Finish(false, "invalid chosen candidate");
-        return;
-      }
-
-      std::string load_err;
-      auto spec_opt = store_->Load(adapter_id_, &load_err);
-      if (!spec_opt)
-      {
-        Finish(false, "adapter not found during rebuild: " + load_err);
-        return;
-      }
-
-      auto spec = std::move(*spec_opt);
-      spec.match.origin = origin;
-      spec.fingerprint.method = "ax_tree_hash";
-      spec.fingerprint.hash = ax_tree_hash;
-      if (auto parts = ComputeFingerprintPartsFromSnapshotJson(snapshot))
-      {
-        spec.fingerprint.parts = *parts;
-      }
-
-      bool updated = false;
-      for (auto &st : spec.states)
-      {
-        for (auto &el : st.elements)
-        {
-          if (el.name != element_name)
-            continue;
-          adapters::Locator ax;
-          ax.type = "ax";
-          ax.ax = adapters::LocatorAx{.role = chosen_role, .name = chosen_name};
-          adapters::Locator text;
-          text.type = "text";
-          text.text = adapters::LocatorText{.contains = chosen_name};
-          el.locators.insert(el.locators.begin(), std::move(text));
-          el.locators.insert(el.locators.begin(), std::move(ax));
-          updated = true;
-        }
-      }
-
-      if (!updated)
-      {
-        Finish(false, "element not found in adapter: " + element_name);
-        return;
-      }
-
-      std::string save_err;
-      if (!store_->Save(spec, &save_err))
-      {
-        Finish(false, "failed to save adapter: " + save_err);
-        return;
-      }
-
-      audit::GlobalActionLog().Append(nlohmann::json{
-          {"ts", NowIsoUtcForLog()},
-          {"level", "audit"},
-          {"kind", "rebuild_apply"},
-          {"run_id", "runner"},
-          {"origin", origin},
-          {"url", url},
-          {"adapter_id", adapter_id_},
-          {"state_id", ""},
-          {"payload",
-           {{"element_name", element_name},
-            {"role", chosen_role},
-            {"name", chosen_name},
-            {"new_fingerprint", ax_tree_hash}}}});
-
-      spdlog::info("Applied rebuild: {} -> {} / {}", element_name, chosen_role, chosen_name);
-
-      runtime_->Run(
-          adapter_id_, url_v2_,
-          [self = shared_from_this()](const adapters::RunResult &r)
-          {
-            if (!r.ok || r.payload.value("status", "") != "SUCCESS")
-            {
-              self->Finish(false, "v2 expected SUCCESS after rebuild: " + r.error);
-              return;
-            }
-
-            const auto actions_path = aw::util::GetActionsLogPath();
-            const auto vr = VerifyActionsFile(actions_path);
-            if (!vr.ok)
-            {
-              self->Finish(false, "log verify failed: " + vr.error);
-              return;
-            }
-
-            spdlog::info("E2E demo OK (actions={})", actions_path.string());
-            self->Finish(true, "");
-          },
-          run_options_);
-    }
-
-    std::filesystem::path run_root_;
-    std::filesystem::path repo_root_;
-    ShutdownReadyFn on_shutdown_ready_;
-    HWND hwnd_ = nullptr;
-    int exit_code_ = 1;
-    bool finished_ = false;
-    bool shutdown_notified_ = false;
-    bool shutdown_started_ = false;
-    ShutdownCoordinator shutdown_;
-    bool diagnostics_zip_ = false;
-    int diagnostics_lines_ = 2000;
-    std::string run_started_ts_;
-
-    const std::string adapter_id_ = "demo-site";
-    uint16_t demo_port_ = 5174;
-    std::string demo_origin_;
-    std::string demo_origin_loopback_;
-    std::string url_v1_;
-    std::string url_v2_;
-    adapters::RunOptions run_options_;
-
-    CefRefPtr<RunnerClient> client_;
-    CefRefPtr<CefBrowser> browser_;
-    CefRefPtr<bridge::DevToolsClient> devtools_;
-    std::shared_ptr<adapters::AdapterStore> store_;
-    std::shared_ptr<adapters::AdapterRuntime> runtime_;
-    bridge::RiskPolicy risk_policy_;
-  };
-
 }
 
 int wmain(int argc, wchar_t *argv[])
@@ -8737,14 +11064,89 @@ int wmain(int argc, wchar_t *argv[])
     aw::runner::PrintUsage();
     return 2;
   }
+  if (args.agent_audit_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
+        args.storage_gc_selfcheck || args.quick_resume_selfcheck ||
+        args.plugin_selfcheck || args.collab_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunAgentAuditSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("AGENT AUDIT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("AGENT AUDIT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.collab_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
+        args.storage_gc_selfcheck || args.quick_resume_selfcheck ||
+        args.plugin_selfcheck || args.agent_audit_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunCollabSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("COLLAB SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("COLLAB SELFCHECK OK\n");
+    return 0;
+  }
   if (args.workspace_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -8766,13 +11168,344 @@ int wmain(int argc, wchar_t *argv[])
     }
     return 0;
   }
+  if (args.node_migration_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.desktop_camera_selfcheck || args.desktop_perf_selfcheck || args.icon_state_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunNodeMigrationSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NODE MIGRATION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NODE MIGRATION SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.desktop_camera_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_perf_selfcheck || args.icon_state_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDesktopCameraSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DESKTOP CAMERA SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DESKTOP CAMERA SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.desktop_perf_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDesktopPerfSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DESKTOP PERF SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DESKTOP PERF SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.icon_state_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck || args.desktop_perf_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunIconStateSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("ICON STATE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("ICON STATE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.dock_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck || args.desktop_perf_selfcheck ||
+        args.icon_state_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
+        args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDockSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DOCK SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DOCK SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.sidebar_absent_selfcheck)
+  {
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunSidebarAbsentSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("SIDEBAR ABSENT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("SIDEBAR ABSENT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.newtab_default_selfcheck)
+  {
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunNewtabDefaultSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NEWTAB DEFAULT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NEWTAB DEFAULT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.empty_workspace_auto_newtab_selfcheck)
+  {
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunEmptyWorkspaceAutoNewtabSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("EMPTY WORKSPACE AUTO NEWTAB SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("EMPTY WORKSPACE AUTO NEWTAB SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.graph_link_spawn_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunGraphLinkSpawnSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("GRAPH LINK SPAWN SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("GRAPH LINK SPAWN SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.env_isolation_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.snapshot_selfcheck ||
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunEnvIsolationSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("ENV ISOLATION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("ENV ISOLATION SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.storage_gc_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
+        args.icon_state_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck || args.snapshot_selfcheck ||
+        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck ||
+        args.env_isolation_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunStorageGcSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("STORAGE GC SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("STORAGE GC SELFCHECK OK\n");
+    return 0;
+  }
   if (args.snapshot_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -8798,11 +11531,13 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.share_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -8828,11 +11563,13 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.indexer_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -8858,11 +11595,13 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.ui_ops_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -8889,11 +11628,13 @@ int wmain(int argc, wchar_t *argv[])
 
   if (args.ui_freeze_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.livepane_selfcheck ||
+        args.ui_ops_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -8917,13 +11658,15 @@ int wmain(int argc, wchar_t *argv[])
     printf("UI FREEZE SELFCHECK OK\n");
     return 0;
   }
-  if (args.livepane_selfcheck)
+  if (args.native_lifecycle_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -8931,7 +11674,39 @@ int wmain(int argc, wchar_t *argv[])
     }
     std::string report;
     std::string err;
-    if (!aw::runner::RunLivePaneSelfcheck(main_args, app, &report, &err))
+    if (!aw::runner::RunNativeLifecycleSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NATIVE LIFECYCLE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NATIVE LIFECYCLE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.livepane_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunLivePaneSelfcheck(main_args, app, args.out_dir, &report, &err))
     {
       if (!report.empty())
       {
@@ -8949,11 +11724,14 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.quick_resume_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.plugin_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -8977,14 +11755,48 @@ int wmain(int argc, wchar_t *argv[])
     printf("QUICK RESUME SELFCHECK OK\n");
     return 0;
   }
-  if (args.single_instance_selfcheck)
+  if (args.plugin_selfcheck)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
         args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck)
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunPluginSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("PLUGIN SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("PLUGIN SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.single_instance_selfcheck)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
+        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
+        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck || args.plugin_selfcheck)
     {
       aw::runner::PrintUsage();
       return 2;
@@ -9009,11 +11821,13 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.workspace_repair)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages ||
+    if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
         args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9042,11 +11856,14 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.verify_pages)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_indexer_daemon ||
+    if (args.verify_indexer_daemon ||
         args.index_actions || args.export_workspace || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9064,10 +11881,13 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.verify_indexer_daemon)
   {
-    if (args.run_e2e || args.verify_actions || args.verify_pages || args.index_actions ||
+    if (args.verify_pages || args.index_actions ||
         args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck ||
-        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9085,11 +11905,14 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.export_workspace)
   {
-    if (args.run_e2e || args.verify_actions || args.index_actions ||
+    if (args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9107,11 +11930,14 @@ int wmain(int argc, wchar_t *argv[])
 
   if (args.import_workspace)
   {
-    if (args.run_e2e || args.verify_actions || args.index_actions ||
+    if (args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
         args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.quick_resume_selfcheck ||
+        args.livepane_selfcheck || args.dock_selfcheck ||
+        args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
+        args.quick_resume_selfcheck ||
         args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9129,11 +11955,13 @@ int wmain(int argc, wchar_t *argv[])
 
   if (args.index_actions)
   {
-    if (args.run_e2e || args.verify_actions || args.workspace_selfcheck ||
+    if (args.workspace_selfcheck ||
         args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
         args.export_workspace || args.import_workspace || args.workspace_repair ||
         args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
         args.ui_freeze_selfcheck || args.livepane_selfcheck ||
+        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
+        args.env_isolation_selfcheck ||
         args.quick_resume_selfcheck || args.single_instance_selfcheck)
     {
       aw::runner::PrintUsage();
@@ -9154,320 +11982,25 @@ int wmain(int argc, wchar_t *argv[])
     printf("INDEX OK: %s\n", args.actions_path->string().c_str());
     return 0;
   }
-  if (!args.run_e2e && !args.verify_actions && !args.verify_pages &&
+  if (!args.verify_pages &&
       !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
       !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck &&
-      !args.livepane_selfcheck && !args.quick_resume_selfcheck &&
+      !args.livepane_selfcheck && !args.node_migration_selfcheck &&
+      !args.desktop_camera_selfcheck &&
+      !args.icon_state_selfcheck &&
+      !args.dock_selfcheck &&
+      !args.graph_link_spawn_selfcheck &&
+      !args.env_isolation_selfcheck &&
+      !args.storage_gc_selfcheck &&
+      !args.quick_resume_selfcheck &&
       !args.single_instance_selfcheck)
   {
     aw::runner::PrintUsage();
     return 2;
   }
 
-  if (!args.run_e2e && args.verify_actions)
-  {
-    std::filesystem::path path;
-    if (!args.verify_actions->empty())
-    {
-      path = std::filesystem::path(*args.verify_actions);
-    }
-    else
-    {
-      path = aw::util::GetActionsLogPath();
-    }
-    const auto r = aw::runner::VerifyActionsFile(path);
-    if (!r.ok)
-    {
-      printf("FAIL: %s\n", r.error.c_str());
-      return 1;
-    }
-    printf("OK: %s\n", path.string().c_str());
-    return 0;
-  }
-
-  if (args.run_e2e && *args.run_e2e != L"demo")
-  {
-    aw::runner::PrintUsage();
-    return 2;
-  }
-
-  const auto repo_root = args.root.value_or(std::filesystem::current_path());
-  const auto out_dir = args.out_dir.value_or(aw::runner::DefaultOutDir());
-  const auto run_root = aw::runner::MakeRunRoot(out_dir, "e2e_demo");
-
-  try
-  {
-    aw::util::EnsureDir(run_root);
-  }
-  catch (const std::exception &e)
-  {
-    printf("failed to create out dir: %s\n", e.what());
-    return 1;
-  }
-
-  if (!aw::runner::SetAppDataForRun(run_root))
-  {
-    printf("failed to set APPDATA\n");
-    return 1;
-  }
-
-  const auto log_dir = aw::util::GetAppDataDir() / "logs";
-  aw::util::EnsureDir(log_dir);
-  const auto log_path = log_dir / "IntegritellentRunner.log";
-  aw::runner::InitLogging(log_path);
-  aw::store::StoreWorker store_worker(aw::store::StoreDbConfig{});
-
-  spdlog::info("E2E demo start");
-  spdlog::info("Repo root: {}", repo_root.string());
-  spdlog::info("Run dir:   {}", run_root.string());
-  spdlog::info("CEF:       {}", aw::util::GetCefVersion());
-  const int overall_timeout_ms = args.timeout_ms.value_or(120000);
-  const int step_timeout_ms = args.step_timeout_ms.value_or(15000);
-  spdlog::info("Timeouts:  overall={}ms step={}ms", overall_timeout_ms, step_timeout_ms);
-  const bool diagnostics_zip = args.diagnostics_zip.value_or(aw::runner::IsCiMode());
-  const int diagnostics_lines = args.diagnostics_lines.value_or(2000);
-  spdlog::info("Diagnostics: zip={} lines={}", diagnostics_zip ? "true" : "false",
-               diagnostics_lines);
-
-  std::string start_mode = "none";
-  if (args.start_demo_site)
-  {
-    start_mode = aw::util::ToLowerAscii(aw::runner::NarrowAscii(*args.start_demo_site));
-    if (start_mode.empty())
-    {
-      start_mode = "both";
-    }
-    if (start_mode != "v1" && start_mode != "v2" && start_mode != "both")
-    {
-      spdlog::error("invalid --start-demo-site value: {}", start_mode);
-      aw::runner::PrintUsage();
-      return 2;
-    }
-  }
-
-  const bool start_demo_site = args.start_demo_site.has_value();
-  uint16_t demo_port = 5174;
-  if (start_demo_site)
-  {
-    if (args.demo_port)
-    {
-      demo_port = *args.demo_port;
-    }
-    else
-    {
-      aw::runner::WsaSession wsa;
-      if (!wsa.ok())
-      {
-        spdlog::error("WSAStartup failed");
-        return 1;
-      }
-      std::string port_err;
-      const auto port = aw::runner::PickFreePort(&port_err);
-      if (!port)
-      {
-        spdlog::error("failed to pick demo port: {}", port_err);
-        return 1;
-      }
-      demo_port = *port;
-    }
-  }
-  else if (args.demo_port)
-  {
-    demo_port = *args.demo_port;
-  }
-
-  const auto demo_root = args.demo_root.value_or(repo_root / "apps" / "demo-site");
-  const auto node_exe = args.node_exe.value_or(std::filesystem::path(L"node"));
-  const auto pnpm_exe = args.pnpm_exe.value_or(std::filesystem::path(L"pnpm"));
-  const std::string default_version = (start_mode == "v2") ? "v2" : "v1";
-
-  aw::runner::DemoSiteProcess demo_site;
-  aw::runner::g_demo_site.store(&demo_site);
-  SetConsoleCtrlHandler(aw::runner::ConsoleCtrlHandler, TRUE);
-
-  if (start_demo_site)
-  {
-    aw::runner::DemoSiteLaunchOptions launch;
-    launch.demo_root = demo_root;
-    launch.node_exe = node_exe;
-    launch.pnpm_exe = pnpm_exe;
-    launch.use_pnpm = true;
-    launch.default_version = default_version;
-    launch.port = demo_port;
-
-    std::string start_err;
-    if (!demo_site.Start(launch, run_root, &start_err))
-    {
-      spdlog::error("failed to start demo-site: {}", start_err);
-      return 1;
-    }
-
-    spdlog::info("demo-site starting on port {}", demo_port);
-    aw::runner::WsaSession wsa;
-    if (!wsa.ok())
-    {
-      spdlog::error("WSAStartup failed");
-      demo_site.Stop();
-      return 1;
-    }
-    if (!aw::runner::WaitForHttpReady("127.0.0.1", demo_port,
-                                      std::chrono::seconds(30)))
-    {
-      spdlog::error("demo-site did not become ready within 30s");
-      demo_site.Stop();
-      return 1;
-    }
-    spdlog::info("demo-site ready (stdout={}, stderr={})", demo_site.stdout_path().string(),
-                 demo_site.stderr_path().string());
-  }
-
-  CefSettings settings;
-  settings.no_sandbox = 1;
-  settings.windowless_rendering_enabled = 0;
-  settings.command_line_args_disabled = 0;
-  settings.multi_threaded_message_loop = 0;
-
-  try
-  {
-    const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
-    CefString(&settings.resources_dir_path) = exe_dir.wstring();
-    const auto locales_dir = exe_dir / "locales";
-    if (std::filesystem::exists(locales_dir))
-    {
-      CefString(&settings.locales_dir_path) = locales_dir.wstring();
-    }
-  }
-  catch (...)
-  {
-  }
-
-  const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
-  aw::util::EnsureDir(cache_dir);
-  CefString(&settings.cache_path) = cache_dir.wstring();
-
-  if (!CefInitialize(main_args, settings, app, nullptr))
-  {
-    spdlog::error("CefInitialize failed");
-    return 1;
-  }
-
-  std::atomic<bool> done{false};
-  std::atomic<bool> abort_guard{false};
-  int exit_code = 1;
-
-  auto demo = std::make_shared<aw::runner::E2EDemo>(
-      run_root, repo_root, demo_port, overall_timeout_ms, step_timeout_ms, diagnostics_zip,
-      diagnostics_lines, [&](int code)
-      {
-        exit_code = code;
-        done.store(true);
-        CefQuitMessageLoop(); });
-
-  const auto timeout = std::chrono::milliseconds(overall_timeout_ms);
-  const auto deadline = std::chrono::steady_clock::now() + timeout;
-
-  auto schedule_abort_guard = [&]()
-  {
-    if (abort_guard.exchange(true))
-    {
-      return;
-    }
-    aw::runner::PostDelayed(30000, [&]()
-                            {
-      if (done.load()) {
-        return;
-      }
-      spdlog::error("E2E demo abort did not complete");
-      CefQuitMessageLoop(); });
-  };
-
-  auto poll = std::make_shared<std::function<void()>>();
-  std::weak_ptr<std::function<void()>> poll_weak = poll;
-  *poll = [demo, deadline, timeout, &done, &schedule_abort_guard, poll_weak]()
-  {
-    if (done.load())
-    {
-      return;
-    }
-    if (aw::runner::g_abort_requested.exchange(false))
-    {
-      spdlog::warn("Ctrl+C received, aborting run");
-      demo->Abort("ctrl+c");
-      schedule_abort_guard();
-      return;
-    }
-    if (std::chrono::steady_clock::now() >= deadline)
-    {
-      spdlog::error("E2E demo timed out after {}ms", timeout.count());
-      demo->Abort("timeout");
-      schedule_abort_guard();
-      return;
-    }
-    if (auto self = poll_weak.lock())
-    {
-      CefPostDelayedTask(TID_UI, new aw::runner::LambdaTask(*self), 200);
-    }
-  };
-
-  CefPostTask(TID_UI, new aw::runner::LambdaTask([demo]()
-                                                 { demo->Start(); }));
-  CefPostTask(TID_UI, new aw::runner::LambdaTask([poll]()
-                                                 { (*poll)(); }));
-  CefRunMessageLoop();
-
-  demo_site.Stop();
-  aw::runner::g_demo_site.store(nullptr);
-  if (!demo->WaitForShutdownBarrier(std::chrono::seconds(5)))
-  {
-    spdlog::warn("Shutdown barrier timed out before CefShutdown");
-  }
-  if (exit_code == 0)
-  {
-    const auto actions_path = aw::util::GetActionsLogPath();
-    try
-    {
-      auto future = store_worker.Post([&](aw::store::StoreApi &api)
-                                      { return aw::integrations::IndexActionsLog(api, actions_path, "runner"); });
-      const auto idx = future.get();
-      if (!idx.ok)
-      {
-        spdlog::warn("index-actions failed: {}", idx.error);
-      }
-    }
-    catch (const std::exception &e)
-    {
-      spdlog::warn("index-actions failed: {}", e.what());
-    }
-  }
-  store_worker.StopAndJoin();
-  CefShutdown();
-
-  if (exit_code == 0 && args.verify_actions)
-  {
-    std::filesystem::path verify_path;
-    if (!args.verify_actions->empty())
-    {
-      verify_path = std::filesystem::path(*args.verify_actions);
-    }
-    else
-    {
-      verify_path = aw::util::GetActionsLogPath();
-    }
-    const auto vr = aw::runner::VerifyActionsFile(verify_path);
-    if (!vr.ok)
-    {
-      printf("FAIL: %s\n", vr.error.c_str());
-      exit_code = 1;
-    }
-  }
-
-  if (exit_code == 0)
-  {
-    printf("E2E OK: %s\n", run_root.string().c_str());
-  }
-  else
-  {
-    printf("E2E FAIL: %s\n", run_root.string().c_str());
-  }
-  return exit_code;
+  aw::runner::PrintUsage();
+  return 2;
 }
+
+

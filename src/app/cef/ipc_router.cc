@@ -10,6 +10,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <shellapi.h>
 #include <string>
@@ -23,8 +24,6 @@
 
 #include "app/win/main_window.h"
 #include "app/workspace_layout.h"
-#include "adapters/adapter_runtime.h"
-#include "adapters/adapter_store.h"
 #include "audit/action_log.h"
 #include "bridge/devtools_client.h"
 #include "bridge/snapshot.h"
@@ -32,7 +31,12 @@
 #include "include/cef_command_line.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
+#include "integrations/agent_runtime.h"
+#include "integrations/collab_runtime.h"
+#include "integrations/plugin_runtime.h"
+#include "integrations/ui_settings_schema.h"
 #include "integrations/snapshot_payload.h"
+#include "integrations/storage_governance.h"
 #include "integrations/support_bundle.h"
 #include "integrations/template_share.h"
 #include "integrations/workspace_snapshot.h"
@@ -209,12 +213,18 @@ namespace aw
       return util::GetAppDataDir() / "ui_settings.json";
     }
 
-    nlohmann::json LoadUiSettings()
+    nlohmann::json LoadUiSettings(bool *normalized_changed = nullptr)
     {
+      bool changed = false;
       nlohmann::json out = nlohmann::json::object();
       auto text = ReadTextFile(GetUiSettingsPath());
       if (!text)
       {
+        integrations::NormalizeUiSettings(&out, &changed, nullptr);
+        if (normalized_changed)
+        {
+          *normalized_changed = changed;
+        }
         return out;
       }
       try
@@ -223,11 +233,12 @@ namespace aw
       }
       catch (...)
       {
-        return nlohmann::json::object();
+        out = nlohmann::json::object();
       }
-      if (!out.is_object())
+      integrations::NormalizeUiSettings(&out, &changed, nullptr);
+      if (normalized_changed)
       {
-        return nlohmann::json::object();
+        *normalized_changed = changed;
       }
       return out;
     }
@@ -248,6 +259,99 @@ namespace aw
       out << util::DumpCanonical(settings);
       return static_cast<bool>(out);
     }
+
+    nlohmann::json BuildStorageGovernanceJson(const nlohmann::json& settings)
+    {
+      const auto parsed = integrations::ParseStorageQuotaConfig(settings);
+      return integrations::SerializeStorageQuotaConfig(parsed);
+    }
+
+    bool IsStorageDegradedMode(const nlohmann::json& settings)
+    {
+      return integrations::ShouldBlockNewPersistentAssets(
+          integrations::ParseStorageQuotaConfig(settings));
+    }
+
+    nlohmann::json BuildStorageUsageJson(const std::filesystem::path& appdata_dir)
+    {
+      const auto usage = integrations::ComputeStorageUsage(appdata_dir);
+      nlohmann::json out = nlohmann::json::object();
+      out["total_bytes"] = static_cast<int64_t>(usage.total_bytes);
+      out["categories"] = nlohmann::json::object();
+      for (const auto& category : integrations::StorageCategories())
+      {
+        const auto it = usage.by_category_bytes.find(category);
+        const uint64_t bytes = it == usage.by_category_bytes.end() ? 0 : it->second;
+        out["categories"][category] = static_cast<int64_t>(bytes);
+      }
+      return out;
+    }
+
+    nlohmann::json EnsurePluginSettingsValues(nlohmann::json* settings,
+                                              const integrations::PluginManifest& manifest,
+                                              bool* changed)
+    {
+      if (!settings || !settings->is_object())
+      {
+        return integrations::BuildPluginDefaultSettings(manifest);
+      }
+      auto& root = *settings;
+      if (!root.contains("plugin_settings") || !root.at("plugin_settings").is_object())
+      {
+        root["plugin_settings"] = nlohmann::json::object();
+        if (changed)
+        {
+          *changed = true;
+        }
+      }
+      auto& plugins = root["plugin_settings"];
+      if (!plugins.contains(manifest.plugin_id) || !plugins.at(manifest.plugin_id).is_object())
+      {
+        plugins[manifest.plugin_id] = nlohmann::json::object();
+        if (changed)
+        {
+          *changed = true;
+        }
+      }
+      auto& entry = plugins[manifest.plugin_id];
+      nlohmann::json current_values = nlohmann::json::object();
+      if (entry.contains("values") && entry.at("values").is_object())
+      {
+        current_values = entry.at("values");
+      }
+      const auto normalized =
+          integrations::NormalizePluginSettings(manifest, current_values);
+      const int schema_version =
+          std::max(1, entry.value("schema_version", manifest.settings_schema.version));
+      if (schema_version != manifest.settings_schema.version ||
+          current_values != normalized ||
+          !entry.contains("values") ||
+          !entry.at("values").is_object())
+      {
+        entry["schema_version"] = manifest.settings_schema.version;
+        entry["values"] = normalized;
+        if (changed)
+        {
+          *changed = true;
+        }
+      }
+      return entry.value("values", nlohmann::json::object());
+    }
+
+    std::optional<integrations::PluginManifest> FindPluginManifest(
+        const std::vector<integrations::PluginManifest>& manifests,
+        const std::string& plugin_id)
+    {
+      for (const auto& manifest : manifests)
+      {
+        if (manifest.plugin_id == plugin_id)
+        {
+          return manifest;
+        }
+      }
+      return std::nullopt;
+    }
+
     // ---------------- Render backend settings ----------------
 
     std::string NormalizeRenderBackend(std::string v)
@@ -1877,6 +1981,652 @@ namespace aw
       return out;
     }
 
+    nlohmann::json DesktopNodeRowToJson(const aw::store::DesktopNodeRow &row)
+    {
+      nlohmann::json out;
+      out["node_id"] = row.node_id;
+      out["workspace_id"] = row.workspace_id;
+      out["node_type"] = row.node_type;
+      out["state"] = row.state;
+      out["title"] = row.title ? nlohmann::json(*row.title) : nlohmann::json(nullptr);
+      out["url"] = row.url ? nlohmann::json(*row.url) : nlohmann::json(nullptr);
+      out["note"] = row.note ? nlohmann::json(*row.note) : nlohmann::json(nullptr);
+      out["color"] = row.color ? nlohmann::json(*row.color) : nlohmann::json(nullptr);
+      out["quick_resume_enabled"] = row.quick_resume_enabled;
+      out["resume_state"] =
+          row.resume_state ? nlohmann::json(*row.resume_state) : nlohmann::json(nullptr);
+      out["last_scroll"] = ParseJsonOrNull(row.last_scroll_json);
+      out["offline_artifacts"] = ParseJsonOrNull(row.offline_artifacts_json);
+      out["parent_node_id"] =
+          row.parent_node_id ? nlohmann::json(*row.parent_node_id) : nlohmann::json(nullptr);
+      out["x"] = row.x;
+      out["y"] = row.y;
+      out["w"] = row.w;
+      out["h"] = row.h;
+      out["z_index"] = row.z_index;
+      out["is_focused"] = row.is_focused;
+      out["source_tab_id"] =
+          row.source_tab_id ? nlohmann::json(*row.source_tab_id) : nlohmann::json(nullptr);
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    nlohmann::json DesktopEdgeRowToJson(const aw::store::DesktopEdgeRow &row)
+    {
+      nlohmann::json out;
+      out["edge_id"] = row.edge_id;
+      out["workspace_id"] = row.workspace_id;
+      out["from_node_id"] = row.from_node_id;
+      out["to_node_id"] = row.to_node_id;
+      out["relation_type"] = row.relation_type;
+      out["label"] = row.label ? nlohmann::json(*row.label) : nlohmann::json(nullptr);
+      out["source_url"] =
+          row.source_url ? nlohmann::json(*row.source_url) : nlohmann::json(nullptr);
+      out["source_anchor_text"] = row.source_anchor_text
+                                      ? nlohmann::json(*row.source_anchor_text)
+                                      : nlohmann::json(nullptr);
+      out["weakened"] = row.weakened;
+      out["broken"] = row.broken;
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    nlohmann::json FolderItemRowToJson(const aw::store::FolderItemRow &row)
+    {
+      nlohmann::json out;
+      out["folder_id"] = row.folder_id;
+      out["item_id"] = row.item_id;
+      out["item_order"] = row.item_order;
+      out["snapshot_ref"] =
+          row.snapshot_ref ? nlohmann::json(*row.snapshot_ref) : nlohmann::json(nullptr);
+      out["title"] = row.title ? nlohmann::json(*row.title) : nlohmann::json(nullptr);
+      out["url"] = row.url ? nlohmann::json(*row.url) : nlohmann::json(nullptr);
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    nlohmann::json LegacyNodeMapRowToJson(const aw::store::LegacyNodeMapRow &row)
+    {
+      nlohmann::json out;
+      out["workspace_id"] = row.workspace_id;
+      out["legacy_kind"] = row.legacy_kind;
+      out["legacy_id"] = row.legacy_id;
+      out["node_id"] = row.node_id;
+      out["migrated_at_ms"] = row.migrated_at_ms;
+      return out;
+    }
+
+    nlohmann::json EnvironmentRowToJson(const aw::store::EnvironmentRow &row)
+    {
+      nlohmann::json out;
+      out["env_id"] = row.env_id;
+      out["name"] = row.name;
+      out["is_default"] = row.is_default;
+      out["metadata"] = ParseJsonOrNull(row.metadata_json);
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    nlohmann::json PaneEnvBindingRowToJson(const aw::store::PaneEnvBindingRow &row)
+    {
+      nlohmann::json out;
+      out["pane_id"] = row.pane_id;
+      out["env_id"] = row.env_id;
+      out["created_at_ms"] = row.created_at_ms;
+      out["updated_at_ms"] = row.updated_at_ms;
+      return out;
+    }
+
+    IpcResponse BuildVnextStateResponse(aw::store::StoreApi &api,
+                                        const std::string &requested_workspace_id)
+    {
+      std::string err;
+      std::vector<aw::store::WorkspaceRow> workspaces;
+      if (!api.ListWorkspaces(&workspaces, &err))
+      {
+        return ErrorResponse(500, err.empty() ? "ListWorkspaces failed" : err);
+      }
+
+      std::string workspace_id = requested_workspace_id;
+      if (workspace_id.empty())
+      {
+        const auto settings = LoadUiSettings();
+        if (settings.contains("last_workspace_id") &&
+            settings.at("last_workspace_id").is_string())
+        {
+          workspace_id = settings.at("last_workspace_id").get<std::string>();
+        }
+      }
+      if (workspace_id.empty())
+      {
+        for (const auto &ws : workspaces)
+        {
+          if (ws.is_default)
+          {
+            workspace_id = ws.workspace_id;
+            break;
+          }
+        }
+      }
+      if (workspace_id.empty() && !workspaces.empty())
+      {
+        workspace_id = workspaces.front().workspace_id;
+      }
+
+      std::vector<aw::store::DesktopNodeRow> nodes;
+      std::vector<aw::store::DesktopEdgeRow> edges;
+      std::vector<aw::store::LegacyNodeMapRow> legacy_maps;
+      nlohmann::json folder_items = nlohmann::json::object();
+
+      if (!workspace_id.empty())
+      {
+        if (!api.ListDesktopNodes(workspace_id, &nodes, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
+        }
+        if (!api.ListDesktopEdges(workspace_id, &edges, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "ListDesktopEdges failed" : err);
+        }
+        if (!api.ListLegacyNodeMappings(workspace_id, &legacy_maps, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "ListLegacyNodeMappings failed" : err);
+        }
+        for (const auto &node : nodes)
+        {
+          if (node.node_type != "folder")
+          {
+            continue;
+          }
+          std::vector<aw::store::FolderItemRow> items;
+          if (!api.ListFolderItems(node.node_id, &items, &err))
+          {
+            return ErrorResponse(500, err.empty() ? "ListFolderItems failed" : err);
+          }
+          folder_items[node.node_id] = nlohmann::json::array();
+          for (const auto &item : items)
+          {
+            folder_items[node.node_id].push_back(FolderItemRowToJson(item));
+          }
+        }
+      }
+
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["contract_version"] = "vnext-1";
+      resp["compat_mode"] = "dual-stack";
+      resp["workspaces"] = nlohmann::json::array();
+      for (const auto &ws : workspaces)
+      {
+        resp["workspaces"].push_back(WorkspaceRowToJson(ws));
+      }
+      resp["workspace_id"] = workspace_id.empty() ? nlohmann::json(nullptr)
+                                                  : nlohmann::json(workspace_id);
+      resp["nodes"] = nlohmann::json::array();
+      for (const auto &node : nodes)
+      {
+        resp["nodes"].push_back(DesktopNodeRowToJson(node));
+      }
+      resp["edges"] = nlohmann::json::array();
+      for (const auto &edge : edges)
+      {
+        resp["edges"].push_back(DesktopEdgeRowToJson(edge));
+      }
+      resp["folder_items"] = folder_items;
+      resp["legacy_mappings"] = nlohmann::json::array();
+      for (const auto &mapping : legacy_maps)
+      {
+        resp["legacy_mappings"].push_back(LegacyNodeMapRowToJson(mapping));
+      }
+      return OkResponse(resp);
+    }
+
+    IpcResponse ApplyVnextAction(aw::store::StoreApi &api, const nlohmann::json &action)
+    {
+      auto opt_string = [&](const nlohmann::json &obj, const char *key)
+          -> std::optional<std::string>
+      {
+        if (!obj.contains(key) || obj.at(key).is_null())
+        {
+          return std::nullopt;
+        }
+        if (!obj.at(key).is_string())
+        {
+          return std::nullopt;
+        }
+        return obj.at(key).get<std::string>();
+      };
+
+      auto opt_json_string = [&](const nlohmann::json &obj, const char *key,
+                                 std::string *error) -> std::optional<std::string>
+      {
+        if (!obj.contains(key) || obj.at(key).is_null())
+        {
+          return std::nullopt;
+        }
+        try
+        {
+          return aw::util::DumpCanonical(obj.at(key));
+        }
+        catch (const std::exception &e)
+        {
+          if (error)
+          {
+            *error = e.what();
+          }
+          return std::nullopt;
+        }
+      };
+
+      const auto action_type = action.value("type", "");
+      if (action_type.empty())
+      {
+        return ErrorResponse(400, "action.type is required");
+      }
+
+      std::string err;
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["contract_version"] = "vnext-1";
+      resp["action_type"] = action_type;
+
+      if (action_type == "node.create")
+      {
+        const auto workspace_id = action.value("workspace_id", "");
+        const auto node_type = action.value("node_type", "pane");
+        const auto state = action.value("state", "open");
+        if (workspace_id.empty())
+        {
+          return ErrorResponse(400, "node.create: workspace_id is required");
+        }
+        aw::store::DesktopNodeRow row;
+        if (!api.CreateDesktopNode(
+                workspace_id, node_type, state,
+                opt_string(action, "title"),
+                opt_string(action, "url"),
+                opt_string(action, "note"),
+                opt_string(action, "color"),
+                action.value("quick_resume_enabled", false),
+                opt_string(action, "resume_state"),
+                opt_json_string(action, "last_scroll", &err),
+                opt_json_string(action, "offline_artifacts", &err),
+                opt_string(action, "parent_node_id"),
+                action.value("x", 0.0),
+                action.value("y", 0.0),
+                action.value("w", 960.0),
+                action.value("h", 640.0),
+                action.contains("z_index")
+                    ? std::optional<int64_t>(action.value("z_index", 0ll))
+                    : std::nullopt,
+                action.value("is_focused", false),
+                opt_string(action, "source_tab_id"),
+                &row, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "CreateDesktopNode failed" : err);
+        }
+        resp["node"] = DesktopNodeRowToJson(row);
+        return OkResponse(resp);
+      }
+
+      if (action_type == "node.update")
+      {
+        const auto node_id = action.value("node_id", "");
+        if (node_id.empty())
+        {
+          return ErrorResponse(400, "node.update: node_id is required");
+        }
+        auto row = api.GetDesktopNode(node_id, &err);
+        if (!row)
+        {
+          if (err.empty())
+          {
+            return ErrorResponse(404, "node not found");
+          }
+          return ErrorResponse(500, err);
+        }
+
+        if (action.contains("state"))
+        {
+          if (!action.at("state").is_string())
+          {
+            return ErrorResponse(400, "node.update: state must be string");
+          }
+          row->state = action.at("state").get<std::string>();
+        }
+        if (action.contains("node_type"))
+        {
+          if (!action.at("node_type").is_string())
+          {
+            return ErrorResponse(400, "node.update: node_type must be string");
+          }
+          row->node_type = action.at("node_type").get<std::string>();
+        }
+        if (action.contains("title"))
+        {
+          row->title = opt_string(action, "title");
+        }
+        if (action.contains("url"))
+        {
+          row->url = opt_string(action, "url");
+        }
+        if (action.contains("note"))
+        {
+          row->note = opt_string(action, "note");
+        }
+        if (action.contains("color"))
+        {
+          row->color = opt_string(action, "color");
+        }
+        if (action.contains("quick_resume_enabled"))
+        {
+          if (!action.at("quick_resume_enabled").is_boolean())
+          {
+            return ErrorResponse(400, "node.update: quick_resume_enabled must be boolean");
+          }
+          row->quick_resume_enabled = action.at("quick_resume_enabled").get<bool>();
+        }
+        if (action.contains("resume_state"))
+        {
+          row->resume_state = opt_string(action, "resume_state");
+        }
+        if (action.contains("last_scroll"))
+        {
+          row->last_scroll_json = opt_json_string(action, "last_scroll", &err);
+        }
+        if (action.contains("offline_artifacts"))
+        {
+          row->offline_artifacts_json =
+              opt_json_string(action, "offline_artifacts", &err);
+        }
+        if (action.contains("parent_node_id"))
+        {
+          row->parent_node_id = opt_string(action, "parent_node_id");
+        }
+        if (action.contains("x"))
+        {
+          row->x = action.value("x", row->x);
+        }
+        if (action.contains("y"))
+        {
+          row->y = action.value("y", row->y);
+        }
+        if (action.contains("w"))
+        {
+          row->w = action.value("w", row->w);
+        }
+        if (action.contains("h"))
+        {
+          row->h = action.value("h", row->h);
+        }
+        if (action.contains("z_index"))
+        {
+          row->z_index = action.value("z_index", row->z_index);
+        }
+        if (action.contains("is_focused"))
+        {
+          row->is_focused = action.value("is_focused", row->is_focused);
+        }
+        if (action.contains("source_tab_id"))
+        {
+          row->source_tab_id = opt_string(action, "source_tab_id");
+        }
+        row->updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(*row, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
+        }
+        resp["node"] = DesktopNodeRowToJson(*row);
+        return OkResponse(resp);
+      }
+
+      if (action_type == "node.delete")
+      {
+        const auto node_id = action.value("node_id", "");
+        if (node_id.empty())
+        {
+          return ErrorResponse(400, "node.delete: node_id is required");
+        }
+        if (!api.DeleteDesktopNode(node_id, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "DeleteDesktopNode failed" : err);
+        }
+        resp["deleted_node_id"] = node_id;
+        return OkResponse(resp);
+      }
+
+      if (action_type == "edge.create")
+      {
+        const auto workspace_id = action.value("workspace_id", "");
+        const auto from_node_id = action.value("from_node_id", "");
+        const auto to_node_id = action.value("to_node_id", "");
+        if (workspace_id.empty() || from_node_id.empty() || to_node_id.empty())
+        {
+          return ErrorResponse(400, "edge.create: workspace_id/from_node_id/to_node_id required");
+        }
+        aw::store::DesktopEdgeRow edge;
+        if (!api.CreateDesktopEdge(
+                workspace_id, from_node_id, to_node_id,
+                action.value("relation_type", "reference"),
+                opt_string(action, "label"),
+                opt_string(action, "source_url"),
+                opt_string(action, "source_anchor_text"),
+                action.value("weakened", false),
+                action.value("broken", false),
+                &edge, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "CreateDesktopEdge failed" : err);
+        }
+        resp["edge"] = DesktopEdgeRowToJson(edge);
+        return OkResponse(resp);
+      }
+
+      if (action_type == "edge.update")
+      {
+        const auto edge_id = action.value("edge_id", "");
+        if (edge_id.empty())
+        {
+          return ErrorResponse(400, "edge.update: edge_id is required");
+        }
+        auto edge = api.GetDesktopEdge(edge_id, &err);
+        if (!edge)
+        {
+          if (err.empty())
+          {
+            return ErrorResponse(404, "edge not found");
+          }
+          return ErrorResponse(500, err);
+        }
+
+        if (action.contains("label"))
+        {
+          edge->label = opt_string(action, "label");
+        }
+        if (action.contains("source_url"))
+        {
+          edge->source_url = opt_string(action, "source_url");
+        }
+        if (action.contains("source_anchor_text"))
+        {
+          edge->source_anchor_text = opt_string(action, "source_anchor_text");
+        }
+        if (action.contains("weakened"))
+        {
+          edge->weakened = action.value("weakened", edge->weakened);
+        }
+        if (action.contains("broken"))
+        {
+          edge->broken = action.value("broken", edge->broken);
+        }
+        edge->updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopEdgeRow(*edge, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "UpsertDesktopEdgeRow failed" : err);
+        }
+        resp["edge"] = DesktopEdgeRowToJson(*edge);
+        return OkResponse(resp);
+      }
+
+      if (action_type == "edge.delete")
+      {
+        const auto edge_id = action.value("edge_id", "");
+        if (edge_id.empty())
+        {
+          return ErrorResponse(400, "edge.delete: edge_id is required");
+        }
+        if (!api.DeleteDesktopEdge(edge_id, &err))
+        {
+          return ErrorResponse(500, err.empty() ? "DeleteDesktopEdge failed" : err);
+        }
+        resp["deleted_edge_id"] = edge_id;
+        return OkResponse(resp);
+      }
+
+      return ErrorResponse(400, "unsupported vnext action: " + action_type);
+    }
+
+    void AppendAgentAudit(const nlohmann::json &settings,
+                          const std::string &kind,
+                          const nlohmann::json &payload)
+    {
+      auto config = integrations::ParseAgentAuditConfig(settings);
+      nlohmann::json entry = nlohmann::json::object();
+      entry["ts"] = NowIsoUtc();
+      entry["level"] = "audit";
+      entry["channel"] = "agent";
+      entry["kind"] = kind;
+      entry["run_id"] = "agent_api";
+      entry["origin"] = "";
+      entry["url"] = "";
+      entry["adapter_id"] = "";
+      entry["state_id"] = "";
+      entry["payload"] = payload;
+      std::string ignored;
+      if (!integrations::AppendAuditEntry(config, entry, &ignored))
+      {
+        spdlog::warn("agent audit append failed: {}", ignored);
+      }
+    }
+
+    struct CollabRegistry
+    {
+      std::mutex mu;
+      std::unordered_map<std::string, integrations::CollabSessionState> sessions;
+    };
+
+    CollabRegistry &GlobalCollabRegistry()
+    {
+      static CollabRegistry registry;
+      return registry;
+    }
+
+    std::vector<std::string> JsonArrayToStrings(const nlohmann::json &value)
+    {
+      std::vector<std::string> out;
+      if (!value.is_array())
+      {
+        return out;
+      }
+      for (const auto &item : value)
+      {
+        if (item.is_string())
+        {
+          out.push_back(item.get<std::string>());
+        }
+      }
+      return out;
+    }
+
+    bool ParseCollabEvent(const nlohmann::json &value,
+                          integrations::CollabEvent *out,
+                          std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "event output is null";
+        }
+        return false;
+      }
+      if (!value.is_object())
+      {
+        if (error)
+        {
+          *error = "event must be object";
+        }
+        return false;
+      }
+      const auto type = value.value("type", "");
+      const auto pane_id = value.value("pane_id", "");
+      if (type.empty() || pane_id.empty())
+      {
+        if (error)
+        {
+          *error = "event requires type and pane_id";
+        }
+        return false;
+      }
+      if (type != "navigate" && type != "scroll" && type != "link_click")
+      {
+        if (error)
+        {
+          *error = "event type must be navigate|scroll|link_click";
+        }
+        return false;
+      }
+      out->type = type;
+      out->pane_id = pane_id;
+      out->url = value.value("url", "");
+      out->scroll_y = value.value("scroll_y", 0.0);
+      out->ts_ms = value.value("ts_ms", 0ll);
+      if ((type == "navigate" || type == "link_click") && out->url.empty())
+      {
+        if (error)
+        {
+          *error = "navigate/link_click event requires url";
+        }
+        return false;
+      }
+      return true;
+    }
+
+    nlohmann::json CollabSessionToJson(const integrations::CollabSessionState &session)
+    {
+      nlohmann::json out = integrations::SerializeCollabSessionState(session);
+      out["ok"] = true;
+      out["collab_version"] = "v1";
+      out["transport"] = "lan-sim";
+      return out;
+    }
+
+    void AppendCollabAuditIfEnabled(const nlohmann::json &settings,
+                                    const std::string &kind,
+                                    const nlohmann::json &payload)
+    {
+      const auto config = integrations::ParseAgentAuditConfig(settings);
+      if (!config.audit_collab_events)
+      {
+        return;
+      }
+      nlohmann::json entry = nlohmann::json::object();
+      entry["ts"] = NowIsoUtc();
+      entry["level"] = "audit";
+      entry["channel"] = "collab";
+      entry["kind"] = kind;
+      entry["run_id"] = "collab_api";
+      entry["origin"] = "";
+      entry["url"] = "";
+      entry["adapter_id"] = "";
+      entry["state_id"] = "";
+      entry["payload"] = payload;
+      std::string ignored;
+      integrations::AppendAuditEntry(config, entry, &ignored);
+    }
+
     nlohmann::json LivePaneStateToJson(const aw::LivePaneState &state)
     {
       nlohmann::json out;
@@ -2132,8 +2882,8 @@ namespace aw
       const std::string tab_id = GetStrParam("tab_id");
 
       if (method == "live.attach" || method == "live.detach" || method == "live.setBounds" ||
-        method == "live.navigate" || method == "pane.delete" || method == "pane.focus" ||
-        method == "tab.delete") {
+        method == "live.navigate" || method == "desktop.deletePane" || method == "desktop.focusPane" ||
+        method == "desktop.deleteTab") {
         spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, pane_id, tab_id);
       }
 
@@ -2214,7 +2964,13 @@ namespace aw
 
       if (method == "app.getUiSettings")
       {
-        const auto settings = LoadUiSettings();
+        bool settings_migrated = false;
+        auto settings = LoadUiSettings(&settings_migrated);
+        if (settings_migrated)
+        {
+          std::string ignored;
+          WriteUiSettings(settings, &ignored);
+        }
         auto share_defaults = settings.value("share_defaults", nlohmann::json::object());
         if (!share_defaults.is_object())
         {
@@ -2258,6 +3014,28 @@ namespace aw
         resp["render_effective"] = render_effective;
         resp["render_dx12_present"] = dx12_present;
         resp["render_recommended"] = render_recommended;
+        resp["search_engine_url_template"] =
+          settings.value("search_engine_url_template",
+                         std::string("https://www.bing.com/search?q={query}"));
+        resp["max_query_chars"] = settings.value("max_query_chars", 512);
+        resp["link_open_mode"] = settings.value("link_open_mode", std::string("child"));
+        resp["settings_schema_version"] =
+            settings.value("settings_schema_version", integrations::kUiSettingsSchemaVersion);
+        resp["locale"] = settings.value("locale", std::string(integrations::kDefaultLocale));
+        resp["supported_locales"] = integrations::SupportedLocalesJson();
+        resp["dock_mru"] = nlohmann::json::array();
+        if (settings.contains("dock_mru") && settings.at("dock_mru").is_array())
+        {
+          for (const auto &entry : settings.at("dock_mru"))
+          {
+            if (entry.is_string())
+            {
+              resp["dock_mru"].push_back(entry.get<std::string>());
+            }
+          }
+        }
+        resp["storage_governance"] = BuildStorageGovernanceJson(settings);
+        resp["storage_usage"] = BuildStorageUsageJson(util::GetAppDataDir());
 
         callback->Success(resp.dump());
         return true;
@@ -2274,9 +3052,18 @@ namespace aw
         // New: render settings
         const bool has_render_backend = params.contains("render_backend");
         const bool has_render_auto_fallback = params.contains("render_auto_fallback");
+        const bool has_search_engine_template = params.contains("search_engine_url_template");
+        const bool has_max_query_chars = params.contains("max_query_chars");
+        const bool has_link_open_mode = params.contains("link_open_mode");
+        const bool has_locale = params.contains("locale");
+        const bool has_dock_mru = params.contains("dock_mru");
+        const bool has_storage_governance = params.contains("storage_governance");
 
         if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack &&
-          !has_render_backend && !has_render_auto_fallback)
+          !has_render_backend && !has_render_auto_fallback &&
+          !has_search_engine_template && !has_max_query_chars &&
+          !has_link_open_mode && !has_locale && !has_dock_mru &&
+          !has_storage_governance)
         {
           callback->Failure(400, "app.setUiSettings: no settings provided");
           return true;
@@ -2336,7 +3123,101 @@ namespace aw
           settings["render_auto_fallback"] = enabled;
         }
 
+        if (has_search_engine_template)
+        {
+          if (!params.at("search_engine_url_template").is_string())
+          {
+            callback->Failure(400, "app.setUiSettings: search_engine_url_template must be string");
+            return true;
+          }
+          settings["search_engine_url_template"] =
+            params.at("search_engine_url_template").get<std::string>();
+        }
+
+        if (has_max_query_chars)
+        {
+          if (!params.at("max_query_chars").is_number_integer())
+          {
+            callback->Failure(400, "app.setUiSettings: max_query_chars must be integer");
+            return true;
+          }
+          const int cap = params.at("max_query_chars").get<int>();
+          settings["max_query_chars"] = std::clamp(cap, 64, 4096);
+        }
+
+        if (has_link_open_mode)
+        {
+          if (!params.at("link_open_mode").is_string())
+          {
+            callback->Failure(400, "app.setUiSettings: link_open_mode must be string");
+            return true;
+          }
+          const auto mode = params.at("link_open_mode").get<std::string>();
+          if (mode != "child" && mode != "here")
+          {
+            callback->Failure(400, "app.setUiSettings: link_open_mode invalid");
+            return true;
+          }
+          settings["link_open_mode"] = mode;
+        }
+
+        if (has_locale)
+        {
+          if (!params.at("locale").is_string())
+          {
+            callback->Failure(400, "app.setUiSettings: locale must be string");
+            return true;
+          }
+          settings["locale"] =
+              integrations::NormalizeLocale(params.at("locale").get<std::string>());
+        }
+
+        if (has_dock_mru)
+        {
+          if (!params.at("dock_mru").is_array())
+          {
+            callback->Failure(400, "app.setUiSettings: dock_mru must be array");
+            return true;
+          }
+          nlohmann::json stored = nlohmann::json::array();
+          for (const auto &entry : params.at("dock_mru"))
+          {
+            if (entry.is_string())
+            {
+              stored.push_back(entry.get<std::string>());
+            }
+          }
+          settings["dock_mru"] = stored;
+        }
+
+        if (has_storage_governance)
+        {
+          if (!params.at("storage_governance").is_object())
+          {
+            callback->Failure(400, "app.setUiSettings: storage_governance must be object");
+            return true;
+          }
+          auto storage = params.at("storage_governance");
+          std::string hierarchy_err;
+          if (storage.contains("scopes") &&
+              !integrations::ValidateStorageQuotaHierarchy(storage.at("scopes"), &hierarchy_err))
+          {
+            callback->Failure(400, hierarchy_err.empty()
+                                       ? "app.setUiSettings: invalid storage scopes"
+                                       : hierarchy_err.c_str());
+            return true;
+          }
+          settings["storage_governance"] = storage;
+          settings["storage_governance"] = BuildStorageGovernanceJson(settings);
+        }
+
+        bool normalized_changed = false;
         std::string err;
+        if (!integrations::NormalizeUiSettings(&settings, &normalized_changed, &err))
+        {
+          callback->Failure(500, err.empty() ? "failed to normalize ui settings" : err.c_str());
+          return true;
+        }
         if (!WriteUiSettings(settings, &err))
         {
           callback->Failure(500, err.empty() ? "failed to write ui settings" : err);
@@ -2364,6 +3245,12 @@ namespace aw
           resp["share_sensitive_prompt_ack"] =
             settings.value("share_sensitive_prompt_ack", false);
         }
+        if (has_locale || normalized_changed)
+        {
+          resp["locale"] = settings.value("locale", std::string(integrations::kDefaultLocale));
+          resp["settings_schema_version"] =
+              settings.value("settings_schema_version", integrations::kUiSettingsSchemaVersion);
+        }
 
         if (has_render_backend)
         {
@@ -2373,7 +3260,281 @@ namespace aw
         {
           resp["render_auto_fallback"] = settings.value("render_auto_fallback", true);
         }
+        if (has_search_engine_template)
+        {
+          resp["search_engine_url_template"] =
+            settings.value("search_engine_url_template", "");
+        }
+        if (has_max_query_chars)
+        {
+          resp["max_query_chars"] = settings.value("max_query_chars", 512);
+        }
+        if (has_link_open_mode)
+        {
+          resp["link_open_mode"] = settings.value("link_open_mode", "child");
+        }
+        if (has_dock_mru)
+        {
+          resp["dock_mru"] = settings.value("dock_mru", nlohmann::json::array());
+        }
+        if (has_storage_governance)
+        {
+          resp["storage_governance"] = BuildStorageGovernanceJson(settings);
+        }
 
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "plugin.list")
+      {
+        std::vector<integrations::PluginManifest> manifests;
+        std::string load_err;
+        if (!integrations::LoadPluginManifests(&manifests, &load_err))
+        {
+          callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
+          return true;
+        }
+        auto settings = LoadUiSettings();
+        bool settings_changed = false;
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["plugins"] = nlohmann::json::array();
+        for (const auto& manifest : manifests)
+        {
+          auto row = integrations::PluginManifestToJson(manifest);
+          row["settings"] = EnsurePluginSettingsValues(&settings, manifest, &settings_changed);
+          resp["plugins"].push_back(std::move(row));
+        }
+        if (settings_changed)
+        {
+          std::string write_err;
+          if (!WriteUiSettings(settings, &write_err))
+          {
+            callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
+                                                     : write_err.c_str());
+            return true;
+          }
+        }
+        if (!load_err.empty())
+        {
+          resp["warning"] = load_err;
+        }
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "plugin.getSettings")
+      {
+        const auto plugin_id = params.value("plugin_id", "");
+        if (plugin_id.empty())
+        {
+          callback->Failure(400, "plugin.getSettings: missing plugin_id");
+          return true;
+        }
+
+        std::vector<integrations::PluginManifest> manifests;
+        std::string load_err;
+        if (!integrations::LoadPluginManifests(&manifests, &load_err))
+        {
+          callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
+          return true;
+        }
+        const auto plugin = FindPluginManifest(manifests, plugin_id);
+        if (!plugin)
+        {
+          callback->Failure(404, "plugin not found");
+          return true;
+        }
+        auto settings = LoadUiSettings();
+        bool settings_changed = false;
+        const auto values = EnsurePluginSettingsValues(&settings, *plugin, &settings_changed);
+        if (settings_changed)
+        {
+          std::string write_err;
+          if (!WriteUiSettings(settings, &write_err))
+          {
+            callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
+                                                     : write_err.c_str());
+            return true;
+          }
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["plugin_id"] = plugin->plugin_id;
+        resp["schema_version"] = plugin->settings_schema.version;
+        resp["values"] = values;
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "plugin.setSettings")
+      {
+        const auto plugin_id = params.value("plugin_id", "");
+        if (plugin_id.empty())
+        {
+          callback->Failure(400, "plugin.setSettings: missing plugin_id");
+          return true;
+        }
+        if (!params.contains("values") || !params.at("values").is_object())
+        {
+          callback->Failure(400, "plugin.setSettings: values must be object");
+          return true;
+        }
+
+        std::vector<integrations::PluginManifest> manifests;
+        std::string load_err;
+        if (!integrations::LoadPluginManifests(&manifests, &load_err))
+        {
+          callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
+          return true;
+        }
+        const auto plugin = FindPluginManifest(manifests, plugin_id);
+        if (!plugin)
+        {
+          callback->Failure(404, "plugin not found");
+          return true;
+        }
+
+        auto settings = LoadUiSettings();
+        auto merged = EnsurePluginSettingsValues(&settings, *plugin, nullptr);
+        const auto& updates = params.at("values");
+        for (auto it = updates.begin(); it != updates.end(); ++it)
+        {
+          const auto schema_it = plugin->settings_schema.properties.find(it.key());
+          if (schema_it == plugin->settings_schema.properties.end())
+          {
+            callback->Failure(400, ("plugin.setSettings: unknown key " + it.key()).c_str());
+            return true;
+          }
+          if (!integrations::ValidatePluginSettingValue(schema_it->second, it.value()))
+          {
+            callback->Failure(
+                400, ("plugin.setSettings: invalid value type for " + it.key()).c_str());
+            return true;
+          }
+          merged[it.key()] = it.value();
+        }
+        merged = integrations::NormalizePluginSettings(*plugin, merged);
+
+        settings["plugin_settings"][plugin->plugin_id] = nlohmann::json{
+            {"schema_version", plugin->settings_schema.version},
+            {"values", merged},
+        };
+        std::string write_err;
+        if (!WriteUiSettings(settings, &write_err))
+        {
+          callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
+                                                   : write_err.c_str());
+          return true;
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["plugin_id"] = plugin->plugin_id;
+        resp["schema_version"] = plugin->settings_schema.version;
+        resp["values"] = merged;
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "storage.getGovernance")
+      {
+        const auto settings = LoadUiSettings();
+        const auto cfg = integrations::ParseStorageQuotaConfig(settings);
+        const auto appdata_dir = util::GetAppDataDir();
+        const auto plan = integrations::BuildStorageGcPlan(appdata_dir, cfg);
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+        resp["usage"] = BuildStorageUsageJson(appdata_dir);
+        resp["over_quota"] = plan.over_quota;
+        resp["bytes_to_free"] = static_cast<int64_t>(plan.bytes_to_free);
+        resp["degraded_mode"] = cfg.degraded_mode;
+        resp["candidates"] = nlohmann::json::array();
+        for (const auto &candidate : plan.candidates)
+        {
+          resp["candidates"].push_back(nlohmann::json{
+              {"category", candidate.category},
+              {"path", candidate.path.string()},
+              {"bytes", static_cast<int64_t>(candidate.bytes)},
+          });
+        }
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "storage.runGc")
+      {
+        const bool approve = params.value("approve", false);
+        const bool ignore = params.value("ignore", false);
+        auto settings = LoadUiSettings();
+        auto cfg = integrations::ParseStorageQuotaConfig(settings);
+        const auto appdata_dir = util::GetAppDataDir();
+        const auto plan = integrations::BuildStorageGcPlan(appdata_dir, cfg);
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["over_quota"] = plan.over_quota;
+        resp["bytes_to_free"] = static_cast<int64_t>(plan.bytes_to_free);
+        resp["applied"] = false;
+        resp["ignored"] = false;
+
+        if (ignore)
+        {
+          cfg.degraded_mode = true;
+          settings["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+          std::string write_err;
+          if (!WriteUiSettings(settings, &write_err))
+          {
+            callback->Failure(500, write_err.empty() ? "failed to persist storage settings"
+                                                     : write_err.c_str());
+            return true;
+          }
+          resp["ignored"] = true;
+          resp["degraded_mode"] = true;
+          callback->Success(resp.dump());
+          return true;
+        }
+
+        if (approve && plan.over_quota)
+        {
+          size_t deleted_entries = 0;
+          uint64_t freed_bytes = 0;
+          std::string gc_err;
+          const bool prefer_recycle_bin =
+#ifdef _WIN32
+              true;
+#else
+              false;
+#endif
+          if (!integrations::ApplyStorageGcPlan(plan, prefer_recycle_bin,
+                                                &deleted_entries, &freed_bytes, &gc_err))
+          {
+            callback->Failure(500, gc_err.empty() ? "gc failed" : gc_err.c_str());
+            return true;
+          }
+          resp["applied"] = true;
+          resp["deleted_entries"] = static_cast<int64_t>(deleted_entries);
+          resp["freed_bytes"] = static_cast<int64_t>(freed_bytes);
+        }
+
+        const auto usage_after = integrations::ComputeStorageUsage(appdata_dir);
+        const bool still_over = usage_after.total_bytes > cfg.global_limit_bytes;
+        if (still_over)
+        {
+          cfg.degraded_mode = true;
+        }
+        settings["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+        std::string write_err;
+        if (!WriteUiSettings(settings, &write_err))
+        {
+          callback->Failure(500, write_err.empty() ? "failed to persist storage settings"
+                                                   : write_err.c_str());
+          return true;
+        }
+        resp["degraded_mode"] = cfg.degraded_mode;
+        resp["usage"] = BuildStorageUsageJson(appdata_dir);
         callback->Success(resp.dump());
         return true;
       }
@@ -2475,6 +3636,25 @@ namespace aw
         integrations::TemplateImportParams opts;
         opts.zip_path = util::Utf8ToPath(zip_path);
         opts.appdata_dir = util::GetAppDataDir();
+        if (params.contains("selected_content_types") &&
+            params.at("selected_content_types").is_array())
+        {
+          for (const auto &entry : params.at("selected_content_types"))
+          {
+            if (entry.is_string())
+            {
+              opts.selected_content_types.push_back(entry.get<std::string>());
+            }
+          }
+        }
+        opts.workspace_conflict_policy =
+            params.value("workspace_conflict_policy", "copy");
+        const auto requested_env_policy = params.value("env_conflict_policy", "copy");
+        opts.env_conflict_policy = "copy";
+        if (requested_env_policy == "overwrite")
+        {
+          spdlog::warn("share.importTemplate: env overwrite policy requested but v1 forces copy");
+        }
         std::thread([callback, opts, main_window = main_window_]() mutable
                     {
         auto result = integrations::ImportTemplateSafe(opts);
@@ -2491,6 +3671,8 @@ namespace aw
           resp["ok"] = true;
           resp["workspace_id"] = result.workspace_id;
           resp["workspace_root"] = result.workspace_root.string();
+          resp["imported_content_types"] = result.imported_content_types;
+          resp["env_conflict_policy_applied"] = "copy";
           callback->Success(resp.dump());
         }); })
             .detach();
@@ -2637,7 +3819,8 @@ namespace aw
           callback->Failure(400, std::string("live.setBounds: ") + err);
           return true;
         }
-        if (!main_window_->live_manager()->SetBounds(pane_id, bounds, &err))
+        const bool visible = params.value("visible", true);
+        if (!main_window_->live_manager()->SetBounds(pane_id, bounds, visible, &err))
         {
           callback->Failure(500, err.empty() ? "live.setBounds failed" : err);
           return true;
@@ -2872,6 +4055,11 @@ namespace aw
 
       if (method == "offline.cacheNow")
       {
+        if (IsStorageDegradedMode(LoadUiSettings()))
+        {
+          callback->Failure(409, "offline.cacheNow blocked: storage governance degraded mode");
+          return true;
+        }
         auto manager = main_window_->offline_cache_manager();
         if (!manager)
         {
@@ -3155,7 +4343,7 @@ namespace aw
         return true;
       }
 
-      if (method == "state.getWorkbenchState")
+      if (method == "desktop.getState")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -3282,6 +4470,793 @@ namespace aw
         for (const auto &state : live_states) {
           resp["live"].push_back(LivePaneStateToJson(state));
         }
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "vnext.getState" || method == "agent.getState")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const bool is_agent_read = method == "agent.getState";
+        const auto requested_workspace_id = params.value("workspace_id", "");
+        const bool requested_audit_read = params.value("audit_read", false);
+        const bool has_requested_audit_read = params.contains("audit_read");
+        auto future = worker->Post([requested_workspace_id, is_agent_read,
+                                    requested_audit_read, has_requested_audit_read](aw::store::StoreApi &api)
+                                   {
+        auto response = BuildVnextStateResponse(api, requested_workspace_id);
+        if (!response.ok || !is_agent_read) {
+          return response;
+        }
+
+        nlohmann::json payload;
+        try {
+          payload = util::ParseJsonStrict(response.payload);
+        } catch (...) {
+          return ErrorResponse(500, "agent.getState: invalid internal payload");
+        }
+        payload["agent_api_version"] = "v1";
+        payload["state_scope"] = "full";
+
+        const auto settings = LoadUiSettings();
+        const auto config = integrations::ParseAgentAuditConfig(settings);
+        const bool should_audit_read = has_requested_audit_read
+                                           ? requested_audit_read
+                                           : config.audit_state_reads;
+        if (should_audit_read) {
+          nlohmann::json audit_payload = nlohmann::json::object();
+          audit_payload["workspace_id"] =
+              payload.contains("workspace_id") ? payload.at("workspace_id")
+                                               : nlohmann::json(nullptr);
+          const auto node_count =
+              payload.contains("nodes") && payload.at("nodes").is_array()
+                  ? payload.at("nodes").size()
+                  : static_cast<size_t>(0);
+          const auto edge_count =
+              payload.contains("edges") && payload.at("edges").is_array()
+                  ? payload.at("edges").size()
+                  : static_cast<size_t>(0);
+          audit_payload["node_count"] = node_count;
+          audit_payload["edge_count"] = edge_count;
+          AppendAgentAudit(settings, "agent.state_read", audit_payload);
+        }
+
+        try {
+          response.payload = util::DumpCanonical(payload);
+        } catch (const std::exception& e) {
+          return ErrorResponse(500, e.what());
+        }
+        return response; });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "vnext.subscribeEvents")
+      {
+        static std::atomic<uint64_t> g_vnext_sub_seq{0};
+        const auto seq = ++g_vnext_sub_seq;
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["contract_version"] = "vnext-1";
+        resp["subscription_id"] = "vnext_sub_" + std::to_string(seq);
+        resp["mode"] = "poll_stub";
+        resp["events"] = nlohmann::json::array();
+        resp["note"] = "event stream skeleton is active in P1; full stream lands in later phases";
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "agent.subscribeEvents")
+      {
+        static std::atomic<uint64_t> g_agent_sub_seq{0};
+        const auto seq = ++g_agent_sub_seq;
+        const int64_t cursor = std::max<int64_t>(0, params.value("cursor", 0ll));
+        const int limit = params.value("limit", 100);
+        const bool has_include_user = params.contains("include_user_events");
+        const bool has_include_collab = params.contains("include_collab_events");
+        const bool include_user_override = params.value("include_user_events", false);
+        const bool include_collab_override = params.value("include_collab_events", false);
+
+        auto future = std::async(std::launch::async, [seq, cursor, limit,
+                                                      has_include_user, has_include_collab,
+                                                      include_user_override,
+                                                      include_collab_override]()
+                                 {
+          const auto settings = LoadUiSettings();
+          const auto config = integrations::ParseAgentAuditConfig(settings);
+
+          integrations::AgentEventReadOptions opts;
+          opts.cursor = cursor;
+          opts.limit = limit;
+          opts.include_agent = true;
+          opts.include_user = has_include_user ? include_user_override : config.audit_user_events;
+          opts.include_collab = has_include_collab ? include_collab_override
+                                                   : config.audit_collab_events;
+
+          std::vector<integrations::AgentAuditEvent> events;
+          int64_t next_cursor = cursor;
+          std::string err;
+          if (!integrations::ReadAuditEvents(config, opts, &events, &next_cursor, &err)) {
+            return ErrorResponse(500, err.empty() ? "agent.subscribeEvents failed" : err);
+          }
+
+          nlohmann::json resp;
+          resp["ok"] = true;
+          resp["agent_api_version"] = "v1";
+          resp["subscription_id"] = "agent_sub_" + std::to_string(seq);
+          resp["mode"] = "poll_jsonl_cursor";
+          resp["cursor"] = cursor;
+          resp["next_cursor"] = next_cursor;
+          resp["events"] = nlohmann::json::array();
+          for (const auto& event : events) {
+            resp["events"].push_back(nlohmann::json{
+                {"seq", event.seq},
+                {"entry", event.entry},
+            });
+          }
+          resp["audit_log_path"] = PathToUtf8(config.log_path);
+          resp["audit_log_user_managed"] = config.user_managed_path;
+          return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "vnext.applyAction" || method == "agent.applyAction")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        if (!params.contains("action") || !params.at("action").is_object())
+        {
+          callback->Failure(400, "vnext.applyAction: missing action object");
+          return true;
+        }
+        const auto action = params.at("action");
+        const bool is_agent_action = method == "agent.applyAction";
+        const auto agent_id = params.value("agent_id", std::string("default-agent"));
+        auto future = worker->Post([action, is_agent_action, agent_id](aw::store::StoreApi &api)
+                                   {
+        auto response = ApplyVnextAction(api, action);
+        if (is_agent_action) {
+          nlohmann::json audit_payload = nlohmann::json::object();
+          audit_payload["agent_id"] = agent_id;
+          audit_payload["action"] = action;
+          audit_payload["ok"] = response.ok;
+          if (response.ok) {
+            try {
+              audit_payload["result"] = util::ParseJsonStrict(response.payload);
+            } catch (...) {
+              audit_payload["result"] = nlohmann::json::object();
+            }
+          } else {
+            audit_payload["error_code"] = response.error_code;
+            audit_payload["error"] = response.error;
+          }
+          AppendAgentAudit(LoadUiSettings(), "agent.action", audit_payload);
+        }
+        return response; });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "agent.replayActions")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const int64_t from_cursor = std::max<int64_t>(0, params.value("from_cursor", 0ll));
+        const int limit = params.value("limit", 500);
+        const auto target_workspace_id = params.value("target_workspace_id", std::string());
+        auto future = worker->Post([from_cursor, limit, target_workspace_id](aw::store::StoreApi &api)
+                                   {
+          const auto settings = LoadUiSettings();
+          const auto config = integrations::ParseAgentAuditConfig(settings);
+
+          integrations::AgentEventReadOptions read_opts;
+          read_opts.cursor = from_cursor;
+          read_opts.limit = limit;
+          read_opts.include_agent = true;
+          read_opts.include_user = false;
+          read_opts.include_collab = false;
+
+          std::vector<integrations::AgentAuditEvent> events;
+          int64_t next_cursor = from_cursor;
+          std::string err;
+          if (!integrations::ReadAuditEvents(config, read_opts, &events, &next_cursor, &err)) {
+            return ErrorResponse(500, err.empty() ? "agent.replayActions failed to read log"
+                                                  : err);
+          }
+
+          integrations::ReplayIdMap id_map;
+          int applied = 0;
+          int failed = 0;
+          nlohmann::json failures = nlohmann::json::array();
+          for (const auto& event : events) {
+            if (!event.entry.is_object()) {
+              continue;
+            }
+            if (!event.entry.contains("kind") || !event.entry.at("kind").is_string()) {
+              continue;
+            }
+            if (event.entry.at("kind").get<std::string>() != "agent.action") {
+              continue;
+            }
+            const auto payload = event.entry.value("payload", nlohmann::json::object());
+            if (!payload.is_object() ||
+                !payload.contains("action") ||
+                !payload.at("action").is_object()) {
+              continue;
+            }
+
+            auto action = payload.at("action");
+            integrations::RewriteActionIdsForReplay(&action, id_map);
+            if (!target_workspace_id.empty() &&
+                action.contains("workspace_id") &&
+                action.at("workspace_id").is_string()) {
+              action["workspace_id"] = target_workspace_id;
+            }
+
+            const auto result = ApplyVnextAction(api, action);
+            if (!result.ok) {
+              failed += 1;
+              failures.push_back(nlohmann::json{
+                  {"seq", event.seq},
+                  {"error_code", result.error_code},
+                  {"error", result.error},
+              });
+              continue;
+            }
+            applied += 1;
+
+            nlohmann::json replay_result;
+            try {
+              replay_result = util::ParseJsonStrict(result.payload);
+            } catch (...) {
+              replay_result = nlohmann::json::object();
+            }
+            const auto source_result = payload.value("result", nlohmann::json::object());
+            const auto action_type = action.value("type", "");
+            if (action_type == "node.create" &&
+                source_result.is_object() &&
+                source_result.contains("node") &&
+                source_result.at("node").is_object() &&
+                source_result.at("node").contains("node_id") &&
+                source_result.at("node").at("node_id").is_string() &&
+                replay_result.contains("node") &&
+                replay_result.at("node").is_object() &&
+                replay_result.at("node").contains("node_id") &&
+                replay_result.at("node").at("node_id").is_string()) {
+              id_map.node_ids[source_result.at("node").at("node_id").get<std::string>()] =
+                  replay_result.at("node").at("node_id").get<std::string>();
+            }
+            if (action_type == "edge.create" &&
+                source_result.is_object() &&
+                source_result.contains("edge") &&
+                source_result.at("edge").is_object() &&
+                source_result.at("edge").contains("edge_id") &&
+                source_result.at("edge").at("edge_id").is_string() &&
+                replay_result.contains("edge") &&
+                replay_result.at("edge").is_object() &&
+                replay_result.at("edge").contains("edge_id") &&
+                replay_result.at("edge").at("edge_id").is_string()) {
+              id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
+                  replay_result.at("edge").at("edge_id").get<std::string>();
+            }
+          }
+
+          nlohmann::json resp;
+          resp["ok"] = true;
+          resp["agent_api_version"] = "v1";
+          resp["from_cursor"] = from_cursor;
+          resp["next_cursor"] = next_cursor;
+          resp["applied_count"] = applied;
+          resp["failed_count"] = failed;
+          resp["failures"] = failures;
+          resp["target_workspace_id"] =
+              target_workspace_id.empty() ? nlohmann::json(nullptr)
+                                          : nlohmann::json(target_workspace_id);
+          return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "agent.configureAudit")
+      {
+        auto settings = LoadUiSettings();
+        auto config = integrations::ParseAgentAuditConfig(settings);
+        if (params.contains("log_path"))
+        {
+          if (!params.at("log_path").is_string())
+          {
+            callback->Failure(400, "agent.configureAudit: log_path must be string");
+            return true;
+          }
+          const auto log_path_text = params.at("log_path").get<std::string>();
+          if (log_path_text.empty())
+          {
+            config.log_path = util::GetActionsLogPath();
+            config.user_managed_path = false;
+          }
+          else
+          {
+            config.log_path = util::Utf8ToPath(log_path_text);
+            config.user_managed_path = true;
+          }
+        }
+        if (params.contains("audit_state_reads"))
+        {
+          if (!params.at("audit_state_reads").is_boolean())
+          {
+            callback->Failure(400, "agent.configureAudit: audit_state_reads must be boolean");
+            return true;
+          }
+          config.audit_state_reads = params.at("audit_state_reads").get<bool>();
+        }
+        if (params.contains("audit_user_events"))
+        {
+          if (!params.at("audit_user_events").is_boolean())
+          {
+            callback->Failure(400, "agent.configureAudit: audit_user_events must be boolean");
+            return true;
+          }
+          config.audit_user_events = params.at("audit_user_events").get<bool>();
+        }
+        if (params.contains("audit_collab_events"))
+        {
+          if (!params.at("audit_collab_events").is_boolean())
+          {
+            callback->Failure(400, "agent.configureAudit: audit_collab_events must be boolean");
+            return true;
+          }
+          config.audit_collab_events = params.at("audit_collab_events").get<bool>();
+        }
+
+        integrations::ApplyAgentAuditConfigToSettings(config, &settings);
+        std::string err;
+        if (!WriteUiSettings(settings, &err))
+        {
+          callback->Failure(500, err.empty() ? "agent.configureAudit: failed to persist settings"
+                                             : err.c_str());
+          return true;
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["agent_api_version"] = "v1";
+        resp["audit_log_path"] = PathToUtf8(config.log_path);
+        resp["audit_log_user_managed"] = config.user_managed_path;
+        resp["audit_state_reads"] = config.audit_state_reads;
+        resp["audit_user_events"] = config.audit_user_events;
+        resp["audit_collab_events"] = config.audit_collab_events;
+        resp["gc_managed"] = !config.user_managed_path;
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "collab.hostStart")
+      {
+        const auto host_name = params.value("host_name", std::string("Host"));
+        integrations::CollabSessionState session;
+        session.session_id = integrations::GenerateSessionId();
+        session.host_id = "host_local";
+        session.host_name = host_name.empty() ? "Host" : host_name;
+        session.pairing_code = integrations::GeneratePairingCode();
+        session.paired = false;
+        session.host_authoritative = true;
+        session.updated_at_ms = NowUnixMs();
+        if (params.contains("site_allowlist"))
+        {
+          session.site_allowlist = JsonArrayToStrings(params.at("site_allowlist"));
+        }
+        if (params.contains("site_denylist"))
+        {
+          session.site_denylist = JsonArrayToStrings(params.at("site_denylist"));
+        }
+
+        {
+          auto &registry = GlobalCollabRegistry();
+          std::scoped_lock lock(registry.mu);
+          registry.sessions[session.session_id] = session;
+        }
+
+        AppendCollabAuditIfEnabled(
+            LoadUiSettings(), "collab.host_start",
+            nlohmann::json{{"session_id", session.session_id},
+                           {"host_name", session.host_name}});
+
+        auto resp = CollabSessionToJson(session);
+        resp["role"] = "host";
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "collab.lanDiscover")
+      {
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["collab_version"] = "v1";
+        resp["mode"] = "lan_discovery";
+        resp["peers"] = nlohmann::json::array();
+        auto &registry = GlobalCollabRegistry();
+        std::scoped_lock lock(registry.mu);
+        for (const auto &[session_id, session] : registry.sessions)
+        {
+          resp["peers"].push_back(nlohmann::json{
+              {"session_id", session_id},
+              {"host_name", session.host_name},
+              {"host_id", session.host_id},
+              {"pairing_required", true},
+              {"host_authoritative", session.host_authoritative},
+              {"updated_at_ms", session.updated_at_ms},
+          });
+        }
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "collab.pair")
+      {
+        const auto session_id = params.value("session_id", "");
+        const auto pairing_code = params.value("pairing_code", "");
+        if (session_id.empty() || pairing_code.empty())
+        {
+          callback->Failure(400, "collab.pair: session_id and pairing_code required");
+          return true;
+        }
+        if (!integrations::IsValidPairingCode(pairing_code))
+        {
+          callback->Failure(400, "collab.pair: pairing code must be 6 digits");
+          return true;
+        }
+        auto &registry = GlobalCollabRegistry();
+        std::scoped_lock lock(registry.mu);
+        const auto it = registry.sessions.find(session_id);
+        if (it == registry.sessions.end())
+        {
+          callback->Failure(404, "collab.pair: session not found");
+          return true;
+        }
+        if (it->second.pairing_code != pairing_code)
+        {
+          callback->Failure(403, "collab.pair: pairing code mismatch");
+          return true;
+        }
+        it->second.paired = true;
+        it->second.updated_at_ms = NowUnixMs();
+        AppendCollabAuditIfEnabled(
+            LoadUiSettings(), "collab.paired",
+            nlohmann::json{{"session_id", it->second.session_id}});
+        auto resp = CollabSessionToJson(it->second);
+        resp["role"] = "guest";
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "collab.getState")
+      {
+        const auto session_id = params.value("session_id", "");
+        if (session_id.empty())
+        {
+          callback->Failure(400, "collab.getState: session_id required");
+          return true;
+        }
+        auto &registry = GlobalCollabRegistry();
+        std::scoped_lock lock(registry.mu);
+        const auto it = registry.sessions.find(session_id);
+        if (it == registry.sessions.end())
+        {
+          callback->Failure(404, "collab.getState: session not found");
+          return true;
+        }
+        callback->Success(CollabSessionToJson(it->second).dump());
+        return true;
+      }
+
+      if (method == "collab.setSitePolicies")
+      {
+        const auto session_id = params.value("session_id", "");
+        if (session_id.empty())
+        {
+          callback->Failure(400, "collab.setSitePolicies: session_id required");
+          return true;
+        }
+        auto &registry = GlobalCollabRegistry();
+        std::scoped_lock lock(registry.mu);
+        auto it = registry.sessions.find(session_id);
+        if (it == registry.sessions.end())
+        {
+          callback->Failure(404, "collab.setSitePolicies: session not found");
+          return true;
+        }
+        if (params.contains("site_allowlist"))
+        {
+          it->second.site_allowlist = JsonArrayToStrings(params.at("site_allowlist"));
+        }
+        if (params.contains("site_denylist"))
+        {
+          it->second.site_denylist = JsonArrayToStrings(params.at("site_denylist"));
+        }
+        it->second.updated_at_ms = NowUnixMs();
+        callback->Success(CollabSessionToJson(it->second).dump());
+        return true;
+      }
+
+      if (method == "collab.requestEnvAccess")
+      {
+        const auto session_id = params.value("session_id", "");
+        const auto pane_id = params.value("pane_id", "");
+        const auto env_id = params.value("env_id", "");
+        if (session_id.empty() || pane_id.empty() || env_id.empty())
+        {
+          callback->Failure(400, "collab.requestEnvAccess: session_id/pane_id/env_id required");
+          return true;
+        }
+        integrations::EnvAccessRequest request;
+        request.pane_id = pane_id;
+        request.env_id = env_id;
+        request.requested_scope = params.value("scope", std::string("once"));
+        request.requested_mode = params.value("mode", std::string("ro"));
+        request.host_confirmed_upgrade = params.value("host_confirmed_upgrade", false);
+
+        auto &registry = GlobalCollabRegistry();
+        std::scoped_lock lock(registry.mu);
+        auto it = registry.sessions.find(session_id);
+        if (it == registry.sessions.end())
+        {
+          callback->Failure(404, "collab.requestEnvAccess: session not found");
+          return true;
+        }
+        const auto decision = integrations::ResolveEnvAccess(it->second, request);
+        integrations::UpsertEnvGrant(
+            &it->second, pane_id, env_id, decision, NowUnixMs());
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["collab_version"] = "v1";
+        resp["session_id"] = session_id;
+        resp["pane_id"] = pane_id;
+        resp["env_id"] = env_id;
+        resp["scope"] = decision.granted_scope;
+        resp["mode"] = decision.granted_mode;
+        resp["overlay_write"] = decision.overlay_write;
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "collab.pushEvent")
+      {
+        const auto session_id = params.value("session_id", "");
+        if (session_id.empty())
+        {
+          callback->Failure(400, "collab.pushEvent: session_id required");
+          return true;
+        }
+        if (!params.contains("event") || !params.at("event").is_object())
+        {
+          callback->Failure(400, "collab.pushEvent: event object required");
+          return true;
+        }
+        integrations::CollabEvent event;
+        std::string event_err;
+        if (!ParseCollabEvent(params.at("event"), &event, &event_err))
+        {
+          callback->Failure(400, event_err.c_str());
+          return true;
+        }
+        const auto source_role = params.value("source_role", std::string("guest"));
+
+        auto &registry = GlobalCollabRegistry();
+        std::scoped_lock lock(registry.mu);
+        auto it = registry.sessions.find(session_id);
+        if (it == registry.sessions.end())
+        {
+          callback->Failure(404, "collab.pushEvent: session not found");
+          return true;
+        }
+        if (!it->second.paired)
+        {
+          callback->Failure(409, "collab.pushEvent: session not paired");
+          return true;
+        }
+
+        bool overlay_applied = false;
+        const auto grant_it = it->second.pane_env_grants.find(event.pane_id);
+        const bool pane_read_only = grant_it != it->second.pane_env_grants.end() &&
+                                    grant_it->second.mode == "ro";
+        if (source_role == "guest" && pane_read_only &&
+            (event.type == "navigate" || event.type == "link_click"))
+        {
+          it->second.guest_overlay_urls[event.pane_id] = event.url;
+          overlay_applied = true;
+        }
+        else
+        {
+          std::string err;
+          if (!integrations::ApplyHostAuthoritativeEvent(&it->second, event, &err))
+          {
+            callback->Failure(403, err.empty() ? "collab.pushEvent rejected" : err.c_str());
+            return true;
+          }
+        }
+        it->second.updated_at_ms = NowUnixMs();
+        AppendCollabAuditIfEnabled(
+            LoadUiSettings(), "collab.event",
+            nlohmann::json{{"session_id", session_id},
+                           {"event", params.at("event")},
+                           {"source_role", source_role},
+                           {"overlay_applied", overlay_applied}});
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["collab_version"] = "v1";
+        resp["session_id"] = session_id;
+        resp["overlay_applied"] = overlay_applied;
+        resp["session"] = integrations::SerializeCollabSessionState(it->second);
+        callback->Success(resp.dump());
+        return true;
+      }
+
+      if (method == "env.list")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        auto future = worker->Post([](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        std::vector<aw::store::EnvironmentRow> envs;
+        std::vector<aw::store::PaneEnvBindingRow> bindings;
+        if (!api.ListEnvironments(&envs, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListEnvironments failed" : err);
+        }
+        if (!api.ListPaneEnvironmentBindings(&bindings, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListPaneEnvironmentBindings failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["environments"] = nlohmann::json::array();
+        std::string default_env_id;
+        for (const auto& env : envs) {
+          resp["environments"].push_back(EnvironmentRowToJson(env));
+          if (default_env_id.empty() && env.is_default) {
+            default_env_id = env.env_id;
+          }
+        }
+        resp["pane_env_bindings"] = nlohmann::json::array();
+        for (const auto& binding : bindings) {
+          resp["pane_env_bindings"].push_back(PaneEnvBindingRowToJson(binding));
+        }
+        if (default_env_id.empty() && !envs.empty()) {
+          default_env_id = envs.front().env_id;
+        }
+        resp["default_env_id"] =
+            default_env_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(default_env_id);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.create")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto name = params.value("name", std::string("Environment"));
+        const bool set_default = params.value("set_default", false);
+        auto future = worker->Post([name, set_default](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        aw::store::EnvironmentRow env;
+        if (!api.CreateEnvironment(name, set_default, &env, &err)) {
+          return ErrorResponse(500, err.empty() ? "CreateEnvironment failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["environment"] = EnvironmentRowToJson(env);
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.setDefault")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto env_id = params.value("env_id", "");
+        if (env_id.empty())
+        {
+          callback->Failure(400, "env.setDefault: env_id is required");
+          return true;
+        }
+        auto future = worker->Post([env_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.SetDefaultEnvironment(env_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "SetDefaultEnvironment failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["env_id"] = env_id;
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.delete")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto env_id = params.value("env_id", "");
+        if (env_id.empty())
+        {
+          callback->Failure(400, "env.delete: env_id is required");
+          return true;
+        }
+        auto future = worker->Post([env_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        if (!api.DeleteEnvironment(env_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "DeleteEnvironment failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["env_id"] = env_id;
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "env.bindPane")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto pane_id = params.value("pane_id", "");
+        const auto env_id = params.value("env_id", "");
+        if (pane_id.empty() || env_id.empty())
+        {
+          callback->Failure(400, "env.bindPane: pane_id and env_id are required");
+          return true;
+        }
+        auto future = worker->Post([pane_id, env_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        aw::store::PaneEnvBindingRow binding;
+        if (!api.BindPaneToEnvironment(pane_id, env_id, &binding, &err)) {
+          return ErrorResponse(500, err.empty() ? "BindPaneToEnvironment failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["binding"] = PaneEnvBindingRowToJson(binding);
         return OkResponse(resp); });
         StartAsyncResponse(callback, std::move(future));
         return true;
@@ -3710,7 +5685,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.list")
+      if (method == "desktop.listTabs")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -3742,7 +5717,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.create")
+      if (method == "desktop.createTab")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -3833,7 +5808,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.update")
+      if (method == "desktop.updateTab")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -3972,7 +5947,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.delete")
+      if (method == "desktop.deleteTab")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4003,7 +5978,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.reorder")
+      if (method == "desktop.reorderTabs")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4039,7 +6014,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tab.setActive")
+      if (method == "desktop.setActiveTab")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4095,7 +6070,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.list")
+      if (method == "desktop.listPanes")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4127,7 +6102,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.create")
+      if (method == "desktop.createPane")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4170,7 +6145,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.update")
+      if (method == "desktop.updatePane")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4262,7 +6237,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.delete")
+      if (method == "desktop.deletePane")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4296,7 +6271,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.reorderZ")
+      if (method == "desktop.reorderPaneZ")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4332,7 +6307,7 @@ namespace aw
         return true;
       }
 
-      if (method == "pane.focus")
+      if (method == "desktop.focusPane")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -4373,6 +6348,11 @@ namespace aw
 
       if (method == "workspace.createSnapshot")
       {
+        if (IsStorageDegradedMode(LoadUiSettings()))
+        {
+          callback->Failure(409, "workspace.createSnapshot blocked: storage governance degraded mode");
+          return true;
+        }
         auto worker = main_window_->store_worker();
         if (!worker)
         {
@@ -4389,8 +6369,97 @@ namespace aw
         return true;
       }
 
+      if (method == "desktop.createPaneSnapshot")
+      {
+        if (IsStorageDegradedMode(LoadUiSettings()))
+        {
+          callback->Failure(409, "pane.createSnapshot blocked: storage governance degraded mode");
+          return true;
+        }
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "pane.createSnapshot: missing pane_id");
+          return true;
+        }
+        const auto note = params.value("note", "");
+        auto future = worker->Post([pane_id, note](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        const auto pane = api.GetPane(pane_id, &err);
+        if (!pane) {
+          return ErrorResponse(404, err.empty() ? "pane not found" : err);
+        }
+        const auto tab = api.GetTab(pane->tab_id, &err);
+        if (!tab) {
+          return ErrorResponse(404, err.empty() ? "tab not found" : err);
+        }
+
+        nlohmann::json payload = nlohmann::json::object();
+        payload["snapshot_version"] = "0.2";
+        payload["created_at_ms"] = NowUnixMs();
+        payload["kind"] = "manual";
+        payload["reason"] = "manual_freeze";
+        payload["scope"] = "pane";
+        payload["scope_id"] = pane_id;
+        payload["pane"] = nlohmann::json{
+            {"pane_id", pane->pane_id},
+            {"workspace_id", pane->workspace_id},
+            {"tab_id", pane->tab_id},
+            {"note", pane->note},
+            {"x", pane->x},
+            {"y", pane->y},
+            {"w", pane->w},
+            {"h", pane->h},
+            {"z_index", pane->z_index},
+            {"is_focused", pane->is_focused}};
+        payload["tab"] = nlohmann::json{
+            {"tab_id", tab->tab_id},
+            {"title_last", tab->title_last},
+            {"url_last", tab->url_last},
+            {"color", tab->color},
+            {"resume_state", tab->resume_state},
+            {"last_scroll", ParseJsonOrNull(tab->last_scroll_json)},
+            {"offline_artifacts", ParseJsonOrNull(tab->offline_artifacts_json)}};
+
+        integrations::SnapshotCreateParams create_params;
+        create_params.title = "Pane Snapshot";
+        create_params.kind = "manual";
+        create_params.reason = "manual_freeze";
+        if (!note.empty()) {
+          create_params.note = note;
+        }
+        create_params.scope = "pane";
+        create_params.scope_id = pane_id;
+        create_params.payload = payload;
+
+        integrations::SnapshotRecord record;
+        if (!integrations::CreateSnapshotBlock(api, create_params, &record, &err)) {
+          return ErrorResponse(500, err.empty() ? "CreateSnapshotBlock failed" : err);
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["snapshot_id"] = record.snapshot_id;
+        resp["scope"] = "pane";
+        resp["scope_id"] = pane_id;
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
       if (method == "workspace.freezeNow")
       {
+        if (IsStorageDegradedMode(LoadUiSettings()))
+        {
+          callback->Failure(409, "workspace.freezeNow blocked: storage governance degraded mode");
+          return true;
+        }
         auto worker = main_window_->store_worker();
         const auto note = params.value("note", "");
 
@@ -4483,6 +6552,145 @@ namespace aw
           ctx->Start();
         }); })
             .detach();
+        return true;
+      }
+
+      if (method == "desktop.listPaneSnapshots")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto pane_id = params.value("pane_id", "");
+        if (pane_id.empty())
+        {
+          callback->Failure(400, "pane.listSnapshots: missing pane_id");
+          return true;
+        }
+        auto future = worker->Post([pane_id](aw::store::StoreApi &api)
+                                   {
+        std::string err;
+        std::vector<aw::store::RelationRow> rels;
+        if (!api.ListRelationsFrom(pane_id, integrations::kPaneSnapshotRelation, &rels, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListRelationsFrom failed" : err);
+        }
+        nlohmann::json rows = nlohmann::json::array();
+        for (const auto &rel : rels) {
+          const auto block = api.GetBlock(rel.to_id, &err);
+          if (!block) {
+            continue;
+          }
+          if (block->block.type != "snapshot") {
+            continue;
+          }
+          nlohmann::json row;
+          row["snapshot_id"] = block->block.id;
+          row["pane_id"] = pane_id;
+          row["created_at_ms"] = block->block.created_at_ms;
+          row["updated_at_ms"] = block->block.updated_at_ms;
+          row["title"] = ReadPropText(block->properties, "_title").value_or("");
+          row["kind"] = ReadPropText(block->properties, "_kind").value_or("");
+          row["reason"] = ReadPropText(block->properties, "_reason").value_or("");
+          row["scope"] = ReadPropText(block->properties, "_scope").value_or("pane");
+          rows.push_back(std::move(row));
+        }
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["rows"] = rows;
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
+        return true;
+      }
+
+      if (method == "desktop.restorePaneSnapshot")
+      {
+        auto worker = main_window_->store_worker();
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto snapshot_id = params.value("snapshot_id", "");
+        if (snapshot_id.empty())
+        {
+          callback->Failure(400, "pane.restoreSnapshot: missing snapshot_id");
+          return true;
+        }
+        const auto target_pane_id = params.value("pane_id", "");
+        auto future = worker->Post([snapshot_id, target_pane_id](aw::store::StoreApi &api)
+                                   {
+        auto load = LoadSnapshotPayload(api, snapshot_id);
+        if (!load.ok) {
+          return ErrorResponse(500,
+                               load.error.empty() ? "failed to load snapshot payload"
+                                                  : load.error);
+        }
+        std::string err;
+        std::string pane_id = target_pane_id;
+        if (pane_id.empty()) {
+          const auto pane_obj = load.payload.value("pane", nlohmann::json::object());
+          if (pane_obj.is_object() && pane_obj.contains("pane_id") &&
+              pane_obj.at("pane_id").is_string()) {
+            pane_id = pane_obj.at("pane_id").get<std::string>();
+          }
+        }
+        if (pane_id.empty()) {
+          return ErrorResponse(400, "pane.restoreSnapshot: missing target pane");
+        }
+        const auto pane = api.GetPane(pane_id, &err);
+        if (!pane) {
+          return ErrorResponse(404, err.empty() ? "pane not found" : err);
+        }
+        auto tab = api.GetTab(pane->tab_id, &err);
+        if (!tab) {
+          return ErrorResponse(404, err.empty() ? "tab not found" : err);
+        }
+        const auto tab_payload = load.payload.value("tab", nlohmann::json::object());
+        if (tab_payload.is_object()) {
+          if (tab_payload.contains("title_last") && tab_payload.at("title_last").is_string()) {
+            tab->title_last = tab_payload.at("title_last").get<std::string>();
+          }
+          if (tab_payload.contains("url_last") && tab_payload.at("url_last").is_string()) {
+            tab->url_last = tab_payload.at("url_last").get<std::string>();
+          }
+          if (tab_payload.contains("resume_state") && tab_payload.at("resume_state").is_string()) {
+            tab->resume_state = tab_payload.at("resume_state").get<std::string>();
+          }
+          if (tab_payload.contains("last_scroll") && tab_payload.at("last_scroll").is_object()) {
+            tab->last_scroll_json = aw::util::DumpCanonical(tab_payload.at("last_scroll"));
+          }
+          if (tab_payload.contains("offline_artifacts") &&
+              tab_payload.at("offline_artifacts").is_object()) {
+            tab->offline_artifacts_json =
+                aw::util::DumpCanonical(tab_payload.at("offline_artifacts"));
+          }
+        }
+        if (!api.UpsertTabRow(*tab, &err)) {
+          return ErrorResponse(500, err.empty() ? "UpsertTabRow failed" : err);
+        }
+
+        auto node = api.GetDesktopNode(pane_id, &err);
+        if (node) {
+          node->title = tab->title_last;
+          node->url = tab->url_last;
+          node->resume_state = tab->resume_state;
+          node->last_scroll_json = tab->last_scroll_json;
+          node->offline_artifacts_json = tab->offline_artifacts_json;
+          node->state = "open";
+          node->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*node, &err)) {
+            return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
+          }
+        }
+
+        nlohmann::json resp;
+        resp["ok"] = true;
+        resp["snapshot_id"] = snapshot_id;
+        resp["pane_id"] = pane_id;
+        return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future));
         return true;
       }
 
@@ -5284,166 +7492,6 @@ namespace aw
         return true;
       }
 
-      if (method == "runAdapter")
-      {
-        const auto pane_id = SelectLivePaneId(main_window_, params);
-        const auto web = GetLiveBrowser(main_window_, pane_id);
-        const auto devtools = GetLiveDevTools(main_window_, pane_id);
-        if (!web || !devtools)
-        {
-          callback->Failure(409, "web browser not ready");
-          return true;
-        }
-
-        const auto adapter_id = params.value("adapter_id", "demo-site");
-        const auto start_url =
-            params.value("start_url", web->GetMainFrame()->GetURL().ToString());
-
-        auto store = std::make_shared<adapters::AdapterStore>(util::GetAppDataDir() / "adapters");
-        auto runtime = std::make_shared<adapters::AdapterRuntime>(
-            store, web, devtools, &main_window_->risk_policy());
-
-        runtime->Run(adapter_id, start_url,
-                     [callback, store, runtime](const adapters::RunResult &r)
-                     {
-                       nlohmann::json resp;
-                       resp["ok"] = r.ok;
-                       resp["error"] = r.error;
-                       resp["payload"] = r.payload.is_null() ? nlohmann::json::object() : r.payload;
-                       callback->Success(resp.dump());
-                     });
-        return true;
-      }
-
-      if (method == "rebuildAdapter")
-      {
-        const auto pane_id = SelectLivePaneId(main_window_, params);
-        const auto web = GetLiveBrowser(main_window_, pane_id);
-        const auto devtools = GetLiveDevTools(main_window_, pane_id);
-        if (!web || !devtools)
-        {
-          callback->Failure(409, "web browser not ready");
-          return true;
-        }
-
-        const auto adapter_id = params.value("adapter_id", "");
-        const auto element_name = params.value("element_name", "");
-        const auto chosen_role = params.value("role", "");
-        const auto chosen_name = params.value("name", "");
-        const auto start_url =
-            params.value("start_url", web->GetMainFrame()->GetURL().ToString());
-
-        if (adapter_id.empty() || element_name.empty() || chosen_role.empty() ||
-            chosen_name.empty())
-        {
-          callback->Failure(400, "rebuildAdapter: missing adapter_id/element_name/role/name");
-          return true;
-        }
-
-        auto store = std::make_shared<adapters::AdapterStore>(util::GetAppDataDir() / "adapters");
-
-        const std::string current_url = web->GetMainFrame()->GetURL().ToString();
-        std::string title;
-        if (main_window_->live_manager())
-        {
-          const auto state = main_window_->live_manager()->GetState(pane_id);
-          if (state)
-          {
-            title = state->title;
-          }
-        }
-
-        devtools->Execute(
-            "Accessibility.getFullAXTree", nlohmann::json::object(),
-            [callback, store, web, devtools, current_url, title, adapter_id, element_name,
-             chosen_role, chosen_name, start_url, this](bool ok, const nlohmann::json &payload,
-                                                        const std::string &error)
-            {
-              if (!ok)
-              {
-                callback->Failure(500, error.c_str());
-                return;
-              }
-
-              const auto snapshot = bridge::BuildSnapshotFromAxTree(current_url, title, payload);
-
-              std::string load_err;
-              auto spec_opt = store->Load(adapter_id, &load_err);
-              if (!spec_opt)
-              {
-                callback->Failure(404, ("adapter not found: " + load_err).c_str());
-                return;
-              }
-
-              auto spec = std::move(*spec_opt);
-              spec.match.origin = snapshot.origin;
-              spec.fingerprint.method = "ax_tree_hash";
-              spec.fingerprint.hash = snapshot.ax_tree_hash;
-              spec.fingerprint.parts = adapters::ComputeFingerprintParts(snapshot);
-
-              bool updated = false;
-              for (auto &st : spec.states)
-              {
-                for (auto &el : st.elements)
-                {
-                  if (el.name != element_name)
-                    continue;
-                  adapters::Locator ax;
-                  ax.type = "ax";
-                  ax.ax = adapters::LocatorAx{.role = chosen_role, .name = chosen_name};
-                  adapters::Locator text;
-                  text.type = "text";
-                  text.text = adapters::LocatorText{.contains = chosen_name};
-                  el.locators.insert(el.locators.begin(), std::move(text));
-                  el.locators.insert(el.locators.begin(), std::move(ax));
-                  updated = true;
-                }
-              }
-
-              if (!updated)
-              {
-                callback->Failure(404, "element not found in adapter");
-                return;
-              }
-
-              std::string save_err;
-              if (!store->Save(spec, &save_err))
-              {
-                callback->Failure(500, ("failed to save adapter: " + save_err).c_str());
-                return;
-              }
-
-              audit::GlobalActionLog().Append(nlohmann::json{
-                  {"ts", NowIsoUtc()},
-                  {"level", "audit"},
-                  {"kind", "rebuild_apply"},
-                  {"run_id", "ui"},
-                  {"origin", snapshot.origin},
-                  {"url", snapshot.url},
-                  {"adapter_id", adapter_id},
-                  {"state_id", ""},
-                  {"payload",
-                   {{"element_name", element_name},
-                    {"role", chosen_role},
-                    {"name", chosen_name},
-                    {"new_fingerprint", snapshot.ax_tree_hash}}}});
-
-              auto runtime = std::make_shared<adapters::AdapterRuntime>(
-                  store, web, devtools, &main_window_->risk_policy());
-              runtime->Run(adapter_id, start_url,
-                           [callback, runtime, store](const adapters::RunResult &r)
-                           {
-                             nlohmann::json resp;
-                             resp["ok"] = r.ok;
-                             resp["error"] = r.error;
-                             resp["payload"] =
-                                 r.payload.is_null() ? nlohmann::json::object() : r.payload;
-                             callback->Success(resp.dump());
-                           });
-            });
-        return true;
-      }
-
       callback->Failure(404, ("unknown method: " + method).c_str());
       return true;
     }
@@ -5460,3 +7508,4 @@ namespace aw
                                   int64_t /*query_id*/) {}
 
 } // namespace aw
+
