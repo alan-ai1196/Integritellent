@@ -65,6 +65,11 @@ jobs:
         run: |
           ./scripts/build.ps1 -BuildDir out/build -Config Release
 
+      - name: Enforce no legacy IPC symbols
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1
+
       - name: Run E2E runner
         shell: pwsh
         run: |
