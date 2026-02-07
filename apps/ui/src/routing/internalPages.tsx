@@ -43,6 +43,12 @@ export type InternalPaneContext = {
   onUpdateMaxQueryChars?: (value: number) => void;
   onUpdateLinkOpenMode?: (value: "child" | "here") => void;
   onUpdateLocale?: (value: string) => void;
+  newtab?: {
+    mru_commands: string[];
+  };
+  onSubmitNewtabQuery?: (paneId: string, query: string) => void;
+  onRunMruCommand?: (commandId: string) => void;
+  onOpenNewPaneInEnvironment?: () => void;
 };
 
 type InternalPaneRenderer = (context: InternalPaneContext) => React.ReactNode;
@@ -192,6 +198,73 @@ function InternalSettingsPane({ context }: { context: InternalPaneContext }) {
 }
 
 registerInternalPage("settings", (context) => <InternalSettingsPane context={context} />);
+
+function InternalNewtabPane({ context }: { context: InternalPaneContext }) {
+  const [query, setQuery] = React.useState("");
+  const inputRef = React.useRef<HTMLInputElement | null>(null);
+  const mru = context.newtab?.mru_commands ?? [];
+
+  React.useEffect(() => {
+    if (!inputRef.current) return;
+    inputRef.current.focus();
+    inputRef.current.select();
+  }, [context.paneId]);
+
+  return (
+    <div className="internal-pane">
+      <div className="internal-pane-title">New Pane</div>
+      <div className="internal-pane-body">
+        <div className="muted">app://newtab</div>
+        <div className="muted" style={{ marginTop: 4 }}>
+          Type URL, command prefix, or search query.
+        </div>
+        <form
+          style={{ marginTop: 10 }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const trimmed = query.trim();
+            if (!trimmed) return;
+            context.onSubmitNewtabQuery?.(context.paneId, trimmed);
+          }}
+        >
+          <input
+            ref={inputRef}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Open URL, run command, or search"
+            spellCheck={false}
+            autoFocus
+          />
+        </form>
+        <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button onClick={() => context.onOpenNewPaneInEnvironment?.()}>
+            New Pane in Environment...
+          </button>
+        </div>
+        {mru.length ? (
+          <div style={{ marginTop: 12 }}>
+            <div className="muted" style={{ marginBottom: 6 }}>
+              Recent commands
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              {mru.slice(0, 8).map((commandId) => (
+                <button
+                  key={commandId}
+                  className="mono"
+                  onClick={() => context.onRunMruCommand?.(commandId)}
+                >
+                  {commandId}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+registerInternalPage("newtab", (context) => <InternalNewtabPane context={context} />);
 
 function InternalEnvSelectPane({ context }: { context: InternalPaneContext }) {
   const [newEnvName, setNewEnvName] = React.useState("");

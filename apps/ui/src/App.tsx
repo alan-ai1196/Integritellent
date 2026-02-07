@@ -1120,7 +1120,7 @@ export function App() {
       label: "New Pane",
       matchText: "new pane",
       run: async () => {
-        await createTabFromPopup("https://www.bing.com/");
+        await createTabFromPopup(DEFAULT_NEW_TAB_URL);
       },
     },
     {
@@ -1250,7 +1250,7 @@ export function App() {
       label: "New Pane in Environment...",
       matchText: "new pane in environment",
       run: async () => {
-        await createTabFromPopup("app://env/select");
+        await createTabFromPopup(`app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`);
       },
     },
     {
@@ -2726,8 +2726,11 @@ export function App() {
     const created = await createTabFromPopup(targetUrl || DEFAULT_NEW_TAB_URL);
     if (created) {
       await bindPaneToEnvironment(created.pane.pane_id, envId);
-      await attachLive(created.pane, { url: created.tab.url_last, silent: true });
-      await refreshLiveState({ silent: true });
+      const route = parseNavigablePaneRoute(created.tab.url_last);
+      if (isWebPaneRoute(route)) {
+        await attachLive(created.pane, { url: created.tab.url_last, silent: true });
+        await refreshLiveState({ silent: true });
+      }
     }
   }
 
@@ -3372,8 +3375,7 @@ export function App() {
     await attachLive(pane);
   }
 
-  // Default URL for new tabs - keeps new panes live on a known destination.
-  const DEFAULT_NEW_TAB_URL = "https://www.bing.com/";
+  const DEFAULT_NEW_TAB_URL = "app://newtab";
   const DEFAULT_PANE_W = 420;
   const DEFAULT_PANE_H = 280;
   const TAB_DRAG_MIME = "application/x-integritellent-tab";
@@ -3439,13 +3441,15 @@ export function App() {
     }
     setWorkspaceActionError("");
     try {
+      const route = parseNavigablePaneRoute(url);
+      const isWebTarget = isWebPaneRoute(route);
       // Create tab with the popup URL
       const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
         workspace_id: activeWorkspaceId,
-        title_last: "New tab",
+        title_last: "New Pane",
         url_last: url,
         color: pickTabColor(),
-        resume_state: "live_loading"
+        resume_state: isWebTarget ? "live_loading" : "unloaded"
       });
       const tab = resp.tab;
       console.debug("ui:create-tab-from-popup:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
@@ -3511,19 +3515,18 @@ export function App() {
     }
     setWorkspaceActionError("");
     try {
-      // Create tab with default bing URL so Live is immediately available
       const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("tab.create", {
         workspace_id: activeWorkspaceId,
-        title_last: "New tab",
+        title_last: "New Pane",
         url_last: DEFAULT_NEW_TAB_URL,
         color: pickTabColor(),
-        resume_state: "live_loading"
+        resume_state: "unloaded"
       });
       const tab = resp.tab;
       console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
       setWorkbenchTabs((prev) => [...prev, tab]);
 
-      // Auto-create pane for the new tab so Live is immediately available.
+      // Auto-create pane for the new entry at centered viewport coordinates.
       const centered = centeredPaneWorldPosition();
       const x = centered.x;
       const y = centered.y;
@@ -4697,6 +4700,9 @@ export function App() {
                               supported_locales: supportedLocales,
                               settings_schema_version: settingsSchemaVersion
                             },
+                            newtab: {
+                              mru_commands: dockMru
+                            },
                             onUpdateSearchEngineTemplate: (value) => {
                               void updateSearchEngineUrlTemplate(value);
                             },
@@ -4708,6 +4714,18 @@ export function App() {
                             },
                             onUpdateLocale: (value) => {
                               void updateLocaleSetting(value);
+                            },
+                            onSubmitNewtabQuery: (paneId, query) => {
+                              void runNewtabQuery(paneId, query);
+                            },
+                            onRunMruCommand: (commandId) => {
+                              void runDockCommandById(commandId);
+                            },
+                            onOpenNewPaneInEnvironment: () => {
+                              void createTabFromPopup(
+                                `app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`,
+                                pane.pane_id
+                              );
                             }
                           })
                         ) : isPluginRoute && route.kind === "plugin" ? (
@@ -6930,11 +6948,51 @@ export function App() {
     setDockActiveIndex(0);
   }
 
-  async function runDockCommand(command: DockCommand | null) {
+  async function executeDockCommand(command: DockCommand | null) {
     if (!command) return;
     await rememberDockCommand(command.id);
     await command.run();
+  }
+
+  async function runDockCommand(command: DockCommand | null) {
+    if (!command) return;
+    await executeDockCommand(command);
     closeDockPanel();
+  }
+
+  async function runDockCommandById(commandId: string) {
+    if (!commandId) return;
+    const command = dockCommands.find((entry) => entry.id === commandId) ?? null;
+    if (!command) return;
+    await executeDockCommand(command);
+  }
+
+  async function runNewtabQuery(paneId: string, rawQuery: string) {
+    const matches = rankDockMatches(dockCommands, rawQuery, dockMru);
+    if (matches.length) {
+      await executeDockCommand(matches[0]);
+      return;
+    }
+    const built = buildNavigationQuery(rawQuery, maxQueryChars);
+    if (!built.queryForNav) return;
+    if (built.truncated && !dockTruncateNoticeShown) {
+      setDockNotice(
+        `Query was truncated to ${built.maxChars} chars. You can change this in app://settings.`
+      );
+      setDockTruncateNoticeShown(true);
+    }
+    if (isLikelyUrlInput(built.queryForNav)) {
+      const normalized = normalizeUrlInput(built.queryForNav);
+      await rememberDockCommand("open-url");
+      await createTabFromPopup(normalized, paneId || undefined);
+      return;
+    }
+    const searchUrl = applySearchEngineTemplate(
+      searchEngineUrlTemplate,
+      built.queryForNav
+    );
+    await rememberDockCommand("search-web");
+    await createTabFromPopup(searchUrl, paneId || undefined);
   }
 
   async function submitDockQuery() {
@@ -6945,29 +7003,7 @@ export function App() {
       return;
     }
 
-    const built = buildNavigationQuery(dockQuery, maxQueryChars);
-    if (!built.queryForNav) return;
-    if (built.truncated && !dockTruncateNoticeShown) {
-      setDockNotice(
-        `Query was truncated to ${built.maxChars} chars. You can change this in app://settings.`
-      );
-      setDockTruncateNoticeShown(true);
-    }
-
-    if (isLikelyUrlInput(built.queryForNav)) {
-      const normalized = normalizeUrlInput(built.queryForNav);
-      await rememberDockCommand("open-url");
-      await createTabFromPopup(normalized);
-      closeDockPanel();
-      return;
-    }
-
-    const searchUrl = applySearchEngineTemplate(
-      searchEngineUrlTemplate,
-      built.queryForNav
-    );
-    await rememberDockCommand("search-web");
-    await createTabFromPopup(searchUrl);
+    await runNewtabQuery("", dockQuery);
     closeDockPanel();
   }
 
