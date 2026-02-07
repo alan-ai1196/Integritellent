@@ -848,7 +848,6 @@ export function App() {
     y: number;
   } | null>(null);
   const [activeTabId, setActiveTabId] = useState<string>("");
-  const [workspaceSearch, setWorkspaceSearch] = useState<string>("");
   const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
   const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
@@ -857,12 +856,6 @@ export function App() {
   const [tabTitleEdit, setTabTitleEdit] = useState<TabTitleEdit | null>(null);
   const tabTitleEditRef = React.useRef<TabTitleEdit | null>(null);
   const tabTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
-  const [sidebarSectionsOpen, setSidebarSectionsOpen] = useState<Record<string, boolean>>({
-    workbench: true,
-    tabs: true,
-    timeline: true,
-    templates: true
-  });
   const [liveStates, setLiveStates] = useState<Record<string, LivePaneState>>({});
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
@@ -1076,13 +1069,6 @@ export function App() {
     from: edge.from,
     to: edge.to,
   }));
-  const workspaceQuery = workspaceSearch.trim().toLowerCase();
-  const filteredWorkspaces = [...workspaces]
-    .filter((workspace) => {
-      if (!workspaceQuery) return true;
-      return workspace.name.toLowerCase().includes(workspaceQuery);
-    })
-    .sort((a, b) => b.last_opened_at_ms - a.last_opened_at_ms);
   const focusedPane = openWorkbenchPanes.find((pane) => pane.is_focused) ?? null;
   const activeTabPanes = openWorkbenchPanes.filter((pane) => pane.tab_id === activeTabId);
   const activeTab = workbenchTabs.find((tab) => tab.tab_id === activeTabId) ?? null;
@@ -1153,6 +1139,94 @@ export function App() {
         await createTabFromPopup("app://settings");
       },
     },
+    {
+      id: "section-home",
+      label: "Open Home",
+      matchText: "open home",
+      run: async () => {
+        setActiveSection("Home");
+      },
+    },
+    {
+      id: "section-workbench",
+      label: "Open Workbench",
+      matchText: "open workbench",
+      run: async () => {
+        setActiveSection("Workbench");
+      },
+    },
+    {
+      id: "section-timeline",
+      label: "Open Timeline",
+      matchText: "open timeline",
+      run: async () => {
+        setActiveSection("Timeline");
+      },
+    },
+    {
+      id: "section-templates",
+      label: "Open Templates",
+      matchText: "open templates",
+      run: async () => {
+        setActiveSection("Templates");
+      },
+    },
+    {
+      id: "workspace-create",
+      label: "Workspace: Create",
+      matchText: "workspace create",
+      run: async () => {
+        await createWorkspace();
+      },
+    },
+    {
+      id: "workspace-rename-active",
+      label: "Workspace: Rename Active",
+      matchText: "workspace rename active",
+      run: async () => {
+        if (!activeWorkspace) return;
+        await renameWorkspace(activeWorkspace);
+      },
+    },
+    {
+      id: "workspace-copy-active",
+      label: "Workspace: Copy Active",
+      matchText: "workspace copy active",
+      run: async () => {
+        if (!activeWorkspace) return;
+        await copyWorkspace(activeWorkspace);
+      },
+    },
+    {
+      id: "workspace-set-default-active",
+      label: "Workspace: Set Active Default",
+      matchText: "workspace set active default",
+      run: async () => {
+        if (!activeWorkspaceId) return;
+        await setDefaultWorkspace(activeWorkspaceId);
+      },
+    },
+    {
+      id: "workspace-delete-active",
+      label: "Workspace: Delete Active",
+      matchText: "workspace delete active",
+      run: async () => {
+        if (!activeWorkspace) return;
+        await deleteWorkspace(activeWorkspace);
+      },
+    },
+    ...(effectiveDeveloperMode
+      ? [
+        {
+          id: "section-workspace-data",
+          label: "Open Workspace Data",
+          matchText: "open workspace data",
+          run: async () => {
+            setActiveSection("Workspace");
+          },
+        } satisfies DockCommand,
+      ]
+      : []),
     {
       id: "link-open-child",
       label: "Link Open Mode: Open Child Pane",
@@ -2201,21 +2275,6 @@ export function App() {
   }, [liveStates, workbenchTabs]);
 
   useEffect(() => {
-    const defaults = { workbench: true, tabs: true, timeline: true, templates: true };
-    const prefs = activeWorkspace?.ui_prefs;
-    if (
-      prefs &&
-      typeof prefs === "object" &&
-      prefs.sidebar_sections &&
-      typeof prefs.sidebar_sections === "object"
-    ) {
-      setSidebarSectionsOpen({ ...defaults, ...prefs.sidebar_sections });
-    } else {
-      setSidebarSectionsOpen(defaults);
-    }
-  }, [activeWorkspaceId, activeWorkspace?.ui_prefs]);
-
-  useEffect(() => {
     if (activeSection !== "Settings") return;
     if (settingsSection !== "Developer" || !effectiveDeveloperMode) return;
     let alive = true;
@@ -2949,38 +3008,6 @@ export function App() {
     await refreshLiveState({ silent: true });
   }
 
-  async function updateWorkspacePrefs(nextPrefs: Record<string, any>) {
-    if (!activeWorkspaceId) return;
-    const base =
-      activeWorkspace?.ui_prefs && typeof activeWorkspace.ui_prefs === "object"
-        ? activeWorkspace.ui_prefs
-        : {};
-    const merged = { ...base, ...nextPrefs };
-    setWorkspaces((prev) =>
-      prev.map((workspace) =>
-        workspace.workspace_id === activeWorkspaceId
-          ? { ...workspace, ui_prefs: merged }
-          : workspace
-      )
-    );
-    try {
-      await nativeCall("workspace.update", {
-        workspace_id: activeWorkspaceId,
-        ui_prefs: merged
-      });
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  function toggleSidebarSection(section: "workbench" | "tabs" | "timeline" | "templates") {
-    setSidebarSectionsOpen((prev) => {
-      const next = { ...prev, [section]: !prev[section] };
-      void updateWorkspacePrefs({ sidebar_sections: next });
-      return next;
-    });
-  }
-
   async function createWorkspace() {
     console.log("ui:create-workspace:click");
     if (workspaceCreating) {
@@ -3539,36 +3566,6 @@ export function App() {
   async function selectTab(tabId: string, opts?: { skipCache?: boolean }) {
     if (!tabId || tabId === activeTabId) return;
     await setActiveTabRaw(tabId);
-  }
-
-  async function activateTabFromSidebar(tabId: string) {
-    if (!tabId) return;
-    await selectTab(tabId, { skipCache: true });
-    const panesForTab = workbenchPanes.filter((pane) => pane.tab_id === tabId);
-    if (panesForTab.length) {
-      const openTarget =
-        panesForTab.find(
-          (pane) =>
-            (paneLifecycleStateById.get(pane.pane_id) ||
-              paneLifecycleStateById.get(pane.tab_id) ||
-              "open") === "open"
-        ) ?? null;
-      if (openTarget) {
-        await focusPane(openTarget.pane_id);
-        return;
-      }
-      const hiddenTarget = panesForTab[0];
-      const state =
-        (paneLifecycleStateById.get(hiddenTarget.pane_id) ||
-          paneLifecycleStateById.get(hiddenTarget.tab_id) ||
-          "closed") as "minimized" | "closed";
-      await restorePaneFromIcon(hiddenTarget, state, false);
-      return;
-    }
-    const centered = centeredPaneWorldPosition();
-    const x = centered.x;
-    const y = centered.y;
-    await createPaneForTab(tabId, x, y);
   }
 
   async function updateTabUrl(tabId: string, nextUrl: string) {
@@ -4976,18 +4973,18 @@ export function App() {
 
         return (
           <div className="workspace-shell">
-            <div className="card workspace-sidebar">
+            <div className="card workspace-nav-panel">
               <div className="section-title">Schemas</div>
               {workspaceError ? <div className="muted">{workspaceError}</div> : null}
-              <div className="sidebar-list">
+              <div className="workspace-nav-list">
                 {workspaceSchemas.map((schema) => (
                   <button
                     key={schema.schema_id}
-                    className={`sidebar-item ${workspaceSchemaId === schema.schema_id ? "active" : ""
+                    className={`workspace-nav-item ${workspaceSchemaId === schema.schema_id ? "active" : ""
                       }`}
                     onClick={() => setWorkspaceSchemaId(schema.schema_id)}
                   >
-                    <div className="sidebar-title">{schema.name ?? schema.schema_id}</div>
+                    <div className="workspace-nav-title">{schema.name ?? schema.schema_id}</div>
                     <div className="muted">{schema.schema_id}</div>
                   </button>
                 ))}
@@ -4997,15 +4994,15 @@ export function App() {
               </div>
               <div className="divider" />
               <div className="section-title">Views</div>
-              <div className="sidebar-list">
+              <div className="workspace-nav-list">
                 {workspaceViews.map((view) => (
                   <button
                     key={view.view_id}
-                    className={`sidebar-item ${workspaceViewId === view.view_id ? "active" : ""
+                    className={`workspace-nav-item ${workspaceViewId === view.view_id ? "active" : ""
                       }`}
                     onClick={() => setWorkspaceViewId(view.view_id)}
                   >
-                    <div className="sidebar-title">{view.name ?? view.view_id}</div>
+                    <div className="workspace-nav-title">{view.name ?? view.view_id}</div>
                     <div className="muted">{view.view_type}</div>
                   </button>
                 ))}
@@ -7842,295 +7839,7 @@ export function App() {
 
   return (
     <div className="app">
-      <div className="app-shell">
-        <aside className="sidebar">
-          <div className="sidebar-header">
-            <div className="brand">
-              <div className="brand-title">Integritellent</div>
-              <div className="brand-subtitle">Public v0</div>
-            </div>
-            {effectiveDeveloperMode ? <span className="dev-pill">Developer</span> : null}
-          </div>
-          <div className="sidebar-block workspace-switcher">
-            <div className="sidebar-block-header">
-              <div className="sidebar-title">Workspaces</div>
-              <button
-                className="mini-button"
-                onClick={() => void createWorkspace()}
-                disabled={workspaceCreating}
-              >
-                {workspaceCreating ? "..." : "New"}
-              </button>
-            </div>
-            <input
-              value={workspaceSearch}
-              onChange={(e) => setWorkspaceSearch(e.target.value)}
-              placeholder="Search workspaces"
-            />
-            <div className="workspace-list">
-              {filteredWorkspaces.map((workspace) => {
-                const isActive = workspace.workspace_id === activeWorkspaceId;
-                const lastOpened = workspace.last_opened_at_ms
-                  ? formatTs(workspace.last_opened_at_ms)
-                  : "";
-                return (
-                  <div
-                    key={workspace.workspace_id}
-                    className={`workspace-item ${isActive ? "active" : ""}`}
-                  >
-                    <button
-                      className="workspace-select"
-                      onClick={() => void switchWorkspace(workspace.workspace_id)}
-                    >
-                      <span className="workspace-name">{workspace.name}</span>
-                      {workspace.is_default ? (
-                        <span className="workspace-badge">Default</span>
-                      ) : null}
-                    </button>
-                    <div className="workspace-meta muted">
-                      {lastOpened ? `Opened ${lastOpened}` : "Not opened yet"}
-                    </div>
-                    <div className="workspace-actions">
-                      <button onClick={() => void renameWorkspace(workspace)}>Rename</button>
-                      <button onClick={() => void copyWorkspace(workspace)}>Copy</button>
-                      <button
-                        onClick={() => void setDefaultWorkspace(workspace.workspace_id)}
-                        disabled={workspace.is_default}
-                      >
-                        Set default
-                      </button>
-                      <button onClick={() => void deleteWorkspace(workspace)}>Delete</button>
-                    </div>
-                  </div>
-                );
-              })}
-              {!filteredWorkspaces.length ? (
-                <div className="muted" style={{ marginTop: 8 }}>
-                  No workspaces yet.
-                </div>
-              ) : null}
-            </div>
-            {workspaceActionError ? (
-              <div className="muted" style={{ marginTop: 6 }}>
-                {workspaceActionError}
-              </div>
-            ) : null}
-          </div>
-          <div className="sidebar-section">
-            <button
-              className="sidebar-section-header"
-              onClick={() => toggleSidebarSection("workbench")}
-            >
-              <span>Workbench</span>
-              <span className={`chevron ${sidebarSectionsOpen.workbench ? "open" : ""}`}>
-                &gt;
-              </span>
-            </button>
-            {sidebarSectionsOpen.workbench ? (
-              <div className="sidebar-section-body">
-                <button
-                  className={`sidebar-link ${activeSection === "Workbench" ? "active" : ""}`}
-                  onClick={() => setActiveSection("Workbench")}
-                >
-                  Open Workbench
-                </button>
-              </div>
-            ) : null}
-          </div>
-          <div className="sidebar-section">
-            <button
-              className="sidebar-section-header"
-              onClick={() => toggleSidebarSection("tabs")}
-            >
-              <span>Tabs</span>
-              <span className={`chevron ${sidebarSectionsOpen.tabs ? "open" : ""}`}>
-                &gt;
-              </span>
-            </button>
-            {sidebarSectionsOpen.tabs ? (
-              <div className="sidebar-section-body">
-                <button
-                  className="sidebar-link"
-                  onClick={(event) => void createWorkbenchTab(event.shiftKey)}
-                  disabled={!activeWorkspaceId}
-                >
-                  New tab
-                </button>
-                <div className="tab-list">
-                  {sortedWorkbenchTabs.map((tab) => {
-                    const hasPane = openWorkbenchPanes.some((pane) => pane.tab_id === tab.tab_id);
-                    const tabPaneStates = workbenchPanes
-                      .filter((pane) => pane.tab_id === tab.tab_id)
-                      .map(
-                        (pane) =>
-                          paneLifecycleStateById.get(pane.pane_id) ||
-                          paneLifecycleStateById.get(pane.tab_id) ||
-                          "open"
-                      );
-                    const hiddenState =
-                      hasPane || !tabPaneStates.length
-                        ? null
-                        : (tabPaneStates[0] as "minimized" | "closed");
-                    const isMinimized = hiddenState === "minimized";
-                    const isClosed = hiddenState === "closed";
-                    const isTabEditing = tabTitleEdit?.tab_id === tab.tab_id;
-                    return (
-                      <div
-                        key={tab.tab_id}
-                        className={`tab-row ${activeTabId === tab.tab_id ? "active" : ""} ${isMinimized ? "minimized" : ""} ${isClosed ? "closed" : ""} ${tabDropTargetId === tab.tab_id ? "drop-target" : ""} ${isTabEditing ? "editing" : ""
-                          }`}
-                        draggable={!isTabEditing}
-                        onDragStart={(event) => !isTabEditing && handleTabDragStart(tab.tab_id, event)}
-                        onDragOver={(event) => handleTabDragOver(tab.tab_id, event)}
-                        onDrop={(event) => void handleTabDrop(tab.tab_id, event)}
-                        onDragEnd={handleTabDragEnd}
-                        onClick={() => !isTabEditing && void activateTabFromSidebar(tab.tab_id)}
-                      >
-                        <span
-                          className="tab-color"
-                          style={{ background: tab.color || "#94a3b8" }}
-                        />
-                        {isTabEditing ? (
-                          <input
-                            ref={tabTitleEditInputRef}
-                            className="tab-title-input"
-                            value={tabTitleEdit?.value ?? ""}
-                            onChange={(e) => updateTabTitleEditValue(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                void commitTabTitleEdit();
-                              } else if (e.key === "Escape") {
-                                e.preventDefault();
-                                clearTabTitleEdit();
-                              }
-                            }}
-                            onBlur={() => void commitTabTitleEdit()}
-                            onClick={(e) => e.stopPropagation()}
-                            spellCheck={false}
-                            aria-label="Edit URL"
-                            placeholder="https://example.com"
-                          />
-                        ) : (
-                          <span
-                            className="tab-title"
-                            onDoubleClick={(e) => {
-                              e.stopPropagation();
-                              beginTabTitleEdit(tab);
-                            }}
-                          >
-                            {tab.title_last || "Untitled tab"}
-                          </span>
-                        )}
-                        {hiddenState ? (
-                          <span
-                            className={`status-dot ${hiddenState}`}
-                            title={hiddenState === "minimized" ? "Minimized" : "Closed"}
-                          />
-                        ) : null}
-                        <button
-                          className="tab-close"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void deleteTab(tab.tab_id);
-                          }}
-                        >
-                          x
-                        </button>
-                      </div>
-                    );
-                  })}
-                  {!sortedWorkbenchTabs.length ? (
-                    <div className="muted" style={{ marginTop: 6 }}>
-                      No tabs yet.
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-          </div>
-          <div className="sidebar-section">
-            <button
-              className="sidebar-section-header"
-              onClick={() => toggleSidebarSection("timeline")}
-            >
-              <span>Snapshots / Timeline</span>
-              <span className={`chevron ${sidebarSectionsOpen.timeline ? "open" : ""}`}>
-                &gt;
-              </span>
-            </button>
-            {sidebarSectionsOpen.timeline ? (
-              <div className="sidebar-section-body">
-                <button
-                  className={`sidebar-link ${activeSection === "Timeline" ? "active" : ""}`}
-                  onClick={() => setActiveSection("Timeline")}
-                >
-                  Open timeline
-                </button>
-                {snapshotLastId ? (
-                  <div className="muted sidebar-meta">
-                    Last snapshot: {shortText(snapshotLastId, 12)}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-          <div className="sidebar-section">
-            <button
-              className="sidebar-section-header"
-              onClick={() => toggleSidebarSection("templates")}
-            >
-              <span>Templates</span>
-              <span className={`chevron ${sidebarSectionsOpen.templates ? "open" : ""}`}>
-                &gt;
-              </span>
-            </button>
-            {sidebarSectionsOpen.templates ? (
-              <div className="sidebar-section-body">
-                <button
-                  className={`sidebar-link ${activeSection === "Templates" ? "active" : ""}`}
-                  onClick={() => setActiveSection("Templates")}
-                >
-                  Open templates
-                </button>
-              </div>
-            ) : null}
-          </div>
-          {effectiveDeveloperMode ? (
-            <div className="sidebar-section">
-              <button className="sidebar-section-header" onClick={() => setActiveSection("Workspace")}>
-                <span>Workspace Data</span>
-                <span className="chevron open">&gt;</span>
-              </button>
-              <div className="sidebar-section-body">
-                <button
-                  className={`sidebar-link ${activeSection === "Workspace" ? "active" : ""}`}
-                  onClick={() => setActiveSection("Workspace")}
-                >
-                  Open workspace data
-                </button>
-              </div>
-            </div>
-          ) : null}
-          <div className="sidebar-footer">
-            <div className="section-title">Settings</div>
-            {settingsTabs.map((section) => (
-              <button
-                key={section}
-                className={`sidebar-link ${activeSection === "Settings" && settingsSection === section
-                  ? "active"
-                  : ""
-                  }`}
-                onClick={() => {
-                  setActiveSection("Settings");
-                  setSettingsSection(section);
-                }}
-              >
-                {settingsLabels[section]}
-              </button>
-            ))}
-          </div>
-        </aside>
+      <div className="app-shell" data-testid="desktop-root">
         <div className="main">
           <div className={contentClassName}>{tabContent}</div>
         </div>
