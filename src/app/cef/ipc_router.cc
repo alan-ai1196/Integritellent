@@ -587,9 +587,13 @@ namespace aw
     }
 
     void StartAsyncResponse(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                            std::future<IpcResponse> future)
+                            std::future<IpcResponse> future,
+                            std::function<bool()> is_canceled = {},
+                            std::function<void()> on_complete = {})
     {
-      std::thread([callback, future = std::move(future)]() mutable
+      std::thread([callback, future = std::move(future),
+                   is_canceled = std::move(is_canceled),
+                   on_complete = std::move(on_complete)]() mutable
                   {
     IpcResponse resp;
     try {
@@ -603,10 +607,15 @@ namespace aw
     } catch (const std::exception& e) {
       resp = ErrorResponse(500, e.what());
     }
-    if (resp.ok) {
-      PostSuccess(callback, std::move(resp.payload));
-    } else {
-      PostFailure(callback, resp.error_code, std::move(resp.error));
+    if (!is_canceled || !is_canceled()) {
+      if (resp.ok) {
+        PostSuccess(callback, std::move(resp.payload));
+      } else {
+        PostFailure(callback, resp.error_code, std::move(resp.error));
+      }
+    }
+    if (on_complete) {
+      on_complete();
     } })
           .detach();
     }

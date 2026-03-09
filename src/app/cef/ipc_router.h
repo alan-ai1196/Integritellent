@@ -1,5 +1,8 @@
 #pragma once
 
+#include <mutex>
+#include <unordered_set>
+
 #include "include/cef_base.h"
 #include "include/wrapper/cef_message_router.h"
 
@@ -33,8 +36,13 @@ namespace aw
                          int64_t query_id) override;
 
   private:
+    bool IsQueryCanceled(int64_t query_id) const;
+    void ForgetQueryCancellation(int64_t query_id);
+
     MainWindow *main_window_ = nullptr;
     CefRefPtr<CefMessageRouterBrowserSide> router_;
+    mutable std::mutex canceled_queries_mu_;
+    std::unordered_set<int64_t> canceled_queries_;
 
     IMPLEMENT_REFCOUNTING(IpcRouter);
   };
