@@ -102,6 +102,7 @@ namespace aw
 
     // LiveBrowserHost
     CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
+                                            const std::string &env_id,
                                             const CefRect &bounds,
                                             std::string *error) override;
     void CloseLiveBrowser(CefRefPtr<CefBrowser> browser) override;
@@ -135,6 +136,7 @@ namespace aw
     void InitWorkspaceServices();
     void ProcessExternalCommands();
     void DispatchExternalOpenUrl(const std::string &url);
+    void SendUiEvent(const std::string &event_name, const std::string &payload_json);
     void PersistExternalOpenUrl(const std::string &url);
     void ActivateWindow();
     CefRefPtr<CefRequestContext> GetOrCreateEnvRequestContext(const std::string &env_id);

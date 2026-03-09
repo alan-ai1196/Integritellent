@@ -8619,6 +8619,7 @@ namespace aw::runner
     }
 
     CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
+                                            const std::string & /*env_id*/,
                                             const CefRect &bounds,
                                             std::string *error) override
     {
@@ -8817,7 +8818,7 @@ namespace aw::runner
     void BeginSteps()
     {
       std::string err;
-      if (!live_manager_.Attach(params_.pane_id, params_.tab_id, params_.bounds, &err))
+      if (!live_manager_.Attach(params_.pane_id, params_.tab_id, "env_default", params_.bounds, &err))
       {
         Finish(false, err.empty() ? "attach failed" : err);
         return;
@@ -8849,7 +8850,7 @@ namespace aw::runner
     void AttachSecond()
     {
       std::string err;
-      if (!live_manager_.Attach(params_.pane2_id, params_.tab2_id, params_.bounds, &err))
+      if (!live_manager_.Attach(params_.pane2_id, params_.tab2_id, "env_default", params_.bounds, &err))
       {
         Finish(false, err.empty() ? "attach second failed" : err);
         return;

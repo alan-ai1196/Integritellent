@@ -22,7 +22,7 @@ import {
   type HitIcon,
   type HitPane,
 } from "./desktop/hitTest";
-import { nativeCall } from "./lib/nativeBridge";
+import { nativeCall, subscribeNativeMessages, type NativeUiMessage } from "./lib/nativeBridge";
 import { renderInternalPane } from "./routing/internalPages";
 import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
 import {
@@ -1678,14 +1678,17 @@ export function App() {
   }, [activeWorkspaceId]);
 
   useEffect(() => {
-    const handleExitCache = (event: CustomEvent) => {
-      const detail = event?.detail as { tab_id?: string; pane_id?: string } | undefined;
+    return subscribeNativeMessages((message: NativeUiMessage<any>) => {
+      if (message.type !== "app-exit-cache") {
+        return;
+      }
+      const detail = message.payload as { tab_id?: string; pane_id?: string } | undefined;
       const paneId = typeof detail?.pane_id === "string" ? detail?.pane_id : "";
       const tabId = typeof detail?.tab_id === "string" ? detail?.tab_id : "";
       const liveTab = tabId
         ? workbenchTabs.find((row) => row.tab_id === tabId)
         : null;
-      (async () => {
+      void (async () => {
         try {
           if (paneId && liveTab) {
             await startOfflineCache(liveTab, "app_exit", { paneId });
@@ -1694,84 +1697,77 @@ export function App() {
           await nativeCall("app.requestExit", {});
         }
       })();
-    };
-    window.addEventListener("app-exit-cache", handleExitCache as EventListener);
-    return () => {
-      window.removeEventListener("app-exit-cache", handleExitCache as EventListener);
-    };
+    });
   }, [workbenchTabs]);
 
-  // Handle popup interception from native (target=_blank, window.open, etc.)
   useEffect(() => {
-    const handlePopupOpenUrl = async (event: Event) => {
-      const customEvent = event as CustomEvent<{
+    return subscribeNativeMessages((message: NativeUiMessage<any>) => {
+      if (message.type !== "popup-open-url") {
+        return;
+      }
+      const detail = (message.payload ?? {}) as {
         url?: string;
         opener_pane_id?: string;
         disposition?: string;
         user_gesture?: boolean;
-      }>;
-      const { url, opener_pane_id } = customEvent.detail || {};
-      if (!url || typeof url !== "string" || !url.trim()) return;
-      console.debug("ui:popup-open-url", customEvent.detail);
-      if (linkOpenMode === "here" && opener_pane_id) {
-        await openPopupInCurrentPane(url.trim(), opener_pane_id);
+      };
+      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
+      const openerPaneId =
+        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
+      if (!targetUrl) {
         return;
       }
-      // Default mode: create a child pane for popup URLs.
-      const openerPane =
-        panesRef.current.find((pane) => pane.pane_id === opener_pane_id) ??
-        workbenchPanes.find((pane) => pane.pane_id === opener_pane_id) ??
-        null;
-      const created = await createTabFromPopup(url.trim(), opener_pane_id);
-      if (created && openerPane) {
-        await createDesktopReferenceEdge(openerPane, created.pane, url.trim(), "");
-      }
-    };
-    window.addEventListener("popup-open-url", handlePopupOpenUrl);
-    return () => {
-      window.removeEventListener("popup-open-url", handlePopupOpenUrl);
-    };
+      void (async () => {
+        if (linkOpenMode === "here" && openerPaneId) {
+          await openPopupInCurrentPane(targetUrl, openerPaneId);
+          return;
+        }
+        const openerPane =
+          panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+          workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+          null;
+        const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
+        if (created && openerPane) {
+          await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, "");
+        }
+      })();
+    });
   }, [activeWorkspaceId, workbenchPanes, workbenchTabs, linkOpenMode]);
 
   useEffect(() => {
-    const handleLinkClickOpenUrl = async (event: Event) => {
-      const customEvent = event as CustomEvent<{
+    return subscribeNativeMessages((message: NativeUiMessage<any>) => {
+      if (message.type !== "link-click-open-url") {
+        return;
+      }
+      const detail = (message.payload ?? {}) as {
         url?: string;
         opener_pane_id?: string;
         anchor_text?: string;
         source?: string;
-      }>;
-      const detail = customEvent.detail || {};
+      };
       const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
-      if (!targetUrl) return;
+      if (!targetUrl) {
+        return;
+      }
       const openerPaneId =
         typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
       const anchorText =
         typeof detail.anchor_text === "string" ? detail.anchor_text.trim() : "";
-
-      if (linkOpenMode === "here" && openerPaneId) {
-        await openPopupInCurrentPane(targetUrl, openerPaneId);
-        return;
-      }
-
-      const openerPane =
-        panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
-        workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
-        null;
-      const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
-      if (created && openerPane) {
-        await createDesktopReferenceEdge(
-          openerPane,
-          created.pane,
-          targetUrl,
-          anchorText
-        );
-      }
-    };
-    window.addEventListener("link-click-open-url", handleLinkClickOpenUrl);
-    return () => {
-      window.removeEventListener("link-click-open-url", handleLinkClickOpenUrl);
-    };
+      void (async () => {
+        if (linkOpenMode === "here" && openerPaneId) {
+          await openPopupInCurrentPane(targetUrl, openerPaneId);
+          return;
+        }
+        const openerPane =
+          panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+          workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+          null;
+        const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
+        if (created && openerPane) {
+          await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, anchorText);
+        }
+      })();
+    });
   }, [linkOpenMode, workbenchPanes, workbenchTabs, desktopNodes, desktopEdges]);
 
   useEffect(() => {
@@ -1784,25 +1780,18 @@ export function App() {
   }, [paneIconMenu]);
 
   useEffect(() => {
-    const drainQueue = () => {
-      const queue = (window as any).__externalOpenUrlQueue;
-      if (!Array.isArray(queue) || queue.length === 0) return;
-      const pending = queue.splice(0, queue.length);
-      for (const entry of pending) {
-        const url = entry && typeof entry.url === "string" ? entry.url : "";
-        if (url.trim()) {
-          void openUrlFromExternal(url);
-        }
+    return subscribeNativeMessages((message: NativeUiMessage<any>) => {
+      if (message.type !== "external-open-url") {
+        return;
       }
-    };
-    drainQueue();
-    const handleExternalOpenUrl = () => {
-      drainQueue();
-    };
-    window.addEventListener("external-open-url", handleExternalOpenUrl as EventListener);
-    return () => {
-      window.removeEventListener("external-open-url", handleExternalOpenUrl as EventListener);
-    };
+      const url =
+        message.payload && typeof message.payload.url === "string"
+          ? message.payload.url.trim()
+          : "";
+      if (url) {
+        void openUrlFromExternal(url);
+      }
+    });
   }, [activeTabId, activeWorkspaceId, workbenchPanes, workspaces.length]);
 
   useEffect(() => {

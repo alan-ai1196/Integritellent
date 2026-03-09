@@ -3782,19 +3782,71 @@ namespace aw
           return true;
         }
 
-        if (!main_window_->live_manager()->Attach(pane_id, tab_id, bounds, &err))
-        {
-          callback->Failure(500, err.empty() ? "live.attach failed" : err);
-          return true;
-        }
-        nlohmann::json resp;
-        resp["ok"] = true;
-        const auto state = main_window_->live_manager()->GetState(pane_id);
-        if (state)
-        {
-          resp["state"] = LivePaneStateToJson(*state);
-        }
-        callback->Success(resp.dump());
+        auto worker = main_window_->store_worker();
+        auto future = std::async(std::launch::async,
+                                 [main_window = main_window_, worker, pane_id, tab_id, bounds]()
+                                 {
+          std::string resolved_env_id = "env_default";
+          if (worker && !pane_id.empty())
+          {
+            auto env_future = worker->Post([pane_id](store::StoreApi &api)
+                                           {
+              std::string err;
+              const auto binding = api.GetPaneEnvironmentBinding(pane_id, &err);
+              if (binding && !binding->env_id.empty())
+              {
+                return binding->env_id;
+              }
+              std::vector<store::EnvironmentRow> envs;
+              if (api.ListEnvironments(&envs, &err))
+              {
+                for (const auto &env : envs)
+                {
+                  if (env.is_default)
+                  {
+                    return env.env_id;
+                  }
+                }
+                if (!envs.empty())
+                {
+                  return envs.front().env_id;
+                }
+              }
+              return std::string("env_default"); });
+            resolved_env_id = env_future.get();
+          }
+
+          auto ui_promise = std::make_shared<std::promise<IpcResponse>>();
+          auto ui_future = ui_promise->get_future();
+          PostToUi([main_window, ui_promise, pane_id, tab_id, bounds, resolved_env_id]() mutable
+                   {
+            IpcResponse resp;
+            std::string attach_err;
+            if (!main_window || !main_window->live_manager())
+            {
+              resp = ErrorResponse(500, "live.attach: live manager unavailable");
+            }
+            else if (!main_window->live_manager()->Attach(
+                         pane_id, tab_id, resolved_env_id, bounds, &attach_err))
+            {
+              resp = ErrorResponse(500, attach_err.empty() ? "live.attach failed" : attach_err);
+            }
+            else
+            {
+              nlohmann::json payload;
+              payload["ok"] = true;
+              const auto state = main_window->live_manager()->GetState(pane_id);
+              if (state)
+              {
+                payload["state"] = LivePaneStateToJson(*state);
+              }
+              resp = OkResponse(payload);
+            }
+            ui_promise->set_value(std::move(resp));
+          });
+          return ui_future.get();
+        });
+        StartAsyncResponse(callback, std::move(future));
         spdlog::info("ipc#{} SOURCE live.attach pane_id={} tab_id={}", ipc_seq, pane_id, tab_id);
         return true;
       }

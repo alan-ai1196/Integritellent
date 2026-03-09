@@ -123,7 +123,7 @@ namespace aw
     if (!entry->browser)
     {
       const auto normalized = NormalizeBounds(bounds);
-      auto browser = host_->CreateLiveBrowser(pane_id, normalized, error);
+      auto browser = host_->CreateLiveBrowser(pane_id, entry->env_id, normalized, error);
       if (!browser)
       {
         if (error && error->empty())
@@ -143,6 +143,7 @@ namespace aw
 
   bool LiveBrowserManager::Attach(const std::string &pane_id,
                                   const std::string &tab_id,
+                                  const std::string &env_id,
                                   const CefRect &bounds,
                                   std::string *error)
   {
@@ -161,6 +162,7 @@ namespace aw
     entry.state.pane_id = pane_id;
     entry.state.tab_id = tab_id;
     entry.state.attach_generation += 1;
+    entry.env_id = env_id.empty() ? "env_default" : env_id;
 
     LiveBrowserEntry *entry_ptr = nullptr;
     if (!EnsureBrowser(pane_id, bounds, error, &entry_ptr))

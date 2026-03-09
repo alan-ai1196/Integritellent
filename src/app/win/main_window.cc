@@ -8,6 +8,7 @@
 #include "app/cef/ipc_router.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
+#include "include/cef_process_message.h"
 #include "include/cef_task.h"
 #include "include/cef_request_context.h"
 #include "integrations/log_indexer_service.h"
@@ -482,6 +483,7 @@ namespace aw
   }
 
   CefRefPtr<CefBrowser> MainWindow::CreateLiveBrowser(const std::string &pane_id,
+                                                      const std::string &env_id,
                                                       const CefRect &bounds,
                                                       std::string *error)
   {
@@ -509,42 +511,6 @@ namespace aw
     CefBrowserSettings web_settings;
     auto handler = new ClientHandler(BrowserRole::kWeb, this, nullptr, pane_id);
     live_handlers_[pane_id] = handler;
-    std::string env_id = "env_default";
-    if (store_worker_ && !pane_id.empty())
-    {
-      auto future = store_worker_->Post([pane_id](store::StoreApi &api)
-                                        {
-        std::string err;
-        const auto binding = api.GetPaneEnvironmentBinding(pane_id, &err);
-        if (binding && !binding->env_id.empty())
-        {
-          return binding->env_id;
-        }
-        std::vector<store::EnvironmentRow> envs;
-        if (api.ListEnvironments(&envs, &err))
-        {
-          for (const auto& env : envs)
-          {
-            if (env.is_default)
-            {
-              return env.env_id;
-            }
-          }
-          if (!envs.empty())
-          {
-            return envs.front().env_id;
-          }
-        }
-        return std::string("env_default"); });
-      try
-      {
-        env_id = future.get();
-      }
-      catch (const std::exception &e)
-      {
-        spdlog::warn("CreateLiveBrowser env lookup failed pane={} err={}", pane_id, e.what());
-      }
-    }
     auto request_context = GetOrCreateEnvRequestContext(env_id);
     auto browser =
         CefBrowserHost::CreateBrowserSync(web_info, handler, "about:blank",
@@ -747,14 +713,25 @@ namespace aw
     }
     nlohmann::json payload;
     payload["url"] = url;
-    const std::string detail = payload.dump();
-    const std::string script =
-        "(function(){ window.__externalOpenUrlQueue = window.__externalOpenUrlQueue || []; "
-        "window.__externalOpenUrlQueue.push(" +
-        detail +
-        "); window.dispatchEvent(new CustomEvent('external-open-url', { detail: " +
-        detail + " })); })();";
-    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    SendUiEvent("external-open-url", payload.dump());
+  }
+
+  void MainWindow::SendUiEvent(const std::string &event_name, const std::string &payload_json)
+  {
+    if (!ui_browser_ || event_name.empty())
+    {
+      return;
+    }
+    auto frame = ui_browser_->GetMainFrame();
+    if (!frame)
+    {
+      return;
+    }
+    auto message = CefProcessMessage::Create("Integritellent.UiEvent");
+    auto args = message->GetArgumentList();
+    args->SetString(0, event_name);
+    args->SetString(1, payload_json);
+    frame->SendProcessMessage(PID_RENDERER, message);
   }
 
   void MainWindow::OnPopupRequested(const std::string &opener_pane_id,
@@ -773,12 +750,7 @@ namespace aw
     payload["opener_pane_id"] = opener_pane_id;
     payload["disposition"] = disposition;
     payload["user_gesture"] = user_gesture;
-    const std::string detail = payload.dump();
-    // Use a dedicated event name for popup interception
-    const std::string script =
-        "(function(){ window.dispatchEvent(new CustomEvent('popup-open-url', { detail: " +
-        detail + " })); })();";
-    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    SendUiEvent("popup-open-url", payload.dump());
     spdlog::info("OnPopupRequested dispatched to UI url={} opener_pane_id={}", target_url, opener_pane_id);
   }
 
@@ -797,11 +769,7 @@ namespace aw
     payload["opener_pane_id"] = opener_pane_id;
     payload["anchor_text"] = anchor_text;
     payload["source"] = source;
-    const std::string detail = payload.dump();
-    const std::string script =
-        "(function(){ window.dispatchEvent(new CustomEvent('link-click-open-url', { detail: " +
-        detail + " })); })();";
-    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    SendUiEvent("link-click-open-url", payload.dump());
     spdlog::info("OnLinkClickRequested dispatched source={} url={} opener={}",
                  source, target_url, opener_pane_id);
   }
@@ -840,8 +808,8 @@ namespace aw
         "let text=(node.textContent||'').trim();"
         "if(text.length>240){text=text.slice(0,240);}"
         "event.preventDefault();"
-        "const payload='pane='+encodeURIComponent(paneId)+'&href='+encodeURIComponent(href)+'&text='+encodeURIComponent(text);"
-        "window.location.href='integritellent-link://click?'+payload;"
+        "if(typeof globalThis.__integritellentReportLinkClick!=='function'){return;}"
+        "globalThis.__integritellentReportLinkClick(JSON.stringify({pane_id:paneId,href,text}));"
         "}, true);"
         "}catch(_err){}"
         "})();";
@@ -1056,10 +1024,7 @@ namespace aw
     }
     exit_cache_pending_ = true;
     const auto tab_id = state->tab_id;
-    const std::string script =
-        "window.dispatchEvent(new CustomEvent('app-exit-cache', { detail: { tab_id: '" +
-        tab_id + "', pane_id: '" + pane_id + "' } }));";
-    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    SendUiEvent("app-exit-cache", nlohmann::json{{"tab_id", tab_id}, {"pane_id", pane_id}}.dump());
     spdlog::info("Exit cache requested tab_id={}", tab_id);
 
     PostDelayedToUi(30000, [this]()

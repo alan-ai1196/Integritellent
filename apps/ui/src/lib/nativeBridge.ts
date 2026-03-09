@@ -4,6 +4,11 @@ type NativeCallOptions = {
   timeoutMs?: number;
 };
 
+export type NativeUiMessage<T = unknown> = {
+  type: string;
+  payload?: T;
+};
+
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
@@ -69,4 +74,13 @@ export async function nativeCall<T = unknown>(
     timeoutMs,
     method
   );
+}
+
+export function subscribeNativeMessages(
+  listener: (message: NativeUiMessage) => void
+): () => void {
+  if (!window.nativeBridge?.subscribe) {
+    return () => {};
+  }
+  return window.nativeBridge.subscribe(listener);
 }
