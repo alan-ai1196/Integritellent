@@ -81,7 +81,7 @@ namespace aw
                            bool can_go_back,
                            bool can_go_forward);
     bool OnBrowserDestroyed(const std::string &pane_id,
-                           CefRefPtr<CefBrowser> browser = nullptr);
+                            CefRefPtr<CefBrowser> browser = nullptr);
 
   private:
     struct LiveBrowserEntry
@@ -91,6 +91,7 @@ namespace aw
       CefRefPtr<bridge::DevToolsClient> devtools;
       std::string env_id = "env_default";
       CefRect last_bounds{0, 0, 1, 1};
+      bool close_requested = false;
     };
 
     LiveBrowserEntry *GetEntry(const std::string &pane_id);

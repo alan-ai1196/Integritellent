@@ -153,6 +153,16 @@ namespace aw
     }
   }
 
+  bool ClientHandler::DoClose(CefRefPtr<CefBrowser> browser)
+  {
+    const auto browser_id = browser ? browser->GetIdentifier() : -1;
+    spdlog::info("DoClose role={} browser_id={} pane_id={}",
+                 role_ == BrowserRole::kUi ? "ui" : "web",
+                 browser_id,
+                 pane_id_);
+    return false;
+  }
+
   void ClientHandler::OnBeforeClose(CefRefPtr<CefBrowser> browser)
   {
     if (main_window_)

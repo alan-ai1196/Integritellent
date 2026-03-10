@@ -241,7 +241,13 @@ namespace aw
   void MainWindow::RequestClose()
   {
     exit_cache_pending_ = false;
-    CloseBrowsers();
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this]()
+                                         { RequestClose(); }));
+      return;
+    }
+    RequestAppClose();
   }
 
   bool MainWindow::CreateAndShow()
@@ -257,7 +263,8 @@ namespace aw
     RegisterClassExW(&wc);
 
     hwnd_ = CreateWindowExW(0, kWindowClassName, L"Integritellent (MVP)",
-                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1400,
+                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                            CW_USEDEFAULT, CW_USEDEFAULT, 1400,
                             900, nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_)
     {
@@ -336,7 +343,10 @@ namespace aw
                                     CefRefPtr<CefBrowser> browser,
                                     const std::string &pane_id)
   {
-    browser_count_++;
+    if (browser)
+    {
+      browser_entries_[browser->GetIdentifier()] = BrowserEntry{role, pane_id};
+    }
     if (role == BrowserRole::kUi)
     {
       ui_browser_ = browser;
@@ -355,6 +365,12 @@ namespace aw
                                         CefRefPtr<CefBrowser> browser,
                                         const std::string &pane_id)
   {
+    const int browser_id = browser ? browser->GetIdentifier() : -1;
+    if (browser_id > 0)
+    {
+      browser_entries_.erase(browser_id);
+    }
+
     if (role == BrowserRole::kUi)
     {
       ui_browser_ = nullptr;
@@ -364,7 +380,6 @@ namespace aw
     else
     {
       std::string resolved_pane_id = pane_id;
-      const int browser_id = browser ? browser->GetIdentifier() : -1;
       if (browser_id > 0)
       {
         auto id_it = live_browser_id_to_pane_.find(browser_id);
@@ -401,12 +416,7 @@ namespace aw
       }
     }
 
-    browser_count_--;
-    if (browser_count_ <= 0)
-    {
-      hwnd_ = nullptr;
-      CefQuitMessageLoop();
-    }
+    MaybeQuitMessageLoop();
   }
 
   void MainWindow::OnBrowserTitleChange(BrowserRole role,
@@ -652,16 +662,27 @@ namespace aw
     }
     case WM_CLOSE:
     {
-      if (TryStartExitCache())
+      if (close_state_ == CloseState::kRunning && TryStartExitCache())
       {
         return 0;
       }
-      CloseBrowsers();
+      RequestAppClose();
       return 0;
     }
     case WM_DESTROY:
     {
-      PostQuitMessage(0);
+      host_window_destroyed_ = true;
+      close_state_ = CloseState::kHostWindowDestroyed;
+      MaybeQuitMessageLoop();
+      return 0;
+    }
+    case WM_NCDESTROY:
+    {
+      SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+      hwnd_ = nullptr;
+      host_window_destroyed_ = true;
+      close_state_ = CloseState::kHostWindowDestroyed;
+      MaybeQuitMessageLoop();
       return 0;
     }
     case kMsgExternalCommand:
@@ -1008,7 +1029,7 @@ namespace aw
 
   bool MainWindow::TryStartExitCache()
   {
-    if (closing_ || exit_cache_pending_)
+    if (close_state_ != CloseState::kRunning || exit_cache_pending_)
     {
       return false;
     }
@@ -1051,7 +1072,7 @@ namespace aw
       }
       spdlog::warn("Exit cache timed out, closing window");
       exit_cache_pending_ = false;
-      CloseBrowsers(); });
+      RequestAppClose(); });
     return true;
   }
 
@@ -1101,32 +1122,97 @@ namespace aw
     }
   }
 
-  void MainWindow::CloseBrowsers()
+  void MainWindow::RequestAppClose()
   {
-    if (closing_)
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this]()
+                                         { RequestAppClose(); }));
+      return;
+    }
+
+    if (close_state_ == CloseState::kHostWindowClosing ||
+        close_state_ == CloseState::kHostWindowDestroyed ||
+        close_state_ == CloseState::kMessageLoopQuit)
     {
       return;
     }
+
     exit_cache_pending_ = false;
-    closing_ = true;
 
-    if (live_manager_)
+    if (close_state_ == CloseState::kRunning)
     {
-      live_manager_->DetachAll();
-    }
-    live_handlers_.clear();
-    live_browser_id_to_pane_.clear();
-    live_active_browser_id_by_pane_.clear();
-
-    if (ui_browser_)
-    {
-      ui_browser_->GetHost()->CloseBrowser(false);
+      close_state_ = CloseState::kWaitingForBrowserClose;
+      RequestAllBrowsersClose();
     }
 
     if (!ui_browser_)
     {
-      DestroyWindow(hwnd_);
+      FinalizeHostWindowClose();
+      return;
     }
+
+    auto host = ui_browser_->GetHost();
+    if (!host)
+    {
+      FinalizeHostWindowClose();
+      return;
+    }
+
+    if (host->TryCloseBrowser())
+    {
+      FinalizeHostWindowClose();
+    }
+  }
+
+  void MainWindow::RequestAllBrowsersClose()
+  {
+    if (live_manager_)
+    {
+      live_manager_->DetachAll();
+    }
+  }
+
+  void MainWindow::FinalizeHostWindowClose()
+  {
+    if (close_state_ == CloseState::kHostWindowClosing ||
+        close_state_ == CloseState::kHostWindowDestroyed ||
+        close_state_ == CloseState::kMessageLoopQuit)
+    {
+      return;
+    }
+
+    if (!hwnd_)
+    {
+      host_window_destroyed_ = true;
+      close_state_ = CloseState::kHostWindowDestroyed;
+      MaybeQuitMessageLoop();
+      return;
+    }
+
+    close_state_ = CloseState::kHostWindowClosing;
+    DestroyWindow(hwnd_);
+  }
+
+  void MainWindow::MaybeQuitMessageLoop()
+  {
+    if (close_state_ == CloseState::kMessageLoopQuit)
+    {
+      return;
+    }
+
+    if (!host_window_destroyed_)
+    {
+      return;
+    }
+
+    if (!browser_entries_.empty())
+    {
+      return;
+    }
+
+    close_state_ = CloseState::kMessageLoopQuit;
+    CefQuitMessageLoop();
   }
 
 } // namespace aw

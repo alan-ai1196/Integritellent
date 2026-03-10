@@ -432,7 +432,6 @@ namespace aw::runner
         out.out_dir = std::filesystem::path(*v);
         continue;
       }
-
     }
     return out;
   }
@@ -4945,15 +4944,15 @@ namespace aw::runner
                                          });
 
       append_audit_entry("agent.action.share_export", nlohmann::json{
-                                                               {"agent_id", "selfcheck-agent"},
-                                                               {"workspace_id", source_workspace.workspace_id},
-                                                               {"export", "share.integrishare"},
-                                                           });
+                                                          {"agent_id", "selfcheck-agent"},
+                                                          {"workspace_id", source_workspace.workspace_id},
+                                                          {"export", "share.integrishare"},
+                                                      });
       append_audit_entry("agent.state_read", nlohmann::json{
-                                                       {"workspace_id", source_workspace.workspace_id},
-                                                       {"node_count", 2},
-                                                       {"edge_count", 1},
-                                                   });
+                                                 {"workspace_id", source_workspace.workspace_id},
+                                                 {"node_count", 2},
+                                                 {"edge_count", 1},
+                                             });
 
       std::vector<aw::store::DesktopNodeRow> source_nodes;
       if (!source_api.ListDesktopNodes(source_workspace.workspace_id, &source_nodes, &err))
@@ -4982,10 +4981,8 @@ namespace aw::runner
       }
       const auto action_event_count = std::count_if(
           events.begin(), events.end(), [](const integrations::AgentAuditEvent &event)
-          {
-            return event.entry.is_object() &&
-                   event.entry.value("kind", std::string()) == "agent.action";
-          });
+          { return event.entry.is_object() &&
+                   event.entry.value("kind", std::string()) == "agent.action"; });
       if (action_event_count < 4)
       {
         fail("insufficient agent.action events recorded");
@@ -6551,7 +6548,8 @@ namespace aw::runner
         {"link-open-here", "Link Open Mode: Open Here"},
     };
 
-    auto lower_ascii = [](const std::string &input) {
+    auto lower_ascii = [](const std::string &input)
+    {
       std::string out = input;
       std::transform(out.begin(), out.end(), out.begin(),
                      [](unsigned char c)
@@ -6559,7 +6557,8 @@ namespace aw::runner
       return out;
     };
 
-    auto trim_ascii = [](const std::string &input) {
+    auto trim_ascii = [](const std::string &input)
+    {
       size_t start = 0;
       while (start < input.size() && std::isspace(static_cast<unsigned char>(input[start])))
       {
@@ -6573,7 +6572,8 @@ namespace aw::runner
       return input.substr(start, end - start);
     };
 
-    auto starts_with_ci = [&](const std::string &text, const std::string &prefix) {
+    auto starts_with_ci = [&](const std::string &text, const std::string &prefix)
+    {
       const auto text_l = lower_ascii(text);
       const auto prefix_l = lower_ascii(prefix);
       if (prefix_l.size() > text_l.size())
@@ -6583,7 +6583,8 @@ namespace aw::runner
       return text_l.compare(0, prefix_l.size(), prefix_l) == 0;
     };
 
-    auto is_likely_url = [&](const std::string &input) {
+    auto is_likely_url = [&](const std::string &input)
+    {
       const auto raw = trim_ascii(input);
       if (raw.empty())
       {
@@ -6792,7 +6793,8 @@ namespace aw::runner
       }
     }
 
-    auto require = [&](bool condition, const std::string &tag) {
+    auto require = [&](bool condition, const std::string &tag)
+    {
       if (!condition)
       {
         ok = false;
@@ -6870,7 +6872,8 @@ namespace aw::runner
       }
     }
 
-    auto require = [&](bool condition, const std::string &tag) {
+    auto require = [&](bool condition, const std::string &tag)
+    {
       if (!condition)
       {
         ok = false;
@@ -6956,7 +6959,8 @@ namespace aw::runner
       }
     }
 
-    auto require = [&](bool condition, const std::string &tag) {
+    auto require = [&](bool condition, const std::string &tag)
+    {
       if (!condition)
       {
         ok = false;
@@ -7079,7 +7083,8 @@ namespace aw::runner
       }
     }
 
-    auto require = [&](bool condition, const std::string &tag) {
+    auto require = [&](bool condition, const std::string &tag)
+    {
       if (!condition)
       {
         ok = false;
@@ -7100,6 +7105,12 @@ namespace aw::runner
               "browser_id_map_present");
       require(main_window_cc.find("OnBrowserDestroyed(resolved_pane_id, browser)") != std::string::npos,
               "identity_close_routing_present");
+      require(main_window_cc.find("TryCloseBrowser()") != std::string::npos,
+              "try_close_browser_present");
+      require(main_window_cc.find("WM_NCDESTROY") != std::string::npos,
+              "wm_ncdestroy_present");
+      require(main_window_cc.find("PostQuitMessage(0)") == std::string::npos,
+              "post_quit_removed");
       require(main_window_cc.find("CreateLiveBrowser must run on UI thread") != std::string::npos,
               "ui_thread_guard_present");
       require(manager_cc.find("ignored stale callback") != std::string::npos,
@@ -7115,7 +7126,8 @@ namespace aw::runner
       int active_closed = 0;
     } runtime;
 
-    auto on_close = [&](int browser_id, const std::string &pane_hint) {
+    auto on_close = [&](int browser_id, const std::string &pane_hint)
+    {
       std::string resolved = pane_hint;
       auto by_id = runtime.browser_to_pane.find(browser_id);
       if (by_id != runtime.browser_to_pane.end())
@@ -8686,6 +8698,16 @@ namespace aw::runner
       Finish(false, reason);
     }
 
+    void DestroyHostWindowIfNeeded()
+    {
+      auto hwnd = hwnd_;
+      if (hwnd && IsWindow(hwnd))
+      {
+        DestroyWindow(hwnd);
+      }
+      hwnd_ = nullptr;
+    }
+
     CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
                                             const std::string & /*env_id*/,
                                             const CefRect &bounds,
@@ -8819,12 +8841,6 @@ namespace aw::runner
         }
       }
 
-      auto hwnd = hwnd_;
-      if (panes_.empty() && hwnd && IsWindow(hwnd))
-      {
-        DestroyWindow(hwnd);
-        hwnd_ = nullptr;
-      }
       if (!finished_ && !expected)
       {
         Finish(false, "live browser closed unexpectedly");
@@ -9069,11 +9085,6 @@ namespace aw::runner
       }
       spdlog::default_logger()->flush();
       live_manager_.DetachAll();
-      if (panes_.empty() && hwnd_ && IsWindow(hwnd_))
-      {
-        DestroyWindow(hwnd_);
-        hwnd_ = nullptr;
-      }
       if (panes_.empty())
       {
         MaybeNotifyDone();
@@ -9087,8 +9098,7 @@ namespace aw::runner
                     {
                       return;
                     }
-                    self->MaybeNotifyDone();
-                  });
+                    self->MaybeNotifyDone(); });
     }
 
     void MaybeNotifyDone()
@@ -9370,7 +9380,8 @@ namespace aw::runner
                                               { selfcheck->Abort("livepane selfcheck timed out"); }),
                        30000);
     CefRunMessageLoop();
-    CefShutdown();
+    selfcheck->DestroyHostWindowIfNeeded();
+    selfcheck = nullptr;
     CefShutdown();
     const bool ok = result.ok;
     if (!ok)
@@ -10228,8 +10239,7 @@ namespace aw::runner
           browser->GetHost()->CloseBrowser(true);
         }
       }));
-      tracker.WaitForClosed(10000);
-    });
+      tracker.WaitForClosed(10000); });
 
     CefRunMessageLoop();
     orchestrator.join();
@@ -12396,5 +12406,3 @@ int wmain(int argc, wchar_t *argv[])
   aw::runner::PrintUsage();
   return 2;
 }
-
-
