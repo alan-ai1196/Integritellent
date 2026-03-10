@@ -141,6 +141,7 @@ namespace aw
     void ProcessExternalCommands();
     void DispatchExternalOpenUrl(const std::string &url);
     void SendUiEvent(const std::string &event_name, const std::string &payload_json);
+    void NotifyLiveStateChanged(const std::string &pane_id, bool removed = false);
     void PersistExternalOpenUrl(const std::string &url);
     void ActivateWindow();
     CefRefPtr<CefRequestContext> GetOrCreateEnvRequestContext(const std::string &env_id);

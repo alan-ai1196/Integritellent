@@ -101,6 +101,22 @@ namespace aw
       return scheme == "http" || scheme == "https";
     }
 
+    nlohmann::json LivePaneStateToJson(const LivePaneState &state)
+    {
+      nlohmann::json out;
+      out["attached"] = state.attached;
+      out["pane_id"] = state.pane_id.empty() ? nullptr : nlohmann::json(state.pane_id);
+      out["tab_id"] = state.tab_id.empty() ? nullptr : nlohmann::json(state.tab_id);
+      out["url"] = state.url.empty() ? nullptr : nlohmann::json(state.url);
+      out["title"] = state.title.empty() ? nullptr : nlohmann::json(state.title);
+      out["can_back"] = state.can_back;
+      out["can_forward"] = state.can_forward;
+      out["loading"] = state.loading;
+      out["attached_count"] = state.attached_count;
+      out["attach_generation"] = state.attach_generation;
+      return out;
+    }
+
   } // namespace
 
   MainWindow::MainWindow(AppStartupConfig config) : config_(std::move(config))
@@ -357,6 +373,7 @@ namespace aw
       const int browser_id = browser->GetIdentifier();
       live_browser_id_to_pane_[browser_id] = pane_id;
       live_active_browser_id_by_pane_[pane_id] = browser_id;
+      NotifyLiveStateChanged(pane_id);
     }
     ResizeBrowsers();
   }
@@ -413,6 +430,7 @@ namespace aw
         {
           live_handlers_.erase(resolved_pane_id);
         }
+        NotifyLiveStateChanged(resolved_pane_id, true);
       }
     }
 
@@ -430,6 +448,7 @@ namespace aw
     else if (live_manager_ && !pane_id.empty())
     {
       live_manager_->OnTitleChange(pane_id, title);
+      NotifyLiveStateChanged(pane_id);
     }
   }
 
@@ -444,6 +463,7 @@ namespace aw
     if (live_manager_ && !pane_id.empty())
     {
       live_manager_->OnAddressChange(pane_id, url);
+      NotifyLiveStateChanged(pane_id);
     }
   }
 
@@ -469,6 +489,7 @@ namespace aw
     if (live_manager_ && !pane_id.empty())
     {
       live_manager_->OnLoadStateChange(pane_id, is_loading, can_go_back, can_go_forward);
+      NotifyLiveStateChanged(pane_id);
     }
   }
 
@@ -766,6 +787,37 @@ namespace aw
     args->SetString(0, event_name);
     args->SetString(1, payload_json);
     frame->SendProcessMessage(PID_RENDERER, message);
+  }
+
+  void MainWindow::NotifyLiveStateChanged(const std::string &pane_id, bool removed)
+  {
+    if (pane_id.empty())
+    {
+      return;
+    }
+
+    nlohmann::json payload;
+    payload["pane_id"] = pane_id;
+
+    if (!removed && live_manager_)
+    {
+      const auto state = live_manager_->GetState(pane_id);
+      if (state)
+      {
+        payload["state"] = LivePaneStateToJson(*state);
+      }
+      else
+      {
+        removed = true;
+      }
+    }
+
+    if (removed)
+    {
+      payload["removed"] = true;
+    }
+
+    SendUiEvent("live-state-changed", payload.dump());
   }
 
   void MainWindow::OnPopupRequested(const std::string &opener_pane_id,

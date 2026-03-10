@@ -39,6 +39,28 @@ export type NativeExternalOpenUrlMessage = {
   };
 };
 
+export type NativeLiveStatePayload = {
+  attached?: boolean;
+  pane_id?: string | null;
+  tab_id?: string | null;
+  url?: string | null;
+  title?: string | null;
+  can_back?: boolean;
+  can_forward?: boolean;
+  loading?: boolean;
+  attached_count?: number;
+  attach_generation?: number;
+};
+
+export type NativeLiveStateChangedMessage = {
+  type: "live-state-changed";
+  payload: {
+    pane_id?: string;
+    removed?: boolean;
+    state?: NativeLiveStatePayload;
+  };
+};
+
 export type NativeUnknownUiMessage = {
   type: string;
   payload?: unknown;
@@ -48,7 +70,8 @@ export type NativeKnownUiMessage =
   | NativeAppExitCacheMessage
   | NativePopupOpenUrlMessage
   | NativeLinkClickOpenUrlMessage
-  | NativeExternalOpenUrlMessage;
+  | NativeExternalOpenUrlMessage
+  | NativeLiveStateChangedMessage;
 
 export type NativeUiMessage = NativeKnownUiMessage | NativeUnknownUiMessage;
 

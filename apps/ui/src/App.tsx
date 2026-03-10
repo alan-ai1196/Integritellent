@@ -28,6 +28,7 @@ import {
   type NativeAppExitCacheMessage,
   type NativeExternalOpenUrlMessage,
   type NativeLinkClickOpenUrlMessage,
+  type NativeLiveStateChangedMessage,
   type NativePopupOpenUrlMessage,
   type NativeUiMessage,
 } from "./lib/nativeBridge";
@@ -1687,86 +1688,78 @@ export function App() {
 
   useEffect(() => {
     return subscribeNativeMessages((message: NativeUiMessage) => {
-      if (message.type !== "app-exit-cache") {
-        return;
-      }
-      const detail = (message as NativeAppExitCacheMessage).payload;
-      const paneId = typeof detail?.pane_id === "string" ? detail?.pane_id : "";
-      const tabId = typeof detail?.tab_id === "string" ? detail?.tab_id : "";
-      const liveTab = tabId
-        ? workbenchTabs.find((row) => row.tab_id === tabId)
-        : null;
-      void (async () => {
-        try {
-          if (paneId && liveTab) {
-            await startOfflineCache(liveTab, "app_exit", { paneId });
+      if (message.type === "app-exit-cache") {
+        const detail = (message as NativeAppExitCacheMessage).payload;
+        const paneId = typeof detail?.pane_id === "string" ? detail?.pane_id : "";
+        const tabId = typeof detail?.tab_id === "string" ? detail?.tab_id : "";
+        const liveTab = tabId
+          ? workbenchTabs.find((row) => row.tab_id === tabId)
+          : null;
+        void (async () => {
+          try {
+            if (paneId && liveTab) {
+              await startOfflineCache(liveTab, "app_exit", { paneId });
+            }
+          } finally {
+            await nativeCall("app.requestExit", {});
           }
-        } finally {
-          await nativeCall("app.requestExit", {});
-        }
-      })();
-    });
-  }, [workbenchTabs]);
+        })();
+        return;
+      }
 
-  useEffect(() => {
-    return subscribeNativeMessages((message: NativeUiMessage) => {
-      if (message.type !== "popup-open-url") {
-        return;
-      }
-      const detail = (message as NativePopupOpenUrlMessage).payload;
-      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
-      const openerPaneId =
-        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
-      if (!targetUrl) {
-        return;
-      }
-      void (async () => {
-        if (linkOpenMode === "here" && openerPaneId) {
-          await openPopupInCurrentPane(targetUrl, openerPaneId);
+      if (message.type === "popup-open-url" || message.type === "link-click-open-url") {
+        const detail =
+          message.type === "popup-open-url"
+            ? (message as NativePopupOpenUrlMessage).payload
+            : (message as NativeLinkClickOpenUrlMessage).payload;
+        const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
+        const openerPaneId =
+          typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
+        const anchorTextRaw =
+          message.type === "link-click-open-url"
+            ? (detail as NativeLinkClickOpenUrlMessage["payload"]).anchor_text
+            : undefined;
+        const anchorText =
+          typeof anchorTextRaw === "string"
+            ? anchorTextRaw.trim()
+            : "";
+        if (!targetUrl) {
           return;
         }
-        const openerPane =
-          panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
-          workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
-          null;
-        const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
-        if (created && openerPane) {
-          await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, "");
-        }
-      })();
-    });
-  }, [activeWorkspaceId, workbenchPanes, workbenchTabs, linkOpenMode]);
+        void (async () => {
+          if (linkOpenMode === "here" && openerPaneId) {
+            await openPopupInCurrentPane(targetUrl, openerPaneId);
+            return;
+          }
+          const openerPane =
+            panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+            workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+            null;
+          const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
+          if (created && openerPane) {
+            await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, anchorText);
+          }
+        })();
+        return;
+      }
 
-  useEffect(() => {
-    return subscribeNativeMessages((message: NativeUiMessage) => {
-      if (message.type !== "link-click-open-url") {
+      if (message.type === "external-open-url") {
+        const payload = (message as NativeExternalOpenUrlMessage).payload;
+        const url =
+          payload && typeof payload.url === "string"
+            ? payload.url.trim()
+            : "";
+        if (url) {
+          void openUrlFromExternal(url);
+        }
         return;
       }
-      const detail = (message as NativeLinkClickOpenUrlMessage).payload;
-      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
-      if (!targetUrl) {
-        return;
+
+      if (message.type === "live-state-changed") {
+        applyLiveStateMessage(message as NativeLiveStateChangedMessage);
       }
-      const openerPaneId =
-        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
-      const anchorText =
-        typeof detail.anchor_text === "string" ? detail.anchor_text.trim() : "";
-      void (async () => {
-        if (linkOpenMode === "here" && openerPaneId) {
-          await openPopupInCurrentPane(targetUrl, openerPaneId);
-          return;
-        }
-        const openerPane =
-          panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
-          workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
-          null;
-        const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
-        if (created && openerPane) {
-          await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, anchorText);
-        }
-      })();
     });
-  }, [linkOpenMode, workbenchPanes, workbenchTabs, desktopNodes, desktopEdges]);
+  }, [activeTabId, activeWorkspaceId, linkOpenMode, workbenchPanes, workbenchTabs, workspaces.length]);
 
   useEffect(() => {
     if (!paneIconMenu) return;
@@ -1776,36 +1769,6 @@ export function App() {
       window.removeEventListener("mousedown", handleDown);
     };
   }, [paneIconMenu]);
-
-  useEffect(() => {
-    return subscribeNativeMessages((message: NativeUiMessage) => {
-      if (message.type !== "external-open-url") {
-        return;
-      }
-      const payload = (message as NativeExternalOpenUrlMessage).payload;
-      const url =
-        payload && typeof payload.url === "string"
-          ? payload.url.trim()
-          : "";
-      if (url) {
-        void openUrlFromExternal(url);
-      }
-    });
-  }, [activeTabId, activeWorkspaceId, workbenchPanes, workspaces.length]);
-
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      if (!alive) return;
-      await refreshLiveState({ silent: true });
-    };
-    const id = window.setInterval(tick, 800);
-    void tick();
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, []);
 
   useEffect(() => {
     panesRef.current = workbenchPanes;
@@ -2606,6 +2569,54 @@ export function App() {
     return next;
   }
 
+  function upsertLiveStateLocal(state?: LivePaneState | null) {
+    const normalized = normalizeLiveState(state);
+    if (!normalized.pane_id) {
+      return;
+    }
+    setLiveStates((prev) => ({
+      ...prev,
+      [normalized.pane_id as string]: normalized,
+    }));
+  }
+
+  function clearLiveStateLocal(paneId: string) {
+    if (!paneId) {
+      return;
+    }
+    liveAttachPendingRef.current.delete(paneId);
+    liveBoundsPendingRef.current.delete(paneId);
+    liveBoundsInFlightRef.current.delete(paneId);
+    delete liveBoundsLastSentKeyRef.current[paneId];
+    delete liveScrollRestoreRef.current[paneId];
+    setLiveStates((prev) => {
+      if (!(paneId in prev)) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next[paneId];
+      return next;
+    });
+  }
+
+  function applyLiveStateMessage(message: NativeLiveStateChangedMessage) {
+    const payload = message.payload;
+    const paneId = typeof payload?.pane_id === "string" ? payload.pane_id : "";
+    if (!paneId) {
+      return;
+    }
+    if (payload.removed) {
+      clearLiveStateLocal(paneId);
+      return;
+    }
+    if (payload.state && typeof payload.state === "object") {
+      upsertLiveStateLocal({
+        ...payload.state,
+        pane_id: payload.state.pane_id ?? paneId,
+      } as LivePaneState);
+    }
+  }
+
   function getOfflineArtifacts(tab?: WorkbenchTab | null) {
     if (!tab || !tab.offline_artifacts || typeof tab.offline_artifacts !== "object") {
       return null;
@@ -2922,7 +2933,6 @@ export function App() {
       const route = parseNavigablePaneRoute(created.tab.url_last);
       if (isWebPaneRoute(route)) {
         await attachLive(created.pane, { url: created.tab.url_last, silent: true });
-        await refreshLiveState({ silent: true });
       }
     }
   }
@@ -2973,27 +2983,6 @@ export function App() {
     return callLive<T>(method, { pane_id: paneId, ...(params ?? {}) }, opts);
   }
 
-  async function refreshLiveState(opts?: { silent?: boolean }) {
-    const resp = await callLive<LiveStateResponse>("live.getState", {}, {
-      timeoutMs: 2000,
-      silent: opts?.silent ?? false
-    });
-    if (!resp) {
-      if (!opts?.silent) {
-        setLiveStates({});
-      }
-      return;
-    }
-    if (resp.states) {
-      setLiveStates(normalizeLiveStates(resp.states));
-    } else if (resp.state && resp.state.pane_id) {
-      setLiveStates((prev) => ({
-        ...prev,
-        [resp.state!.pane_id as string]: normalizeLiveState(resp.state)
-      }));
-    }
-  }
-
   const LIVE_INSET_PX = 8;
 
   function getPaneBounds(paneId: string): { x: number; y: number; w: number; h: number } | null {
@@ -3032,12 +3021,14 @@ export function App() {
 
     liveBoundsInFlightRef.current.add(paneId);
     try {
-      await callLive(
+      const resp = await callLive(
         "live.setBounds",
         { pane_id: paneId, bounds },
         { timeoutMs: 2000, silent: true }
       );
-      liveBoundsLastSentKeyRef.current[paneId] = key;
+      if (resp) {
+        liveBoundsLastSentKeyRef.current[paneId] = key;
+      }
     } finally {
       liveBoundsInFlightRef.current.delete(paneId);
     }
@@ -3060,7 +3051,7 @@ export function App() {
   function queueAllLiveBoundsSync() {
     for (const [paneId, state] of Object.entries(liveStatesRef.current)) {
       if (state?.attached) {
-        if (closingPanesRef.current.has(paneId)) return;
+        if (closingPanesRef.current.has(paneId)) continue;
         queueLiveBoundsSync(paneId);
       }
     }
@@ -3100,10 +3091,7 @@ export function App() {
     });
     if (!resp) return;
     if (resp.state?.pane_id) {
-      setLiveStates((prev) => ({
-        ...prev,
-        [resp.state!.pane_id as string]: normalizeLiveState(resp.state)
-      }));
+      upsertLiveStateLocal(resp.state);
     }
     setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "screenshot" }));
     setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
@@ -3124,12 +3112,21 @@ export function App() {
     }
     if (targetUrl && isWebPaneRoute(route)) {
       console.debug("ui:attach-live:navigate url=", route.normalized);
-      await callLive(
+      const navigateResp = await callLive(
         "live.navigate",
         { pane_id: pane.pane_id, url: route.normalized },
         { timeoutMs: 5000, silent: true }
       );
-      await refreshLiveState({ silent: true });
+      if (navigateResp) {
+        upsertLiveStateLocal({
+          ...(liveStatesRef.current[pane.pane_id] ?? resp.state ?? null),
+          attached: true,
+          pane_id: pane.pane_id,
+          tab_id: pane.tab_id,
+          url: route.normalized,
+          loading: true,
+        } as LivePaneState);
+      }
     }
     console.debug("ui:attach-live:done");
   }
@@ -3161,8 +3158,11 @@ export function App() {
         await startOfflineCache(tab, "live_detach", { paneId });
       }
     }
-    await callLive("live.detach", { pane_id: paneId });
-    await refreshLiveState({ silent: true });
+    const detached = await callLive("live.detach", { pane_id: paneId });
+    if (!detached) {
+      return;
+    }
+    clearLiveStateLocal(paneId);
     if (prevState?.tab_id) {
       const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
       const artifacts = getOfflineArtifacts(tab);
@@ -3201,7 +3201,14 @@ export function App() {
       url: route.normalized
     });
     if (!resp) return;
-    await refreshLiveState({ silent: true });
+    upsertLiveStateLocal({
+      ...(state ?? null),
+      pane_id: paneId,
+      tab_id: state.tab_id,
+      attached: true,
+      url: route.normalized,
+      loading: true,
+    } as LivePaneState);
   }
 
   async function createWorkspace() {
@@ -4306,6 +4313,18 @@ export function App() {
     }
     const pane = panesRef.current.find((item) => item.pane_id === paneId) || null;
     const node = pane ? findDesktopNodeForPane(pane) : null;
+    const hadPreviewMode = Object.prototype.hasOwnProperty.call(panePreviewModes, paneId);
+    const prevPreviewMode = panePreviewModes[paneId];
+    const hadLiveState = Object.prototype.hasOwnProperty.call(liveStates, paneId);
+    const prevLiveState = liveStates[paneId];
+    const hadMaximized = Object.prototype.hasOwnProperty.call(maximizedPanes, paneId);
+    const prevMaximized = maximizedPanes[paneId];
+    const hadAutoLiveDisabled = Object.prototype.hasOwnProperty.call(
+      paneAutoLiveDisabled,
+      paneId
+    );
+    const prevAutoLiveDisabled = paneAutoLiveDisabled[paneId];
+    let paneDeleted = false;
 
     // 1)first marking as closing，block ensure/attach/bounds
     closingPanesRef.current.add(paneId);
@@ -4349,6 +4368,7 @@ export function App() {
         await markNodeEdgesBroken(node.node_id);
       }
       await nativeCall("desktop.deletePane", { pane_id: paneId });
+      paneDeleted = true;
       if (node) {
         await nativeCall("vnext.applyAction", {
           action: {
@@ -4356,10 +4376,32 @@ export function App() {
             node_id: node.node_id,
           },
         });
+        setDesktopNodes((prev) => prev.filter((row) => row.node_id !== node?.node_id));
       }
-      setDesktopNodes((prev) => prev.filter((row) => row.node_id !== node?.node_id));
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
+      if (!paneDeleted && pane) {
+        setWorkbenchPanes((prev) => {
+          if (prev.some((row) => row.pane_id === pane.pane_id)) {
+            return prev;
+          }
+          return [...prev, pane].sort((a, b) => a.z_index - b.z_index);
+        });
+        if (hadPreviewMode) {
+          setPanePreviewModes((prev) => ({ ...prev, [paneId]: prevPreviewMode }));
+        }
+        if (hadLiveState) {
+          setLiveStates((prev) => ({ ...prev, [paneId]: prevLiveState }));
+        }
+        if (hadMaximized) {
+          setMaximizedPanes((prev) => ({ ...prev, [paneId]: prevMaximized }));
+        }
+        if (hadAutoLiveDisabled) {
+          setPaneAutoLiveDisabled((prev) => ({ ...prev, [paneId]: prevAutoLiveDisabled }));
+        }
+      }
+    } finally {
+      closingPanesRef.current.delete(paneId);
     }
   }
 
