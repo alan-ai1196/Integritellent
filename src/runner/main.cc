@@ -1375,6 +1375,78 @@ namespace aw::runner
     return result;
   }
 
+  bool PrepareSelfcheckRunRoot(const std::string &selfcheck_name,
+                               std::filesystem::path *base,
+                               std::string *error)
+  {
+    if (!base)
+    {
+      if (error)
+        *error = "selfcheck base output is null";
+      return false;
+    }
+
+    const auto run_id = selfcheck_name + "_" + std::to_string(GetCurrentProcessId()) +
+                        "_" + std::to_string(NowUnixMs());
+    *base = std::filesystem::temp_directory_path() / run_id;
+
+    try
+    {
+      aw::util::EnsureDir(*base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    return true;
+  }
+
+  bool ConfigureRunnerCefSettings(CefSettings *settings,
+                                  const std::filesystem::path &cache_dir,
+                                  std::string *error)
+  {
+    if (!settings)
+    {
+      if (error)
+        *error = "cef settings is null";
+      return false;
+    }
+
+    settings->no_sandbox = 1;
+    settings->windowless_rendering_enabled = 0;
+    settings->command_line_args_disabled = 0;
+    settings->multi_threaded_message_loop = 0;
+
+    try
+    {
+      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
+      CefString(&settings->resources_dir_path) = exe_dir.wstring();
+      const auto locales_dir = exe_dir / "locales";
+      if (std::filesystem::exists(locales_dir))
+      {
+        CefString(&settings->locales_dir_path) = locales_dir.wstring();
+      }
+      aw::util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    catch (...)
+    {
+      if (error)
+        *error = "failed to configure CEF settings";
+      return false;
+    }
+
+    CefString(&settings->cache_path) = cache_dir.wstring();
+    return true;
+  }
+
   struct ScopedEnvVar
   {
     std::wstring name;
@@ -9552,22 +9624,12 @@ namespace aw::runner
                             std::string *summary,
                             std::string *error)
   {
-    const auto run_id =
-        "livepane_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
-        std::to_string(NowUnixMs());
-    const auto base = std::filesystem::temp_directory_path() / run_id;
-    const auto base_w = base.wstring();
-
-    try
+    std::filesystem::path base;
+    if (!PrepareSelfcheckRunRoot("livepane_selfcheck", &base, error))
     {
-      aw::util::EnsureDir(base);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
       return false;
     }
+    const auto base_w = base.wstring();
 
     ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
 
@@ -9687,37 +9749,11 @@ namespace aw::runner
     worker->StopAndJoin();
 
     CefSettings settings;
-    settings.no_sandbox = 1;
-    settings.windowless_rendering_enabled = 0;
-    settings.command_line_args_disabled = 0;
-    settings.multi_threaded_message_loop = 0;
-
-    try
-    {
-      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
-      CefString(&settings.resources_dir_path) = exe_dir.wstring();
-      const auto locales_dir = exe_dir / "locales";
-      if (std::filesystem::exists(locales_dir))
-      {
-        CefString(&settings.locales_dir_path) = locales_dir.wstring();
-      }
-    }
-    catch (...)
-    {
-    }
-
     const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
-    try
+    if (!ConfigureRunnerCefSettings(&settings, cache_dir, error))
     {
-      aw::util::EnsureDir(cache_dir);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
       return false;
     }
-    CefString(&settings.cache_path) = cache_dir.wstring();
 
     if (!CefInitialize(main_args, settings, app, nullptr))
     {
@@ -10451,17 +10487,20 @@ namespace aw::runner
       return false;
     }
 
-    const auto run_id =
-        "native_bridge_dispatch_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
-        std::to_string(NowUnixMs());
-    const auto base = std::filesystem::temp_directory_path() / run_id;
+    std::filesystem::path base;
+    std::string run_root_error;
+    if (!PrepareSelfcheckRunRoot("native_bridge_dispatch_selfcheck", &base,
+                                 &run_root_error))
+    {
+      lines->push_back(std::string("error=native_bridge_tempdir_failed:") + run_root_error);
+      return false;
+    }
     const auto html_path = base / "native_bridge_dispatch_selfcheck.html";
     const auto cache_dir = base / "cef_cache";
     const auto base_w = base.wstring();
 
     try
     {
-      aw::util::EnsureDir(base);
       aw::util::EnsureDir(cache_dir);
     }
     catch (const std::exception &e)
@@ -10501,25 +10540,12 @@ namespace aw::runner
     ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
 
     CefSettings settings;
-    settings.no_sandbox = 1;
-    settings.windowless_rendering_enabled = 0;
-    settings.command_line_args_disabled = 0;
-    settings.multi_threaded_message_loop = 0;
-
-    try
+    std::string settings_error;
+    if (!ConfigureRunnerCefSettings(&settings, cache_dir, &settings_error))
     {
-      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
-      CefString(&settings.resources_dir_path) = exe_dir.wstring();
-      const auto locales_dir = exe_dir / "locales";
-      if (std::filesystem::exists(locales_dir))
-      {
-        CefString(&settings.locales_dir_path) = locales_dir.wstring();
-      }
+      lines->push_back(std::string("error=native_bridge_cef_settings_failed:") + settings_error);
+      return false;
     }
-    catch (...)
-    {
-    }
-    CefString(&settings.cache_path) = cache_dir.wstring();
 
     CefRefPtr<CefApp> app(new RunnerCefApp());
     if (!CefInitialize(CefMainArgs(GetModuleHandleW(nullptr)), settings, app, nullptr))
@@ -10828,22 +10854,12 @@ namespace aw::runner
                                std::string *report,
                                std::string *error)
   {
-    const auto run_id =
-        "quick_resume_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
-        std::to_string(NowUnixMs());
-    const auto base = std::filesystem::temp_directory_path() / run_id;
-    const auto base_w = base.wstring();
-
-    try
+    std::filesystem::path base;
+    if (!PrepareSelfcheckRunRoot("quick_resume_selfcheck", &base, error))
     {
-      aw::util::EnsureDir(base);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
       return false;
     }
+    const auto base_w = base.wstring();
 
     ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
     const auto log_dir = aw::util::GetAppDataDir() / "logs";
@@ -11052,38 +11068,12 @@ namespace aw::runner
     }
 
     CefSettings settings;
-    settings.no_sandbox = 1;
-    settings.windowless_rendering_enabled = 0;
-    settings.command_line_args_disabled = 0;
-    settings.multi_threaded_message_loop = 0;
-
-    try
-    {
-      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
-      CefString(&settings.resources_dir_path) = exe_dir.wstring();
-      const auto locales_dir = exe_dir / "locales";
-      if (std::filesystem::exists(locales_dir))
-      {
-        CefString(&settings.locales_dir_path) = locales_dir.wstring();
-      }
-    }
-    catch (...)
-    {
-    }
-
     const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
-    try
+    if (!ConfigureRunnerCefSettings(&settings, cache_dir, error))
     {
-      aw::util::EnsureDir(cache_dir);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
       worker->StopAndJoin();
       return false;
     }
-    CefString(&settings.cache_path) = cache_dir.wstring();
 
     if (!CefInitialize(main_args, settings, app, nullptr))
     {
