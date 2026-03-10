@@ -1,20 +1,9 @@
-const nodeTest: typeof import("node:test") = await import("node:test");
-const assert: typeof import("node:assert/strict") = await import("node:assert/strict");
+import { test, afterEach } from "node:test";
+import assert from "node:assert/strict";
 
-import { nativeCall, subscribeNativeMessages, type NativeUiMessage } from "../src/lib/nativeBridge.ts";
+const { nativeCall, subscribeNativeMessages } = await import("../src/lib/nativeBridge.ts");
 
-const { test } = nodeTest;
-
-type TestWindow = {
-  nativeBridge?: {
-    call?: (method: string, params?: unknown) => Promise<any>;
-    subscribe?: (listener: (message: NativeUiMessage) => void) => () => void;
-  };
-  setTimeout: typeof globalThis.setTimeout;
-  clearTimeout: typeof globalThis.clearTimeout;
-};
-
-function setTestWindow(windowValue: TestWindow) {
+function setTestWindow(windowValue) {
   Object.defineProperty(globalThis, "window", {
     configurable: true,
     writable: true,
@@ -22,8 +11,8 @@ function setTestWindow(windowValue: TestWindow) {
   });
 }
 
-nodeTest.afterEach(() => {
-  delete (globalThis as any).window;
+afterEach(() => {
+  delete globalThis.window;
 });
 
 test("subscribeNativeMessages falls back to noop when bridge is unavailable", () => {
@@ -41,7 +30,7 @@ test("subscribeNativeMessages falls back to noop when bridge is unavailable", ()
 });
 
 test("subscribeNativeMessages delegates to native bridge subscribe", () => {
-  const seen: NativeUiMessage[] = [];
+  const seen = [];
   let unsubscribed = false;
 
   setTestWindow({
@@ -70,7 +59,7 @@ test("subscribeNativeMessages delegates to native bridge subscribe", () => {
 });
 
 test("nativeCall forwards method and params to nativeBridge.call", async () => {
-  const invocations: Array<{ method: string; params: unknown }> = [];
+  const invocations = [];
 
   setTestWindow({
     nativeBridge: {
@@ -83,7 +72,7 @@ test("nativeCall forwards method and params to nativeBridge.call", async () => {
     clearTimeout: globalThis.clearTimeout,
   });
 
-  const result = await nativeCall<{ ok: boolean; echoed: unknown }>("ping", { value: 42 });
+  const result = await nativeCall("ping", { value: 42 });
 
   assert.deepEqual(invocations, [{ method: "ping", params: { value: 42 } }]);
   assert.deepEqual(result, { ok: true, echoed: { value: 42 } });

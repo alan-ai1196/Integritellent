@@ -4,10 +4,53 @@ type NativeCallOptions = {
   timeoutMs?: number;
 };
 
-export type NativeUiMessage<T = unknown> = {
-  type: string;
-  payload?: T;
+export type NativeAppExitCacheMessage = {
+  type: "app-exit-cache";
+  payload: {
+    tab_id?: string;
+    pane_id?: string;
+  };
 };
+
+export type NativePopupOpenUrlMessage = {
+  type: "popup-open-url";
+  payload: {
+    url?: string;
+    opener_pane_id?: string;
+    disposition?: string;
+    user_gesture?: boolean;
+  };
+};
+
+export type NativeLinkClickOpenUrlMessage = {
+  type: "link-click-open-url";
+  payload: {
+    url?: string;
+    opener_pane_id?: string;
+    anchor_text?: string;
+    source?: string;
+  };
+};
+
+export type NativeExternalOpenUrlMessage = {
+  type: "external-open-url";
+  payload: {
+    url?: string;
+  };
+};
+
+export type NativeUnknownUiMessage = {
+  type: string;
+  payload?: unknown;
+};
+
+export type NativeKnownUiMessage =
+  | NativeAppExitCacheMessage
+  | NativePopupOpenUrlMessage
+  | NativeLinkClickOpenUrlMessage
+  | NativeExternalOpenUrlMessage;
+
+export type NativeUiMessage = NativeKnownUiMessage | NativeUnknownUiMessage;
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   return new Promise((resolve, reject) => {

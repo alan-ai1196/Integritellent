@@ -22,7 +22,15 @@ import {
   type HitIcon,
   type HitPane,
 } from "./desktop/hitTest";
-import { nativeCall, subscribeNativeMessages, type NativeUiMessage } from "./lib/nativeBridge";
+import {
+  nativeCall,
+  subscribeNativeMessages,
+  type NativeAppExitCacheMessage,
+  type NativeExternalOpenUrlMessage,
+  type NativeLinkClickOpenUrlMessage,
+  type NativePopupOpenUrlMessage,
+  type NativeUiMessage,
+} from "./lib/nativeBridge";
 import { renderInternalPane } from "./routing/internalPages";
 import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
 import {
@@ -1678,11 +1686,11 @@ export function App() {
   }, [activeWorkspaceId]);
 
   useEffect(() => {
-    return subscribeNativeMessages((message: NativeUiMessage<any>) => {
+    return subscribeNativeMessages((message: NativeUiMessage) => {
       if (message.type !== "app-exit-cache") {
         return;
       }
-      const detail = message.payload as { tab_id?: string; pane_id?: string } | undefined;
+      const detail = (message as NativeAppExitCacheMessage).payload;
       const paneId = typeof detail?.pane_id === "string" ? detail?.pane_id : "";
       const tabId = typeof detail?.tab_id === "string" ? detail?.tab_id : "";
       const liveTab = tabId
@@ -1701,16 +1709,11 @@ export function App() {
   }, [workbenchTabs]);
 
   useEffect(() => {
-    return subscribeNativeMessages((message: NativeUiMessage<any>) => {
+    return subscribeNativeMessages((message: NativeUiMessage) => {
       if (message.type !== "popup-open-url") {
         return;
       }
-      const detail = (message.payload ?? {}) as {
-        url?: string;
-        opener_pane_id?: string;
-        disposition?: string;
-        user_gesture?: boolean;
-      };
+      const detail = (message as NativePopupOpenUrlMessage).payload;
       const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
       const openerPaneId =
         typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
@@ -1735,16 +1738,11 @@ export function App() {
   }, [activeWorkspaceId, workbenchPanes, workbenchTabs, linkOpenMode]);
 
   useEffect(() => {
-    return subscribeNativeMessages((message: NativeUiMessage<any>) => {
+    return subscribeNativeMessages((message: NativeUiMessage) => {
       if (message.type !== "link-click-open-url") {
         return;
       }
-      const detail = (message.payload ?? {}) as {
-        url?: string;
-        opener_pane_id?: string;
-        anchor_text?: string;
-        source?: string;
-      };
+      const detail = (message as NativeLinkClickOpenUrlMessage).payload;
       const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
       if (!targetUrl) {
         return;
@@ -1780,13 +1778,14 @@ export function App() {
   }, [paneIconMenu]);
 
   useEffect(() => {
-    return subscribeNativeMessages((message: NativeUiMessage<any>) => {
+    return subscribeNativeMessages((message: NativeUiMessage) => {
       if (message.type !== "external-open-url") {
         return;
       }
+      const payload = (message as NativeExternalOpenUrlMessage).payload;
       const url =
-        message.payload && typeof message.payload.url === "string"
-          ? message.payload.url.trim()
+        payload && typeof payload.url === "string"
+          ? payload.url.trim()
           : "";
       if (url) {
         void openUrlFromExternal(url);
