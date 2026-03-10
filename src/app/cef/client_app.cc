@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <optional>
 
+#include "app/cef/native_bridge_injection.h"
 #include "app/cef/message_names.h"
 #include "include/cef_command_line.h"
 #include "util/fs.h"
@@ -52,86 +53,12 @@ namespace aw
 
     void InjectNativeBridge(CefRefPtr<CefV8Context> context)
     {
-      static const char kBridgeJs[] = R"JS(
-(() => {
-  if (globalThis.nativeBridge) return;
-  const listeners = new Set();
-  const queued = [];
-
-  function dispatch(message) {
-    if (!message || typeof message.type !== "string" || !message.type) {
-      return;
-    }
-    if (listeners.size === 0) {
-      queued.push(message);
-      return;
-    }
-    for (const listener of Array.from(listeners)) {
-      try {
-        listener(message);
-      } catch (error) {
-        console.error("nativeBridge listener failed", error);
-      }
-    }
-  }
-
-  function call(method, params) {
-    return new Promise((resolve, reject) => {
-      const q = globalThis.cefQuery || globalThis.window?.cefQuery;
-      if (!q) {
-        reject(new Error("cefQuery unavailable (MessageRouter not injected)"));
-        return;
-      }
-      q({
-        request: JSON.stringify({ method, params: params ?? {} }),
-        onSuccess: (response) => {
-          try { resolve(JSON.parse(response)); }
-          catch { resolve(response); }
-        },
-        onFailure: (code, msg) => reject(new Error(msg || String(code)))
-      });
-    });
-  }
-
-  function subscribe(listener) {
-    if (typeof listener !== "function") {
-      throw new TypeError("nativeBridge.subscribe requires a function");
-    }
-    listeners.add(listener);
-    if (queued.length > 0) {
-      const pending = queued.splice(0, queued.length);
-      for (const message of pending) {
-        try {
-          listener(message);
-        } catch (error) {
-          console.error("nativeBridge queued listener failed", error);
-        }
-      }
-    }
-    return () => {
-      listeners.delete(listener);
-    };
-  }
-
-  function __dispatch(type, payloadJson) {
-    let payload = {};
-    if (typeof payloadJson === "string" && payloadJson.length > 0) {
-      try {
-        payload = JSON.parse(payloadJson);
-      } catch {
-        payload = { raw: payloadJson };
-      }
-    }
-    dispatch({ type, payload });
-  }
-
-  globalThis.nativeBridge = { call, subscribe, __dispatch };
-})();
-)JS";
+      static const std::string kBridgeJs =
+          cefipc::BuildNativeBridgeScript(cefipc::kAppNativeBridgeCallBody);
 
       CefRefPtr<CefV8Value> retval;
       CefRefPtr<CefV8Exception> exception;
-      context->Eval(kBridgeJs, "app://ui/native_bridge.js", 1, retval, exception);
+      context->Eval(kBridgeJs, cefipc::kAppNativeBridgeSourceUrl, 1, retval, exception);
     }
 
     class LinkCaptureV8Handler final : public CefV8Handler

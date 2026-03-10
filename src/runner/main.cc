@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/cef/native_bridge_injection.h"
 #include "app/cef/message_names.h"
 #include "app/cef/scheme_handler.h"
 #include "app/live_browser_manager.h"
@@ -8604,53 +8605,12 @@ namespace aw::runner
 
     static void InjectRunnerNativeBridge(CefRefPtr<CefV8Context> context)
     {
-      static const char kBridgeJs[] = R"JS(
-(() => {
-  if (globalThis.nativeBridge) return;
-  const listeners = new Set();
-  const queued = [];
-  function dispatch(message) {
-    if (!message || typeof message.type !== "string" || !message.type) {
-      return;
-    }
-    if (listeners.size === 0) {
-      queued.push(message);
-      return;
-    }
-    for (const listener of Array.from(listeners)) {
-      listener(message);
-    }
-  }
-  function subscribe(listener) {
-    if (typeof listener !== "function") {
-      throw new TypeError("nativeBridge.subscribe requires a function");
-    }
-    listeners.add(listener);
-    if (queued.length > 0) {
-      const pending = queued.splice(0, queued.length);
-      for (const message of pending) {
-        listener(message);
-      }
-    }
-    return () => listeners.delete(listener);
-  }
-  function __dispatch(type, payloadJson) {
-    let payload = {};
-    if (typeof payloadJson === "string" && payloadJson.length > 0) {
-      payload = JSON.parse(payloadJson);
-    }
-    dispatch({ type, payload });
-  }
-  function call() {
-    return Promise.reject(new Error("runner native bridge does not support call()"));
-  }
-  globalThis.nativeBridge = { call, subscribe, __dispatch };
-})();
-)JS";
+      static const std::string kBridgeJs =
+          cefipc::BuildNativeBridgeScript(cefipc::kRunnerNativeBridgeCallBody);
 
       CefRefPtr<CefV8Value> retval;
       CefRefPtr<CefV8Exception> exception;
-      context->Eval(kBridgeJs, "app://ui/runner_native_bridge.js", 1, retval, exception);
+      context->Eval(kBridgeJs, cefipc::kRunnerNativeBridgeSourceUrl, 1, retval, exception);
     }
 
     IMPLEMENT_REFCOUNTING(RunnerCefApp);
