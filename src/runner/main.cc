@@ -171,32 +171,32 @@ namespace aw::runner
     return std::nullopt;
   }
 
-#define AW_RUNNER_SELFHECK_FLAGS(X)                                                                     \
-  X(workspace_selfcheck, L"--workspace-selfcheck", "--workspace-selfcheck")                           \
-  X(node_migration_selfcheck, L"--node-migration-selfcheck", "--node-migration-selfcheck")           \
-  X(desktop_camera_selfcheck, L"--desktop-camera-selfcheck", "--desktop-camera-selfcheck")           \
-  X(desktop_perf_selfcheck, L"--desktop-perf-selfcheck", "--desktop-perf-selfcheck")                 \
-  X(icon_state_selfcheck, L"--icon-state-selfcheck", "--icon-state-selfcheck")                       \
-  X(dock_selfcheck, L"--dock-selfcheck", "--dock-selfcheck")                                         \
-  X(sidebar_absent_selfcheck, L"--sidebar-absent-selfcheck", "--sidebar-absent-selfcheck")           \
-  X(newtab_default_selfcheck, L"--newtab-default-selfcheck", "--newtab-default-selfcheck")           \
-  X(empty_workspace_auto_newtab_selfcheck,                                                             \
-    L"--empty-workspace-auto-newtab-selfcheck",                                                       \
-    "--empty-workspace-auto-newtab-selfcheck")                                                        \
-  X(graph_link_spawn_selfcheck, L"--graph-link-spawn-selfcheck", "--graph-link-spawn-selfcheck")     \
-  X(env_isolation_selfcheck, L"--env-isolation-selfcheck", "--env-isolation-selfcheck")             \
-  X(storage_gc_selfcheck, L"--storage-gc-selfcheck", "--storage-gc-selfcheck")                       \
-  X(snapshot_selfcheck, L"--snapshot-selfcheck", "--snapshot-selfcheck")                             \
-  X(share_selfcheck, L"--share-selfcheck", "--share-selfcheck")                                     \
-  X(indexer_selfcheck, L"--indexer-selfcheck", "--indexer-selfcheck")                               \
-  X(ui_ops_selfcheck, L"--ui-ops-selfcheck", "--ui-ops-selfcheck")                                   \
-  X(ui_freeze_selfcheck, L"--ui-freeze-selfcheck", "--ui-freeze-selfcheck")                         \
-  X(native_lifecycle_selfcheck, L"--native-lifecycle-selfcheck", "--native-lifecycle-selfcheck")     \
-  X(livepane_selfcheck, L"--livepane-selfcheck", "--livepane-selfcheck")                             \
-  X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")                 \
-  X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                                   \
-  X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                   \
-  X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                                   \
+#define AW_RUNNER_SELFHECK_FLAGS(X)                                                              \
+  X(workspace_selfcheck, L"--workspace-selfcheck", "--workspace-selfcheck")                      \
+  X(node_migration_selfcheck, L"--node-migration-selfcheck", "--node-migration-selfcheck")       \
+  X(desktop_camera_selfcheck, L"--desktop-camera-selfcheck", "--desktop-camera-selfcheck")       \
+  X(desktop_perf_selfcheck, L"--desktop-perf-selfcheck", "--desktop-perf-selfcheck")             \
+  X(icon_state_selfcheck, L"--icon-state-selfcheck", "--icon-state-selfcheck")                   \
+  X(dock_selfcheck, L"--dock-selfcheck", "--dock-selfcheck")                                     \
+  X(sidebar_absent_selfcheck, L"--sidebar-absent-selfcheck", "--sidebar-absent-selfcheck")       \
+  X(newtab_default_selfcheck, L"--newtab-default-selfcheck", "--newtab-default-selfcheck")       \
+  X(empty_workspace_auto_newtab_selfcheck,                                                       \
+    L"--empty-workspace-auto-newtab-selfcheck",                                                  \
+    "--empty-workspace-auto-newtab-selfcheck")                                                   \
+  X(graph_link_spawn_selfcheck, L"--graph-link-spawn-selfcheck", "--graph-link-spawn-selfcheck") \
+  X(env_isolation_selfcheck, L"--env-isolation-selfcheck", "--env-isolation-selfcheck")          \
+  X(storage_gc_selfcheck, L"--storage-gc-selfcheck", "--storage-gc-selfcheck")                   \
+  X(snapshot_selfcheck, L"--snapshot-selfcheck", "--snapshot-selfcheck")                         \
+  X(share_selfcheck, L"--share-selfcheck", "--share-selfcheck")                                  \
+  X(indexer_selfcheck, L"--indexer-selfcheck", "--indexer-selfcheck")                            \
+  X(ui_ops_selfcheck, L"--ui-ops-selfcheck", "--ui-ops-selfcheck")                               \
+  X(ui_freeze_selfcheck, L"--ui-freeze-selfcheck", "--ui-freeze-selfcheck")                      \
+  X(native_lifecycle_selfcheck, L"--native-lifecycle-selfcheck", "--native-lifecycle-selfcheck") \
+  X(livepane_selfcheck, L"--livepane-selfcheck", "--livepane-selfcheck")                         \
+  X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")             \
+  X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
+  X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
+  X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                               \
   X(single_instance_selfcheck, L"--single-instance-selfcheck", "--single-instance-selfcheck")
 
   struct Args
@@ -230,6 +230,38 @@ namespace aw::runner
       AW_RUNNER_SELFHECK_FLAGS(AW_RUNNER_SELFHECK_SPEC)
 #undef AW_RUNNER_SELFHECK_SPEC
   };
+
+  bool HasSelectedSelfcheck(const Args &args)
+  {
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      if (args.*(spec.member))
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  size_t CountSelectedSelfchecks(const Args &args)
+  {
+    size_t count = 0;
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      if (args.*(spec.member))
+      {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  bool HasNonSelfcheckCommandSelected(const Args &args)
+  {
+    return args.verify_pages || args.verify_indexer_daemon || args.workspace_repair ||
+           args.export_workspace.has_value() || args.import_workspace.has_value() ||
+           args.index_actions;
+  }
 
   Args ParseArgs(int argc, wchar_t *argv[])
   {
@@ -11643,19 +11675,14 @@ int wmain(int argc, wchar_t *argv[])
     aw::runner::PrintUsage();
     return 2;
   }
+  if (aw::runner::CountSelectedSelfchecks(args) > 1)
+  {
+    aw::runner::PrintUsage();
+    return 2;
+  }
   if (args.agent_audit_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
-        args.storage_gc_selfcheck || args.quick_resume_selfcheck ||
-        args.plugin_selfcheck || args.collab_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11680,17 +11707,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.collab_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
-        args.storage_gc_selfcheck || args.quick_resume_selfcheck ||
-        args.plugin_selfcheck || args.agent_audit_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11715,17 +11732,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.workspace_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11749,16 +11756,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.node_migration_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.desktop_camera_selfcheck || args.desktop_perf_selfcheck || args.icon_state_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11783,16 +11781,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.desktop_camera_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_perf_selfcheck || args.icon_state_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11817,15 +11806,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.desktop_perf_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11850,16 +11831,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.icon_state_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck || args.desktop_perf_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11884,16 +11856,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.dock_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck || args.desktop_perf_selfcheck ||
-        args.icon_state_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11918,6 +11881,11 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.sidebar_absent_selfcheck)
   {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
     std::string report;
     std::string err;
     if (!aw::runner::RunSidebarAbsentSelfcheck(args.out_dir, &report, &err))
@@ -11938,6 +11906,11 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.newtab_default_selfcheck)
   {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
     std::string report;
     std::string err;
     if (!aw::runner::RunNewtabDefaultSelfcheck(args.out_dir, &report, &err))
@@ -11958,6 +11931,11 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.empty_workspace_auto_newtab_selfcheck)
   {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
     std::string report;
     std::string err;
     if (!aw::runner::RunEmptyWorkspaceAutoNewtabSelfcheck(args.out_dir, &report, &err))
@@ -11978,15 +11956,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.graph_link_spawn_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12011,15 +11981,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.env_isolation_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12044,16 +12006,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.storage_gc_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck ||
-        args.env_isolation_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12078,14 +12031,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.snapshot_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12110,14 +12056,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.share_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12142,14 +12081,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.indexer_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12174,14 +12106,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.ui_ops_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12207,14 +12132,7 @@ int wmain(int argc, wchar_t *argv[])
 
   if (args.ui_freeze_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12239,14 +12157,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.native_lifecycle_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12271,14 +12182,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.livepane_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12303,15 +12207,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.quick_resume_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.plugin_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12336,14 +12232,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.plugin_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12368,14 +12257,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.single_instance_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.plugin_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12402,12 +12284,7 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+        args.import_workspace || aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12437,13 +12314,7 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.verify_indexer_daemon ||
         args.index_actions || args.export_workspace || args.import_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12461,13 +12332,8 @@ int wmain(int argc, wchar_t *argv[])
   if (args.verify_indexer_daemon)
   {
     if (args.verify_pages || args.index_actions ||
-        args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck ||
-        args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+        args.export_workspace || args.import_workspace || args.workspace_repair ||
+        aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12486,13 +12352,7 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12511,13 +12371,7 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12534,14 +12388,9 @@ int wmain(int argc, wchar_t *argv[])
 
   if (args.index_actions)
   {
-    if (args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
+    if (args.verify_pages || args.verify_indexer_daemon ||
         args.export_workspace || args.import_workspace || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+        aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -12561,18 +12410,8 @@ int wmain(int argc, wchar_t *argv[])
     printf("INDEX OK: %s\n", args.actions_path->string().c_str());
     return 0;
   }
-  if (!args.verify_pages &&
-      !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
-      !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck &&
-      !args.livepane_selfcheck && !args.node_migration_selfcheck &&
-      !args.desktop_camera_selfcheck &&
-      !args.icon_state_selfcheck &&
-      !args.dock_selfcheck &&
-      !args.graph_link_spawn_selfcheck &&
-      !args.env_isolation_selfcheck &&
-      !args.storage_gc_selfcheck &&
-      !args.quick_resume_selfcheck &&
-      !args.single_instance_selfcheck)
+  if (!aw::runner::HasSelectedSelfcheck(args) &&
+      !aw::runner::HasNonSelfcheckCommandSelected(args))
   {
     aw::runner::PrintUsage();
     return 2;
