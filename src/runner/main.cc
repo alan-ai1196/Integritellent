@@ -8870,6 +8870,98 @@ namespace aw::runner
     return DefWindowProcW(hwnd, message, wparam, lparam);
   }
 
+  class RunnerBrowserHarness
+  {
+  public:
+    bool CreateHostWindow(int width, int height, std::string *error)
+    {
+      hwnd_ = lifecycle_.Create(width, height);
+      if (hwnd_)
+      {
+        return true;
+      }
+      if (error)
+      {
+        *error = "failed to create hidden window";
+      }
+      return false;
+    }
+
+    HWND hwnd() const { return hwnd_; }
+
+    RunnerHostWindowLifecycle *lifecycle() { return &lifecycle_; }
+
+    void RequestShutdown(CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      lifecycle_.RequestShutdown(browser);
+    }
+
+    void RequestShutdownAsync(CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser]()
+                                         { lifecycle_.RequestShutdown(browser); }));
+    }
+
+    void RequestBrowserCloseAsync(CefRefPtr<CefBrowser> browser)
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser]()
+                                         { lifecycle_.RequestBrowserClose(browser); }));
+    }
+
+    bool CreateBrowserAsync(const CefRect &bounds,
+                            CefRefPtr<CefClient> client,
+                            const std::string &url)
+    {
+      if (!hwnd_ || !IsWindow(hwnd_))
+      {
+        return false;
+      }
+      CefPostTask(TID_UI, new LambdaTask([hwnd = hwnd_, bounds, client, url]()
+                                         {
+                                           CefWindowInfo info;
+                                           info.SetAsChild(hwnd, bounds);
+                                           CefBrowserSettings browser_settings;
+                                           CefBrowserHost::CreateBrowser(info, client, url,
+                                                                         browser_settings, nullptr, nullptr); }));
+      return true;
+    }
+
+    CefRefPtr<CefBrowser> CreateBrowserSync(const CefRect &bounds,
+                                            CefRefPtr<CefClient> client,
+                                            const std::string &url,
+                                            std::string *error)
+    {
+      if (!hwnd_ || !IsWindow(hwnd_))
+      {
+        if (error && error->empty())
+        {
+          *error = "runner browser harness window not ready";
+        }
+        return nullptr;
+      }
+      CefWindowInfo info;
+      info.SetAsChild(hwnd_, bounds);
+      CefBrowserSettings browser_settings;
+      auto browser = CefBrowserHost::CreateBrowserSync(
+          info, client, url, browser_settings, nullptr, nullptr);
+      if (!browser && error && error->empty())
+      {
+        *error = "failed to create runner browser";
+      }
+      return browser;
+    }
+
+    void DestroyHostWindowIfNeeded()
+    {
+      lifecycle_.DestroyHostWindowIfNeeded();
+      hwnd_ = nullptr;
+    }
+
+  private:
+    RunnerHostWindowLifecycle lifecycle_;
+    HWND hwnd_ = nullptr;
+  };
+
   class LivePaneSelfcheck;
 
   class LivePaneSelfcheckClient final : public CefClient,
@@ -8940,10 +9032,10 @@ namespace aw::runner
     {
       constexpr int kWidth = 1200;
       constexpr int kHeight = 800;
-      hwnd_ = lifecycle_.Create(kWidth, kHeight);
-      if (!hwnd_)
+      std::string error;
+      if (!browser_harness_.CreateHostWindow(kWidth, kHeight, &error))
       {
-        Finish(false, "failed to create hidden window");
+        Finish(false, error.empty() ? "failed to create hidden window" : error);
         return;
       }
       BeginSteps();
@@ -8956,13 +9048,12 @@ namespace aw::runner
 
     void DestroyHostWindowIfNeeded()
     {
-      lifecycle_.DestroyHostWindowIfNeeded();
-      hwnd_ = nullptr;
+      browser_harness_.DestroyHostWindowIfNeeded();
     }
 
     void RequestShutdown()
     {
-      lifecycle_.RequestShutdown();
+      browser_harness_.RequestShutdown();
     }
 
     void RequestShutdownAsync()
@@ -8977,7 +9068,7 @@ namespace aw::runner
                                             const CefRect &bounds,
                                             std::string *error) override
     {
-      if (!hwnd_ || !IsWindow(hwnd_))
+      if (!browser_harness_.hwnd() || !IsWindow(browser_harness_.hwnd()))
       {
         if (error)
           *error = "livepane selfcheck window not ready";
@@ -8990,13 +9081,8 @@ namespace aw::runner
         return existing->second.browser;
       }
 
-      CefWindowInfo win_info;
-      win_info.SetAsChild(hwnd_, bounds);
-
-      CefBrowserSettings browser_settings;
       auto client = new LivePaneSelfcheckClient(this, pane_id);
-      auto browser = CefBrowserHost::CreateBrowserSync(
-          win_info, client, "about:blank", browser_settings, nullptr, nullptr);
+      auto browser = browser_harness_.CreateBrowserSync(bounds, client, "about:blank", error);
       if (!browser)
       {
         if (error && error->empty())
@@ -9067,7 +9153,7 @@ namespace aw::runner
 
     void OnBrowserCreated(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
     {
-      lifecycle_.OnBrowserCreated(browser);
+      browser_harness_.lifecycle()->OnBrowserCreated(browser);
       auto it = panes_.find(pane_id);
       if (it == panes_.end())
       {
@@ -9080,7 +9166,7 @@ namespace aw::runner
 
     void OnBrowserBeforeClose(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
     {
-      lifecycle_.OnBrowserBeforeClose(browser);
+      browser_harness_.lifecycle()->OnBrowserBeforeClose(browser);
       std::string effective_pane_id = pane_id;
       const int browser_id = browser ? browser->GetIdentifier() : -1;
       if (browser_id > 0)
@@ -9392,8 +9478,7 @@ namespace aw::runner
     std::unordered_map<int, std::string> browser_id_to_pane_;
     std::unordered_map<std::string, int> active_browser_id_by_pane_;
     std::unordered_set<std::string> closing_panes_;
-    RunnerHostWindowLifecycle lifecycle_;
-    HWND hwnd_ = nullptr;
+    RunnerBrowserHarness browser_harness_;
     bool finished_ = false;
     bool notified_ = false;
   };
@@ -10051,10 +10136,16 @@ namespace aw::runner
     std::condition_variable cv;
     CefRefPtr<CefBrowser> browser;
     CefRefPtr<aw::bridge::DevToolsClient> devtools;
+    bool enable_devtools = false;
     bool created = false;
     bool loaded = false;
     bool closed = false;
     std::string title;
+
+    explicit BrowserTracker(bool enable_devtools_client = false)
+        : enable_devtools(enable_devtools_client)
+    {
+    }
 
     void ResetLoad()
     {
@@ -10066,7 +10157,10 @@ namespace aw::runner
     {
       std::lock_guard<std::mutex> lock(mu);
       browser = b;
-      devtools = new aw::bridge::DevToolsClient(b);
+      if (enable_devtools)
+      {
+        devtools = new aw::bridge::DevToolsClient(b);
+      }
       created = true;
       cv.notify_all();
     }
@@ -10410,101 +10504,23 @@ namespace aw::runner
       return false;
     }
 
-    struct RuntimeTracker
+    RunnerBrowserHarness browser_harness;
+    std::string browser_harness_error;
+    if (!browser_harness.CreateHostWindow(800, 600, &browser_harness_error))
     {
-      std::mutex mu;
-      std::condition_variable cv;
-      CefRefPtr<CefBrowser> browser;
-      bool created = false;
-      bool loaded = false;
-      bool closed = false;
-      std::string title;
+      lines->push_back("error=" + browser_harness_error);
+      CefShutdown();
+      return false;
+    }
 
-      void OnCreated(CefRefPtr<CefBrowser> value)
-      {
-        std::lock_guard<std::mutex> lock(mu);
-        browser = value;
-        created = true;
-        cv.notify_all();
-      }
-
-      void OnClosed()
-      {
-        std::lock_guard<std::mutex> lock(mu);
-        browser = nullptr;
-        closed = true;
-        cv.notify_all();
-      }
-
-      void OnLoad(bool is_loading)
-      {
-        if (is_loading)
-        {
-          return;
-        }
-        std::lock_guard<std::mutex> lock(mu);
-        loaded = true;
-        cv.notify_all();
-      }
-
-      void OnTitle(const std::string &value)
-      {
-        std::lock_guard<std::mutex> lock(mu);
-        title = value;
-        cv.notify_all();
-      }
-
-      bool WaitForCreated(int timeout_ms)
-      {
-        std::unique_lock<std::mutex> lock(mu);
-        return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]()
-                           { return created; });
-      }
-
-      bool WaitForLoaded(int timeout_ms)
-      {
-        std::unique_lock<std::mutex> lock(mu);
-        return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]()
-                           { return loaded; });
-      }
-
-      bool WaitForClosed(int timeout_ms)
-      {
-        std::unique_lock<std::mutex> lock(mu);
-        return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]()
-                           { return closed; });
-      }
-
-      bool WaitForTitle(const std::string &expected, int timeout_ms)
-      {
-        std::unique_lock<std::mutex> lock(mu);
-        return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]()
-                           { return title == expected; });
-      }
-
-      CefRefPtr<CefBrowser> browser_copy()
-      {
-        std::lock_guard<std::mutex> lock(mu);
-        return browser;
-      }
-
-      void ReleaseRefs()
-      {
-        std::lock_guard<std::mutex> lock(mu);
-        browser = nullptr;
-      }
-    };
-
-    RunnerHostWindowLifecycle lifecycle;
-    HWND hwnd = lifecycle.Create(800, 600);
-    RuntimeTracker tracker;
+    BrowserTracker tracker;
     class RuntimeUiDispatchClient final : public CefClient,
                                           public CefLifeSpanHandler,
                                           public CefDisplayHandler,
                                           public CefLoadHandler
     {
     public:
-      explicit RuntimeUiDispatchClient(RuntimeTracker *tracker,
+      explicit RuntimeUiDispatchClient(BrowserTracker *tracker,
                                        RunnerHostWindowLifecycle *lifecycle)
           : tracker_(tracker),
             browser_lifetime_(
@@ -10560,32 +10576,30 @@ namespace aw::runner
       }
 
     private:
-      RuntimeTracker *tracker_ = nullptr;
+      BrowserTracker *tracker_ = nullptr;
       RunnerSingleBrowserLifeSpan browser_lifetime_;
 
       IMPLEMENT_REFCOUNTING(RuntimeUiDispatchClient);
     };
 
-    CefRefPtr<RuntimeUiDispatchClient> client(new RuntimeUiDispatchClient(&tracker, &lifecycle));
+    CefRefPtr<RuntimeUiDispatchClient> client(new RuntimeUiDispatchClient(&tracker, browser_harness.lifecycle()));
     bool runtime_ok = true;
     std::string runtime_error;
 
     auto request_runtime_shutdown = [&](CefRefPtr<CefBrowser> browser = nullptr)
     {
-      CefPostTask(TID_UI, new LambdaTask([&lifecycle, browser]()
-                                         { lifecycle.RequestShutdown(browser); }));
+      browser_harness.RequestShutdownAsync(browser);
     };
 
     std::thread orchestrator([&]()
                              {
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        CefWindowInfo info;
-        info.SetAsChild(hwnd, CefRect(0, 0, 800, 600));
-        CefBrowserSettings browser_settings;
-        CefBrowserHost::CreateBrowser(info, client, file_url,
-                                      browser_settings, nullptr, nullptr);
-      }));
+      if (!browser_harness.CreateBrowserAsync(CefRect(0, 0, 800, 600), client, file_url))
+      {
+        runtime_ok = false;
+        runtime_error = "native_bridge_browser_create_failed";
+        browser_harness.RequestShutdownAsync();
+        return;
+      }
 
       if (!tracker.WaitForCreated(10000) || !tracker.WaitForLoaded(15000) ||
           !tracker.WaitForTitle("native-bridge-ready", 10000))
@@ -10632,7 +10646,7 @@ namespace aw::runner
     orchestrator.join();
     tracker.ReleaseRefs();
     client = nullptr;
-    lifecycle.DestroyHostWindowIfNeeded();
+    browser_harness.DestroyHostWindowIfNeeded();
     CefShutdown();
 
     if (!runtime_ok)
@@ -11179,11 +11193,20 @@ namespace aw::runner
                                     new aw::OfflineSchemeHandlerFactory(
                                         aw::util::GetAppDataDir()));
 
-    RunnerHostWindowLifecycle lifecycle;
-    HWND hwnd = lifecycle.Create(1200, 900);
+    RunnerBrowserHarness browser_harness;
+    std::string browser_harness_error;
+    if (!browser_harness.CreateHostWindow(1200, 900, &browser_harness_error))
+    {
+      if (error)
+        *error = browser_harness_error;
+      CefClearSchemeHandlerFactories();
+      worker->StopAndJoin();
+      CefShutdown();
+      return false;
+    }
 
-    BrowserTracker live;
-    CefRefPtr<BasicLoadClient> live_client(new BasicLoadClient(&live, &lifecycle));
+    BrowserTracker live(/*enable_devtools_client=*/true);
+    CefRefPtr<BasicLoadClient> live_client(new BasicLoadClient(&live, browser_harness.lifecycle()));
 
     std::string report_text;
     bool ok = true;
@@ -11191,8 +11214,7 @@ namespace aw::runner
 
     auto request_quick_resume_shutdown = [&](CefRefPtr<CefBrowser> browser = nullptr)
     {
-      CefPostTask(TID_UI, new LambdaTask([&lifecycle, browser]()
-                                         { lifecycle.RequestShutdown(browser); }));
+      browser_harness.RequestShutdownAsync(browser);
     };
 
     auto request_quick_resume_exit = [&]()
@@ -11204,21 +11226,19 @@ namespace aw::runner
 
     auto request_intermediate_close = [&](CefRefPtr<CefBrowser> browser)
     {
-      CefPostTask(TID_UI, new LambdaTask([&lifecycle, browser]()
-                                         { lifecycle.RequestBrowserClose(browser); }));
+      browser_harness.RequestBrowserCloseAsync(browser);
     };
 
     std::thread orchestrator([&]()
                              {
       spdlog::info("QuickResume: orchestrator start");
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        CefWindowInfo info;
-        info.SetAsChild(hwnd, CefRect(0, 0, 1200, 900));
-        CefBrowserSettings browser_settings;
-        CefBrowserHost::CreateBrowser(info, live_client, file_url,
-                                      browser_settings, nullptr, nullptr);
-      }));
+      if (!browser_harness.CreateBrowserAsync(CefRect(0, 0, 1200, 900), live_client, file_url))
+      {
+        failure = "live browser create failed";
+        ok = false;
+        request_quick_resume_shutdown();
+        return;
+      }
 
       if (!live.WaitForCreated(10000) || !live.WaitForLoaded(15000))
       {
@@ -11597,21 +11617,20 @@ namespace aw::runner
       live_client = nullptr;
 
       BrowserTracker preview;
-      CefRefPtr<OfflinePreviewClient> preview_client(new OfflinePreviewClient(&preview, &lifecycle));
+      CefRefPtr<OfflinePreviewClient> preview_client(new OfflinePreviewClient(&preview, browser_harness.lifecycle()));
 
       const std::string preview_url =
           "app://offline/" + ids.workspace_id + "/preview/" + ids.tab_id +
           "?y=" + std::to_string(scroll_y) +
           "&ratio=" + std::to_string(scroll_ratio);
 
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        CefWindowInfo info;
-        info.SetAsChild(hwnd, CefRect(0, 0, 1200, 900));
-        CefBrowserSettings browser_settings;
-        CefBrowserHost::CreateBrowser(info, preview_client, preview_url,
-                                      browser_settings, nullptr, nullptr);
-      }));
+      if (!browser_harness.CreateBrowserAsync(CefRect(0, 0, 1200, 900), preview_client, preview_url))
+      {
+        failure = "offline preview create failed";
+        ok = false;
+        request_quick_resume_shutdown();
+        return;
+      }
 
       if (!preview.WaitForCreated(10000) || !preview.WaitForLoaded(10000))
       {
@@ -11787,7 +11806,7 @@ namespace aw::runner
     CefRunMessageLoop();
     spdlog::info("QuickResume: message loop exit");
     orchestrator.join();
-    lifecycle.DestroyHostWindowIfNeeded();
+    browser_harness.DestroyHostWindowIfNeeded();
     CefClearSchemeHandlerFactories();
     worker->StopAndJoin();
     CefShutdown();
@@ -11816,7 +11835,6 @@ namespace aw::runner
     }
     return true;
   }
-
 }
 
 int wmain(int argc, wchar_t *argv[])
