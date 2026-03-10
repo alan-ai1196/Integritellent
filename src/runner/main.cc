@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "app/cef/message_names.h"
 #include "app/cef/scheme_handler.h"
 #include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
@@ -50,8 +51,10 @@
 #include "include/cef_file_util.h"
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"
+#include "include/cef_process_message.h"
 #include "include/cef_stream.h"
 #include "include/cef_task.h"
+#include "include/cef_v8.h"
 #include "include/cef_version.h"
 #include "include/cef_zip_reader.h"
 #include "nlohmann/json.hpp"
@@ -7042,6 +7045,8 @@ namespace aw::runner
     return std::nullopt;
   }
 
+  bool RunNativeBridgeDispatchRuntimeSelfcheck(std::vector<std::string> *lines);
+
   bool RunNativeLifecycleSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                                    std::string *report,
                                    std::string *error)
@@ -7170,6 +7175,12 @@ namespace aw::runner
       require(runtime.stale_ignored == 100, "stale_close_ignored_100x");
       require(runtime.active_closed == 100, "active_close_applied_100x");
       lines.push_back("stress_cycles=100");
+    }
+
+    if (ok && !RunNativeBridgeDispatchRuntimeSelfcheck(&lines))
+    {
+      ok = false;
+      lines[0] = "native_lifecycle_selfcheck=FAIL";
     }
 
     std::string report_text;
@@ -8490,7 +8501,8 @@ namespace aw::runner
     return aw::util::GetAppVersion();
   }
 
-  class RunnerCefApp final : public CefApp
+  class RunnerCefApp final : public CefApp,
+                             public CefRenderProcessHandler
   {
   public:
     void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override
@@ -8513,7 +8525,134 @@ namespace aw::runner
       }
     }
 
+    CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
+
+    void OnContextCreated(CefRefPtr<CefBrowser> /*browser*/,
+                          CefRefPtr<CefFrame> frame,
+                          CefRefPtr<CefV8Context> context) override
+    {
+      if (!frame || !frame->IsMain() || !ShouldInjectNativeBridge(frame->GetURL()))
+      {
+        return;
+      }
+      InjectRunnerNativeBridge(context);
+    }
+
+    bool OnProcessMessageReceived(CefRefPtr<CefBrowser> /*browser*/,
+                                  CefRefPtr<CefFrame> frame,
+                                  CefProcessId /*source_process*/,
+                                  CefRefPtr<CefProcessMessage> message) override
+    {
+      if (!message || message->GetName() != aw::cefipc::kUiEventMessageName ||
+          !frame || !ShouldInjectNativeBridge(frame->GetURL()))
+      {
+        return false;
+      }
+      auto context = frame->GetV8Context();
+      if (!context || !context->Enter())
+      {
+        return false;
+      }
+      bool handled = false;
+      do
+      {
+        auto global = context->GetGlobal();
+        if (!global)
+        {
+          break;
+        }
+        auto native_bridge = global->GetValue("nativeBridge");
+        if (!native_bridge || !native_bridge->IsObject())
+        {
+          break;
+        }
+        auto dispatch = native_bridge->GetValue("__dispatch");
+        if (!dispatch || !dispatch->IsFunction())
+        {
+          break;
+        }
+        auto args = message->GetArgumentList();
+        CefV8ValueList dispatch_args;
+        dispatch_args.push_back(CefV8Value::CreateString(args->GetString(0)));
+        dispatch_args.push_back(CefV8Value::CreateString(args->GetString(1)));
+        dispatch->ExecuteFunction(native_bridge, dispatch_args);
+        handled = true;
+      } while (false);
+      context->Exit();
+      return handled;
+    }
+
   private:
+    static bool ShouldInjectNativeBridge(const CefString &url)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      if (CefString(&parts.scheme) == "app" && CefString(&parts.host) == "ui")
+      {
+        return true;
+      }
+      if (CefString(&parts.scheme) != "file")
+      {
+        return false;
+      }
+      const auto lower = aw::util::ToLowerAscii(url.ToString());
+      return lower.find("native_bridge_dispatch_selfcheck.html") != std::string::npos;
+    }
+
+    static void InjectRunnerNativeBridge(CefRefPtr<CefV8Context> context)
+    {
+      static const char kBridgeJs[] = R"JS(
+(() => {
+  if (globalThis.nativeBridge) return;
+  const listeners = new Set();
+  const queued = [];
+  function dispatch(message) {
+    if (!message || typeof message.type !== "string" || !message.type) {
+      return;
+    }
+    if (listeners.size === 0) {
+      queued.push(message);
+      return;
+    }
+    for (const listener of Array.from(listeners)) {
+      listener(message);
+    }
+  }
+  function subscribe(listener) {
+    if (typeof listener !== "function") {
+      throw new TypeError("nativeBridge.subscribe requires a function");
+    }
+    listeners.add(listener);
+    if (queued.length > 0) {
+      const pending = queued.splice(0, queued.length);
+      for (const message of pending) {
+        listener(message);
+      }
+    }
+    return () => listeners.delete(listener);
+  }
+  function __dispatch(type, payloadJson) {
+    let payload = {};
+    if (typeof payloadJson === "string" && payloadJson.length > 0) {
+      payload = JSON.parse(payloadJson);
+    }
+    dispatch({ type, payload });
+  }
+  function call() {
+    return Promise.reject(new Error("runner native bridge does not support call()"));
+  }
+  globalThis.nativeBridge = { call, subscribe, __dispatch };
+})();
+)JS";
+
+      CefRefPtr<CefV8Value> retval;
+      CefRefPtr<CefV8Exception> exception;
+      context->Eval(kBridgeJs, "app://ui/runner_native_bridge.js", 1, retval, exception);
+    }
+
     IMPLEMENT_REFCOUNTING(RunnerCefApp);
   };
 
@@ -9718,6 +9857,8 @@ namespace aw::runner
     void OnClosed()
     {
       std::lock_guard<std::mutex> lock(mu);
+      browser = nullptr;
+      devtools = nullptr;
       closed = true;
       cv.notify_all();
     }
@@ -9737,6 +9878,7 @@ namespace aw::runner
     {
       std::lock_guard<std::mutex> lock(mu);
       title = value;
+      cv.notify_all();
     }
 
     bool WaitForCreated(int timeout_ms)
@@ -9763,6 +9905,14 @@ namespace aw::runner
                          { return closed; });
     }
 
+    bool WaitForTitle(const std::string &expected, int timeout_ms)
+    {
+      std::unique_lock<std::mutex> lock(mu);
+      return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                         [&]()
+                         { return title == expected; });
+    }
+
     CefRefPtr<CefBrowser> browser_copy()
     {
       std::lock_guard<std::mutex> lock(mu);
@@ -9773,6 +9923,13 @@ namespace aw::runner
     {
       std::lock_guard<std::mutex> lock(mu);
       return devtools;
+    }
+
+    void ReleaseRefs()
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      browser = nullptr;
+      devtools = nullptr;
     }
   };
 
@@ -9854,6 +10011,313 @@ namespace aw::runner
 
     IMPLEMENT_REFCOUNTING(BasicLoadClient);
   };
+
+  bool RunNativeBridgeDispatchRuntimeSelfcheck(std::vector<std::string> *lines)
+  {
+    if (!lines)
+    {
+      return false;
+    }
+
+    const auto run_id =
+        "native_bridge_dispatch_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto html_path = base / "native_bridge_dispatch_selfcheck.html";
+    const auto cache_dir = base / "cef_cache";
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+      aw::util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      lines->push_back(std::string("error=native_bridge_tempdir_failed:") + e.what());
+      return false;
+    }
+
+    const std::string html = R"HTML(<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>native-bridge-bootstrap</title></head>
+  <body>
+    <script>
+      window.addEventListener('DOMContentLoaded', () => {
+        if (!window.nativeBridge || typeof window.nativeBridge.subscribe !== 'function') {
+          document.title = 'native-bridge-missing';
+          return;
+        }
+        window.nativeBridge.subscribe((message) => {
+          if (message && message.type === 'native-selfcheck') {
+            document.title = `native-bridge-ok:${message.payload?.value ?? 'missing'}`;
+          }
+        });
+        document.title = 'native-bridge-ready';
+      });
+    </script>
+  </body>
+</html>)HTML";
+    std::string write_err;
+    if (!WriteFileToString(html_path, html, &write_err))
+    {
+      lines->push_back("error=native_bridge_write_ui_failed:" + write_err);
+      return false;
+    }
+    const auto file_url = PathToFileUrl(html_path);
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    CefSettings settings;
+    settings.no_sandbox = 1;
+    settings.windowless_rendering_enabled = 0;
+    settings.command_line_args_disabled = 0;
+    settings.multi_threaded_message_loop = 0;
+
+    try
+    {
+      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
+      CefString(&settings.resources_dir_path) = exe_dir.wstring();
+      const auto locales_dir = exe_dir / "locales";
+      if (std::filesystem::exists(locales_dir))
+      {
+        CefString(&settings.locales_dir_path) = locales_dir.wstring();
+      }
+    }
+    catch (...)
+    {
+    }
+    CefString(&settings.cache_path) = cache_dir.wstring();
+
+    CefRefPtr<CefApp> app(new RunnerCefApp());
+    if (!CefInitialize(CefMainArgs(GetModuleHandleW(nullptr)), settings, app, nullptr))
+    {
+      lines->push_back("error=native_bridge_cef_initialize_failed");
+      return false;
+    }
+
+    struct RuntimeTracker
+    {
+      std::mutex mu;
+      std::condition_variable cv;
+      CefRefPtr<CefBrowser> browser;
+      bool created = false;
+      bool loaded = false;
+      bool closed = false;
+      std::string title;
+
+      void OnCreated(CefRefPtr<CefBrowser> value)
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        browser = value;
+        created = true;
+        cv.notify_all();
+      }
+
+      void OnClosed()
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        browser = nullptr;
+        closed = true;
+        cv.notify_all();
+      }
+
+      void OnLoad(bool is_loading)
+      {
+        if (is_loading)
+        {
+          return;
+        }
+        std::lock_guard<std::mutex> lock(mu);
+        loaded = true;
+        cv.notify_all();
+      }
+
+      void OnTitle(const std::string &value)
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        title = value;
+        cv.notify_all();
+      }
+
+      bool WaitForCreated(int timeout_ms)
+      {
+        std::unique_lock<std::mutex> lock(mu);
+        return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]()
+                           { return created; });
+      }
+
+      bool WaitForLoaded(int timeout_ms)
+      {
+        std::unique_lock<std::mutex> lock(mu);
+        return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]()
+                           { return loaded; });
+      }
+
+      bool WaitForClosed(int timeout_ms)
+      {
+        std::unique_lock<std::mutex> lock(mu);
+        return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]()
+                           { return closed; });
+      }
+
+      bool WaitForTitle(const std::string &expected, int timeout_ms)
+      {
+        std::unique_lock<std::mutex> lock(mu);
+        return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&]()
+                           { return title == expected; });
+      }
+
+      CefRefPtr<CefBrowser> browser_copy()
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        return browser;
+      }
+
+      void ReleaseRefs()
+      {
+        std::lock_guard<std::mutex> lock(mu);
+        browser = nullptr;
+      }
+    };
+
+    HWND hwnd = CreateHiddenWindow(800, 600);
+    RuntimeTracker tracker;
+    class RuntimeUiDispatchClient final : public CefClient,
+                                          public CefLifeSpanHandler,
+                                          public CefDisplayHandler,
+                                          public CefLoadHandler
+    {
+    public:
+      explicit RuntimeUiDispatchClient(RuntimeTracker *tracker) : tracker_(tracker) {}
+
+      CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+      CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+      CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
+
+      void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
+      {
+        if (tracker_)
+        {
+          tracker_->OnCreated(browser);
+        }
+      }
+
+      void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
+      {
+        if (tracker_)
+        {
+          tracker_->OnClosed();
+        }
+        CefQuitMessageLoop();
+      }
+
+      void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/, const CefString &title) override
+      {
+        if (tracker_)
+        {
+          tracker_->OnTitle(title.ToString());
+        }
+      }
+
+      void OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
+                                bool isLoading,
+                                bool /*canGoBack*/,
+                                bool /*canGoForward*/) override
+      {
+        if (tracker_)
+        {
+          tracker_->OnLoad(isLoading);
+        }
+      }
+
+    private:
+      RuntimeTracker *tracker_ = nullptr;
+
+      IMPLEMENT_REFCOUNTING(RuntimeUiDispatchClient);
+    };
+
+    CefRefPtr<RuntimeUiDispatchClient> client(new RuntimeUiDispatchClient(&tracker));
+    bool runtime_ok = true;
+    std::string runtime_error;
+
+    std::thread orchestrator([&]()
+                             {
+      CefPostTask(TID_UI, new LambdaTask([&]()
+                                         {
+        CefWindowInfo info;
+        info.SetAsChild(hwnd, CefRect(0, 0, 800, 600));
+        CefBrowserSettings browser_settings;
+        CefBrowserHost::CreateBrowser(info, client, file_url,
+                                      browser_settings, nullptr, nullptr);
+      }));
+
+      if (!tracker.WaitForCreated(10000) || !tracker.WaitForLoaded(15000) ||
+          !tracker.WaitForTitle("native-bridge-ready", 10000))
+      {
+        runtime_ok = false;
+        runtime_error = "native_bridge_browser_failed_to_load";
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+
+      auto browser = tracker.browser_copy();
+      if (!browser)
+      {
+        runtime_ok = false;
+        runtime_error = "native_bridge_browser_missing";
+        CefPostTask(TID_UI, new LambdaTask([]()
+                                           { CefQuitMessageLoop(); }));
+        return;
+      }
+
+      CefPostTask(TID_UI, new LambdaTask([browser]()
+                                         {
+        auto frame = browser->GetMainFrame();
+        if (!frame)
+        {
+          return;
+        }
+        auto message = CefProcessMessage::Create(aw::cefipc::kUiEventMessageName);
+        auto args = message->GetArgumentList();
+        args->SetString(0, "native-selfcheck");
+        args->SetString(1, R"({"value":42})");
+        frame->SendProcessMessage(PID_RENDERER, message);
+      }));
+
+      if (!tracker.WaitForTitle("native-bridge-ok:42", 10000))
+      {
+        runtime_ok = false;
+        runtime_error = "native_bridge_title_not_observed";
+      }
+
+      CefPostTask(TID_UI, new LambdaTask([browser]()
+                                         {
+        if (browser && browser->GetHost())
+        {
+          browser->GetHost()->CloseBrowser(true);
+        }
+      }));
+      tracker.WaitForClosed(10000);
+    });
+
+    CefRunMessageLoop();
+    orchestrator.join();
+    tracker.ReleaseRefs();
+    client = nullptr;
+    DestroyWindow(hwnd);
+    CefShutdown();
+
+    if (!runtime_ok)
+    {
+      lines->push_back("error=" + runtime_error);
+      return false;
+    }
+
+    lines->push_back("browser_renderer_dispatch_runtime=true");
+    return true;
+  }
 
   class OfflinePreviewClient final : public CefClient,
                                      public CefLifeSpanHandler,
