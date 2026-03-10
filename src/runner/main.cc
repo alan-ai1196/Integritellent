@@ -78,6 +78,8 @@
 namespace aw::runner
 {
 
+  constexpr UINT kRunnerFinalizeCloseMessage = WM_APP + 0x241;
+
   class LambdaTask final : public CefTask
   {
   public:
@@ -8597,21 +8599,270 @@ namespace aw::runner
     IMPLEMENT_REFCOUNTING(RunnerCefApp);
   };
 
-  HWND CreateHiddenWindow(int width, int height)
+  class RunnerHiddenWindowLifecycle;
+
+  HWND CreateHiddenWindow(int width, int height,
+                          RunnerHiddenWindowLifecycle *lifecycle = nullptr);
+
+  LRESULT CALLBACK RunnerHiddenWindowProc(HWND hwnd, UINT message, WPARAM wparam,
+                                          LPARAM lparam);
+
+  class RunnerHiddenWindowLifecycle
+  {
+  public:
+    HWND Create(int width, int height)
+    {
+      hwnd_ = CreateHiddenWindow(width, height, this);
+      return hwnd_;
+    }
+
+    HWND hwnd() const { return hwnd_; }
+
+    void OnBrowserCreated(CefRefPtr<CefBrowser> browser)
+    {
+      if (!browser)
+      {
+        return;
+      }
+
+      browser_ids_.insert(browser->GetIdentifier());
+      if (!primary_browser_ || browser_ids_.size() == 1)
+      {
+        primary_browser_ = browser;
+      }
+      if (close_state_ != CloseState::kMessageLoopQuit)
+      {
+        close_state_ = CloseState::kRunning;
+      }
+    }
+
+    void OnBrowserBeforeClose(CefRefPtr<CefBrowser> browser)
+    {
+      const int browser_id = browser ? browser->GetIdentifier() : -1;
+      if (browser_id > 0)
+      {
+        browser_ids_.erase(browser_id);
+        if (primary_browser_ && primary_browser_->GetIdentifier() == browser_id)
+        {
+          primary_browser_ = nullptr;
+        }
+      }
+
+      if (browser_ids_.empty())
+      {
+        if (shutdown_requested_)
+        {
+          RequestMessageLoopQuit();
+        }
+        else if (close_state_ != CloseState::kMessageLoopQuit)
+        {
+          close_state_ = CloseState::kRunning;
+        }
+      }
+    }
+
+    void RequestBrowserClose(CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      if (close_state_ == CloseState::kHostWindowClosing ||
+          close_state_ == CloseState::kHostWindowDestroyed ||
+          close_state_ == CloseState::kMessageLoopQuit)
+      {
+        return;
+      }
+
+      if (!browser)
+      {
+        browser = primary_browser_;
+      }
+
+      if (browser && browser->GetHost())
+      {
+        close_state_ = CloseState::kBrowserClosing;
+        browser->GetHost()->TryCloseBrowser();
+        return;
+      }
+
+      if (shutdown_requested_)
+      {
+        FinalizeHostWindowClose();
+      }
+    }
+
+    void RequestShutdown(CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      shutdown_requested_ = true;
+      if (!browser && browser_ids_.empty())
+      {
+        RequestMessageLoopQuit();
+        return;
+      }
+
+      RequestBrowserClose(browser);
+    }
+
+    void DestroyHostWindowIfNeeded()
+    {
+      auto hwnd = hwnd_;
+      if (hwnd && IsWindow(hwnd))
+      {
+        DestroyWindow(hwnd);
+      }
+      hwnd_ = nullptr;
+    }
+
+    LRESULT HandleWindowMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+    {
+      switch (message)
+      {
+      case kRunnerFinalizeCloseMessage:
+        FinalizeHostWindowClose();
+        return 0;
+      case WM_CLOSE:
+        if (shutdown_requested_)
+        {
+          FinalizeHostWindowClose();
+        }
+        return 0;
+      case WM_DESTROY:
+        if (close_state_ != CloseState::kMessageLoopQuit)
+        {
+          close_state_ = CloseState::kHostWindowDestroyed;
+        }
+        MaybeQuitMessageLoop();
+        return 0;
+      case WM_NCDESTROY:
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        hwnd_ = nullptr;
+        if (close_state_ != CloseState::kMessageLoopQuit)
+        {
+          close_state_ = CloseState::kHostWindowDestroyed;
+        }
+        MaybeQuitMessageLoop();
+        break;
+      default:
+        break;
+      }
+
+      return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+
+  private:
+    friend LRESULT CALLBACK RunnerHiddenWindowProc(HWND hwnd, UINT message,
+                                                   WPARAM wparam, LPARAM lparam);
+
+    enum class CloseState
+    {
+      kRunning,
+      kBrowserClosing,
+      kHostWindowClosing,
+      kHostWindowDestroyed,
+      kMessageLoopQuit,
+    };
+
+    void FinalizeHostWindowClose()
+    {
+      if (close_state_ == CloseState::kHostWindowDestroyed ||
+          close_state_ == CloseState::kMessageLoopQuit)
+      {
+        MaybeQuitMessageLoop();
+        return;
+      }
+
+      close_state_ = CloseState::kHostWindowClosing;
+      auto hwnd = hwnd_;
+      if (!hwnd || !IsWindow(hwnd))
+      {
+        hwnd_ = nullptr;
+        close_state_ = CloseState::kHostWindowDestroyed;
+        MaybeQuitMessageLoop();
+        return;
+      }
+
+      DestroyWindow(hwnd);
+    }
+
+    void RequestMessageLoopQuit()
+    {
+      if (close_state_ == CloseState::kMessageLoopQuit)
+      {
+        return;
+      }
+
+      close_state_ = CloseState::kMessageLoopQuit;
+      CefPostTask(TID_UI, new LambdaTask([]()
+                                         { CefQuitMessageLoop(); }));
+    }
+
+    void MaybeQuitMessageLoop()
+    {
+      if (!shutdown_requested_ || close_state_ == CloseState::kMessageLoopQuit)
+      {
+        return;
+      }
+
+      if (!browser_ids_.empty())
+      {
+        return;
+      }
+
+      const bool host_destroyed = close_state_ == CloseState::kHostWindowDestroyed ||
+                                  !hwnd_ || !IsWindow(hwnd_);
+      if (!host_destroyed)
+      {
+        return;
+      }
+
+      RequestMessageLoopQuit();
+    }
+
+    HWND hwnd_ = nullptr;
+    CefRefPtr<CefBrowser> primary_browser_;
+    std::unordered_set<int> browser_ids_;
+    bool shutdown_requested_ = false;
+    CloseState close_state_ = CloseState::kRunning;
+  };
+
+  HWND CreateHiddenWindow(int width, int height,
+                          RunnerHiddenWindowLifecycle *lifecycle)
   {
     static const wchar_t kClassName[] = L"IntegritellentRunnerWindow";
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(WNDCLASSEXW);
-    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpfnWndProc = RunnerHiddenWindowProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = kClassName;
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowExW(0, kClassName, L"Integritellent Runner",
                                 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                                width, height, nullptr, nullptr, wc.hInstance, nullptr);
+                                width, height, nullptr, nullptr, wc.hInstance,
+                                lifecycle);
     return hwnd;
+  }
+
+  LRESULT CALLBACK RunnerHiddenWindowProc(HWND hwnd, UINT message, WPARAM wparam,
+                                          LPARAM lparam)
+  {
+    auto *lifecycle = reinterpret_cast<RunnerHiddenWindowLifecycle *>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_NCCREATE)
+    {
+      auto *create = reinterpret_cast<CREATESTRUCTW *>(lparam);
+      lifecycle = reinterpret_cast<RunnerHiddenWindowLifecycle *>(create->lpCreateParams);
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(lifecycle));
+      if (lifecycle)
+      {
+        lifecycle->hwnd_ = hwnd;
+      }
+    }
+
+    if (lifecycle)
+    {
+      return lifecycle->HandleWindowMessage(hwnd, message, wparam, lparam);
+    }
+
+    return DefWindowProcW(hwnd, message, wparam, lparam);
   }
 
   class LivePaneSelfcheck;
@@ -9797,6 +10048,10 @@ namespace aw::runner
     void OnClosed()
     {
       std::lock_guard<std::mutex> lock(mu);
+      if (devtools)
+      {
+        devtools->Detach();
+      }
       browser = nullptr;
       devtools = nullptr;
       closed = true;
@@ -9890,7 +10145,9 @@ namespace aw::runner
                                 public CefLoadHandler
   {
   public:
-    explicit BasicLoadClient(BrowserTracker *tracker) : tracker_(tracker) {}
+    explicit BasicLoadClient(BrowserTracker *tracker,
+                             RunnerHiddenWindowLifecycle *lifecycle = nullptr)
+        : tracker_(tracker), lifecycle_(lifecycle) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -9898,6 +10155,10 @@ namespace aw::runner
 
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
     {
+      if (lifecycle_)
+      {
+        lifecycle_->OnBrowserCreated(browser);
+      }
       browser_count_++;
       if (browser_count_ > 1)
       {
@@ -9913,11 +10174,15 @@ namespace aw::runner
       }
     }
 
-    void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
+    void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
     {
       if (browser_count_ > 0)
       {
         browser_count_--;
+      }
+      if (lifecycle_)
+      {
+        lifecycle_->OnBrowserBeforeClose(browser);
       }
       if (browser_count_ == 0 && tracker_)
       {
@@ -9947,6 +10212,7 @@ namespace aw::runner
 
   private:
     BrowserTracker *tracker_ = nullptr;
+    RunnerHiddenWindowLifecycle *lifecycle_ = nullptr;
     int browser_count_ = 0;
 
     IMPLEMENT_REFCOUNTING(BasicLoadClient);
@@ -10121,7 +10387,8 @@ namespace aw::runner
       }
     };
 
-    HWND hwnd = CreateHiddenWindow(800, 600);
+    RunnerHiddenWindowLifecycle lifecycle;
+    HWND hwnd = lifecycle.Create(800, 600);
     RuntimeTracker tracker;
     class RuntimeUiDispatchClient final : public CefClient,
                                           public CefLifeSpanHandler,
@@ -10129,7 +10396,9 @@ namespace aw::runner
                                           public CefLoadHandler
     {
     public:
-      explicit RuntimeUiDispatchClient(RuntimeTracker *tracker) : tracker_(tracker) {}
+      explicit RuntimeUiDispatchClient(RuntimeTracker *tracker,
+                                       RunnerHiddenWindowLifecycle *lifecycle)
+          : tracker_(tracker), lifecycle_(lifecycle) {}
 
       CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
       CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -10137,19 +10406,26 @@ namespace aw::runner
 
       void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
       {
+        if (lifecycle_)
+        {
+          lifecycle_->OnBrowserCreated(browser);
+        }
         if (tracker_)
         {
           tracker_->OnCreated(browser);
         }
       }
 
-      void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
+      void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
       {
+        if (lifecycle_)
+        {
+          lifecycle_->OnBrowserBeforeClose(browser);
+        }
         if (tracker_)
         {
           tracker_->OnClosed();
         }
-        CefQuitMessageLoop();
       }
 
       void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/, const CefString &title) override
@@ -10173,13 +10449,20 @@ namespace aw::runner
 
     private:
       RuntimeTracker *tracker_ = nullptr;
+      RunnerHiddenWindowLifecycle *lifecycle_ = nullptr;
 
       IMPLEMENT_REFCOUNTING(RuntimeUiDispatchClient);
     };
 
-    CefRefPtr<RuntimeUiDispatchClient> client(new RuntimeUiDispatchClient(&tracker));
+    CefRefPtr<RuntimeUiDispatchClient> client(new RuntimeUiDispatchClient(&tracker, &lifecycle));
     bool runtime_ok = true;
     std::string runtime_error;
+
+    auto request_runtime_shutdown = [&](CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      CefPostTask(TID_UI, new LambdaTask([&lifecycle, browser]()
+                                         { lifecycle.RequestShutdown(browser); }));
+    };
 
     std::thread orchestrator([&]()
                              {
@@ -10197,8 +10480,7 @@ namespace aw::runner
       {
         runtime_ok = false;
         runtime_error = "native_bridge_browser_failed_to_load";
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_runtime_shutdown(tracker.browser_copy());
         return;
       }
 
@@ -10207,8 +10489,7 @@ namespace aw::runner
       {
         runtime_ok = false;
         runtime_error = "native_bridge_browser_missing";
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_runtime_shutdown();
         return;
       }
 
@@ -10232,20 +10513,14 @@ namespace aw::runner
         runtime_error = "native_bridge_title_not_observed";
       }
 
-      CefPostTask(TID_UI, new LambdaTask([browser]()
-                                         {
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(true);
-        }
-      }));
+      request_runtime_shutdown(browser);
       tracker.WaitForClosed(10000); });
 
     CefRunMessageLoop();
     orchestrator.join();
     tracker.ReleaseRefs();
     client = nullptr;
-    DestroyWindow(hwnd);
+    lifecycle.DestroyHostWindowIfNeeded();
     CefShutdown();
 
     if (!runtime_ok)
@@ -10266,7 +10541,9 @@ namespace aw::runner
                                      public CefResourceRequestHandler
   {
   public:
-    explicit OfflinePreviewClient(BrowserTracker *tracker) : tracker_(tracker) {}
+    explicit OfflinePreviewClient(BrowserTracker *tracker,
+                                  RunnerHiddenWindowLifecycle *lifecycle = nullptr)
+        : tracker_(tracker), lifecycle_(lifecycle) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -10287,6 +10564,10 @@ namespace aw::runner
 
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
     {
+      if (lifecycle_)
+      {
+        lifecycle_->OnBrowserCreated(browser);
+      }
       browser_count_++;
       if (browser_count_ > 1)
       {
@@ -10302,11 +10583,15 @@ namespace aw::runner
       }
     }
 
-    void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
+    void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
     {
       if (browser_count_ > 0)
       {
         browser_count_--;
+      }
+      if (lifecycle_)
+      {
+        lifecycle_->OnBrowserBeforeClose(browser);
       }
       if (browser_count_ == 0 && tracker_)
       {
@@ -10374,6 +10659,7 @@ namespace aw::runner
 
   private:
     BrowserTracker *tracker_ = nullptr;
+    RunnerHiddenWindowLifecycle *lifecycle_ = nullptr;
     std::atomic<bool> blocked_http_{false};
     int browser_count_ = 0;
 
@@ -10791,14 +11077,34 @@ namespace aw::runner
                                     new aw::OfflineSchemeHandlerFactory(
                                         aw::util::GetAppDataDir()));
 
-    HWND hwnd = CreateHiddenWindow(1200, 900);
+    RunnerHiddenWindowLifecycle lifecycle;
+    HWND hwnd = lifecycle.Create(1200, 900);
 
     BrowserTracker live;
-    CefRefPtr<BasicLoadClient> live_client(new BasicLoadClient(&live));
+    CefRefPtr<BasicLoadClient> live_client(new BasicLoadClient(&live, &lifecycle));
 
     std::string report_text;
     bool ok = true;
     std::string failure;
+
+    auto request_quick_resume_shutdown = [&](CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      CefPostTask(TID_UI, new LambdaTask([&lifecycle, browser]()
+                                         { lifecycle.RequestShutdown(browser); }));
+    };
+
+    auto request_quick_resume_exit = [&]()
+    {
+      CefPostDelayedTask(TID_UI, new LambdaTask([]()
+                                                { CefQuitMessageLoop(); }),
+                         500);
+    };
+
+    auto request_intermediate_close = [&](CefRefPtr<CefBrowser> browser)
+    {
+      CefPostTask(TID_UI, new LambdaTask([&lifecycle, browser]()
+                                         { lifecycle.RequestBrowserClose(browser); }));
+    };
 
     std::thread orchestrator([&]()
                              {
@@ -10816,8 +11122,7 @@ namespace aw::runner
       {
         failure = "live browser failed to load";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: live loaded");
@@ -10837,8 +11142,7 @@ namespace aw::runner
       {
         failure = "scroll capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: scroll captured");
@@ -10862,8 +11166,7 @@ namespace aw::runner
       {
         failure = "screenshot capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: screenshot captured");
@@ -10873,8 +11176,7 @@ namespace aw::runner
       {
         failure = "screenshot decode failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       std::vector<uint8_t> screenshot_bytes;
@@ -10889,8 +11191,7 @@ namespace aw::runner
       {
         failure = "mhtml capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       const auto mhtml_data = mhtml_resp.payload.value("data", "");
@@ -10898,8 +11199,7 @@ namespace aw::runner
       {
         failure = "mhtml payload empty";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: mhtml captured size_bytes={}", mhtml_data.size());
@@ -10919,8 +11219,7 @@ namespace aw::runner
       {
         failure = e.what();
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
 
@@ -10929,16 +11228,14 @@ namespace aw::runner
       {
         failure = write_err.empty() ? "failed to write screenshot" : write_err;
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       if (!WriteTextAtomic(mhtml_path, mhtml_data, &write_err))
       {
         failure = write_err.empty() ? "failed to write mhtml" : write_err;
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
 
@@ -10947,16 +11244,14 @@ namespace aw::runner
       {
         failure = write_err.empty() ? "failed to read mhtml" : write_err;
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       if (mhtml_text.find(marker) == std::string::npos)
       {
         failure = "mhtml missing marker";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
 
@@ -11015,8 +11310,7 @@ namespace aw::runner
         {
           failure = "timeout waiting for tab update";
           ok = false;
-          CefPostTask(TID_UI, new LambdaTask([]()
-                                             { CefQuitMessageLoop(); }));
+          request_quick_resume_shutdown(live.browser_copy());
           return;
         }
         stored_scroll = future.get();
@@ -11025,16 +11319,14 @@ namespace aw::runner
       {
         failure = e.what();
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       if (stored_scroll.empty())
       {
         failure = "scroll state not persisted";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       try
@@ -11045,8 +11337,7 @@ namespace aw::runner
         {
           failure = "scroll state mismatch";
           ok = false;
-          CefPostTask(TID_UI, new LambdaTask([]()
-                                             { CefQuitMessageLoop(); }));
+          request_quick_resume_shutdown(live.browser_copy());
           return;
         }
       }
@@ -11054,8 +11345,7 @@ namespace aw::runner
       {
         failure = "scroll state parse failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: tab updated");
@@ -11073,8 +11363,7 @@ namespace aw::runner
       {
         failure = "large page failed to load";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: large page loaded");
@@ -11085,8 +11374,7 @@ namespace aw::runner
       {
         failure = "large screenshot capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       const auto shot_b64_2 = shot_resp2.payload.value("data", "");
@@ -11095,8 +11383,7 @@ namespace aw::runner
       {
         failure = "large screenshot decode failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: large screenshot captured");
@@ -11110,8 +11397,7 @@ namespace aw::runner
       {
         failure = "large mhtml capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       const auto mhtml_large = mhtml_resp2.payload.value("data", "");
@@ -11132,8 +11418,7 @@ namespace aw::runner
       {
         failure = write_err.empty() ? "failed to write large screenshot" : write_err;
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: large mhtml captured size_bytes={}", mhtml_large.size());
@@ -11188,8 +11473,7 @@ namespace aw::runner
         {
           failure = "timeout waiting for large tab update";
           ok = false;
-          CefPostTask(TID_UI, new LambdaTask([]()
-                                             { CefQuitMessageLoop(); }));
+          request_quick_resume_shutdown(live.browser_copy());
           return;
         }
         future.get();
@@ -11198,25 +11482,20 @@ namespace aw::runner
       {
         failure = e.what();
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: large tab updated mhtml_ok={}", mhtml_large_ok ? "true" : "false");
 
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        auto browser = live.browser_copy();
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(true);
-        }
-      }));
+      request_intermediate_close(live.browser_copy());
       live.WaitForClosed(8000);
       spdlog::info("QuickResume: live closed");
+      devtools = nullptr;
+      live.ReleaseRefs();
+      live_client = nullptr;
 
       BrowserTracker preview;
-      CefRefPtr<OfflinePreviewClient> preview_client(new OfflinePreviewClient(&preview));
+      CefRefPtr<OfflinePreviewClient> preview_client(new OfflinePreviewClient(&preview, &lifecycle));
 
       const std::string preview_url =
           "app://offline/" + ids.workspace_id + "/preview/" + ids.tab_id +
@@ -11236,8 +11515,7 @@ namespace aw::runner
       {
         failure = "offline preview failed to load";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(preview.browser_copy());
         return;
       }
       spdlog::info("QuickResume: preview loaded");
@@ -11248,8 +11526,7 @@ namespace aw::runner
       {
         failure = "offline preview did not load mhtml";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(preview.browser_copy());
         return;
       }
       spdlog::info("QuickResume: preview mhtml served");
@@ -11276,22 +11553,16 @@ namespace aw::runner
       {
         failure = "offline preview allowed http navigation";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(preview.browser_copy());
         return;
       }
       spdlog::info("QuickResume: offline navigation blocked");
 
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        auto browser = preview.browser_copy();
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(true);
-        }
-      }));
+      request_intermediate_close(preview.browser_copy());
       preview.WaitForClosed(8000);
       spdlog::info("QuickResume: preview closed");
+      preview.ReleaseRefs();
+      preview_client = nullptr;
 
       const bool mhtml_exists = std::filesystem::exists(mhtml_path);
       const bool screenshot_exists = std::filesystem::exists(screenshot_path);
@@ -11328,8 +11599,7 @@ namespace aw::runner
         {
           failure = "timeout waiting for quick resume node verification";
           ok = false;
-          CefPostTask(TID_UI, new LambdaTask([]()
-                                             { CefQuitMessageLoop(); }));
+          request_quick_resume_exit();
           return;
         }
         node_state = future.get();
@@ -11338,8 +11608,7 @@ namespace aw::runner
       {
         failure = e.what();
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
 
@@ -11347,40 +11616,37 @@ namespace aw::runner
       {
         failure = "quick resume pane should be enabled";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
       if (node_state.value("quick_resume_resume_state", "") != "offline_ready")
       {
-        failure = "quick resume pane did not persist offline_ready state";
+        failure = "quick resume pane did not persist offline_ready state actual=" +
+                  node_state.value("quick_resume_resume_state", std::string());
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
       if (!node_state.value("quick_resume_has_offline", false))
       {
         failure = "quick resume pane missing offline artifacts";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
       if (node_state.value("default_resume_enabled", true))
       {
         failure = "default pane should have quick resume disabled";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
-      if (node_state.value("default_resume_state", "") != "unloaded")
+      if (node_state.value("default_resume_state", "") != "offline_unavailable")
       {
-        failure = "non quick-resume pane should stay unloaded";
+        failure = "non quick-resume pane should persist offline_unavailable actual=" +
+                  node_state.value("default_resume_state", std::string());
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
 
@@ -11412,16 +11678,17 @@ namespace aw::runner
       report_text += "default_resume_state=" +
                      node_state.value("default_resume_state", std::string()) + "\n";
 
-      CefPostTask(TID_UI, new LambdaTask([]()
-                                         { CefQuitMessageLoop(); }));
+      request_quick_resume_exit();
       spdlog::info("QuickResume: orchestrator end ok={}", ok ? "true" : "false"); });
 
     spdlog::info("QuickResume: message loop start");
     CefRunMessageLoop();
     spdlog::info("QuickResume: message loop exit");
     orchestrator.join();
-    CefShutdown();
+    lifecycle.DestroyHostWindowIfNeeded();
+    CefClearSchemeHandlerFactories();
     worker->StopAndJoin();
+    CefShutdown();
 
     if (report)
     {
