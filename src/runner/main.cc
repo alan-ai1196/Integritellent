@@ -8599,15 +8599,15 @@ namespace aw::runner
     IMPLEMENT_REFCOUNTING(RunnerCefApp);
   };
 
-  class RunnerHiddenWindowLifecycle;
+  class RunnerHostWindowLifecycle;
 
   HWND CreateHiddenWindow(int width, int height,
-                          RunnerHiddenWindowLifecycle *lifecycle = nullptr);
+                          RunnerHostWindowLifecycle *lifecycle = nullptr);
 
   LRESULT CALLBACK RunnerHiddenWindowProc(HWND hwnd, UINT message, WPARAM wparam,
                                           LPARAM lparam);
 
-  class RunnerHiddenWindowLifecycle
+  class RunnerHostWindowLifecycle
   {
   public:
     HWND Create(int width, int height)
@@ -8828,7 +8828,7 @@ namespace aw::runner
   };
 
   HWND CreateHiddenWindow(int width, int height,
-                          RunnerHiddenWindowLifecycle *lifecycle)
+                          RunnerHostWindowLifecycle *lifecycle)
   {
     static const wchar_t kClassName[] = L"IntegritellentRunnerWindow";
 
@@ -8849,12 +8849,12 @@ namespace aw::runner
   LRESULT CALLBACK RunnerHiddenWindowProc(HWND hwnd, UINT message, WPARAM wparam,
                                           LPARAM lparam)
   {
-    auto *lifecycle = reinterpret_cast<RunnerHiddenWindowLifecycle *>(
+    auto *lifecycle = reinterpret_cast<RunnerHostWindowLifecycle *>(
         GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     if (message == WM_NCCREATE)
     {
       auto *create = reinterpret_cast<CREATESTRUCTW *>(lparam);
-      lifecycle = reinterpret_cast<RunnerHiddenWindowLifecycle *>(create->lpCreateParams);
+      lifecycle = reinterpret_cast<RunnerHostWindowLifecycle *>(create->lpCreateParams);
       SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(lifecycle));
       if (lifecycle)
       {
@@ -9392,7 +9392,7 @@ namespace aw::runner
     std::unordered_map<int, std::string> browser_id_to_pane_;
     std::unordered_map<std::string, int> active_browser_id_by_pane_;
     std::unordered_set<std::string> closing_panes_;
-    RunnerHiddenWindowLifecycle lifecycle_;
+    RunnerHostWindowLifecycle lifecycle_;
     HWND hwnd_ = nullptr;
     bool finished_ = false;
     bool notified_ = false;
@@ -9648,8 +9648,7 @@ namespace aw::runner
           if (auto strong = selfcheck_weak.lock())
           {
             strong->RequestShutdownAsync();
-          }
-        });
+          } });
     selfcheck_weak = selfcheck;
 
     CefPostTask(TID_UI, new LambdaTask([selfcheck]()
@@ -10166,6 +10165,98 @@ namespace aw::runner
     return scheme == "http" || scheme == "https";
   }
 
+  class RunnerSingleBrowserLifeSpan
+  {
+  public:
+    using BrowserCallback = std::function<void(CefRefPtr<CefBrowser>)>;
+
+    RunnerSingleBrowserLifeSpan(RunnerHostWindowLifecycle *host_lifecycle,
+                                std::string label,
+                                BrowserCallback on_primary_created,
+                                BrowserCallback on_primary_before_close)
+        : host_lifecycle_(host_lifecycle),
+          label_(std::move(label)),
+          on_primary_created_(std::move(on_primary_created)),
+          on_primary_before_close_(std::move(on_primary_before_close))
+    {
+    }
+
+    void OnAfterCreated(CefRefPtr<CefBrowser> browser)
+    {
+      if (host_lifecycle_)
+      {
+        host_lifecycle_->OnBrowserCreated(browser);
+      }
+
+      if (!browser)
+      {
+        return;
+      }
+
+      ++active_browser_count_;
+      if (primary_browser_id_ < 0)
+      {
+        primary_browser_id_ = browser->GetIdentifier();
+        if (on_primary_created_)
+        {
+          on_primary_created_(browser);
+        }
+        return;
+      }
+
+      ForceCloseUnexpectedBrowser(browser);
+    }
+
+    void OnBeforeClose(CefRefPtr<CefBrowser> browser)
+    {
+      const int browser_id = browser ? browser->GetIdentifier() : -1;
+      const bool primary_browser_closing =
+          browser_id > 0 && browser_id == primary_browser_id_;
+
+      if (active_browser_count_ > 0)
+      {
+        --active_browser_count_;
+      }
+      if (host_lifecycle_)
+      {
+        host_lifecycle_->OnBrowserBeforeClose(browser);
+      }
+      if (!primary_browser_closing)
+      {
+        return;
+      }
+
+      primary_browser_id_ = -1;
+      if (on_primary_before_close_)
+      {
+        on_primary_before_close_(browser);
+      }
+    }
+
+  private:
+    void ForceCloseUnexpectedBrowser(CefRefPtr<CefBrowser> browser)
+    {
+      if (!browser)
+      {
+        return;
+      }
+      spdlog::warn("{} forcing close for unexpected runner browser id={}",
+                   label_, browser->GetIdentifier());
+      auto host = browser->GetHost();
+      if (host)
+      {
+        host->CloseBrowser(/*force_close=*/true);
+      }
+    }
+
+    RunnerHostWindowLifecycle *host_lifecycle_ = nullptr;
+    std::string label_;
+    BrowserCallback on_primary_created_;
+    BrowserCallback on_primary_before_close_;
+    int primary_browser_id_ = -1;
+    int active_browser_count_ = 0;
+  };
+
   class BasicLoadClient final : public CefClient,
                                 public CefLifeSpanHandler,
                                 public CefDisplayHandler,
@@ -10173,8 +10264,26 @@ namespace aw::runner
   {
   public:
     explicit BasicLoadClient(BrowserTracker *tracker,
-                             RunnerHiddenWindowLifecycle *lifecycle = nullptr)
-        : tracker_(tracker), lifecycle_(lifecycle) {}
+                             RunnerHostWindowLifecycle *lifecycle = nullptr)
+        : tracker_(tracker),
+          browser_lifetime_(
+              lifecycle,
+              "runner.basic_load",
+              [this](CefRefPtr<CefBrowser> browser)
+              {
+                if (tracker_)
+                {
+                  tracker_->OnCreated(browser);
+                }
+              },
+              [this](CefRefPtr<CefBrowser> browser)
+              {
+                static_cast<void>(browser);
+                if (tracker_)
+                {
+                  tracker_->OnClosed();
+                }
+              }) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -10182,39 +10291,12 @@ namespace aw::runner
 
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
     {
-      if (lifecycle_)
-      {
-        lifecycle_->OnBrowserCreated(browser);
-      }
-      browser_count_++;
-      if (browser_count_ > 1)
-      {
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(/*force_close=*/true);
-        }
-        return;
-      }
-      if (tracker_)
-      {
-        tracker_->OnCreated(browser);
-      }
+      browser_lifetime_.OnAfterCreated(browser);
     }
 
     void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
     {
-      if (browser_count_ > 0)
-      {
-        browser_count_--;
-      }
-      if (lifecycle_)
-      {
-        lifecycle_->OnBrowserBeforeClose(browser);
-      }
-      if (browser_count_ == 0 && tracker_)
-      {
-        tracker_->OnClosed();
-      }
+      browser_lifetime_.OnBeforeClose(browser);
     }
 
     void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
@@ -10239,8 +10321,7 @@ namespace aw::runner
 
   private:
     BrowserTracker *tracker_ = nullptr;
-    RunnerHiddenWindowLifecycle *lifecycle_ = nullptr;
-    int browser_count_ = 0;
+    RunnerSingleBrowserLifeSpan browser_lifetime_;
 
     IMPLEMENT_REFCOUNTING(BasicLoadClient);
   };
@@ -10414,7 +10495,7 @@ namespace aw::runner
       }
     };
 
-    RunnerHiddenWindowLifecycle lifecycle;
+    RunnerHostWindowLifecycle lifecycle;
     HWND hwnd = lifecycle.Create(800, 600);
     RuntimeTracker tracker;
     class RuntimeUiDispatchClient final : public CefClient,
@@ -10424,8 +10505,26 @@ namespace aw::runner
     {
     public:
       explicit RuntimeUiDispatchClient(RuntimeTracker *tracker,
-                                       RunnerHiddenWindowLifecycle *lifecycle)
-          : tracker_(tracker), lifecycle_(lifecycle) {}
+                                       RunnerHostWindowLifecycle *lifecycle)
+          : tracker_(tracker),
+            browser_lifetime_(
+                lifecycle,
+                "runner.native_bridge_runtime",
+                [this](CefRefPtr<CefBrowser> browser)
+                {
+                  if (tracker_)
+                  {
+                    tracker_->OnCreated(browser);
+                  }
+                },
+                [this](CefRefPtr<CefBrowser> browser)
+                {
+                  static_cast<void>(browser);
+                  if (tracker_)
+                  {
+                    tracker_->OnClosed();
+                  }
+                }) {}
 
       CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
       CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -10433,26 +10532,12 @@ namespace aw::runner
 
       void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
       {
-        if (lifecycle_)
-        {
-          lifecycle_->OnBrowserCreated(browser);
-        }
-        if (tracker_)
-        {
-          tracker_->OnCreated(browser);
-        }
+        browser_lifetime_.OnAfterCreated(browser);
       }
 
       void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
       {
-        if (lifecycle_)
-        {
-          lifecycle_->OnBrowserBeforeClose(browser);
-        }
-        if (tracker_)
-        {
-          tracker_->OnClosed();
-        }
+        browser_lifetime_.OnBeforeClose(browser);
       }
 
       void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/, const CefString &title) override
@@ -10476,7 +10561,7 @@ namespace aw::runner
 
     private:
       RuntimeTracker *tracker_ = nullptr;
-      RunnerHiddenWindowLifecycle *lifecycle_ = nullptr;
+      RunnerSingleBrowserLifeSpan browser_lifetime_;
 
       IMPLEMENT_REFCOUNTING(RuntimeUiDispatchClient);
     };
@@ -10569,8 +10654,26 @@ namespace aw::runner
   {
   public:
     explicit OfflinePreviewClient(BrowserTracker *tracker,
-                                  RunnerHiddenWindowLifecycle *lifecycle = nullptr)
-        : tracker_(tracker), lifecycle_(lifecycle) {}
+                                  RunnerHostWindowLifecycle *lifecycle = nullptr)
+        : tracker_(tracker),
+          browser_lifetime_(
+              lifecycle,
+              "runner.offline_preview",
+              [this](CefRefPtr<CefBrowser> browser)
+              {
+                if (tracker_)
+                {
+                  tracker_->OnCreated(browser);
+                }
+              },
+              [this](CefRefPtr<CefBrowser> browser)
+              {
+                static_cast<void>(browser);
+                if (tracker_)
+                {
+                  tracker_->OnClosed();
+                }
+              }) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -10591,39 +10694,12 @@ namespace aw::runner
 
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
     {
-      if (lifecycle_)
-      {
-        lifecycle_->OnBrowserCreated(browser);
-      }
-      browser_count_++;
-      if (browser_count_ > 1)
-      {
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(/*force_close=*/true);
-        }
-        return;
-      }
-      if (tracker_)
-      {
-        tracker_->OnCreated(browser);
-      }
+      browser_lifetime_.OnAfterCreated(browser);
     }
 
     void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
     {
-      if (browser_count_ > 0)
-      {
-        browser_count_--;
-      }
-      if (lifecycle_)
-      {
-        lifecycle_->OnBrowserBeforeClose(browser);
-      }
-      if (browser_count_ == 0 && tracker_)
-      {
-        tracker_->OnClosed();
-      }
+      browser_lifetime_.OnBeforeClose(browser);
     }
 
     void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
@@ -10686,9 +10762,8 @@ namespace aw::runner
 
   private:
     BrowserTracker *tracker_ = nullptr;
-    RunnerHiddenWindowLifecycle *lifecycle_ = nullptr;
+    RunnerSingleBrowserLifeSpan browser_lifetime_;
     std::atomic<bool> blocked_http_{false};
-    int browser_count_ = 0;
 
     IMPLEMENT_REFCOUNTING(OfflinePreviewClient);
   };
@@ -11104,7 +11179,7 @@ namespace aw::runner
                                     new aw::OfflineSchemeHandlerFactory(
                                         aw::util::GetAppDataDir()));
 
-    RunnerHiddenWindowLifecycle lifecycle;
+    RunnerHostWindowLifecycle lifecycle;
     HWND hwnd = lifecycle.Create(1200, 900);
 
     BrowserTracker live;
