@@ -3,6 +3,7 @@
 #include <string>
 
 #include "app/cef/ipc_router.h"
+#include "app/cef/message_names.h"
 #include "app/win/main_window.h"
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"
@@ -68,7 +69,7 @@ namespace aw
                                                CefProcessId source_process,
                                                CefRefPtr<CefProcessMessage> message)
   {
-    if (role_ == BrowserRole::kWeb && message && message->GetName() == "Integritellent.LinkClick")
+    if (role_ == BrowserRole::kWeb && message && message->GetName() == cefipc::kLinkClickMessageName)
     {
       const auto args = message->GetArgumentList();
       const auto payload_text = args ? args->GetString(0).ToString() : std::string();

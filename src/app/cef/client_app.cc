@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <optional>
 
+#include "app/cef/message_names.h"
 #include "include/cef_command_line.h"
 #include "util/fs.h"
 #include "util/json_canon.h"
@@ -20,9 +21,6 @@ namespace aw
 {
   namespace
   {
-    constexpr char kUiEventMessageName[] = "Integritellent.UiEvent";
-    constexpr char kLinkClickMessageName[] = "Integritellent.LinkClick";
-
     bool IsUiAppUrl(const CefString &url)
     {
       CefURLParts parts;
@@ -39,6 +37,17 @@ namespace aw
         return false;
       }
       return true;
+    }
+
+    bool IsHttpOrHttpsUrl(const CefString &url)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      const auto scheme = CefString(&parts.scheme).ToString();
+      return scheme == "http" || scheme == "https";
     }
 
     void InjectNativeBridge(CefRefPtr<CefV8Context> context)
@@ -150,7 +159,7 @@ namespace aw
           exception = "frame unavailable";
           return true;
         }
-        auto message = CefProcessMessage::Create(kLinkClickMessageName);
+        auto message = CefProcessMessage::Create(cefipc::kLinkClickMessageName);
         message->GetArgumentList()->SetString(0, arguments[0]->GetStringValue());
         frame_->SendProcessMessage(PID_BROWSER, message);
         retval = CefV8Value::CreateBool(true);
@@ -382,7 +391,7 @@ namespace aw
     const auto url = frame->GetURL();
     if (!IsUiAppUrl(url))
     {
-      if (frame && frame->IsMain())
+      if (frame && frame->IsMain() && IsHttpOrHttpsUrl(url))
       {
         InjectLinkCaptureReporter(frame, context);
       }
@@ -409,7 +418,7 @@ namespace aw
                                            CefProcessId source_process,
                                            CefRefPtr<CefProcessMessage> message)
   {
-    if (message && message->GetName() == kUiEventMessageName && frame && IsUiAppUrl(frame->GetURL()))
+    if (message && message->GetName() == cefipc::kUiEventMessageName && frame && IsUiAppUrl(frame->GetURL()))
     {
       const auto args = message->GetArgumentList();
       const auto event_name = args ? args->GetString(0) : CefString();

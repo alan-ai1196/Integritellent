@@ -6,8 +6,10 @@
 #include <utility>
 
 #include "app/cef/ipc_router.h"
+#include "app/cef/message_names.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
+#include "include/cef_parser.h"
 #include "include/cef_process_message.h"
 #include "include/cef_task.h"
 #include "include/cef_request_context.h"
@@ -86,6 +88,17 @@ namespace aw
     bool IsUiThread()
     {
       return CefCurrentlyOn(TID_UI);
+    }
+
+    bool IsHttpOrHttpsUrl(const CefString &url)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      const auto scheme = CefString(&parts.scheme).ToString();
+      return scheme == "http" || scheme == "https";
     }
 
   } // namespace
@@ -727,7 +740,7 @@ namespace aw
     {
       return;
     }
-    auto message = CefProcessMessage::Create("Integritellent.UiEvent");
+    auto message = CefProcessMessage::Create(cefipc::kUiEventMessageName);
     auto args = message->GetArgumentList();
     args->SetString(0, event_name);
     args->SetString(1, payload_json);
@@ -783,6 +796,10 @@ namespace aw
     }
     auto frame = browser->GetMainFrame();
     if (!frame)
+    {
+      return;
+    }
+    if (!IsHttpOrHttpsUrl(frame->GetURL()))
     {
       return;
     }

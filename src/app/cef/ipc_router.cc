@@ -625,6 +625,8 @@ namespace aw
       MainWindow *main_window = nullptr;
       std::shared_ptr<store::StoreWorker> worker;
       CefRefPtr<CefMessageRouterBrowserSide::Callback> callback;
+      std::function<bool()> is_query_canceled;
+      std::function<void()> forget_query_cancellation;
       std::string note;
 
       int total_budget_ms = 1500;
@@ -813,7 +815,8 @@ namespace aw
       resp["ok"] = true;
       resp["snapshot_id"] = record.snapshot_id;
       return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled,
+                           forget_query_cancellation);
       }
     };
 
@@ -2839,7 +2842,7 @@ namespace aw
 
   bool IpcRouter::OnQuery(CefRefPtr<CefBrowser> /*browser*/,
                           CefRefPtr<CefFrame> /*frame*/,
-                          int64_t /*query_id*/,
+                          int64_t query_id,
                           const CefString &request,
                           bool /*persistent*/,
                           CefRefPtr<Callback> callback)
@@ -2878,6 +2881,10 @@ namespace aw
 
       static std::atomic<uint64_t> g_ipc_seq{ 0 };
       const uint64_t ipc_seq = ++g_ipc_seq;
+      const auto is_query_canceled = [this, query_id]()
+      { return IsQueryCanceled(query_id); };
+      const auto forget_query_cancellation = [this, query_id]()
+      { ForgetQueryCancellation(query_id); };
 
       auto GetStrParam = [&](const char* key) -> std::string {
         auto it = params.find(key);
@@ -2967,7 +2974,7 @@ namespace aw
             {"logs_dir", util::GetLogsDirPath().string()},
         };
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -3589,7 +3596,7 @@ namespace aw
         resp["path"] = result.bundle_path.string();
         resp["dir"] = result.bundle_dir.string();
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -3629,7 +3636,7 @@ namespace aw
         resp["share_card_path"] = result.share_card_path.string();
         resp["share_card_text"] = result.share_card_text;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -3712,7 +3719,7 @@ namespace aw
         resp["built_in"] = built_in;
         resp["user"] = user;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -3855,7 +3862,7 @@ namespace aw
           });
           return ui_future.get();
         });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         spdlog::info("ipc#{} SOURCE live.attach pane_id={} tab_id={}", ipc_seq, pane_id, tab_id);
         return true;
       }
@@ -4532,7 +4539,7 @@ namespace aw
           resp["live"].push_back(LivePaneStateToJson(state));
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -4594,7 +4601,7 @@ namespace aw
           return ErrorResponse(500, e.what());
         }
         return response; });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -4664,7 +4671,7 @@ namespace aw
           resp["audit_log_path"] = PathToUtf8(config.log_path);
           resp["audit_log_user_managed"] = config.user_managed_path;
           return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -4705,7 +4712,7 @@ namespace aw
           AppendAgentAudit(LoadUiSettings(), "agent.action", audit_payload);
         }
         return response; });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -4829,7 +4836,7 @@ namespace aw
               target_workspace_id.empty() ? nlohmann::json(nullptr)
                                           : nlohmann::json(target_workspace_id);
           return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5208,7 +5215,7 @@ namespace aw
         resp["default_env_id"] =
             default_env_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(default_env_id);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5233,7 +5240,7 @@ namespace aw
         resp["ok"] = true;
         resp["environment"] = EnvironmentRowToJson(env);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5261,7 +5268,7 @@ namespace aw
         resp["ok"] = true;
         resp["env_id"] = env_id;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5289,7 +5296,7 @@ namespace aw
         resp["ok"] = true;
         resp["env_id"] = env_id;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5319,7 +5326,7 @@ namespace aw
         resp["ok"] = true;
         resp["binding"] = PaneEnvBindingRowToJson(binding);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5345,7 +5352,7 @@ namespace aw
           resp["rows"].push_back(WorkspaceRowToJson(row));
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5377,7 +5384,7 @@ namespace aw
         resp["ok"] = true;
         resp["workspace"] = WorkspaceRowToJson(*row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5443,7 +5450,7 @@ namespace aw
         resp["ok"] = true;
         resp["workspace"] = WorkspaceRowToJson(row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5548,7 +5555,7 @@ namespace aw
         resp["ok"] = true;
         resp["workspace"] = WorkspaceRowToJson(*row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5583,7 +5590,7 @@ namespace aw
           }
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5608,7 +5615,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "SetDefaultWorkspace failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5641,7 +5648,7 @@ namespace aw
                                       : write_err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5742,7 +5749,7 @@ namespace aw
         resp["ok"] = true;
         resp["workspace"] = WorkspaceRowToJson(new_workspace);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5774,7 +5781,7 @@ namespace aw
           resp["rows"].push_back(TabRowToJson(row));
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -5865,7 +5872,7 @@ namespace aw
         resp["ok"] = true;
         resp["tab"] = TabRowToJson(row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6004,7 +6011,7 @@ namespace aw
         resp["ok"] = true;
         resp["tab"] = TabRowToJson(*row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6034,7 +6041,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "DeleteTab failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         spdlog::info("ipc#{} SOURCE tab.delete tab_id={}", ipc_seq, tab_id);
         return true;
       }
@@ -6071,7 +6078,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "ReorderTabs failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6127,7 +6134,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}, {"active_tab_id", tab_id}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6159,7 +6166,7 @@ namespace aw
           resp["rows"].push_back(PaneRowToJson(row));
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6202,7 +6209,7 @@ namespace aw
         resp["ok"] = true;
         resp["pane"] = PaneRowToJson(row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6294,7 +6301,7 @@ namespace aw
         resp["ok"] = true;
         resp["pane"] = PaneRowToJson(*row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6327,7 +6334,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "DeletePane failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         spdlog::info("ipc#{} SOURCE pane.delete pane_id={}", ipc_seq, pane_id);
         return true;
       }
@@ -6364,7 +6371,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "ReorderPanes failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6394,7 +6401,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "FocusPane failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6425,6 +6432,8 @@ namespace aw
         ctx->main_window = main_window_;
         ctx->worker = worker;
         ctx->callback = callback;
+        ctx->is_query_canceled = is_query_canceled;
+        ctx->forget_query_cancellation = forget_query_cancellation;
         ctx->note = note;
         ctx->Start();
         return true;
@@ -6510,7 +6519,7 @@ namespace aw
         resp["scope"] = "pane";
         resp["scope_id"] = pane_id;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6661,7 +6670,7 @@ namespace aw
         resp["ok"] = true;
         resp["rows"] = rows;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6751,7 +6760,7 @@ namespace aw
         resp["snapshot_id"] = snapshot_id;
         resp["pane_id"] = pane_id;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6777,7 +6786,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "SetSnapshotPinned failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6802,7 +6811,7 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "DeleteSnapshot failed" : err);
         }
         return OkResponse(nlohmann::json({{"ok", true}})); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6828,7 +6837,7 @@ namespace aw
           resp["rows"].push_back(SchemaRowToJson(row));
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6860,7 +6869,7 @@ namespace aw
         resp["ok"] = true;
         resp["schema"] = SchemaRowToJson(*row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6892,7 +6901,7 @@ namespace aw
           resp["rows"].push_back(ViewRowToJson(row));
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -6924,7 +6933,7 @@ namespace aw
         resp["ok"] = true;
         resp["view"] = ViewRowToJson(*row);
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7004,7 +7013,7 @@ namespace aw
           resp["next_cursor"] = nullptr;
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7036,7 +7045,7 @@ namespace aw
           resp["rows"].push_back(BlockWithPropertiesToJson(row));
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7071,7 +7080,7 @@ namespace aw
         resp["properties"] = row_json["properties"];
         resp["updated_at"] = row->block.updated_at_ms;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7113,7 +7122,7 @@ namespace aw
         resp["ok"] = true;
         resp["block_id"] = block_id;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7143,7 +7152,7 @@ namespace aw
         nlohmann::json resp;
         resp["ok"] = true;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7180,7 +7189,7 @@ namespace aw
         nlohmann::json resp;
         resp["ok"] = true;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7208,7 +7217,7 @@ namespace aw
         nlohmann::json resp;
         resp["ok"] = true;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7417,7 +7426,7 @@ namespace aw
           resp["next_cursor"] = nullptr;
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7515,7 +7524,7 @@ namespace aw
           resp["events_next_cursor"] = nullptr;
         }
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7549,7 +7558,7 @@ namespace aw
         resp["meta"] = LogEventRowToJson(payload->meta);
         resp["payload"] = payload->payload;
         return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future));
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7564,9 +7573,25 @@ namespace aw
     }
   }
 
+  bool IpcRouter::IsQueryCanceled(int64_t query_id) const
+  {
+    std::scoped_lock lock(canceled_queries_mu_);
+    return canceled_queries_.find(query_id) != canceled_queries_.end();
+  }
+
+  void IpcRouter::ForgetQueryCancellation(int64_t query_id)
+  {
+    std::scoped_lock lock(canceled_queries_mu_);
+    canceled_queries_.erase(query_id);
+  }
+
   void IpcRouter::OnQueryCanceled(CefRefPtr<CefBrowser> /*browser*/,
                                   CefRefPtr<CefFrame> /*frame*/,
-                                  int64_t /*query_id*/) {}
+                                  int64_t query_id)
+  {
+    std::scoped_lock lock(canceled_queries_mu_);
+    canceled_queries_.insert(query_id);
+  }
 
 } // namespace aw
 
