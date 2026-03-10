@@ -171,34 +171,41 @@ namespace aw::runner
     return std::nullopt;
   }
 
+#define AW_RUNNER_SELFHECK_FLAGS(X)                                                                     \
+  X(workspace_selfcheck, L"--workspace-selfcheck", "--workspace-selfcheck")                           \
+  X(node_migration_selfcheck, L"--node-migration-selfcheck", "--node-migration-selfcheck")           \
+  X(desktop_camera_selfcheck, L"--desktop-camera-selfcheck", "--desktop-camera-selfcheck")           \
+  X(desktop_perf_selfcheck, L"--desktop-perf-selfcheck", "--desktop-perf-selfcheck")                 \
+  X(icon_state_selfcheck, L"--icon-state-selfcheck", "--icon-state-selfcheck")                       \
+  X(dock_selfcheck, L"--dock-selfcheck", "--dock-selfcheck")                                         \
+  X(sidebar_absent_selfcheck, L"--sidebar-absent-selfcheck", "--sidebar-absent-selfcheck")           \
+  X(newtab_default_selfcheck, L"--newtab-default-selfcheck", "--newtab-default-selfcheck")           \
+  X(empty_workspace_auto_newtab_selfcheck,                                                             \
+    L"--empty-workspace-auto-newtab-selfcheck",                                                       \
+    "--empty-workspace-auto-newtab-selfcheck")                                                        \
+  X(graph_link_spawn_selfcheck, L"--graph-link-spawn-selfcheck", "--graph-link-spawn-selfcheck")     \
+  X(env_isolation_selfcheck, L"--env-isolation-selfcheck", "--env-isolation-selfcheck")             \
+  X(storage_gc_selfcheck, L"--storage-gc-selfcheck", "--storage-gc-selfcheck")                       \
+  X(snapshot_selfcheck, L"--snapshot-selfcheck", "--snapshot-selfcheck")                             \
+  X(share_selfcheck, L"--share-selfcheck", "--share-selfcheck")                                     \
+  X(indexer_selfcheck, L"--indexer-selfcheck", "--indexer-selfcheck")                               \
+  X(ui_ops_selfcheck, L"--ui-ops-selfcheck", "--ui-ops-selfcheck")                                   \
+  X(ui_freeze_selfcheck, L"--ui-freeze-selfcheck", "--ui-freeze-selfcheck")                         \
+  X(native_lifecycle_selfcheck, L"--native-lifecycle-selfcheck", "--native-lifecycle-selfcheck")     \
+  X(livepane_selfcheck, L"--livepane-selfcheck", "--livepane-selfcheck")                             \
+  X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")                 \
+  X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                                   \
+  X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                   \
+  X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                                   \
+  X(single_instance_selfcheck, L"--single-instance-selfcheck", "--single-instance-selfcheck")
+
   struct Args
   {
     bool verify_pages = false;
     bool verify_indexer_daemon = false;
-    bool workspace_selfcheck = false;
-    bool node_migration_selfcheck = false;
-    bool desktop_camera_selfcheck = false;
-    bool desktop_perf_selfcheck = false;
-    bool icon_state_selfcheck = false;
-    bool dock_selfcheck = false;
-    bool sidebar_absent_selfcheck = false;
-    bool newtab_default_selfcheck = false;
-    bool empty_workspace_auto_newtab_selfcheck = false;
-    bool graph_link_spawn_selfcheck = false;
-    bool env_isolation_selfcheck = false;
-    bool storage_gc_selfcheck = false;
-    bool snapshot_selfcheck = false;
-    bool share_selfcheck = false;
-    bool indexer_selfcheck = false;
-    bool ui_ops_selfcheck = false;
-    bool ui_freeze_selfcheck = false;
-    bool native_lifecycle_selfcheck = false;
-    bool livepane_selfcheck = false;
-    bool quick_resume_selfcheck = false;
-    bool plugin_selfcheck = false;
-    bool agent_audit_selfcheck = false;
-    bool collab_selfcheck = false;
-    bool single_instance_selfcheck = false;
+#define AW_RUNNER_DECLARE_SELFHECK_BOOL(field, wide_option, usage_option) bool field = false;
+    AW_RUNNER_SELFHECK_FLAGS(AW_RUNNER_DECLARE_SELFHECK_BOOL)
+#undef AW_RUNNER_DECLARE_SELFHECK_BOOL
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
     std::optional<std::filesystem::path> export_workspace;
@@ -209,6 +216,19 @@ namespace aw::runner
     std::optional<std::filesystem::path> out_dir;
     bool ok = true;
     std::string error;
+  };
+
+  struct SelfcheckFlagSpec
+  {
+    std::wstring_view wide_option;
+    const char *usage_option = nullptr;
+    bool Args::*member = nullptr;
+  };
+
+  constexpr SelfcheckFlagSpec kSelfcheckFlagSpecs[] = {
+#define AW_RUNNER_SELFHECK_SPEC(field, wide_option, usage_option) {wide_option, usage_option, &Args::field},
+      AW_RUNNER_SELFHECK_FLAGS(AW_RUNNER_SELFHECK_SPEC)
+#undef AW_RUNNER_SELFHECK_SPEC
   };
 
   Args ParseArgs(int argc, wchar_t *argv[])
@@ -235,129 +255,21 @@ namespace aw::runner
         continue;
       }
 
-      if (a == L"--workspace-selfcheck")
+      bool matched_selfcheck = false;
+      for (const auto &spec : kSelfcheckFlagSpecs)
       {
-        out.workspace_selfcheck = true;
-        continue;
+        if (a == spec.wide_option)
+        {
+          out.*(spec.member) = true;
+          matched_selfcheck = true;
+          break;
+        }
       }
-      if (a == L"--node-migration-selfcheck")
+      if (matched_selfcheck)
       {
-        out.node_migration_selfcheck = true;
-        continue;
-      }
-      if (a == L"--desktop-camera-selfcheck")
-      {
-        out.desktop_camera_selfcheck = true;
-        continue;
-      }
-      if (a == L"--desktop-perf-selfcheck")
-      {
-        out.desktop_perf_selfcheck = true;
-        continue;
-      }
-      if (a == L"--icon-state-selfcheck")
-      {
-        out.icon_state_selfcheck = true;
-        continue;
-      }
-      if (a == L"--dock-selfcheck")
-      {
-        out.dock_selfcheck = true;
-        continue;
-      }
-      if (a == L"--sidebar-absent-selfcheck")
-      {
-        out.sidebar_absent_selfcheck = true;
-        continue;
-      }
-      if (a == L"--newtab-default-selfcheck")
-      {
-        out.newtab_default_selfcheck = true;
-        continue;
-      }
-      if (a == L"--empty-workspace-auto-newtab-selfcheck")
-      {
-        out.empty_workspace_auto_newtab_selfcheck = true;
-        continue;
-      }
-      if (a == L"--graph-link-spawn-selfcheck")
-      {
-        out.graph_link_spawn_selfcheck = true;
-        continue;
-      }
-      if (a == L"--env-isolation-selfcheck")
-      {
-        out.env_isolation_selfcheck = true;
-        continue;
-      }
-      if (a == L"--storage-gc-selfcheck")
-      {
-        out.storage_gc_selfcheck = true;
-        continue;
-      }
-      if (a == L"--snapshot-selfcheck")
-      {
-        out.snapshot_selfcheck = true;
-        continue;
-      }
-      if (a == L"--share-selfcheck")
-      {
-        out.share_selfcheck = true;
         continue;
       }
 
-      if (a == L"--indexer-selfcheck")
-      {
-        out.indexer_selfcheck = true;
-        continue;
-      }
-
-      if (a == L"--ui-ops-selfcheck")
-      {
-        out.ui_ops_selfcheck = true;
-        continue;
-      }
-
-      if (a == L"--ui-freeze-selfcheck")
-      {
-        out.ui_freeze_selfcheck = true;
-        continue;
-      }
-      if (a == L"--native-lifecycle-selfcheck")
-      {
-        out.native_lifecycle_selfcheck = true;
-        continue;
-      }
-      if (a == L"--livepane-selfcheck")
-      {
-        out.livepane_selfcheck = true;
-        continue;
-      }
-      if (a == L"--quick-resume-selfcheck")
-      {
-        out.quick_resume_selfcheck = true;
-        continue;
-      }
-      if (a == L"--plugin-selfcheck")
-      {
-        out.plugin_selfcheck = true;
-        continue;
-      }
-      if (a == L"--agent-audit-selfcheck")
-      {
-        out.agent_audit_selfcheck = true;
-        continue;
-      }
-      if (a == L"--collab-selfcheck")
-      {
-        out.collab_selfcheck = true;
-        continue;
-      }
-      if (a == L"--single-instance-selfcheck")
-      {
-        out.single_instance_selfcheck = true;
-        continue;
-      }
       if (a == L"--workspace-repair")
       {
         out.workspace_repair = true;
@@ -443,36 +355,18 @@ namespace aw::runner
     printf("Usage:\n");
     printf("  IntegritellentRunner.exe --verify-pages\n");
     printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
-    printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
-    printf("  IntegritellentRunner.exe --node-migration-selfcheck\n");
-    printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
-    printf("  IntegritellentRunner.exe --desktop-perf-selfcheck\n");
-    printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
-    printf("  IntegritellentRunner.exe --dock-selfcheck\n");
-    printf("  IntegritellentRunner.exe --sidebar-absent-selfcheck\n");
-    printf("  IntegritellentRunner.exe --newtab-default-selfcheck\n");
-    printf("  IntegritellentRunner.exe --empty-workspace-auto-newtab-selfcheck\n");
-    printf("  IntegritellentRunner.exe --graph-link-spawn-selfcheck\n");
-    printf("  IntegritellentRunner.exe --env-isolation-selfcheck\n");
-    printf("  IntegritellentRunner.exe --storage-gc-selfcheck\n");
-    printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
-    printf("  IntegritellentRunner.exe --share-selfcheck\n");
-    printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
-    printf("  IntegritellentRunner.exe --ui-ops-selfcheck\n");
-    printf("  IntegritellentRunner.exe --ui-freeze-selfcheck\n");
-    printf("  IntegritellentRunner.exe --native-lifecycle-selfcheck\n");
-    printf("  IntegritellentRunner.exe --livepane-selfcheck\n");
-    printf("  IntegritellentRunner.exe --quick-resume-selfcheck\n");
-    printf("  IntegritellentRunner.exe --plugin-selfcheck\n");
-    printf("  IntegritellentRunner.exe --agent-audit-selfcheck\n");
-    printf("  IntegritellentRunner.exe --collab-selfcheck\n");
-    printf("  IntegritellentRunner.exe --single-instance-selfcheck\n");
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      printf("  IntegritellentRunner.exe %s\n", spec.usage_option);
+    }
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
     printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
     printf("  IntegritellentRunner.exe --import-workspace=DIR\n");
     printf("  IntegritellentRunner.exe --index-actions --actions-path=PATH --source=ID\n");
   }
+
+#undef AW_RUNNER_SELFHECK_FLAGS
 
   struct ScopedSqlite
   {
