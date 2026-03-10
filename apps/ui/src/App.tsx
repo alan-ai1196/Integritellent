@@ -24,14 +24,10 @@ import {
 } from "./desktop/hitTest";
 import {
   nativeCall,
-  subscribeNativeMessages,
-  type NativeAppExitCacheMessage,
-  type NativeExternalOpenUrlMessage,
   type NativeLinkClickOpenUrlMessage,
   type NativeLiveStateChangedMessage,
-  type NativePopupOpenUrlMessage,
-  type NativeUiMessage,
 } from "./lib/nativeBridge";
+import { useNativeUiMessages } from "./lib/nativeUiMessages";
 import { renderInternalPane } from "./routing/internalPages";
 import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
 import {
@@ -1686,80 +1682,84 @@ export function App() {
     void loadDesktopGraphState(activeWorkspaceId);
   }, [activeWorkspaceId]);
 
-  useEffect(() => {
-    return subscribeNativeMessages((message: NativeUiMessage) => {
-      if (message.type === "app-exit-cache") {
-        const detail = (message as NativeAppExitCacheMessage).payload;
-        const paneId = typeof detail?.pane_id === "string" ? detail?.pane_id : "";
-        const tabId = typeof detail?.tab_id === "string" ? detail?.tab_id : "";
-        const liveTab = tabId
-          ? workbenchTabs.find((row) => row.tab_id === tabId)
-          : null;
-        void (async () => {
-          try {
-            if (paneId && liveTab) {
-              await startOfflineCache(liveTab, "app_exit", { paneId });
-            }
-          } finally {
-            await nativeCall("app.requestExit", {});
+  useNativeUiMessages({
+    onAppExitCache: (message) => {
+      const detail = message.payload;
+      const paneId = typeof detail?.pane_id === "string" ? detail.pane_id : "";
+      const tabId = typeof detail?.tab_id === "string" ? detail.tab_id : "";
+      const liveTab = tabId
+        ? workbenchTabs.find((row) => row.tab_id === tabId)
+        : null;
+      void (async () => {
+        try {
+          if (paneId && liveTab) {
+            await startOfflineCache(liveTab, "app_exit", { paneId });
           }
-        })();
+        } finally {
+          await nativeCall("app.requestExit", {});
+        }
+      })();
+    },
+    onPopupOpenUrl: (message) => {
+      const detail = message.payload;
+      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
+      const openerPaneId =
+        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
+      if (!targetUrl) {
         return;
       }
-
-      if (message.type === "popup-open-url" || message.type === "link-click-open-url") {
-        const detail =
-          message.type === "popup-open-url"
-            ? (message as NativePopupOpenUrlMessage).payload
-            : (message as NativeLinkClickOpenUrlMessage).payload;
-        const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
-        const openerPaneId =
-          typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
-        const anchorTextRaw =
-          message.type === "link-click-open-url"
-            ? (detail as NativeLinkClickOpenUrlMessage["payload"]).anchor_text
-            : undefined;
-        const anchorText =
-          typeof anchorTextRaw === "string"
-            ? anchorTextRaw.trim()
-            : "";
-        if (!targetUrl) {
+      void (async () => {
+        if (linkOpenMode === "here" && openerPaneId) {
+          await openPopupInCurrentPane(targetUrl, openerPaneId);
           return;
         }
-        void (async () => {
-          if (linkOpenMode === "here" && openerPaneId) {
-            await openPopupInCurrentPane(targetUrl, openerPaneId);
-            return;
-          }
-          const openerPane =
-            panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
-            workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
-            null;
-          const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
-          if (created && openerPane) {
-            await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, anchorText);
-          }
-        })();
-        return;
-      }
-
-      if (message.type === "external-open-url") {
-        const payload = (message as NativeExternalOpenUrlMessage).payload;
-        const url =
-          payload && typeof payload.url === "string"
-            ? payload.url.trim()
-            : "";
-        if (url) {
-          void openUrlFromExternal(url);
+        const openerPane =
+          panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+          workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+          null;
+        const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
+        if (created && openerPane) {
+          await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, "");
         }
+      })();
+    },
+    onLinkClickOpenUrl: (message) => {
+      const detail = message.payload as NativeLinkClickOpenUrlMessage["payload"];
+      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
+      const openerPaneId =
+        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
+      const anchorText = typeof detail.anchor_text === "string" ? detail.anchor_text.trim() : "";
+      if (!targetUrl) {
         return;
       }
-
-      if (message.type === "live-state-changed") {
-        applyLiveStateMessage(message as NativeLiveStateChangedMessage);
+      void (async () => {
+        if (linkOpenMode === "here" && openerPaneId) {
+          await openPopupInCurrentPane(targetUrl, openerPaneId);
+          return;
+        }
+        const openerPane =
+          panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
+          workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
+          null;
+        const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
+        if (created && openerPane) {
+          await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, anchorText);
+        }
+      })();
+    },
+    onExternalOpenUrl: (message) => {
+      const url =
+        message.payload && typeof message.payload.url === "string"
+          ? message.payload.url.trim()
+          : "";
+      if (url) {
+        void openUrlFromExternal(url);
       }
-    });
-  }, [activeTabId, activeWorkspaceId, linkOpenMode, workbenchPanes, workbenchTabs, workspaces.length]);
+    },
+    onLiveStateChanged: (message) => {
+      applyLiveStateMessage(message as NativeLiveStateChangedMessage);
+    },
+  });
 
   useEffect(() => {
     if (!paneIconMenu) return;
