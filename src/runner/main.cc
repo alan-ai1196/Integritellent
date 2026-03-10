@@ -8652,7 +8652,7 @@ namespace aw::runner
       {
         if (shutdown_requested_)
         {
-          RequestMessageLoopQuit();
+          QueueFinalizeHostWindowClose();
         }
         else if (close_state_ != CloseState::kMessageLoopQuit)
         {
@@ -8691,12 +8691,6 @@ namespace aw::runner
     void RequestShutdown(CefRefPtr<CefBrowser> browser = nullptr)
     {
       shutdown_requested_ = true;
-      if (!browser && browser_ids_.empty())
-      {
-        RequestMessageLoopQuit();
-        return;
-      }
-
       RequestBrowserClose(browser);
     }
 
@@ -8779,6 +8773,17 @@ namespace aw::runner
       }
 
       DestroyWindow(hwnd);
+    }
+
+    void QueueFinalizeHostWindowClose()
+    {
+      auto hwnd = hwnd_;
+      if (hwnd && IsWindow(hwnd))
+      {
+        PostMessageW(hwnd, kRunnerFinalizeCloseMessage, 0, 0);
+        return;
+      }
+      FinalizeHostWindowClose();
     }
 
     void RequestMessageLoopQuit()
@@ -8935,7 +8940,7 @@ namespace aw::runner
     {
       constexpr int kWidth = 1200;
       constexpr int kHeight = 800;
-      hwnd_ = CreateHiddenWindow(kWidth, kHeight);
+      hwnd_ = lifecycle_.Create(kWidth, kHeight);
       if (!hwnd_)
       {
         Finish(false, "failed to create hidden window");
@@ -8951,12 +8956,20 @@ namespace aw::runner
 
     void DestroyHostWindowIfNeeded()
     {
-      auto hwnd = hwnd_;
-      if (hwnd && IsWindow(hwnd))
-      {
-        DestroyWindow(hwnd);
-      }
+      lifecycle_.DestroyHostWindowIfNeeded();
       hwnd_ = nullptr;
+    }
+
+    void RequestShutdown()
+    {
+      lifecycle_.RequestShutdown();
+    }
+
+    void RequestShutdownAsync()
+    {
+      auto self = shared_from_this();
+      CefPostTask(TID_UI, new LambdaTask([self]()
+                                         { self->RequestShutdown(); }));
     }
 
     CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
@@ -9025,7 +9038,11 @@ namespace aw::runner
           }
         }
       }
-      browser->GetHost()->CloseBrowser(true);
+      auto host = browser->GetHost();
+      if (host)
+      {
+        host->TryCloseBrowser();
+      }
     }
 
     void SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
@@ -9050,6 +9067,7 @@ namespace aw::runner
 
     void OnBrowserCreated(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
     {
+      lifecycle_.OnBrowserCreated(browser);
       auto it = panes_.find(pane_id);
       if (it == panes_.end())
       {
@@ -9062,6 +9080,7 @@ namespace aw::runner
 
     void OnBrowserBeforeClose(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
     {
+      lifecycle_.OnBrowserBeforeClose(browser);
       std::string effective_pane_id = pane_id;
       const int browser_id = browser ? browser->GetIdentifier() : -1;
       if (browser_id > 0)
@@ -9373,6 +9392,7 @@ namespace aw::runner
     std::unordered_map<int, std::string> browser_id_to_pane_;
     std::unordered_map<std::string, int> active_browser_id_by_pane_;
     std::unordered_set<std::string> closing_panes_;
+    RunnerHiddenWindowLifecycle lifecycle_;
     HWND hwnd_ = nullptr;
     bool finished_ = false;
     bool notified_ = false;
@@ -9619,11 +9639,18 @@ namespace aw::runner
     params.bounds = CefRect(0, 0, 900, 620);
 
     LivePaneSelfcheck::Result result;
-    auto selfcheck = std::make_shared<LivePaneSelfcheck>(
+    std::shared_ptr<LivePaneSelfcheck> selfcheck;
+    std::weak_ptr<LivePaneSelfcheck> selfcheck_weak;
+    selfcheck = std::make_shared<LivePaneSelfcheck>(
         params, [&](const LivePaneSelfcheck::Result &r)
         {
           result = r;
-          CefQuitMessageLoop(); });
+          if (auto strong = selfcheck_weak.lock())
+          {
+            strong->RequestShutdownAsync();
+          }
+        });
+    selfcheck_weak = selfcheck;
 
     CefPostTask(TID_UI, new LambdaTask([selfcheck]()
                                        { selfcheck->Start(); }));
