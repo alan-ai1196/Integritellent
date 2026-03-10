@@ -1361,6 +1361,20 @@ namespace aw::runner
     return true;
   }
 
+  std::optional<std::wstring> ReadCrtEnvVar(const std::wstring &name)
+  {
+    wchar_t *value = nullptr;
+    size_t value_len = 0;
+    if (_wdupenv_s(&value, &value_len, name.c_str()) != 0 || !value)
+    {
+      return std::nullopt;
+    }
+
+    std::wstring result(value, value_len > 0 ? value_len - 1 : 0);
+    free(value);
+    return result;
+  }
+
   struct ScopedEnvVar
   {
     std::wstring name;
@@ -1369,13 +1383,12 @@ namespace aw::runner
 
     ScopedEnvVar(std::wstring n, std::wstring value) : name(std::move(n))
     {
-      // NOTE: util::runtime_paths reads APPDATA via _wgetenv (CRT env). Setting only
+      // NOTE: util::runtime_paths reads APPDATA via the CRT environment. Setting only
       // the Win32 environment block is not sufficient; we must update the CRT env.
-      const wchar_t *existing = _wgetenv(name.c_str());
-      if (existing && wcslen(existing) > 0)
+      if (auto existing = ReadCrtEnvVar(name); existing && !existing->empty())
       {
         had_old = true;
-        old_value = existing;
+        old_value = std::move(*existing);
       }
 
       _wputenv_s(name.c_str(), value.c_str());
@@ -3660,7 +3673,7 @@ namespace aw::runner
                          std::string *report,
                          std::string *error)
   {
-    ShareSelfcheckOutput out;
+    ShareSelfcheckOutput result;
     struct CheckItem
     {
       std::string name;
@@ -3858,10 +3871,10 @@ namespace aw::runner
         fail(write_err);
       }
       {
-        std::ofstream out(png_path, std::ios::binary | std::ios::trunc);
+        std::ofstream png_out(png_path, std::ios::binary | std::ios::trunc);
         const unsigned char header[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-        out.write(reinterpret_cast<const char *>(header), sizeof(header));
-        if (!out)
+        png_out.write(reinterpret_cast<const char *>(header), sizeof(header));
+        if (!png_out)
         {
           fail("failed to write screenshot file");
         }
@@ -4268,11 +4281,11 @@ namespace aw::runner
           continue;
         }
         std::error_code file_ec;
-        const auto mhtml_path = import_workspace_root / aw::util::Utf8ToPath(mhtml_rel);
-        if (std::filesystem::exists(mhtml_path, file_ec) && !file_ec)
+        const auto imported_mhtml_path = import_workspace_root / aw::util::Utf8ToPath(mhtml_rel);
+        if (std::filesystem::exists(imported_mhtml_path, file_ec) && !file_ec)
         {
           offline_found = true;
-          offline_detail = mhtml_path.string();
+          offline_detail = imported_mhtml_path.string();
           break;
         }
       }
@@ -4338,17 +4351,17 @@ namespace aw::runner
                    workspaces_after_overwrite.size() == workspaces_after_copy.size(),
                    "count=" + std::to_string(workspaces_after_overwrite.size()));
 
-      out.ok = true;
+      result.ok = true;
     }
     catch (const std::exception &e)
     {
-      out.ok = false;
-      out.error = e.what();
+      result.ok = false;
+      result.error = e.what();
     }
 
     report_lines.clear();
     report_lines.push_back(std::string("share_selfcheck=") +
-                           (out.ok ? "PASS" : "FAIL"));
+                           (result.ok ? "PASS" : "FAIL"));
     if (!export_root.empty())
     {
       report_lines.push_back("export_dir=" + export_root.string());
@@ -4371,9 +4384,9 @@ namespace aw::runner
       }
       report_lines.push_back(line);
     }
-    if (!out.ok && !out.error.empty())
+    if (!result.ok && !result.error.empty())
     {
-      report_lines.push_back("error=" + out.error);
+      report_lines.push_back("error=" + result.error);
     }
     {
       std::string combined;
@@ -4383,23 +4396,23 @@ namespace aw::runner
           combined.append("\n");
         combined.append(report_lines[i]);
       }
-      out.report = combined;
+      result.report = combined;
     }
     if (report)
     {
-      *report = out.report;
+      *report = result.report;
     }
-    if (!out.ok && error)
+    if (!result.ok && error)
     {
-      *error = out.error;
+      *error = result.error;
     }
-    if (!out.report.empty() && !export_root.empty())
+    if (!result.report.empty() && !export_root.empty())
     {
       std::string write_err;
-      ShareWriteTextFile(export_root / "share_selfcheck_report.txt", out.report, &write_err);
-      ShareWriteTextFile(export_root / "share_selfcheck.txt", out.report, &write_err);
+      ShareWriteTextFile(export_root / "share_selfcheck_report.txt", result.report, &write_err);
+      ShareWriteTextFile(export_root / "share_selfcheck.txt", result.report, &write_err);
     }
-    return out.ok;
+    return result.ok;
   }
 
   bool RunPluginSelfcheck(const std::optional<std::filesystem::path> &out_dir,
@@ -10351,18 +10364,19 @@ namespace aw::runner
     int active_browser_count_ = 0;
   };
 
-  class BasicLoadClient final : public CefClient,
-                                public CefLifeSpanHandler,
-                                public CefDisplayHandler,
-                                public CefLoadHandler
+  class RunnerTrackedBrowserClient : public CefClient,
+                                     public CefLifeSpanHandler,
+                                     public CefDisplayHandler,
+                                     public CefLoadHandler
   {
   public:
-    explicit BasicLoadClient(BrowserTracker *tracker,
-                             RunnerHostWindowLifecycle *lifecycle = nullptr)
+    RunnerTrackedBrowserClient(BrowserTracker *tracker,
+                               std::string label,
+                               RunnerHostWindowLifecycle *lifecycle = nullptr)
         : tracker_(tracker),
           browser_lifetime_(
               lifecycle,
-              "runner.basic_load",
+              std::move(label),
               [this](CefRefPtr<CefBrowser> browser)
               {
                 if (tracker_)
@@ -10417,7 +10431,17 @@ namespace aw::runner
     BrowserTracker *tracker_ = nullptr;
     RunnerSingleBrowserLifeSpan browser_lifetime_;
 
-    IMPLEMENT_REFCOUNTING(BasicLoadClient);
+    IMPLEMENT_REFCOUNTING(RunnerTrackedBrowserClient);
+  };
+
+  class BasicLoadClient final : public RunnerTrackedBrowserClient
+  {
+  public:
+    explicit BasicLoadClient(BrowserTracker *tracker,
+                             RunnerHostWindowLifecycle *lifecycle = nullptr)
+        : RunnerTrackedBrowserClient(tracker, "runner.basic_load", lifecycle)
+    {
+    }
   };
 
   bool RunNativeBridgeDispatchRuntimeSelfcheck(std::vector<std::string> *lines)
@@ -10514,75 +10538,9 @@ namespace aw::runner
     }
 
     BrowserTracker tracker;
-    class RuntimeUiDispatchClient final : public CefClient,
-                                          public CefLifeSpanHandler,
-                                          public CefDisplayHandler,
-                                          public CefLoadHandler
-    {
-    public:
-      explicit RuntimeUiDispatchClient(BrowserTracker *tracker,
-                                       RunnerHostWindowLifecycle *lifecycle)
-          : tracker_(tracker),
-            browser_lifetime_(
-                lifecycle,
-                "runner.native_bridge_runtime",
-                [this](CefRefPtr<CefBrowser> browser)
-                {
-                  if (tracker_)
-                  {
-                    tracker_->OnCreated(browser);
-                  }
-                },
-                [this](CefRefPtr<CefBrowser> browser)
-                {
-                  static_cast<void>(browser);
-                  if (tracker_)
-                  {
-                    tracker_->OnClosed();
-                  }
-                }) {}
-
-      CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
-      CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
-      CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
-
-      void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
-      {
-        browser_lifetime_.OnAfterCreated(browser);
-      }
-
-      void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
-      {
-        browser_lifetime_.OnBeforeClose(browser);
-      }
-
-      void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/, const CefString &title) override
-      {
-        if (tracker_)
-        {
-          tracker_->OnTitle(title.ToString());
-        }
-      }
-
-      void OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
-                                bool isLoading,
-                                bool /*canGoBack*/,
-                                bool /*canGoForward*/) override
-      {
-        if (tracker_)
-        {
-          tracker_->OnLoad(isLoading);
-        }
-      }
-
-    private:
-      BrowserTracker *tracker_ = nullptr;
-      RunnerSingleBrowserLifeSpan browser_lifetime_;
-
-      IMPLEMENT_REFCOUNTING(RuntimeUiDispatchClient);
-    };
-
-    CefRefPtr<RuntimeUiDispatchClient> client(new RuntimeUiDispatchClient(&tracker, browser_harness.lifecycle()));
+    CefRefPtr<RunnerTrackedBrowserClient> client(
+        new RunnerTrackedBrowserClient(&tracker, "runner.native_bridge_runtime",
+                                       browser_harness.lifecycle()));
     bool runtime_ok = true;
     std::string runtime_error;
 
@@ -10659,39 +10617,17 @@ namespace aw::runner
     return true;
   }
 
-  class OfflinePreviewClient final : public CefClient,
-                                     public CefLifeSpanHandler,
-                                     public CefDisplayHandler,
-                                     public CefLoadHandler,
+  class OfflinePreviewClient final : public RunnerTrackedBrowserClient,
                                      public CefRequestHandler,
                                      public CefResourceRequestHandler
   {
   public:
     explicit OfflinePreviewClient(BrowserTracker *tracker,
                                   RunnerHostWindowLifecycle *lifecycle = nullptr)
-        : tracker_(tracker),
-          browser_lifetime_(
-              lifecycle,
-              "runner.offline_preview",
-              [this](CefRefPtr<CefBrowser> browser)
-              {
-                if (tracker_)
-                {
-                  tracker_->OnCreated(browser);
-                }
-              },
-              [this](CefRefPtr<CefBrowser> browser)
-              {
-                static_cast<void>(browser);
-                if (tracker_)
-                {
-                  tracker_->OnClosed();
-                }
-              }) {}
+        : RunnerTrackedBrowserClient(tracker, "runner.offline_preview", lifecycle)
+    {
+    }
 
-    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
-    CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
-    CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
 
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
@@ -10704,36 +10640,6 @@ namespace aw::runner
         bool & /*disable_default_handling*/) override
     {
       return this;
-    }
-
-    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
-    {
-      browser_lifetime_.OnAfterCreated(browser);
-    }
-
-    void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
-    {
-      browser_lifetime_.OnBeforeClose(browser);
-    }
-
-    void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
-                       const CefString &title) override
-    {
-      if (tracker_)
-      {
-        tracker_->OnTitle(title.ToString());
-      }
-    }
-
-    void OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
-                              bool isLoading,
-                              bool /*canGoBack*/,
-                              bool /*canGoForward*/) override
-    {
-      if (tracker_)
-      {
-        tracker_->OnLoad(isLoading);
-      }
     }
 
     bool OnBeforeBrowse(CefRefPtr<CefBrowser> /*browser*/,
@@ -10775,8 +10681,6 @@ namespace aw::runner
     void ResetBlocked() { blocked_http_.store(false); }
 
   private:
-    BrowserTracker *tracker_ = nullptr;
-    RunnerSingleBrowserLifeSpan browser_lifetime_;
     std::atomic<bool> blocked_http_{false};
 
     IMPLEMENT_REFCOUNTING(OfflinePreviewClient);
