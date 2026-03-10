@@ -347,40 +347,7 @@ namespace aw
   {
     if (message && message->GetName() == cefipc::kUiEventMessageName && frame && IsUiAppUrl(frame->GetURL()))
     {
-      const auto args = message->GetArgumentList();
-      const auto event_name = args ? args->GetString(0) : CefString();
-      const auto payload_json = args ? args->GetString(1) : CefString();
-      auto context = frame->GetV8Context();
-      if (!context || !context->Enter())
-      {
-        return false;
-      }
-      bool handled = false;
-      do
-      {
-        auto global = context->GetGlobal();
-        if (!global)
-        {
-          break;
-        }
-        auto native_bridge = global->GetValue("nativeBridge");
-        if (!native_bridge || !native_bridge->IsObject())
-        {
-          break;
-        }
-        auto dispatch = native_bridge->GetValue("__dispatch");
-        if (!dispatch || !dispatch->IsFunction())
-        {
-          break;
-        }
-        CefV8ValueList dispatch_args;
-        dispatch_args.push_back(CefV8Value::CreateString(event_name));
-        dispatch_args.push_back(CefV8Value::CreateString(payload_json));
-        dispatch->ExecuteFunction(native_bridge, dispatch_args);
-        handled = true;
-      } while (false);
-      context->Exit();
-      return handled;
+      return cefipc::DispatchProcessMessageToNativeBridge(frame, message);
     }
     return router_->OnProcessMessageReceived(browser, frame, source_process, message);
   }

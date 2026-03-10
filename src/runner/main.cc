@@ -8549,38 +8549,7 @@ namespace aw::runner
       {
         return false;
       }
-      auto context = frame->GetV8Context();
-      if (!context || !context->Enter())
-      {
-        return false;
-      }
-      bool handled = false;
-      do
-      {
-        auto global = context->GetGlobal();
-        if (!global)
-        {
-          break;
-        }
-        auto native_bridge = global->GetValue("nativeBridge");
-        if (!native_bridge || !native_bridge->IsObject())
-        {
-          break;
-        }
-        auto dispatch = native_bridge->GetValue("__dispatch");
-        if (!dispatch || !dispatch->IsFunction())
-        {
-          break;
-        }
-        auto args = message->GetArgumentList();
-        CefV8ValueList dispatch_args;
-        dispatch_args.push_back(CefV8Value::CreateString(args->GetString(0)));
-        dispatch_args.push_back(CefV8Value::CreateString(args->GetString(1)));
-        dispatch->ExecuteFunction(native_bridge, dispatch_args);
-        handled = true;
-      } while (false);
-      context->Exit();
-      return handled;
+      return cefipc::DispatchProcessMessageToNativeBridge(frame, message);
     }
 
   private:

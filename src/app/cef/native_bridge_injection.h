@@ -1,5 +1,8 @@
 #pragma once
 
+#include "include/cef_process_message.h"
+#include "include/cef_v8.h"
+
 #include <string>
 #include <string_view>
 
@@ -104,5 +107,50 @@ return Promise.reject(new Error("runner native bridge does not support call()"))
       script.replace(pos, kNativeBridgeCallBodyToken.size(), call_body);
     }
     return script;
+  }
+
+  inline bool DispatchProcessMessageToNativeBridge(CefRefPtr<CefFrame> frame,
+                                                   CefRefPtr<CefProcessMessage> message)
+  {
+    if (!frame || !message)
+    {
+      return false;
+    }
+
+    auto context = frame->GetV8Context();
+    if (!context || !context->Enter())
+    {
+      return false;
+    }
+
+    bool handled = false;
+    do
+    {
+      auto global = context->GetGlobal();
+      if (!global)
+      {
+        break;
+      }
+      auto native_bridge = global->GetValue("nativeBridge");
+      if (!native_bridge || !native_bridge->IsObject())
+      {
+        break;
+      }
+      auto dispatch = native_bridge->GetValue("__dispatch");
+      if (!dispatch || !dispatch->IsFunction())
+      {
+        break;
+      }
+
+      auto args = message->GetArgumentList();
+      CefV8ValueList dispatch_args;
+      dispatch_args.push_back(CefV8Value::CreateString(args ? args->GetString(0) : CefString()));
+      dispatch_args.push_back(CefV8Value::CreateString(args ? args->GetString(1) : CefString()));
+      dispatch->ExecuteFunction(native_bridge, dispatch_args);
+      handled = true;
+    } while (false);
+
+    context->Exit();
+    return handled;
   }
 }
