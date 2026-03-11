@@ -67,8 +67,8 @@ This checklist tracks the removal of runtime legacy desktop APIs and dual-stack 
 
 ### Runner / CI
 
-- [ ] legacy symbol inventory gate exists
-- [ ] legacy symbol hard-fail gate exists
+- [x] legacy symbol inventory gate exists
+- [x] legacy symbol hard-fail gate exists
 - [ ] vnext invariants suite replaces legacy-vnext consistency suite after dual stack removal
 
 ## Allowed remnants after completion

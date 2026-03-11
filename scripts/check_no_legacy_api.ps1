@@ -1,4 +1,5 @@
 param(
+  [switch]$EnforceDesktopWritePaths,
   [switch]$InventoryOnly,
   [string]$ReportPath = ""
 )
@@ -65,7 +66,8 @@ if ($InventoryOnly) {
     $reportLines += "matches:"
     $reportLines += $inventoryMatches
     Write-Warning "Legacy desktop write paths still exist in runtime targets. Review inventory report before enabling hard fail."
-  } else {
+  }
+  else {
     $reportLines += ""
     $reportLines += "matches: none"
     Write-Host "Legacy desktop write path inventory is clean."
@@ -78,9 +80,22 @@ if ($InventoryOnly) {
     }
     Set-Content -Path $ReportPath -Value $reportLines
     Write-Host "Inventory report written to $ReportPath"
-  } else {
+  }
+  else {
     $reportLines | Write-Host
   }
+  exit 0
+}
+
+if ($EnforceDesktopWritePaths) {
+  $inventoryMatches = Invoke-RipgrepPatterns -Patterns $inventoryPatterns
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Legacy desktop write paths found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Legacy desktop write-path gate failed. Remove desktop.create*/update*/delete* runtime calls."
+  }
+
+  Write-Host "Legacy desktop write-path gate passed."
   exit 0
 }
 

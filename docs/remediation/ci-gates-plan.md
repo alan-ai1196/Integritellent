@@ -42,12 +42,16 @@ Phase plan:
 
 ### 4. Legacy symbol gate
 
-Status: partial existing gate only covers older `tab.*` / `pane.*`-style symbols.
+Status: active for runtime desktop write paths.
+
+Current baseline:
+- inventory report for runtime `desktop.*` write paths is emitted in CI and uploaded as an artifact
+- hard-fail gate for runtime `desktop.*` write paths is now enabled in CI
+- older `state.getWorkbenchState` / `tab.*` / `pane.*` symbol gate remains intact
 
 Next step:
-- inventory all runtime `desktop.*` write calls
-- allow docs and migration notes
-- fail only after R1 freeze is complete
+- keep docs and migration notes outside runtime-target globs
+- extend the gate from desktop write-path regressions to broader contract-shape enforcement once R2 begins
 
 ### 5. IPC contract gate
 
@@ -99,7 +103,7 @@ These should be extended, not replaced.
 ## Implementation sequence
 
 1. R0: workflow concurrency + god-file baseline warning + remediation docs
-2. R1: legacy symbol inventory report, then hard fail after caller freeze
+2. R1: legacy symbol inventory report, then hard fail after caller freeze ✅
 3. R2: IPC contract docs + envelope validation gate
 4. R5/R6: env boundary, plugin capability, audit completeness, storage enforcement gates
 5. R7/R8: round-trip gate + pure vnext invariants + final legacy symbol ban

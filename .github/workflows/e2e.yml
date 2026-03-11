@@ -113,6 +113,11 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1 -InventoryOnly -ReportPath out/legacy_write_path_inventory.txt
 
+      - name: Enforce no legacy desktop write paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceDesktopWritePaths
+
       - name: Bootstrap runner selfcheck root
         shell: pwsh
         run: |
