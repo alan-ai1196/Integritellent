@@ -2,12 +2,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   applySearchEngineTemplate,
   buildNavigationQuery,
-  DEFAULT_MAX_QUERY_CHARS,
-  DEFAULT_SEARCH_ENGINE_URL_TEMPLATE,
   isLikelyUrlInput,
   rankDockMatches,
   SEARCH_ENGINE_PRESETS,
-  type LinkOpenMode,
 } from "./dock/commandDock";
 import {
   createDesktopCamera,
@@ -27,7 +24,11 @@ import {
   type NativeLinkClickOpenUrlMessage,
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
+import { useDesktopGraphState } from "./lib/desktopGraphState";
+import { useLivePaneState } from "./lib/livePaneState";
 import { useNativeUiMessages } from "./lib/nativeUiMessages";
+import { useUiSettingsState, type RenderBackend } from "./lib/uiSettingsState";
+import { runUrlOpenAction } from "./lib/urlOpenActions";
 import { renderInternalPane } from "./routing/internalPages";
 import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
 import {
@@ -38,10 +39,6 @@ import {
 } from "./routing/pluginRegistry";
 import {
   createTranslator,
-  DEFAULT_LOCALE,
-  normalizeLocale,
-  SUPPORTED_LOCALES,
-  type AppLocale,
 } from "./i18n";
 import "./styles/app.css";
 
@@ -155,13 +152,6 @@ type OpStatusResponse = {
 };
 
 type PickPathResponse = { ok: boolean; path?: string; canceled?: boolean };
-
-type ShareDefaults = {
-  include_urls: boolean;
-  include_scroll: boolean;
-  include_screenshot: boolean;
-  include_mhtml: boolean;
-};
 
 type TemplateIncludes = {
   urls: boolean;
@@ -389,78 +379,6 @@ type WorkbenchStateResponse = {
   panes?: WorkbenchPane[];
   active_tab_id?: string | null;
   live?: LivePaneState[] | null;
-};
-
-type RenderBackend = "auto" | "gl" | "d3d11" | "d3d11on12";
-
-function isRenderBackend(value: any): value is RenderBackend {
-  return (
-    value === "auto" ||
-    value === "gl" ||
-    value === "d3d11" ||
-    value === "d3d11on12"
-  );
-}
-
-type UiSettingsResponse = {
-  ok: boolean;
-  settings_schema_version?: number;
-  locale?: string;
-  supported_locales?: string[];
-  developer_mode?: boolean;
-  dev_ui_forced?: boolean;
-  offline_cache_max_mhtml_mb?: number;
-  share_defaults?: ShareDefaults;
-  share_sensitive_prompt_ack?: boolean;
-  search_engine_url_template?: string;
-  max_query_chars?: number;
-  link_open_mode?: LinkOpenMode;
-  dock_mru?: string[];
-
-  // Graphics / rendering
-  render_backend?: RenderBackend;            // persisted preference
-  render_auto_fallback?: boolean;            // persisted toggle
-  render_effective?: string;                 // effective backend this run
-  render_recommended?: string;               // what native thinks is best on this machine
-  render_dx12_available?: boolean;           // capability probe
-  render_fallback_applied?: boolean;         // whether fallback happened
-  render_fallback_reason?: string;           // why fallback happened
-  storage_governance?: StorageGovernanceSettings;
-  storage_usage?: StorageUsageState;
-};
-
-type StorageGovernanceSettings = {
-  global_limit_bytes?: number;
-  gc_interval_hours?: number;
-  silent_gc?: boolean;
-  degraded_mode?: boolean;
-  limits?: Record<string, number>;
-  scopes?: Record<string, number>;
-};
-
-type StorageUsageState = {
-  total_bytes?: number;
-  categories?: Record<string, number>;
-};
-
-type StorageGcCandidate = {
-  category: string;
-  path: string;
-  bytes: number;
-};
-
-type StorageGovernanceResponse = {
-  ok: boolean;
-  storage_governance?: StorageGovernanceSettings;
-  usage?: StorageUsageState;
-  over_quota?: boolean;
-  bytes_to_free?: number;
-  degraded_mode?: boolean;
-  candidates?: StorageGcCandidate[];
-  applied?: boolean;
-  ignored?: boolean;
-  deleted_entries?: number;
-  freed_bytes?: number;
 };
 
 type PluginListResponse = {
@@ -723,8 +641,6 @@ function buildAboutText(info?: BuildInfoResponse | null) {
 export function App() {
   const [activeSection, setActiveSection] = useState<SectionKey>("Workbench");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("About");
-  const [developerMode, setDeveloperMode] = useState<boolean>(false);
-  const [developerModeForced, setDeveloperModeForced] = useState<boolean>(false);
   const [url, setUrl] = useState("https://example.com");
   const [nativeStatus, setNativeStatus] = useState<string>("connecting…");
   const [snapshotJson, setSnapshotJson] = useState<string>("");
@@ -808,19 +724,6 @@ export function App() {
   const [shareImporting, setShareImporting] = useState<boolean>(false);
   const [shareImportError, setShareImportError] = useState<string>("");
   const [shareImportBanner, setShareImportBanner] = useState<string>("");
-  const [shareIncludeUrls, setShareIncludeUrls] = useState<boolean>(false);
-  const [shareIncludeScroll, setShareIncludeScroll] = useState<boolean>(false);
-  const [shareIncludeScreenshot, setShareIncludeScreenshot] = useState<boolean>(false);
-  const [shareIncludeMhtml, setShareIncludeMhtml] = useState<boolean>(false);
-  const [shareSensitivePromptAck, setShareSensitivePromptAck] = useState<boolean>(false);
-  const [shareSensitivePromptOpen, setShareSensitivePromptOpen] =
-    useState<boolean>(false);
-  const [shareSensitivePromptDontAsk, setShareSensitivePromptDontAsk] =
-    useState<boolean>(false);
-  const [sharePendingToggle, setSharePendingToggle] = useState<{
-    key: keyof ShareDefaults;
-    value: boolean;
-  } | null>(null);
   const [templatesBuiltIn, setTemplatesBuiltIn] = useState<TemplateEntry[]>([]);
   const [templatesUser, setTemplatesUser] = useState<TemplateEntry[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState<boolean>(false);
@@ -833,8 +736,6 @@ export function App() {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>("");
   const [workbenchTabs, setWorkbenchTabs] = useState<WorkbenchTab[]>([]);
   const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
-  const [desktopNodes, setDesktopNodes] = useState<DesktopNode[]>([]);
-  const [desktopEdges, setDesktopEdges] = useState<DesktopEdge[]>([]);
   const [environments, setEnvironments] = useState<EnvironmentRow[]>([]);
   const [defaultEnvId, setDefaultEnvId] = useState<string>("env_default");
   const [paneEnvBindings, setPaneEnvBindings] = useState<Record<string, string>>({});
@@ -842,7 +743,6 @@ export function App() {
     createDesktopCamera()
   );
   const [desktopPanActive, setDesktopPanActive] = useState<boolean>(false);
-  const [paneAutoLiveDisabled, setPaneAutoLiveDisabled] = useState<Record<string, boolean>>({});
   const [paneIconMenu, setPaneIconMenu] = useState<{
     paneId: string;
     state: "minimized" | "closed";
@@ -858,33 +758,10 @@ export function App() {
   const [tabTitleEdit, setTabTitleEdit] = useState<TabTitleEdit | null>(null);
   const tabTitleEditRef = React.useRef<TabTitleEdit | null>(null);
   const tabTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
-  const [liveStates, setLiveStates] = useState<Record<string, LivePaneState>>({});
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
     null
   );
-  const [offlineCacheMaxMb, setOfflineCacheMaxMb] = useState<number>(50);
-  const [offlineCacheMaxMbDraft, setOfflineCacheMaxMbDraft] =
-    useState<string>("50");
-  // Graphics / rendering settings (persisted) + runtime status
-  const [renderBackend, setRenderBackend] = useState<RenderBackend>("auto");
-  const [renderAutoFallback, setRenderAutoFallback] = useState<boolean>(true);
-  const [renderEffective, setRenderEffective] = useState<string>("");
-  const [renderRecommended, setRenderRecommended] = useState<string>("");
-  const [renderDx12Available, setRenderDx12Available] = useState<boolean | null>(null);
-  const [renderFallbackApplied, setRenderFallbackApplied] = useState<boolean>(false);
-  const [renderFallbackReason, setRenderFallbackReason] = useState<string>("");
-  const [renderRestartNeeded, setRenderRestartNeeded] = useState<boolean>(false);
-  const [settingsSchemaVersion, setSettingsSchemaVersion] = useState<number>(0);
-  const [uiLocale, setUiLocale] = useState<AppLocale>(DEFAULT_LOCALE);
-  const [supportedLocales, setSupportedLocales] = useState<AppLocale[]>([...SUPPORTED_LOCALES]);
-  const [localeRestartNeeded, setLocaleRestartNeeded] = useState<boolean>(false);
-  const [searchEngineUrlTemplate, setSearchEngineUrlTemplate] = useState<string>(
-    DEFAULT_SEARCH_ENGINE_URL_TEMPLATE
-  );
-  const [maxQueryChars, setMaxQueryChars] = useState<number>(DEFAULT_MAX_QUERY_CHARS);
-  const [linkOpenMode, setLinkOpenMode] = useState<LinkOpenMode>("child");
-  const [dockMru, setDockMru] = useState<string[]>([]);
   const [dockOpen, setDockOpen] = useState<boolean>(false);
   const [dockQuery, setDockQuery] = useState<string>("");
   const [dockActiveIndex, setDockActiveIndex] = useState<number>(0);
@@ -894,14 +771,92 @@ export function App() {
   const [pluginSettingsById, setPluginSettingsById] =
     useState<Record<string, Record<string, any>>>({});
   const [pluginWarning, setPluginWarning] = useState<string>("");
-  const [storageGovernance, setStorageGovernance] = useState<StorageGovernanceSettings | null>(null);
-  const [storageUsage, setStorageUsage] = useState<StorageUsageState | null>(null);
-  const [storageCandidates, setStorageCandidates] = useState<StorageGcCandidate[]>([]);
-  const [storageOverQuota, setStorageOverQuota] = useState<boolean>(false);
-  const [storageBusy, setStorageBusy] = useState<boolean>(false);
-  const [storageError, setStorageError] = useState<string>("");
-  const [storageGlobalLimitMbDraft, setStorageGlobalLimitMbDraft] = useState<string>("2048");
-  const [storageGcIntervalHoursDraft, setStorageGcIntervalHoursDraft] = useState<string>("24");
+
+  const {
+    shareIncludeUrls,
+    shareIncludeScroll,
+    shareIncludeScreenshot,
+    shareIncludeMhtml,
+    shareSensitivePromptOpen,
+    shareSensitivePromptDontAsk,
+    setShareSensitivePromptDontAsk,
+    offlineCacheMaxMb,
+    offlineCacheMaxMbDraft,
+    setOfflineCacheMaxMbDraft,
+    renderBackend,
+    renderAutoFallback,
+    renderEffective,
+    renderRecommended,
+    renderDx12Available,
+    renderFallbackApplied,
+    renderFallbackReason,
+    renderRestartNeeded,
+    settingsSchemaVersion,
+    uiLocale,
+    supportedLocales,
+    localeRestartNeeded,
+    searchEngineUrlTemplate,
+    maxQueryChars,
+    linkOpenMode,
+    dockMru,
+    storageGovernance,
+    storageUsage,
+    storageCandidates,
+    storageOverQuota,
+    storageBusy,
+    storageError,
+    storageGlobalLimitMbDraft,
+    setStorageGlobalLimitMbDraft,
+    storageGcIntervalHoursDraft,
+    setStorageGcIntervalHoursDraft,
+    loadUiSettings,
+    updateDeveloperMode,
+    updateLocaleSetting,
+    updateSearchEngineUrlTemplate,
+    updateMaxQueryCharsSetting,
+    updateLinkOpenModeSetting,
+    persistDockMru,
+    refreshStorageGovernance,
+    applyStorageGovernanceSettings,
+    runStorageGc,
+    updateOfflineCacheMaxMb,
+    updateRenderBackend,
+    updateRenderAutoFallback,
+    requestShareToggle,
+    confirmShareSensitivePrompt,
+    developerMode,
+    developerModeForced,
+  } = useUiSettingsState();
+
+  const {
+    desktopNodes,
+    setDesktopNodes,
+    desktopEdges,
+    setDesktopEdges,
+    paneAutoLiveDisabled,
+    setPaneAutoLiveDisabled,
+    mergeDesktopNode,
+    mergeDesktopEdge,
+    findDesktopNodeForPane,
+    loadDesktopGraphState,
+  } = useDesktopGraphState<DesktopNode, DesktopEdge, WorkbenchPane>();
+
+  const {
+    liveStates,
+    setLiveStates,
+    liveStatesRef,
+    liveScrollRestoreRef,
+    liveAttachPendingRef,
+    liveBoundsPendingRef,
+    liveBoundsInFlightRef,
+    liveBoundsLastSentKeyRef,
+    liveBoundsRafRef,
+    normalizeLiveStates,
+    upsertLiveStateLocal,
+    clearLiveStateLocal,
+    applyLiveStateMessage,
+  } = useLivePaneState<LivePaneState>();
+
   const t = useMemo(() => createTranslator(uiLocale), [uiLocale]);
 
   const [panePreviewModes, setPanePreviewModes] = useState<
@@ -1393,20 +1348,11 @@ export function App() {
   const dockInputRef = React.useRef<HTMLInputElement | null>(null);
   const paneHeaderClickTimerRef = React.useRef<number | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
-  const liveScrollRestoreRef = React.useRef<Record<string, number>>({});
-  const liveAttachPendingRef = React.useRef<Set<string>>(new Set());
-  const liveBoundsPendingRef = React.useRef<Set<string>>(new Set());
-  const liveBoundsRafRef = React.useRef<number | null>(null);
-  const liveStatesRef = React.useRef<Record<string, LivePaneState>>({});
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
   const emptyWorkspaceBootstrapInFlightRef = React.useRef<Set<string>>(new Set());
   // Guardrails against ghost re-attachment during pane/tab deletion.
   const closingPanesRef = React.useRef<Set<string>>(new Set());
   const closingTabsRef = React.useRef<Set<string>>(new Set());
-
-  // Reduce setBounds spam / overlapping inflight calls.
-  const liveBoundsInFlightRef = React.useRef<Set<string>>(new Set());
-  const liveBoundsLastSentKeyRef = React.useRef<Record<string, string>>({});
 
   const queueDesktopCameraUpdate = React.useCallback(
     (updater: (prev: DesktopCameraState) => DesktopCameraState) => {
@@ -1451,138 +1397,6 @@ export function App() {
       }
     })();
   }, []);
-
-  async function loadUiSettings() {
-    try {
-      const resp = await nativeCall<UiSettingsResponse>("app.getUiSettings");
-
-      const forced = Boolean(resp.dev_ui_forced);
-      setDeveloperMode(Boolean(resp.developer_mode) || forced);
-      setDeveloperModeForced(forced);
-      if (typeof resp.settings_schema_version === "number") {
-        setSettingsSchemaVersion(Math.max(0, Math.floor(resp.settings_schema_version)));
-      } else {
-        setSettingsSchemaVersion(0);
-      }
-      if (Array.isArray(resp.supported_locales)) {
-        const normalized = Array.from(
-          new Set(
-            resp.supported_locales
-              .filter((item): item is string => typeof item === "string")
-              .map((item) => normalizeLocale(item))
-          )
-        );
-        setSupportedLocales(normalized.length ? normalized : [...SUPPORTED_LOCALES]);
-      } else {
-        setSupportedLocales([...SUPPORTED_LOCALES]);
-      }
-      setUiLocale(normalizeLocale(resp.locale));
-      setLocaleRestartNeeded(false);
-
-      if (typeof resp.offline_cache_max_mhtml_mb === "number") {
-        setOfflineCacheMaxMb(resp.offline_cache_max_mhtml_mb);
-        setOfflineCacheMaxMbDraft(String(resp.offline_cache_max_mhtml_mb));
-      }
-
-      if (resp.share_defaults) {
-        setShareIncludeUrls(Boolean(resp.share_defaults.include_urls));
-        setShareIncludeScroll(Boolean(resp.share_defaults.include_scroll));
-        setShareIncludeScreenshot(Boolean(resp.share_defaults.include_screenshot));
-        setShareIncludeMhtml(Boolean(resp.share_defaults.include_mhtml));
-      }
-      setShareSensitivePromptAck(Boolean(resp.share_sensitive_prompt_ack));
-      if (typeof resp.search_engine_url_template === "string" && resp.search_engine_url_template.trim()) {
-        setSearchEngineUrlTemplate(resp.search_engine_url_template);
-      } else {
-        setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
-      }
-      if (typeof resp.max_query_chars === "number") {
-        const nextCap = Math.max(64, Math.min(4096, Math.floor(resp.max_query_chars)));
-        setMaxQueryChars(nextCap);
-      } else {
-        setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
-      }
-      if (resp.link_open_mode === "here" || resp.link_open_mode === "child") {
-        setLinkOpenMode(resp.link_open_mode);
-      } else {
-        setLinkOpenMode("child");
-      }
-      if (Array.isArray(resp.dock_mru)) {
-        setDockMru(
-          resp.dock_mru.filter((item): item is string => typeof item === "string")
-        );
-      } else {
-        setDockMru([]);
-      }
-
-      // ---- Graphics / rendering ----
-      if (isRenderBackend(resp.render_backend)) {
-        setRenderBackend(resp.render_backend);
-      }
-      if (typeof resp.render_auto_fallback === "boolean") {
-        setRenderAutoFallback(resp.render_auto_fallback);
-      }
-      if (typeof resp.render_effective === "string") {
-        setRenderEffective(resp.render_effective);
-      }
-      if (typeof resp.render_recommended === "string") {
-        setRenderRecommended(resp.render_recommended);
-      }
-      if (typeof resp.render_dx12_available === "boolean") {
-        setRenderDx12Available(resp.render_dx12_available);
-      } else {
-        setRenderDx12Available(null);
-      }
-      if (typeof resp.render_fallback_applied === "boolean") {
-        setRenderFallbackApplied(resp.render_fallback_applied);
-      } else {
-        setRenderFallbackApplied(false);
-      }
-      if (typeof resp.render_fallback_reason === "string") {
-        setRenderFallbackReason(resp.render_fallback_reason);
-      } else {
-        setRenderFallbackReason("");
-      }
-
-      if (resp.storage_governance && typeof resp.storage_governance === "object") {
-        setStorageGovernance(resp.storage_governance);
-        if (typeof resp.storage_governance.global_limit_bytes === "number") {
-          setStorageGlobalLimitMbDraft(
-            String(Math.max(1, Math.floor(resp.storage_governance.global_limit_bytes / (1024 * 1024))))
-          );
-        }
-        if (typeof resp.storage_governance.gc_interval_hours === "number") {
-          setStorageGcIntervalHoursDraft(String(resp.storage_governance.gc_interval_hours));
-        }
-      } else {
-        setStorageGovernance(null);
-      }
-      if (resp.storage_usage && typeof resp.storage_usage === "object") {
-        setStorageUsage(resp.storage_usage);
-      } else {
-        setStorageUsage(null);
-      }
-
-      // loaded from native => not “pending restart”
-      setRenderRestartNeeded(false);
-    } catch {
-      setDeveloperMode(false);
-      setDeveloperModeForced(false);
-      setSettingsSchemaVersion(0);
-      setUiLocale(DEFAULT_LOCALE);
-      setSupportedLocales([...SUPPORTED_LOCALES]);
-      setLocaleRestartNeeded(false);
-      setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
-      setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
-      setLinkOpenMode("child");
-      setDockMru([]);
-      setStorageGovernance(null);
-      setStorageUsage(null);
-      setStorageCandidates([]);
-      setStorageOverQuota(false);
-      setStorageError("");
-    }
-  }
 
   async function loadPluginRegistry() {
     try {
@@ -1682,6 +1496,25 @@ export function App() {
     void loadDesktopGraphState(activeWorkspaceId);
   }, [activeWorkspaceId]);
 
+  function handleUrlOpenAction(action: {
+    source: "popup" | "link-click" | "external";
+    url?: string;
+    openerPaneId?: string;
+    anchorText?: string;
+  }) {
+    void runUrlOpenAction(action, {
+      linkOpenMode,
+      findPaneById: (paneId) =>
+        panesRef.current.find((pane) => pane.pane_id === paneId) ??
+        workbenchPanes.find((pane) => pane.pane_id === paneId) ??
+        null,
+      openInCurrentPane: openPopupInCurrentPane,
+      createTab: createTabFromPopup,
+      createReferenceEdge: createDesktopReferenceEdge,
+      openExternalUrl: openUrlFromExternal,
+    });
+  }
+
   useNativeUiMessages({
     onAppExitCache: (message) => {
       const detail = message.payload;
@@ -1702,59 +1535,26 @@ export function App() {
     },
     onPopupOpenUrl: (message) => {
       const detail = message.payload;
-      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
-      const openerPaneId =
-        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
-      if (!targetUrl) {
-        return;
-      }
-      void (async () => {
-        if (linkOpenMode === "here" && openerPaneId) {
-          await openPopupInCurrentPane(targetUrl, openerPaneId);
-          return;
-        }
-        const openerPane =
-          panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
-          workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
-          null;
-        const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
-        if (created && openerPane) {
-          await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, "");
-        }
-      })();
+      handleUrlOpenAction({
+        source: "popup",
+        url: detail.url,
+        openerPaneId: detail.opener_pane_id,
+      });
     },
     onLinkClickOpenUrl: (message) => {
       const detail = message.payload as NativeLinkClickOpenUrlMessage["payload"];
-      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
-      const openerPaneId =
-        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
-      const anchorText = typeof detail.anchor_text === "string" ? detail.anchor_text.trim() : "";
-      if (!targetUrl) {
-        return;
-      }
-      void (async () => {
-        if (linkOpenMode === "here" && openerPaneId) {
-          await openPopupInCurrentPane(targetUrl, openerPaneId);
-          return;
-        }
-        const openerPane =
-          panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
-          workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
-          null;
-        const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
-        if (created && openerPane) {
-          await createDesktopReferenceEdge(openerPane, created.pane, targetUrl, anchorText);
-        }
-      })();
+      handleUrlOpenAction({
+        source: "link-click",
+        url: detail.url,
+        openerPaneId: detail.opener_pane_id,
+        anchorText: detail.anchor_text,
+      });
     },
     onExternalOpenUrl: (message) => {
-      const url =
-        message.payload && typeof message.payload.url === "string"
-          ? message.payload.url.trim()
-          : "";
-      if (url) {
-        void openUrlFromExternal(url);
-      }
+      handleUrlOpenAction({
+        source: "external",
+        url: message.payload?.url,
+      });
     },
     onLiveStateChanged: (message) => {
       applyLiveStateMessage(message as NativeLiveStateChangedMessage);
@@ -2543,80 +2343,6 @@ export function App() {
     return palette[workbenchTabs.length % palette.length];
   }
 
-  function normalizeLiveState(state?: LivePaneState | null): LivePaneState {
-    return {
-      attached: Boolean(state?.attached),
-      pane_id: state?.pane_id ?? null,
-      tab_id: state?.tab_id ?? null,
-      url: state?.url ?? "",
-      title: state?.title ?? "",
-      can_back: Boolean(state?.can_back),
-      can_forward: Boolean(state?.can_forward),
-      loading: Boolean(state?.loading),
-      attached_count: state?.attached_count ?? 0,
-      attach_generation: state?.attach_generation ?? 0
-    };
-  }
-
-  function normalizeLiveStates(states?: LivePaneState[] | null) {
-    const next: Record<string, LivePaneState> = {};
-    if (!states) return next;
-    for (const entry of states) {
-      const normalized = normalizeLiveState(entry);
-      if (!normalized.pane_id) continue;
-      next[normalized.pane_id] = normalized;
-    }
-    return next;
-  }
-
-  function upsertLiveStateLocal(state?: LivePaneState | null) {
-    const normalized = normalizeLiveState(state);
-    if (!normalized.pane_id) {
-      return;
-    }
-    setLiveStates((prev) => ({
-      ...prev,
-      [normalized.pane_id as string]: normalized,
-    }));
-  }
-
-  function clearLiveStateLocal(paneId: string) {
-    if (!paneId) {
-      return;
-    }
-    liveAttachPendingRef.current.delete(paneId);
-    liveBoundsPendingRef.current.delete(paneId);
-    liveBoundsInFlightRef.current.delete(paneId);
-    delete liveBoundsLastSentKeyRef.current[paneId];
-    delete liveScrollRestoreRef.current[paneId];
-    setLiveStates((prev) => {
-      if (!(paneId in prev)) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-  }
-
-  function applyLiveStateMessage(message: NativeLiveStateChangedMessage) {
-    const payload = message.payload;
-    const paneId = typeof payload?.pane_id === "string" ? payload.pane_id : "";
-    if (!paneId) {
-      return;
-    }
-    if (payload.removed) {
-      clearLiveStateLocal(paneId);
-      return;
-    }
-    if (payload.state && typeof payload.state === "object") {
-      upsertLiveStateLocal({
-        ...payload.state,
-        pane_id: payload.state.pane_id ?? paneId,
-      } as LivePaneState);
-    }
-  }
-
   function getOfflineArtifacts(tab?: WorkbenchTab | null) {
     if (!tab || !tab.offline_artifacts || typeof tab.offline_artifacts !== "object") {
       return null;
@@ -2668,52 +2394,6 @@ export function App() {
       typeof artifacts.last_error_message === "string" ? artifacts.last_error_message : "";
     if (code && message) return `${code}: ${message}`;
     return code || message;
-  }
-
-  async function loadDesktopGraphState(
-    workspaceId: string
-  ): Promise<{ nodes: DesktopNode[]; edges: DesktopEdge[] }> {
-    if (!workspaceId) {
-      setDesktopNodes([]);
-      setDesktopEdges([]);
-      return { nodes: [], edges: [] };
-    }
-    try {
-      const resp = await nativeCall<VNextStateResponse>("vnext.getState", {
-        workspace_id: workspaceId,
-      });
-      if (!resp.ok) {
-        setDesktopNodes([]);
-        setDesktopEdges([]);
-        return { nodes: [], edges: [] };
-      }
-      const nodes = (resp.nodes ?? []).filter(
-        (node) => node.workspace_id === workspaceId
-      );
-      const edges = (resp.edges ?? []).filter(
-        (edge) => edge.workspace_id === workspaceId
-      );
-      const disabled: Record<string, boolean> = {};
-      for (const node of nodes) {
-        if (node.node_type !== "pane") continue;
-        if (node.state === "closed" || node.quick_resume_enabled) {
-          disabled[node.node_id] = true;
-          if (node.source_tab_id) {
-            disabled[node.source_tab_id] = true;
-          }
-        }
-      }
-      setDesktopNodes(nodes);
-      setDesktopEdges(edges);
-      setPaneAutoLiveDisabled(disabled);
-      return { nodes, edges };
-    } catch {
-      // vnext graph is optional during dual-stack window; keep UI usable.
-      setDesktopNodes([]);
-      setDesktopEdges([]);
-      setPaneAutoLiveDisabled({});
-      return { nodes: [], edges: [] };
-    }
   }
 
   async function loadWorkbenchState() {
@@ -3326,15 +3006,6 @@ export function App() {
     }
   }
 
-  function findDesktopNodeForPane(pane: WorkbenchPane): DesktopNode | null {
-    for (const node of desktopNodes) {
-      if (node.node_type !== "pane") continue;
-      if (node.node_id === pane.pane_id) return node;
-      if (node.source_tab_id && node.source_tab_id === pane.tab_id) return node;
-    }
-    return null;
-  }
-
   function isPaneQuickResumeEnabled(pane: WorkbenchPane): boolean {
     const node = findDesktopNodeForPane(pane);
     return Boolean(node?.quick_resume_enabled);
@@ -3344,22 +3015,6 @@ export function App() {
     const pane = panesRef.current.find((row) => row.pane_id === paneId);
     if (!pane) return false;
     return isPaneQuickResumeEnabled(pane);
-  }
-
-  function mergeDesktopNode(row: DesktopNode) {
-    setDesktopNodes((prev) => {
-      const byId = new Map(prev.map((node) => [node.node_id, node]));
-      byId.set(row.node_id, row);
-      return Array.from(byId.values()).sort((a, b) => a.z_index - b.z_index);
-    });
-  }
-
-  function mergeDesktopEdge(row: DesktopEdge) {
-    setDesktopEdges((prev) => {
-      const byId = new Map(prev.map((edge) => [edge.edge_id, edge]));
-      byId.set(row.edge_id, row);
-      return Array.from(byId.values()).sort((a, b) => a.created_at_ms - b.created_at_ms);
-    });
   }
 
   async function updateDesktopEdge(edgeId: string, patch: Partial<DesktopEdge>) {
@@ -4679,204 +4334,204 @@ export function App() {
                         ) : null}
                         {!isAddressEditing ? (
                           <div className="pane-header-left">
-                          <span
-                            className="pane-color"
-                            style={{ background: tab?.color || "#94a3b8" }}
-                          />
-                          {isNoteEditing ? (
-                            <input
-                              ref={paneHeaderEditInputRef}
-                              className="pane-note-input"
-                              value={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
-                              onChange={(event) => updatePaneHeaderEditValue(event.target.value)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter") {
-                                  event.preventDefault();
-                                  void commitPaneNoteEdit();
-                                } else if (event.key === "Escape") {
-                                  event.preventDefault();
-                                  clearPaneHeaderEdit();
-                                }
-                              }}
-                              onBlur={() => {
-                                void commitPaneNoteEdit();
-                              }}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              spellCheck={false}
-                              aria-label="Edit pane note"
-                              placeholder="Add note"
-                            />
-                          ) : (
                             <span
-                              className="pane-title"
-                              onClick={(event) => handlePaneTitleClick(event, pane, tab)}
-                              onDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
-                              title={paneDisplayName}
-                            >
-                              {paneDisplayName}
-                            </span>
-                          )}
+                              className="pane-color"
+                              style={{ background: tab?.color || "#94a3b8" }}
+                            />
+                            {isNoteEditing ? (
+                              <input
+                                ref={paneHeaderEditInputRef}
+                                className="pane-note-input"
+                                value={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
+                                onChange={(event) => updatePaneHeaderEditValue(event.target.value)}
+                                onKeyDown={(event) => {
+                                  if (event.key === "Enter") {
+                                    event.preventDefault();
+                                    void commitPaneNoteEdit();
+                                  } else if (event.key === "Escape") {
+                                    event.preventDefault();
+                                    clearPaneHeaderEdit();
+                                  }
+                                }}
+                                onBlur={() => {
+                                  void commitPaneNoteEdit();
+                                }}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                spellCheck={false}
+                                aria-label="Edit pane note"
+                                placeholder="Add note"
+                              />
+                            ) : (
+                              <span
+                                className="pane-title"
+                                onClick={(event) => handlePaneTitleClick(event, pane, tab)}
+                                onDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
+                                title={paneDisplayName}
+                              >
+                                {paneDisplayName}
+                              </span>
+                            )}
                           </div>
                         ) : null}
                         {!isAddressEditing ? (
                           <div className="pane-header-center">
-                          <span className="pane-nav-wrap" title={backTitle}>
-                            <button
-                              className="pane-nav-button"
-                              aria-label="Back"
-                              disabled={!canBack}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (!canBack) return;
-                                void focusPane(pane.pane_id);
-                                void callLiveForPane(pane.pane_id, "live.back", {}, { timeoutMs: 2000 });
-                              }}
-                            >
-                              <span className="pane-nav-icon" aria-hidden="true">&#8592;</span>
-                            </button>
-                          </span>
-                          <span className="pane-nav-wrap" title={forwardTitle}>
-                            <button
-                              className="pane-nav-button"
-                              aria-label="Forward"
-                              disabled={!canForward}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (!canForward) return;
-                                void focusPane(pane.pane_id);
-                                void callLiveForPane(pane.pane_id, "live.forward", {}, { timeoutMs: 2000 });
-                              }}
-                            >
-                              <span className="pane-nav-icon" aria-hidden="true">&#8594;</span>
-                            </button>
-                          </span>
-                          <span className="pane-nav-wrap" title={reloadTitle}>
-                            <button
-                              className="pane-nav-button"
-                              aria-label="Reload"
-                              disabled={!canReload}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (!canReload) return;
-                                void focusPane(pane.pane_id);
-                                void callLiveForPane(pane.pane_id, "live.reload", {}, { timeoutMs: 2000 });
-                              }}
-                            >
-                              <span className="pane-nav-icon" aria-hidden="true">&#8635;</span>
-                            </button>
-                          </span>
+                            <span className="pane-nav-wrap" title={backTitle}>
+                              <button
+                                className="pane-nav-button"
+                                aria-label="Back"
+                                disabled={!canBack}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (!canBack) return;
+                                  void focusPane(pane.pane_id);
+                                  void callLiveForPane(pane.pane_id, "live.back", {}, { timeoutMs: 2000 });
+                                }}
+                              >
+                                <span className="pane-nav-icon" aria-hidden="true">&#8592;</span>
+                              </button>
+                            </span>
+                            <span className="pane-nav-wrap" title={forwardTitle}>
+                              <button
+                                className="pane-nav-button"
+                                aria-label="Forward"
+                                disabled={!canForward}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (!canForward) return;
+                                  void focusPane(pane.pane_id);
+                                  void callLiveForPane(pane.pane_id, "live.forward", {}, { timeoutMs: 2000 });
+                                }}
+                              >
+                                <span className="pane-nav-icon" aria-hidden="true">&#8594;</span>
+                              </button>
+                            </span>
+                            <span className="pane-nav-wrap" title={reloadTitle}>
+                              <button
+                                className="pane-nav-button"
+                                aria-label="Reload"
+                                disabled={!canReload}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  if (!canReload) return;
+                                  void focusPane(pane.pane_id);
+                                  void callLiveForPane(pane.pane_id, "live.reload", {}, { timeoutMs: 2000 });
+                                }}
+                              >
+                                <span className="pane-nav-icon" aria-hidden="true">&#8635;</span>
+                              </button>
+                            </span>
                           </div>
                         ) : null}
                         {!isAddressEditing ? (
                           <div className="pane-header-right">
-                          {pluginToolbarItems.length ? (
+                            {pluginToolbarItems.length ? (
+                              <button
+                                className="pane-control-button"
+                                aria-label="Plugin toolbar action"
+                                title={pluginToolbarItems[0].item.label || "Plugin Action"}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  const first = pluginToolbarItems[0];
+                                  void executePluginMenuAction(first.pluginId, first.item, pane);
+                                }}
+                              >
+                                <span className="pane-control-icon" aria-hidden="true">PLG</span>
+                              </button>
+                            ) : null}
+                            {isWebRoute ? (
+                              <button
+                                className={`pane-control-button ${quickResumeEnabled ? "active" : ""}`}
+                                aria-label="Toggle Quick Resume"
+                                title={quickResumeTitle}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void focusPane(pane.pane_id);
+                                  void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
+                                }}
+                              >
+                                <span className="pane-control-icon" aria-hidden="true">QR</span>
+                              </button>
+                            ) : null}
+                            {showLiveAttach ? (
+                              <button
+                                className="pane-control-button"
+                                aria-label="Live view"
+                                title="Live view"
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void focusPane(pane.pane_id);
+                                  void attachLive(pane);
+                                }}
+                              >
+                                <span className="pane-control-icon" aria-hidden="true">&#9654;</span>
+                              </button>
+                            ) : null}
+                            {showPreviewToggle ? (
+                              <button
+                                className="pane-control-button"
+                                aria-label={previewToggleTitle}
+                                title={previewToggleTitle}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  void focusPane(pane.pane_id);
+                                  setPanePreviewModes((prev) => ({
+                                    ...prev,
+                                    [pane.pane_id]:
+                                      previewMode === "offline" ? "screenshot" : "offline"
+                                  }));
+                                }}
+                              >
+                                <span className="pane-control-icon" aria-hidden="true">&#9729;</span>
+                              </button>
+                            ) : null}
                             <button
                               className="pane-control-button"
-                              aria-label="Plugin toolbar action"
-                              title={pluginToolbarItems[0].item.label || "Plugin Action"}
+                              aria-label="Minimize"
+                              title="Minimize"
                               onMouseDown={(event) => event.stopPropagation()}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                const first = pluginToolbarItems[0];
-                                void executePluginMenuAction(first.pluginId, first.item, pane);
+                                void minimizePane(pane);
                               }}
                             >
-                              <span className="pane-control-icon" aria-hidden="true">PLG</span>
+                              <span className="pane-control-icon" aria-hidden="true">&#8211;</span>
                             </button>
-                          ) : null}
-                          {isWebRoute ? (
-                            <button
-                              className={`pane-control-button ${quickResumeEnabled ? "active" : ""}`}
-                              aria-label="Toggle Quick Resume"
-                              title={quickResumeTitle}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void focusPane(pane.pane_id);
-                                void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
-                              }}
-                            >
-                              <span className="pane-control-icon" aria-hidden="true">QR</span>
-                            </button>
-                          ) : null}
-                          {showLiveAttach ? (
                             <button
                               className="pane-control-button"
-                              aria-label="Live view"
-                              title="Live view"
+                              aria-label={isMaximized ? "Restore" : "Maximize"}
+                              title={isMaximized ? "Restore" : "Maximize"}
                               onMouseDown={(event) => event.stopPropagation()}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                void focusPane(pane.pane_id);
-                                void attachLive(pane);
+                                void toggleMaximizePane(pane);
                               }}
                             >
-                              <span className="pane-control-icon" aria-hidden="true">&#9654;</span>
+                              {isMaximized ? (
+                                <span className="pane-control-icon" aria-hidden="true">&#9632;</span>
+                              ) : (
+                                <span className="pane-control-icon" aria-hidden="true">&#9633;</span>
+                              )}
                             </button>
-                          ) : null}
-                          {showPreviewToggle ? (
                             <button
-                              className="pane-control-button"
-                              aria-label={previewToggleTitle}
-                              title={previewToggleTitle}
+                              className="pane-control-button close"
+                              aria-label="Close pane"
+                              title="Close pane"
                               onMouseDown={(event) => event.stopPropagation()}
                               onClick={(event) => {
                                 event.stopPropagation();
-                                void focusPane(pane.pane_id);
-                                setPanePreviewModes((prev) => ({
-                                  ...prev,
-                                  [pane.pane_id]:
-                                    previewMode === "offline" ? "screenshot" : "offline"
-                                }));
+                                void closePaneToIcon(pane);
                               }}
                             >
-                              <span className="pane-control-icon" aria-hidden="true">&#9729;</span>
+                              <span className="pane-control-icon" aria-hidden="true">&#10005;</span>
                             </button>
-                          ) : null}
-                          <button
-                            className="pane-control-button"
-                            aria-label="Minimize"
-                            title="Minimize"
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void minimizePane(pane);
-                            }}
-                          >
-                            <span className="pane-control-icon" aria-hidden="true">&#8211;</span>
-                          </button>
-                          <button
-                            className="pane-control-button"
-                            aria-label={isMaximized ? "Restore" : "Maximize"}
-                            title={isMaximized ? "Restore" : "Maximize"}
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void toggleMaximizePane(pane);
-                            }}
-                          >
-                            {isMaximized ? (
-                              <span className="pane-control-icon" aria-hidden="true">&#9632;</span>
-                            ) : (
-                              <span className="pane-control-icon" aria-hidden="true">&#9633;</span>
-                            )}
-                          </button>
-                          <button
-                            className="pane-control-button close"
-                            aria-label="Close pane"
-                            title="Close pane"
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void closePaneToIcon(pane);
-                            }}
-                          >
-                            <span className="pane-control-icon" aria-hidden="true">&#10005;</span>
-                          </button>
-                        </div>
+                          </div>
                         ) : null}
                       </div>
                       <div
@@ -6858,9 +6513,9 @@ export function App() {
       }
 
       const workspaceConflictPolicy: "copy" | "overwrite" = importWorkspaceLayout &&
-          window.confirm(
-            "Workspace name conflict policy:\nOK = overwrite existing workspace with same name\nCancel = import as new copy"
-          )
+        window.confirm(
+          "Workspace name conflict policy:\nOK = overwrite existing workspace with same name\nCancel = import as new copy"
+        )
         ? "overwrite"
         : "copy";
       let envConflictPolicy: "copy" = "copy";
@@ -6925,138 +6580,6 @@ export function App() {
   async function openPath(target: string) {
     if (!target) return;
     await nativeCall("filesystem.openPath", { path: target });
-  }
-
-  async function updateDeveloperMode(nextEnabled: boolean) {
-    const prev = developerMode;
-    setDeveloperMode(nextEnabled);
-    try {
-      await nativeCall("app.setUiSettings", { developer_mode: nextEnabled });
-    } catch {
-      setDeveloperMode(prev);
-    }
-  }
-
-  async function updateLocaleSetting(nextLocaleValue: string) {
-    const nextLocale = normalizeLocale(nextLocaleValue);
-    if (nextLocale === uiLocale) return;
-    const prevLocale = uiLocale;
-    const prevSchemaVersion = settingsSchemaVersion;
-    setUiLocale(nextLocale);
-    setLocaleRestartNeeded(true);
-    try {
-      const resp = await nativeCall<UiSettingsResponse>("app.setUiSettings", {
-        locale: nextLocale
-      });
-      const normalized = normalizeLocale(
-        typeof resp.locale === "string" ? resp.locale : nextLocale
-      );
-      setUiLocale(normalized);
-      if (typeof resp.settings_schema_version === "number") {
-        setSettingsSchemaVersion(Math.max(0, Math.floor(resp.settings_schema_version)));
-      }
-    } catch {
-      setUiLocale(prevLocale);
-      setSettingsSchemaVersion(prevSchemaVersion);
-      setLocaleRestartNeeded(false);
-    }
-  }
-
-  async function updateSearchEngineUrlTemplate(nextTemplate: string) {
-    const sanitized = nextTemplate.trim() || DEFAULT_SEARCH_ENGINE_URL_TEMPLATE;
-    const prev = searchEngineUrlTemplate;
-    setSearchEngineUrlTemplate(sanitized);
-    try {
-      await nativeCall("app.setUiSettings", { search_engine_url_template: sanitized });
-    } catch {
-      setSearchEngineUrlTemplate(prev);
-    }
-  }
-
-  async function updateMaxQueryCharsSetting(nextCap: number) {
-    const prev = maxQueryChars;
-    const sanitized = Math.max(64, Math.min(4096, Math.floor(nextCap)));
-    setMaxQueryChars(sanitized);
-    try {
-      await nativeCall("app.setUiSettings", { max_query_chars: sanitized });
-    } catch {
-      setMaxQueryChars(prev);
-    }
-  }
-
-  async function updateLinkOpenModeSetting(nextMode: LinkOpenMode) {
-    const mode: LinkOpenMode = nextMode === "here" ? "here" : "child";
-    const prev = linkOpenMode;
-    setLinkOpenMode(mode);
-    try {
-      await nativeCall("app.setUiSettings", { link_open_mode: mode });
-    } catch {
-      setLinkOpenMode(prev);
-    }
-  }
-
-  async function persistDockMru(next: string[]) {
-    const normalized = Array.from(new Set(next.filter((item) => item && item.trim().length > 0)))
-      .slice(0, 40);
-    setDockMru(normalized);
-    try {
-      await nativeCall("app.setUiSettings", { dock_mru: normalized });
-    } catch {
-      // Ignore persistence failures; the in-memory MRU still improves ranking this session.
-    }
-  }
-
-  async function refreshStorageGovernance() {
-    try {
-      const resp = await nativeCall<StorageGovernanceResponse>("storage.getGovernance");
-      if (resp.storage_governance) {
-        setStorageGovernance(resp.storage_governance);
-      }
-      if (resp.usage) {
-        setStorageUsage(resp.usage);
-      }
-      setStorageOverQuota(Boolean(resp.over_quota));
-      setStorageCandidates(Array.isArray(resp.candidates) ? resp.candidates : []);
-    } catch (e) {
-      setStorageError((e as Error).message);
-    }
-  }
-
-  async function applyStorageGovernanceSettings() {
-    setStorageBusy(true);
-    setStorageError("");
-    try {
-      const globalLimitMb = Math.max(1, parseInt(storageGlobalLimitMbDraft || "0", 10) || 2048);
-      const gcIntervalHours = Math.max(1, parseInt(storageGcIntervalHoursDraft || "0", 10) || 24);
-      const next: StorageGovernanceSettings = {
-        ...(storageGovernance ?? {}),
-        global_limit_bytes: globalLimitMb * 1024 * 1024,
-        gc_interval_hours: gcIntervalHours
-      };
-      await nativeCall("app.setUiSettings", { storage_governance: next });
-      await refreshStorageGovernance();
-    } catch (e) {
-      setStorageError((e as Error).message);
-    } finally {
-      setStorageBusy(false);
-    }
-  }
-
-  async function runStorageGc(approve: boolean, ignore: boolean) {
-    setStorageBusy(true);
-    setStorageError("");
-    try {
-      await nativeCall<StorageGovernanceResponse>("storage.runGc", {
-        approve,
-        ignore
-      });
-      await refreshStorageGovernance();
-      await loadUiSettings();
-    } catch (e) {
-      setStorageError((e as Error).message);
-    } finally {
-      setStorageBusy(false);
-    }
   }
 
   async function rememberDockCommand(commandId: string) {
@@ -7128,105 +6651,6 @@ export function App() {
 
     await runNewtabQuery("", dockQuery);
     closeDockPanel();
-  }
-
-  async function updateOfflineCacheMaxMb(nextValue: number) {
-    const prev = offlineCacheMaxMb;
-    const sanitized = Math.max(1, nextValue);
-    setOfflineCacheMaxMb(sanitized);
-    setOfflineCacheMaxMbDraft(String(sanitized));
-    try {
-      await nativeCall("app.setUiSettings", {
-        offline_cache_max_mhtml_mb: sanitized
-      });
-    } catch {
-      setOfflineCacheMaxMb(prev);
-      setOfflineCacheMaxMbDraft(String(prev));
-    }
-  }
-
-  function currentShareDefaults(): ShareDefaults {
-    return {
-      include_urls: shareIncludeUrls,
-      include_scroll: shareIncludeScroll,
-      include_screenshot: shareIncludeScreenshot,
-      include_mhtml: shareIncludeMhtml
-    };
-  }
-  async function updateRenderBackend(next: RenderBackend) {
-    const prev = renderBackend;
-    setRenderBackend(next);
-    setRenderRestartNeeded(true);
-    try {
-      await nativeCall("app.setUiSettings", { render_backend: next });
-    } catch {
-      setRenderBackend(prev);
-      setRenderRestartNeeded(false);
-    }
-  }
-
-  async function updateRenderAutoFallback(next: boolean) {
-    const prev = renderAutoFallback;
-    setRenderAutoFallback(next);
-    setRenderRestartNeeded(true);
-    try {
-      await nativeCall("app.setUiSettings", { render_auto_fallback: next });
-    } catch {
-      setRenderAutoFallback(prev);
-      setRenderRestartNeeded(false);
-    }
-  }
-
-  async function applyShareDefaults(next: ShareDefaults) {
-    const prev = currentShareDefaults();
-    setShareIncludeUrls(next.include_urls);
-    setShareIncludeScroll(next.include_scroll);
-    setShareIncludeScreenshot(next.include_screenshot);
-    setShareIncludeMhtml(next.include_mhtml);
-    try {
-      await nativeCall("app.setUiSettings", { share_defaults: next });
-    } catch {
-      setShareIncludeUrls(prev.include_urls);
-      setShareIncludeScroll(prev.include_scroll);
-      setShareIncludeScreenshot(prev.include_screenshot);
-      setShareIncludeMhtml(prev.include_mhtml);
-    }
-  }
-
-  async function updateShareSensitiveAck(next: boolean) {
-    const prev = shareSensitivePromptAck;
-    setShareSensitivePromptAck(next);
-    try {
-      await nativeCall("app.setUiSettings", { share_sensitive_prompt_ack: next });
-    } catch {
-      setShareSensitivePromptAck(prev);
-    }
-  }
-
-  function requestShareToggle(key: keyof ShareDefaults, value: boolean) {
-    if (value && !shareSensitivePromptAck) {
-      setSharePendingToggle({ key, value });
-      setShareSensitivePromptOpen(true);
-      return;
-    }
-    const next = { ...currentShareDefaults(), [key]: value };
-    void applyShareDefaults(next as ShareDefaults);
-  }
-
-  async function confirmShareSensitivePrompt(confirmed: boolean) {
-    const pending = sharePendingToggle;
-    setSharePendingToggle(null);
-    setShareSensitivePromptOpen(false);
-    if (!confirmed || !pending) {
-      setShareSensitivePromptDontAsk(false);
-      return;
-    }
-    const next = { ...currentShareDefaults(), [pending.key]: pending.value };
-    await applyShareDefaults(next as ShareDefaults);
-    if (shareSensitivePromptDontAsk) {
-      await updateShareSensitiveAck(true);
-    }
-    setShareSensitivePromptDontAsk(false);
   }
 
   async function refreshTemplates() {
