@@ -60,7 +60,7 @@ Status: partial.
 Current baseline:
 - `vnext.subscribeEvents` is no longer a poll stub and is backed by `actions.jsonl` cursor polling
 - runner now has a dedicated `--vnext-events-selfcheck` to verify vnext event filtering, cursor progression, envelope coherence (`ok`, `source_method`, action/result type match), `contract_version`, optional `correlation_id` behavior, and `node.delete` payload shape
-- runner now has a dedicated `--vnext-state-selfcheck` to verify migrated `vnext.getState` / `agent.getState` envelopes, including `contract_version`, graph payload counts, folder-item projection, legacy mapping presence, empty-workspace shape, workspace selection precedence (including persisted `last_workspace_id`), `agent.state_read` audit override semantics, and agent-only query metadata
+- runner now has a dedicated `--vnext-state-selfcheck` to verify migrated `vnext.getState` / `agent.getState` envelopes, including `contract_version`, graph payload counts, folder-item projection, legacy mapping presence, empty-workspace shape, workspace selection precedence (including persisted `last_workspace_id`), malformed `ui_settings.json` fallback behavior, `agent.state_read` audit override semantics, and agent-only query metadata
 - CI runs the vnext events selfcheck and uploads its artifacts on failure
 
 Plan:

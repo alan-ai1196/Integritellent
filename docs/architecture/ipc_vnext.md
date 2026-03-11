@@ -39,6 +39,8 @@ When `workspace_id` is omitted, migrated state reads select the active workspace
 explicit request, persisted `last_workspace_id` from `ui_settings.json`, default workspace, then the
 first workspace in the list. If no workspace exists yet, the payload remains successful and returns `workspace_id = null`
 with empty `workspaces`/`nodes`/`edges`/`folder_items`/`legacy_mappings` collections.
+If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
+default-workspace / first-workspace fallback chain instead of failing the query.
 
 `agent.getState` may emit an `agent.state_read` audit record containing `workspace_id`,
 `node_count`, and `edge_count`. The read-audit decision is deterministic: an explicit `audit_read`

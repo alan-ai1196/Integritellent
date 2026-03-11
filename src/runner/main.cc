@@ -5844,6 +5844,22 @@ namespace aw::runner
       {
         fail(build_err);
       }
+
+      if (!ShareWriteTextFile(ui_settings_path, "{not-json", &err))
+      {
+        fail(err.empty() ? "failed to write malformed ui_settings.json for state selfcheck" : err);
+      }
+      auto malformed_settings_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(persisted_settings), &err))
+      {
+        fail(err.empty() ? "failed to restore ui_settings.json for state selfcheck" : err);
+      }
+
       auto requested_selected_payload = build_vnext_payload(api, first_workspace.workspace_id, ui_settings_path, &build_err);
       if (!build_err.empty())
       {
@@ -6021,6 +6037,10 @@ namespace aw::runner
       {
         fail("vnext state payload did not honor persisted last_workspace_id before default workspace");
       }
+      if (malformed_settings_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore malformed ui_settings.json and fall back to default workspace");
+      }
       if (requested_selected_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
       {
         fail("vnext state payload did not let requested workspace_id override persisted/default workspace");
@@ -6053,6 +6073,7 @@ namespace aw::runner
       lines.push_back("legacy_mapping_count=" + std::to_string(vnext_payload.at("legacy_mappings").size()));
       lines.push_back("default_selected_workspace_id=" + default_selected_payload.value("workspace_id", std::string()));
       lines.push_back("persisted_selected_workspace_id=" + persisted_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("malformed_settings_selected_workspace_id=" + malformed_settings_payload.value("workspace_id", std::string()));
       lines.push_back("requested_selected_workspace_id=" + requested_selected_payload.value("workspace_id", std::string()));
       lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_state_read_events=" + std::to_string(state_read_events.size()));
