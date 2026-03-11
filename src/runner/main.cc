@@ -5235,27 +5235,27 @@ namespace aw::runner
         fail(err.empty() ? "CreateDesktopNode first failed" : err);
       }
       append_entry("vnext", "vnext.action", nlohmann::json{
-          {"source_method", "vnext.applyAction"},
-          {"action", nlohmann::json{
-              {"type", "node.create"},
-              {"workspace_id", workspace.workspace_id},
-              {"node_type", "pane"},
-              {"title", "Alpha Pane"},
-              {"url", "https://example.com/alpha"},
-          }},
-          {"ok", true},
-          {"result", nlohmann::json{
-              {"ok", true},
-              {"contract_version", "vnext-1"},
-              {"action_type", "node.create"},
-              {"node", nlohmann::json{
-                  {"node_id", first_node.node_id},
-                  {"workspace_id", first_node.workspace_id},
-                  {"node_type", first_node.node_type},
-                  {"state", first_node.state},
-              }},
-          }},
-      });
+                                                {"source_method", "vnext.applyAction"},
+                                                {"action", nlohmann::json{
+                                                               {"type", "node.create"},
+                                                               {"workspace_id", workspace.workspace_id},
+                                                               {"node_type", "pane"},
+                                                               {"title", "Alpha Pane"},
+                                                               {"url", "https://example.com/alpha"},
+                                                           }},
+                                                {"ok", true},
+                                                {"result", nlohmann::json{
+                                                               {"ok", true},
+                                                               {"contract_version", "vnext-1"},
+                                                               {"action_type", "node.create"},
+                                                               {"node", nlohmann::json{
+                                                                            {"node_id", first_node.node_id},
+                                                                            {"workspace_id", first_node.workspace_id},
+                                                                            {"node_type", first_node.node_type},
+                                                                            {"state", first_node.state},
+                                                                        }},
+                                                           }},
+                                            });
 
       aw::store::DesktopNodeRow second_node;
       if (!api.CreateDesktopNode(workspace.workspace_id, "pane", "open",
@@ -5270,28 +5270,62 @@ namespace aw::runner
         fail(err.empty() ? "CreateDesktopNode second failed" : err);
       }
       append_entry("vnext", "vnext.action", nlohmann::json{
-          {"source_method", "vnext.applyAction"},
-          {"action", nlohmann::json{
-              {"type", "node.create"},
-              {"workspace_id", workspace.workspace_id},
-              {"node_type", "pane"},
-              {"title", "Beta Pane"},
-              {"url", "https://example.com/beta"},
-              {"parent_node_id", first_node.node_id},
-          }},
-          {"ok", true},
-          {"result", nlohmann::json{
-              {"ok", true},
-              {"contract_version", "vnext-1"},
-              {"action_type", "node.create"},
-              {"node", nlohmann::json{
-                  {"node_id", second_node.node_id},
-                  {"workspace_id", second_node.workspace_id},
-                  {"node_type", second_node.node_type},
-                  {"state", second_node.state},
-              }},
-          }},
-      });
+                                                {"source_method", "vnext.applyAction"},
+                                                {"action", nlohmann::json{
+                                                               {"type", "node.create"},
+                                                               {"workspace_id", workspace.workspace_id},
+                                                               {"node_type", "pane"},
+                                                               {"title", "Beta Pane"},
+                                                               {"url", "https://example.com/beta"},
+                                                               {"parent_node_id", first_node.node_id},
+                                                           }},
+                                                {"ok", true},
+                                                {"result", nlohmann::json{
+                                                               {"ok", true},
+                                                               {"contract_version", "vnext-1"},
+                                                               {"action_type", "node.create"},
+                                                               {"node", nlohmann::json{
+                                                                            {"node_id", second_node.node_id},
+                                                                            {"workspace_id", second_node.workspace_id},
+                                                                            {"node_type", second_node.node_type},
+                                                                            {"state", second_node.state},
+                                                                        }},
+                                                           }},
+                                            });
+
+      aw::store::DesktopNodeRow delete_node;
+      if (!api.CreateDesktopNode(workspace.workspace_id, "pane", "open",
+                                 std::optional<std::string>("Gamma Pane"),
+                                 std::optional<std::string>("https://example.com/gamma"),
+                                 std::nullopt, std::nullopt, false, std::nullopt,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 96.0, 108.0, 640.0, 420.0, 3, false, std::nullopt,
+                                 &delete_node, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode delete target failed" : err);
+      }
+      append_entry("vnext", "vnext.action", nlohmann::json{
+                                                {"source_method", "vnext.applyAction"},
+                                                {"action", nlohmann::json{
+                                                               {"type", "node.create"},
+                                                               {"workspace_id", workspace.workspace_id},
+                                                               {"node_type", "pane"},
+                                                               {"title", "Gamma Pane"},
+                                                               {"url", "https://example.com/gamma"},
+                                                           }},
+                                                {"ok", true},
+                                                {"result", nlohmann::json{
+                                                               {"ok", true},
+                                                               {"contract_version", "vnext-1"},
+                                                               {"action_type", "node.create"},
+                                                               {"node", nlohmann::json{
+                                                                            {"node_id", delete_node.node_id},
+                                                                            {"workspace_id", delete_node.workspace_id},
+                                                                            {"node_type", delete_node.node_type},
+                                                                            {"state", delete_node.state},
+                                                                        }},
+                                                           }},
+                                            });
 
       aw::store::DesktopEdgeRow edge;
       if (!api.CreateDesktopEdge(workspace.workspace_id,
@@ -5309,27 +5343,27 @@ namespace aw::runner
         fail(err.empty() ? "CreateDesktopEdge failed" : err);
       }
       append_entry("vnext", "vnext.action", nlohmann::json{
-          {"source_method", "vnext.applyAction"},
-          {"action", nlohmann::json{
-              {"type", "edge.create"},
-              {"workspace_id", workspace.workspace_id},
-              {"from_node_id", first_node.node_id},
-              {"to_node_id", second_node.node_id},
-              {"label", "spawned-from-link"},
-          }},
-          {"ok", true},
-          {"result", nlohmann::json{
-              {"ok", true},
-              {"contract_version", "vnext-1"},
-              {"action_type", "edge.create"},
-              {"edge", nlohmann::json{
-                  {"edge_id", edge.edge_id},
-                  {"workspace_id", edge.workspace_id},
-                  {"from_node_id", edge.from_node_id},
-                  {"to_node_id", edge.to_node_id},
-              }},
-          }},
-      });
+                                                {"source_method", "vnext.applyAction"},
+                                                {"action", nlohmann::json{
+                                                               {"type", "edge.create"},
+                                                               {"workspace_id", workspace.workspace_id},
+                                                               {"from_node_id", first_node.node_id},
+                                                               {"to_node_id", second_node.node_id},
+                                                               {"label", "spawned-from-link"},
+                                                           }},
+                                                {"ok", true},
+                                                {"result", nlohmann::json{
+                                                               {"ok", true},
+                                                               {"contract_version", "vnext-1"},
+                                                               {"action_type", "edge.create"},
+                                                               {"edge", nlohmann::json{
+                                                                            {"edge_id", edge.edge_id},
+                                                                            {"workspace_id", edge.workspace_id},
+                                                                            {"from_node_id", edge.from_node_id},
+                                                                            {"to_node_id", edge.to_node_id},
+                                                                        }},
+                                                           }},
+                                            });
 
       auto updated_second = api.GetDesktopNode(second_node.node_id, &err);
       if (!updated_second)
@@ -5343,31 +5377,57 @@ namespace aw::runner
         fail(err.empty() ? "UpsertDesktopNodeRow update failed" : err);
       }
       append_entry("vnext", "vnext.action", nlohmann::json{
-          {"source_method", "vnext.applyAction"},
-          {"action", nlohmann::json{
-              {"type", "node.update"},
-              {"node_id", updated_second->node_id},
-              {"state", "minimized"},
-          }},
-          {"ok", true},
-          {"result", nlohmann::json{
-              {"ok", true},
-              {"contract_version", "vnext-1"},
-              {"action_type", "node.update"},
-              {"node", nlohmann::json{
-                  {"node_id", updated_second->node_id},
-                  {"workspace_id", updated_second->workspace_id},
-                  {"node_type", updated_second->node_type},
-                  {"state", updated_second->state},
-              }},
-          }},
-      });
+                                                {"source_method", "vnext.applyAction"},
+                                                {"action", nlohmann::json{
+                                                               {"type", "node.update"},
+                                                               {"node_id", updated_second->node_id},
+                                                               {"state", "minimized"},
+                                                           }},
+                                                {"ok", true},
+                                                {"result", nlohmann::json{
+                                                               {"ok", true},
+                                                               {"contract_version", "vnext-1"},
+                                                               {"action_type", "node.update"},
+                                                               {"node", nlohmann::json{
+                                                                            {"node_id", updated_second->node_id},
+                                                                            {"workspace_id", updated_second->workspace_id},
+                                                                            {"node_type", updated_second->node_type},
+                                                                            {"state", updated_second->state},
+                                                                        }},
+                                                           }},
+                                            });
+
+      const auto deleted_node_id = delete_node.node_id;
+      if (!api.DeleteDesktopNode(deleted_node_id, &err))
+      {
+        fail(err.empty() ? "DeleteDesktopNode selfcheck failed" : err);
+      }
+      append_entry("vnext", "vnext.action", nlohmann::json{
+                                                {"source_method", "vnext.applyAction"},
+                                                {"action", nlohmann::json{
+                                                               {"type", "node.delete"},
+                                                               {"node_id", deleted_node_id},
+                                                           }},
+                                                {"ok", true},
+                                                {"result", nlohmann::json{
+                                                               {"ok", true},
+                                                               {"contract_version", "vnext-1"},
+                                                               {"action_type", "node.delete"},
+                                                               {"deleted_node_id", deleted_node_id},
+                                                               {"deleted_node", nlohmann::json{
+                                                                                    {"node_id", delete_node.node_id},
+                                                                                    {"workspace_id", delete_node.workspace_id},
+                                                                                    {"node_type", delete_node.node_type},
+                                                                                    {"state", delete_node.state},
+                                                                                }},
+                                                           }},
+                                            });
 
       append_entry("agent", "agent.action", nlohmann::json{
-          {"agent_id", "noise-agent"},
-          {"action", nlohmann::json{{"type", "node.delete"}}},
-          {"ok", true},
-      });
+                                                {"agent_id", "noise-agent"},
+                                                {"action", nlohmann::json{{"type", "node.delete"}}},
+                                                {"ok", true},
+                                            });
 
       integrations::AgentEventReadOptions first_read;
       first_read.cursor = 0;
@@ -5402,9 +5462,9 @@ namespace aw::runner
       {
         fail(err.empty() ? "ReadAuditEvents second batch failed" : err);
       }
-      if (second_batch.size() != 2)
+      if (second_batch.size() != 4)
       {
-        fail("expected exactly two remaining vnext events in second batch");
+        fail("expected exactly four remaining vnext events in second batch");
       }
       if (second_next_cursor <= first_next_cursor)
       {
@@ -5431,12 +5491,45 @@ namespace aw::runner
           first_batch.at(1).entry.at("payload").at("result").at("action_type").get<std::string>(),
           second_batch.at(0).entry.at("payload").at("result").at("action_type").get<std::string>(),
           second_batch.at(1).entry.at("payload").at("result").at("action_type").get<std::string>(),
+          second_batch.at(2).entry.at("payload").at("result").at("action_type").get<std::string>(),
+          second_batch.at(3).entry.at("payload").at("result").at("action_type").get<std::string>(),
       };
-      if (std::count(all_action_types.begin(), all_action_types.end(), "node.create") != 2 ||
+      if (std::count(all_action_types.begin(), all_action_types.end(), "node.create") != 3 ||
           std::count(all_action_types.begin(), all_action_types.end(), "edge.create") != 1 ||
-          std::count(all_action_types.begin(), all_action_types.end(), "node.update") != 1)
+          std::count(all_action_types.begin(), all_action_types.end(), "node.update") != 1 ||
+          std::count(all_action_types.begin(), all_action_types.end(), "node.delete") != 1)
       {
         fail("unexpected vnext action types observed in event batches");
+      }
+
+      const integrations::AgentAuditEvent *delete_event = nullptr;
+      for (const auto &event : second_batch)
+      {
+        if (event.entry.is_object() &&
+            event.entry.contains("payload") &&
+            event.entry.at("payload").is_object() &&
+            event.entry.at("payload").contains("result") &&
+            event.entry.at("payload").at("result").is_object() &&
+            event.entry.at("payload").at("result").value("action_type", std::string()) == "node.delete")
+        {
+          delete_event = &event;
+          break;
+        }
+      }
+      if (!delete_event)
+      {
+        fail("node.delete vnext event was not observed");
+      }
+      const auto &delete_result = delete_event->entry.at("payload").at("result");
+      if (delete_result.value("deleted_node_id", std::string()) != deleted_node_id)
+      {
+        fail("node.delete event reported the wrong deleted_node_id");
+      }
+      if (!delete_result.contains("deleted_node") ||
+          !delete_result.at("deleted_node").is_object() ||
+          delete_result.at("deleted_node").value("node_type", std::string()) != "pane")
+      {
+        fail("node.delete event missing deleted_node pane metadata");
       }
 
       lines.push_back("workspace_id=" + workspace.workspace_id);
@@ -5446,6 +5539,7 @@ namespace aw::runner
       lines.push_back("first_next_cursor=" + std::to_string(first_next_cursor));
       lines.push_back("second_next_cursor=" + std::to_string(second_next_cursor));
       lines.push_back("final_state=" + updated_second->state);
+      lines.push_back("deleted_node_id=" + deleted_node_id);
 
       ok = true;
     }
