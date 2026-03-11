@@ -2127,6 +2127,30 @@ namespace aw
         workspace_id = workspaces.front().workspace_id;
       }
 
+      if (!workspace_id.empty())
+      {
+        const auto found = std::any_of(
+            workspaces.begin(), workspaces.end(),
+            [&](const aw::store::WorkspaceRow &ws)
+            { return ws.workspace_id == workspace_id; });
+        if (!found)
+        {
+          workspace_id.clear();
+          for (const auto &ws : workspaces)
+          {
+            if (ws.is_default)
+            {
+              workspace_id = ws.workspace_id;
+              break;
+            }
+          }
+          if (workspace_id.empty() && !workspaces.empty())
+          {
+            workspace_id = workspaces.front().workspace_id;
+          }
+        }
+      }
+
       std::vector<aw::store::DesktopNodeRow> nodes;
       std::vector<aw::store::DesktopEdgeRow> edges;
       std::vector<aw::store::LegacyNodeMapRow> legacy_maps;

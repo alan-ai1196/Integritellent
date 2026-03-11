@@ -5587,6 +5587,30 @@ namespace aw::runner
           workspace_id = workspaces.front().workspace_id;
         }
 
+        if (!workspace_id.empty())
+        {
+          const auto found = std::any_of(
+              workspaces.begin(), workspaces.end(),
+              [&](const aw::store::WorkspaceRow &workspace)
+              { return workspace.workspace_id == workspace_id; });
+          if (!found)
+          {
+            workspace_id.clear();
+            for (const auto &workspace : workspaces)
+            {
+              if (workspace.is_default)
+              {
+                workspace_id = workspace.workspace_id;
+                break;
+              }
+            }
+            if (workspace_id.empty() && !workspaces.empty())
+            {
+              workspace_id = workspaces.front().workspace_id;
+            }
+          }
+        }
+
         std::vector<aw::store::DesktopNodeRow> nodes;
         std::vector<aw::store::DesktopEdgeRow> edges;
         std::vector<aw::store::LegacyNodeMapRow> legacy_maps;
@@ -5845,6 +5869,17 @@ namespace aw::runner
         fail(build_err);
       }
 
+      const auto missing_workspace_settings = nlohmann::json{{"last_workspace_id", "missing-workspace-id"}};
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(missing_workspace_settings), &err))
+      {
+        fail(err.empty() ? "failed to write missing-workspace ui_settings.json for state selfcheck" : err);
+      }
+      auto missing_workspace_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
       if (!ShareWriteTextFile(ui_settings_path, "{not-json", &err))
       {
         fail(err.empty() ? "failed to write malformed ui_settings.json for state selfcheck" : err);
@@ -6037,6 +6072,10 @@ namespace aw::runner
       {
         fail("vnext state payload did not honor persisted last_workspace_id before default workspace");
       }
+      if (missing_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore nonexistent persisted last_workspace_id and fall back to default workspace");
+      }
       if (malformed_settings_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
       {
         fail("vnext state payload did not ignore malformed ui_settings.json and fall back to default workspace");
@@ -6073,6 +6112,7 @@ namespace aw::runner
       lines.push_back("legacy_mapping_count=" + std::to_string(vnext_payload.at("legacy_mappings").size()));
       lines.push_back("default_selected_workspace_id=" + default_selected_payload.value("workspace_id", std::string()));
       lines.push_back("persisted_selected_workspace_id=" + persisted_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("missing_settings_selected_workspace_id=" + missing_workspace_payload.value("workspace_id", std::string()));
       lines.push_back("malformed_settings_selected_workspace_id=" + malformed_settings_payload.value("workspace_id", std::string()));
       lines.push_back("requested_selected_workspace_id=" + requested_selected_payload.value("workspace_id", std::string()));
       lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
