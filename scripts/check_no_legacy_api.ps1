@@ -1,34 +1,94 @@
+param(
+  [switch]$InventoryOnly,
+  [string]$ReportPath = ""
+)
+
 $ErrorActionPreference = "Stop"
 
-$patterns = @(
+$targets = @("apps", "src", "scripts", ".github")
+$sharedGlobs = @(
+  "--glob", "!apps/ui/dist/**",
+  "--glob", "!out/**",
+  "--glob", "!docs/**",
+  "--glob", "!.git/**"
+)
+
+function Invoke-RipgrepPatterns {
+  param(
+    [string[]]$Patterns
+  )
+
+  $rgArgs = @("-n", "-S")
+  foreach ($pattern in $Patterns) {
+    $rgArgs += @("-e", $pattern)
+  }
+  $rgArgs += $targets
+  $rgArgs += $sharedGlobs
+
+  $matches = & rg @rgArgs
+  $exit = $LASTEXITCODE
+  if ($exit -gt 1) {
+    throw "rg execution failed with exit code $exit"
+  }
+
+  if ($exit -eq 0) {
+    return @($matches)
+  }
+
+  return @()
+}
+
+$gatePatterns = @(
   '"state\.getWorkbenchState"',
   '"tab\.[A-Za-z]+"',
   '"pane\.[A-Za-z]+"'
 )
 
-$targets = @("apps", "src", "scripts", ".github")
+$inventoryPatterns = @(
+  '"desktop\.createTab"',
+  '"desktop\.createPane"',
+  '"desktop\.updateTab"',
+  '"desktop\.updatePane"',
+  '"desktop\.deleteTab"',
+  '"desktop\.deletePane"',
+  '"desktop\.delete[A-Za-z]+"'
+)
 
-$rgArgs = @("-n", "-S")
-foreach ($pattern in $patterns) {
-  $rgArgs += @("-e", $pattern)
+if ($InventoryOnly) {
+  $inventoryMatches = Invoke-RipgrepPatterns -Patterns $inventoryPatterns
+  $reportLines = @()
+  $reportLines += "legacy_desktop_write_path_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Legacy desktop write paths still exist in runtime targets. Review inventory report before enabling hard fail."
+  } else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Legacy desktop write path inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  } else {
+    $reportLines | Write-Host
+  }
+  exit 0
 }
-$rgArgs += $targets
-$rgArgs += @("--glob", "!apps/ui/dist/**")
-$rgArgs += @("--glob", "!out/**")
-$rgArgs += @("--glob", "!docs/**")
-$rgArgs += @("--glob", "!.git/**")
 
-$matches = & rg @rgArgs
-$exit = $LASTEXITCODE
-
-if ($exit -eq 0) {
+$matches = Invoke-RipgrepPatterns -Patterns $gatePatterns
+if ($matches.Count -gt 0) {
   Write-Host "Legacy API symbols found:"
-  Write-Host $matches
+  Write-Host ($matches -join [Environment]::NewLine)
   throw "Legacy IPC symbol gate failed. Remove old state.getWorkbenchState/tab.*/pane.* API calls."
-}
-
-if ($exit -gt 1) {
-  throw "rg execution failed with exit code $exit"
 }
 
 Write-Host "Legacy API symbol gate passed."

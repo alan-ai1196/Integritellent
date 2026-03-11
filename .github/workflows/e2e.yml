@@ -108,6 +108,11 @@ jobs:
             }
           }
 
+      - name: Inventory legacy desktop write paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryOnly -ReportPath out/legacy_write_path_inventory.txt
+
       - name: Bootstrap runner selfcheck root
         shell: pwsh
         run: |
@@ -521,6 +526,15 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.PACKAGE_ZIP }}
+
+      - name: Upload legacy write path inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-legacy-write-path-inventory
+          if-no-files-found: warn
+          path: |
+            out/legacy_write_path_inventory.txt
 
       - name: Upload packaging smoke log (on failure)
         if: failure() && env.PACKAGE_SMOKE_LOG != ''
