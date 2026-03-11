@@ -111,8 +111,6 @@ export async function nativeCall<T = unknown>(
 
   const isLive = typeof method === "string" && method.startsWith("live.");
   const isLifecycle =
-    method === "desktop.deletePane" ||
-    method === "desktop.deleteTab" ||
     method === "desktop.focusPane";
 
   if (isLive && paneId && blockPanes?.has(paneId)) {
