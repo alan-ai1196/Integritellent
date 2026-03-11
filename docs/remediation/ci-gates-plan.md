@@ -59,7 +59,7 @@ Status: partial.
 
 Current baseline:
 - `vnext.subscribeEvents` is no longer a poll stub and is backed by `actions.jsonl` cursor polling
-- runner now has a dedicated `--vnext-events-selfcheck` to verify vnext event filtering, cursor progression, `contract_version`, optional `correlation_id` behavior, and `node.delete` payload shape
+- runner now has a dedicated `--vnext-events-selfcheck` to verify vnext event filtering, cursor progression, envelope coherence (`ok`, `source_method`, action/result type match), `contract_version`, optional `correlation_id` behavior, and `node.delete` payload shape
 - CI runs the vnext events selfcheck and uploads its artifacts on failure
 
 Plan:

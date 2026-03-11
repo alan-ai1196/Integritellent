@@ -5127,6 +5127,10 @@ namespace aw::runner
           }
           const auto &action_payload = payload.at("action");
           const auto &result_payload = payload.at("result");
+          if (!payload.value("ok", false))
+          {
+            fail("agent.action ok flag mismatch for " + expected_action_type);
+          }
           if (result_payload.value("contract_version", std::string()) != "vnext-1")
           {
             fail("agent.action contract_version mismatch for " + expected_action_type);
@@ -5144,6 +5148,10 @@ namespace aw::runner
               action_payload.value("node_id", std::string()) != expected_node_id)
           {
             continue;
+          }
+          if (result_payload.value("action_type", std::string()) != expected_action_type)
+          {
+            fail("agent.action result.action_type mismatch for " + expected_action_type);
           }
           if (payload.value("correlation_id", std::string()) != expected_correlation ||
               action_payload.value("correlation_id", std::string()) != expected_correlation ||
@@ -5177,6 +5185,10 @@ namespace aw::runner
           }
           const auto &action_payload = payload.at("action");
           const auto &result_payload = payload.at("result");
+          if (!payload.value("ok", false))
+          {
+            fail(expected_label + " ok flag mismatch");
+          }
           if (result_payload.value("contract_version", std::string()) != "vnext-1")
           {
             fail(expected_label + " contract_version mismatch");
@@ -5194,6 +5206,10 @@ namespace aw::runner
               action_payload.value("node_id", std::string()) != expected_node_id)
           {
             continue;
+          }
+          if (result_payload.value("action_type", std::string()) != expected_action_type)
+          {
+            fail(expected_label + " result.action_type mismatch");
           }
           if (payload.contains("correlation_id") ||
               action_payload.contains("correlation_id") ||
@@ -5825,11 +5841,28 @@ namespace aw::runner
           fail("vnext event payload missing");
         }
         const auto &payload = event->entry.at("payload");
+        if (payload.value("source_method", std::string()) != "vnext.applyAction")
+        {
+          fail("vnext event source_method mismatch");
+        }
+        if (!payload.value("ok", false))
+        {
+          fail("vnext event ok flag mismatch");
+        }
+        if (!payload.contains("action") || !payload.at("action").is_object())
+        {
+          fail("vnext event action missing");
+        }
         if (!payload.contains("result") ||
             !payload.at("result").is_object() ||
             payload.at("result").value("contract_version", std::string()) != "vnext-1")
         {
           fail("vnext event contract_version mismatch");
+        }
+        if (payload.at("action").value("type", std::string()) !=
+            payload.at("result").value("action_type", std::string()))
+        {
+          fail("vnext event action/result type mismatch");
         }
       }
       auto require_correlation = [&](const integrations::AgentAuditEvent *event,
