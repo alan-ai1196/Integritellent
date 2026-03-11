@@ -55,7 +55,12 @@ Next step:
 
 ### 5. IPC contract gate
 
-Status: not implemented.
+Status: partial.
+
+Current baseline:
+- `vnext.subscribeEvents` is no longer a poll stub and is backed by `actions.jsonl` cursor polling
+- runner now has a dedicated `--vnext-events-selfcheck` to verify vnext event filtering and cursor progression
+- CI runs the vnext events selfcheck and uploads its artifacts on failure
 
 Plan:
 - validate allowed method families and envelope shape

@@ -196,6 +196,7 @@ namespace aw::runner
   X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")             \
   X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
   X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
+  X(vnext_events_selfcheck, L"--vnext-events-selfcheck", "--vnext-events-selfcheck")             \
   X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                               \
   X(single_instance_selfcheck, L"--single-instance-selfcheck", "--single-instance-selfcheck")
 
@@ -5151,6 +5152,334 @@ namespace aw::runner
         aw::util::EnsureDir(*out_dir);
         std::string write_err;
         ShareWriteTextFile(*out_dir / "agent_audit_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunVnextEventsSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                               std::string *report,
+                               std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &message)
+    {
+      throw std::runtime_error(message);
+    };
+
+    const auto run_id =
+        "vnext_events_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+
+    bool ok = false;
+    std::string run_error;
+    try
+    {
+      aw::util::EnsureDir(base);
+
+      integrations::AgentAuditConfig audit_cfg;
+      audit_cfg.log_path = base / "actions.jsonl";
+      audit_cfg.user_managed_path = true;
+
+      auto append_entry = [&](const std::string &channel,
+                              const std::string &kind,
+                              const nlohmann::json &payload)
+      {
+        nlohmann::json entry;
+        entry["ts"] = NowIsoUtcForLog();
+        entry["level"] = "audit";
+        entry["channel"] = channel;
+        entry["kind"] = kind;
+        entry["run_id"] = "vnext_selfcheck";
+        entry["origin"] = "";
+        entry["url"] = "";
+        entry["adapter_id"] = "";
+        entry["state_id"] = "";
+        entry["payload"] = payload;
+        std::string append_err;
+        if (!integrations::AppendAuditEntry(audit_cfg, entry, &append_err))
+        {
+          fail(append_err.empty() ? "AppendAuditEntry failed" : append_err);
+        }
+      };
+
+      aw::store::StoreDb db(aw::store::StoreDbConfig{base / "workspace" / "integritellent.db"});
+      const auto open = db.Open();
+      if (!open.ok)
+      {
+        fail(open.error.empty() ? "failed to open vnext selfcheck db" : open.error);
+      }
+      aw::store::StoreApi api(&db);
+
+      std::string err;
+      aw::store::WorkspaceRow workspace;
+      if (!api.CreateWorkspace("VNext Events", std::nullopt, std::nullopt, true,
+                               &workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      aw::store::DesktopNodeRow first_node;
+      if (!api.CreateDesktopNode(workspace.workspace_id, "pane", "open",
+                                 std::optional<std::string>("Alpha Pane"),
+                                 std::optional<std::string>("https://example.com/alpha"),
+                                 std::nullopt, std::nullopt, false, std::nullopt,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 24.0, 36.0, 640.0, 420.0, 1, true, std::nullopt,
+                                 &first_node, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode first failed" : err);
+      }
+      append_entry("vnext", "vnext.action", nlohmann::json{
+          {"source_method", "vnext.applyAction"},
+          {"action", nlohmann::json{
+              {"type", "node.create"},
+              {"workspace_id", workspace.workspace_id},
+              {"node_type", "pane"},
+              {"title", "Alpha Pane"},
+              {"url", "https://example.com/alpha"},
+          }},
+          {"ok", true},
+          {"result", nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "node.create"},
+              {"node", nlohmann::json{
+                  {"node_id", first_node.node_id},
+                  {"workspace_id", first_node.workspace_id},
+                  {"node_type", first_node.node_type},
+                  {"state", first_node.state},
+              }},
+          }},
+      });
+
+      aw::store::DesktopNodeRow second_node;
+      if (!api.CreateDesktopNode(workspace.workspace_id, "pane", "open",
+                                 std::optional<std::string>("Beta Pane"),
+                                 std::optional<std::string>("https://example.com/beta"),
+                                 std::nullopt, std::nullopt, false, std::nullopt,
+                                 std::nullopt, std::nullopt,
+                                 std::optional<std::string>(first_node.node_id),
+                                 48.0, 72.0, 640.0, 420.0, 2, false, std::nullopt,
+                                 &second_node, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode second failed" : err);
+      }
+      append_entry("vnext", "vnext.action", nlohmann::json{
+          {"source_method", "vnext.applyAction"},
+          {"action", nlohmann::json{
+              {"type", "node.create"},
+              {"workspace_id", workspace.workspace_id},
+              {"node_type", "pane"},
+              {"title", "Beta Pane"},
+              {"url", "https://example.com/beta"},
+              {"parent_node_id", first_node.node_id},
+          }},
+          {"ok", true},
+          {"result", nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "node.create"},
+              {"node", nlohmann::json{
+                  {"node_id", second_node.node_id},
+                  {"workspace_id", second_node.workspace_id},
+                  {"node_type", second_node.node_type},
+                  {"state", second_node.state},
+              }},
+          }},
+      });
+
+      aw::store::DesktopEdgeRow edge;
+      if (!api.CreateDesktopEdge(workspace.workspace_id,
+                                 first_node.node_id,
+                                 second_node.node_id,
+                                 "reference",
+                                 std::optional<std::string>("spawned-from-link"),
+                                 std::nullopt,
+                                 std::nullopt,
+                                 false,
+                                 false,
+                                 &edge,
+                                 &err))
+      {
+        fail(err.empty() ? "CreateDesktopEdge failed" : err);
+      }
+      append_entry("vnext", "vnext.action", nlohmann::json{
+          {"source_method", "vnext.applyAction"},
+          {"action", nlohmann::json{
+              {"type", "edge.create"},
+              {"workspace_id", workspace.workspace_id},
+              {"from_node_id", first_node.node_id},
+              {"to_node_id", second_node.node_id},
+              {"label", "spawned-from-link"},
+          }},
+          {"ok", true},
+          {"result", nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "edge.create"},
+              {"edge", nlohmann::json{
+                  {"edge_id", edge.edge_id},
+                  {"workspace_id", edge.workspace_id},
+                  {"from_node_id", edge.from_node_id},
+                  {"to_node_id", edge.to_node_id},
+              }},
+          }},
+      });
+
+      auto updated_second = api.GetDesktopNode(second_node.node_id, &err);
+      if (!updated_second)
+      {
+        fail(err.empty() ? "GetDesktopNode update target failed" : err);
+      }
+      updated_second->state = "minimized";
+      updated_second->updated_at_ms = NowUnixMs();
+      if (!api.UpsertDesktopNodeRow(*updated_second, &err))
+      {
+        fail(err.empty() ? "UpsertDesktopNodeRow update failed" : err);
+      }
+      append_entry("vnext", "vnext.action", nlohmann::json{
+          {"source_method", "vnext.applyAction"},
+          {"action", nlohmann::json{
+              {"type", "node.update"},
+              {"node_id", updated_second->node_id},
+              {"state", "minimized"},
+          }},
+          {"ok", true},
+          {"result", nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "node.update"},
+              {"node", nlohmann::json{
+                  {"node_id", updated_second->node_id},
+                  {"workspace_id", updated_second->workspace_id},
+                  {"node_type", updated_second->node_type},
+                  {"state", updated_second->state},
+              }},
+          }},
+      });
+
+      append_entry("agent", "agent.action", nlohmann::json{
+          {"agent_id", "noise-agent"},
+          {"action", nlohmann::json{{"type", "node.delete"}}},
+          {"ok", true},
+      });
+
+      integrations::AgentEventReadOptions first_read;
+      first_read.cursor = 0;
+      first_read.limit = 2;
+      first_read.include_agent = false;
+      first_read.include_user = false;
+      first_read.include_collab = false;
+      first_read.include_vnext = true;
+
+      std::vector<integrations::AgentAuditEvent> first_batch;
+      int64_t first_next_cursor = 0;
+      if (!integrations::ReadAuditEvents(audit_cfg, first_read, &first_batch, &first_next_cursor, &err))
+      {
+        fail(err.empty() ? "ReadAuditEvents first batch failed" : err);
+      }
+      if (first_batch.size() != 2)
+      {
+        fail("expected exactly two vnext events in first batch");
+      }
+      if (first_next_cursor < first_batch.back().seq)
+      {
+        fail("first batch cursor did not advance to consumed log line");
+      }
+
+      integrations::AgentEventReadOptions second_read = first_read;
+      second_read.cursor = first_next_cursor;
+      second_read.limit = 10;
+
+      std::vector<integrations::AgentAuditEvent> second_batch;
+      int64_t second_next_cursor = first_next_cursor;
+      if (!integrations::ReadAuditEvents(audit_cfg, second_read, &second_batch, &second_next_cursor, &err))
+      {
+        fail(err.empty() ? "ReadAuditEvents second batch failed" : err);
+      }
+      if (second_batch.size() != 2)
+      {
+        fail("expected exactly two remaining vnext events in second batch");
+      }
+      if (second_next_cursor <= first_next_cursor)
+      {
+        fail("second batch cursor did not advance");
+      }
+
+      for (const auto &event : first_batch)
+      {
+        if (!integrations::IsVnextEvent(event.entry))
+        {
+          fail("first batch contained non-vnext event");
+        }
+      }
+      for (const auto &event : second_batch)
+      {
+        if (!integrations::IsVnextEvent(event.entry))
+        {
+          fail("second batch contained non-vnext event");
+        }
+      }
+
+      const auto all_action_types = std::vector<std::string>{
+          first_batch.at(0).entry.at("payload").at("result").at("action_type").get<std::string>(),
+          first_batch.at(1).entry.at("payload").at("result").at("action_type").get<std::string>(),
+          second_batch.at(0).entry.at("payload").at("result").at("action_type").get<std::string>(),
+          second_batch.at(1).entry.at("payload").at("result").at("action_type").get<std::string>(),
+      };
+      if (std::count(all_action_types.begin(), all_action_types.end(), "node.create") != 2 ||
+          std::count(all_action_types.begin(), all_action_types.end(), "edge.create") != 1 ||
+          std::count(all_action_types.begin(), all_action_types.end(), "node.update") != 1)
+      {
+        fail("unexpected vnext action types observed in event batches");
+      }
+
+      lines.push_back("workspace_id=" + workspace.workspace_id);
+      lines.push_back("actions_log=" + audit_cfg.log_path.string());
+      lines.push_back("first_batch_size=" + std::to_string(first_batch.size()));
+      lines.push_back("second_batch_size=" + std::to_string(second_batch.size()));
+      lines.push_back("first_next_cursor=" + std::to_string(first_next_cursor));
+      lines.push_back("second_next_cursor=" + std::to_string(second_next_cursor));
+      lines.push_back("final_state=" + updated_second->state);
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      run_error = e.what();
+      if (error)
+      {
+        *error = run_error;
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("vnext_events_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && !run_error.empty())
+    {
+      report_text += "\nerror=" + run_error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "vnext_events_selfcheck.txt", report_text, &write_err);
       }
       catch (...)
       {
@@ -11703,6 +12032,31 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("AGENT AUDIT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.vnext_events_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunVnextEventsSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("VNEXT EVENTS SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("VNEXT EVENTS SELFCHECK OK\n");
     return 0;
   }
   if (args.collab_selfcheck)

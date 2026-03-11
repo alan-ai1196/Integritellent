@@ -2497,102 +2497,6 @@ namespace aw
       return ErrorResponse(400, "unsupported vnext action: " + action_type);
     }
 
-    bool IsVnextEvent(const nlohmann::json &entry)
-    {
-      if (!entry.is_object())
-      {
-        return false;
-      }
-      if (entry.contains("channel") && entry.at("channel").is_string())
-      {
-        if (entry.at("channel").get<std::string>() == "vnext")
-        {
-          return true;
-        }
-      }
-      if (entry.contains("kind") && entry.at("kind").is_string())
-      {
-        const auto kind = entry.at("kind").get<std::string>();
-        return kind.rfind("vnext.", 0) == 0;
-      }
-      return false;
-    }
-
-    bool ReadVnextEvents(const std::filesystem::path &log_path,
-                         int64_t cursor,
-                         int limit,
-                         std::vector<integrations::AgentAuditEvent> *out_events,
-                         int64_t *next_cursor,
-                         std::string *error)
-    {
-      if (!out_events || !next_cursor)
-      {
-        if (error)
-        {
-          *error = "out_events/next_cursor must be provided";
-        }
-        return false;
-      }
-
-      out_events->clear();
-      *next_cursor = std::max<int64_t>(0, cursor);
-
-      std::error_code ec;
-      if (!std::filesystem::exists(log_path, ec) || ec)
-      {
-        return true;
-      }
-
-      std::ifstream in(log_path, std::ios::in | std::ios::binary);
-      if (!in.is_open())
-      {
-        if (error)
-        {
-          *error = "failed to open vnext event log path for read";
-        }
-        return false;
-      }
-
-      const int capped_limit = std::clamp(limit, 1, 1000);
-      int64_t line_no = 0;
-      std::string line;
-      while (std::getline(in, line))
-      {
-        line_no += 1;
-        *next_cursor = line_no;
-        if (line_no <= cursor)
-        {
-          continue;
-        }
-
-        nlohmann::json parsed;
-        try
-        {
-          parsed = util::ParseJsonStrict(line);
-        }
-        catch (...)
-        {
-          continue;
-        }
-
-        if (!IsVnextEvent(parsed))
-        {
-          continue;
-        }
-
-        integrations::AgentAuditEvent event;
-        event.seq = line_no;
-        event.entry = std::move(parsed);
-        out_events->push_back(std::move(event));
-        if (static_cast<int>(out_events->size()) >= capped_limit)
-        {
-          break;
-        }
-      }
-
-      return true;
-    }
-
     void AppendVnextAudit(const std::string &kind,
                           const std::string &run_id,
                           const nlohmann::json &payload)
@@ -4600,11 +4504,20 @@ namespace aw
 
         auto future = std::async(std::launch::async, [seq, cursor, limit]()
                                  {
-          const auto log_path = util::GetActionsLogPath();
+          integrations::AgentAuditConfig config;
+          config.log_path = util::GetActionsLogPath();
+          const auto log_path = config.log_path;
+          integrations::AgentEventReadOptions opts;
+          opts.cursor = cursor;
+          opts.limit = limit;
+          opts.include_agent = false;
+          opts.include_user = false;
+          opts.include_collab = false;
+          opts.include_vnext = true;
           std::vector<integrations::AgentAuditEvent> events;
           int64_t next_cursor = cursor;
           std::string err;
-          if (!ReadVnextEvents(log_path, cursor, limit, &events, &next_cursor, &err)) {
+          if (!integrations::ReadAuditEvents(config, opts, &events, &next_cursor, &err)) {
             return ErrorResponse(500, err.empty() ? "vnext.subscribeEvents failed" : err);
           }
 

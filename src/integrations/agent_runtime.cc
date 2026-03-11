@@ -194,6 +194,9 @@ bool ReadAuditEvents(const AgentAuditConfig& config,
     if (!include && options.include_collab && IsCollabEvent(parsed)) {
       include = true;
     }
+    if (!include && options.include_vnext && IsVnextEvent(parsed)) {
+      include = true;
+    }
     if (!include) {
       continue;
     }
@@ -219,6 +222,10 @@ bool IsUserEvent(const nlohmann::json& entry) {
 
 bool IsCollabEvent(const nlohmann::json& entry) {
   return IsEventByChannelOrKind(entry, "collab", "collab.");
+}
+
+bool IsVnextEvent(const nlohmann::json& entry) {
+  return IsEventByChannelOrKind(entry, "vnext", "vnext.");
 }
 
 void RewriteActionIdsForReplay(nlohmann::json* action, const ReplayIdMap& id_map) {
