@@ -4,6 +4,34 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  INTEGRITELLENT_RUN_ROOT: ''
+  INTEGRITELLENT_NODE_MIGRATION_ROOT: ''
+  INTEGRITELLENT_DESKTOP_CAMERA_ROOT: ''
+  INTEGRITELLENT_DESKTOP_PERF_ROOT: ''
+  INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT: ''
+  INTEGRITELLENT_ICON_STATE_ROOT: ''
+  INTEGRITELLENT_DOCK_ROOT: ''
+  INTEGRITELLENT_SIDEBAR_ABSENT_ROOT: ''
+  INTEGRITELLENT_NEWTAB_DEFAULT_ROOT: ''
+  INTEGRITELLENT_EMPTY_WORKSPACE_NEWTAB_ROOT: ''
+  INTEGRITELLENT_GRAPH_LINK_ROOT: ''
+  INTEGRITELLENT_ENV_ISOLATION_ROOT: ''
+  INTEGRITELLENT_STORAGE_GC_ROOT: ''
+  INTEGRITELLENT_SHARE_ROOT: ''
+  INTEGRITELLENT_LIVEPANE_ROOT: ''
+  INTEGRITELLENT_QUICK_RESUME_ROOT: ''
+  INTEGRITELLENT_PLUGIN_ROOT: ''
+  INTEGRITELLENT_AGENT_AUDIT_ROOT: ''
+  INTEGRITELLENT_COLLAB_ROOT: ''
+  INTEGRITELLENT_SINGLE_INSTANCE_ROOT: ''
+  PACKAGE_ZIP: ''
+  PACKAGE_SMOKE_LOG: ''
+
 jobs:
   windows-e2e:
     runs-on: windows-latest
@@ -63,6 +91,22 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/check_no_legacy_api.ps1
+
+      - name: Measure remediation gate baselines
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $targets = @(
+            @{ Path = "src/app/cef/ipc_router.cc"; WarnAt = 5000 },
+            @{ Path = "apps/ui/src/App.tsx"; WarnAt = 4000 }
+          )
+          foreach ($target in $targets) {
+            $lineCount = (Get-Content -Path $target.Path).Count
+            Write-Host "baseline:$($target.Path)=$lineCount"
+            if ($lineCount -gt $target.WarnAt) {
+              Write-Warning "$($target.Path) exceeds remediation warning threshold $($target.WarnAt) lines (actual: $lineCount)"
+            }
+          }
 
       - name: Bootstrap runner selfcheck root
         shell: pwsh
