@@ -2343,6 +2343,103 @@ export function App() {
     return palette[workbenchTabs.length % palette.length];
   }
 
+  function generateClientTabId() {
+    if (globalThis.crypto?.randomUUID) {
+      return globalThis.crypto.randomUUID();
+    }
+    return `tab_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  }
+
+  function workbenchTabFromDesktopNode(node: DesktopNode, position: number): WorkbenchTab {
+    return {
+      tab_id: node.source_tab_id || node.node_id,
+      workspace_id: node.workspace_id,
+      title_last: node.title ?? "",
+      url_last: node.url ?? "",
+      color: node.color ?? "",
+      resume_state: node.resume_state ?? "unloaded",
+      last_scroll: node.last_scroll ?? null,
+      offline_artifacts: node.offline_artifacts ?? null,
+      position,
+    };
+  }
+
+  function workbenchPaneFromDesktopNode(node: DesktopNode): WorkbenchPane {
+    return {
+      pane_id: node.node_id,
+      workspace_id: node.workspace_id,
+      tab_id: node.source_tab_id || node.node_id,
+      note: node.note ?? null,
+      x: node.x,
+      y: node.y,
+      w: node.w,
+      h: node.h,
+      z_index: node.z_index,
+      is_focused: node.is_focused,
+    };
+  }
+
+  function nextPaneZIndex() {
+    const paneZ = workbenchPanes.map((pane) => pane.z_index);
+    const nodeZ = desktopNodes
+      .filter((node) => node.node_type === "pane")
+      .map((node) => node.z_index);
+    return Math.max(-1, ...paneZ, ...nodeZ) + 1;
+  }
+
+  async function createNodeBackedPaneForTab(options: {
+    workspaceId: string;
+    tabId: string;
+    title: string;
+    url: string;
+    color: string;
+    resumeState: string;
+    note?: string | null;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    isFocused: boolean;
+    position: number;
+    lastScroll?: Record<string, any> | null;
+    offlineArtifacts?: Record<string, any> | null;
+    quickResumeEnabled?: boolean;
+  }): Promise<{ tab: WorkbenchTab; pane: WorkbenchPane; node: DesktopNode }> {
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("vnext.applyAction", {
+      action: {
+        type: "node.create",
+        workspace_id: options.workspaceId,
+        node_type: "pane",
+        state: "open",
+        title: options.title || null,
+        url: options.url || null,
+        note: options.note ?? null,
+        color: options.color || null,
+        quick_resume_enabled: Boolean(options.quickResumeEnabled),
+        resume_state: options.resumeState || "unloaded",
+        last_scroll: options.lastScroll ?? null,
+        offline_artifacts: options.offlineArtifacts ?? null,
+        parent_node_id: null,
+        x: options.x,
+        y: options.y,
+        w: options.w,
+        h: options.h,
+        z_index: nextPaneZIndex(),
+        is_focused: options.isFocused,
+        source_tab_id: options.tabId,
+      },
+    });
+    if (!resp?.ok || !resp.node) {
+      throw new Error("Failed to create desktop node.");
+    }
+    mergeDesktopNode(resp.node);
+    return {
+      tab: workbenchTabFromDesktopNode(resp.node, options.position),
+      pane: workbenchPaneFromDesktopNode(resp.node),
+      node: resp.node,
+    };
+  }
+
   function getOfflineArtifacts(tab?: WorkbenchTab | null) {
     if (!tab || !tab.offline_artifacts || typeof tab.offline_artifacts !== "object") {
       return null;
@@ -2490,23 +2587,21 @@ export function App() {
     emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId);
     try {
       const centered = centeredPaneWorldPosition();
-      const tabResp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
-        workspace_id: workspaceId,
-        title_last: "New Pane",
-        url_last: DEFAULT_NEW_TAB_URL,
+      const { pane } = await createNodeBackedPaneForTab({
+        workspaceId,
+        tabId: generateClientTabId(),
+        title: "New Pane",
+        url: DEFAULT_NEW_TAB_URL,
         color: pickTabColor(),
-        resume_state: "unloaded"
-      });
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-        workspace_id: workspaceId,
-        tab_id: tabResp.tab.tab_id,
+        resumeState: "unloaded",
         x: centered.x,
         y: centered.y,
         w: DEFAULT_PANE_W,
         h: DEFAULT_PANE_H,
-        is_focused: true
+        isFocused: true,
+        position: 0,
       });
-      await bindPaneToEnvironment(paneResp.pane.pane_id, effectiveDefaultEnvId());
+      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
       await markWorkspaceAutoBootstrap(workspaceId);
       setDockNotice("Workspace was empty. Added a New Pane entry point.");
       await loadWorkbenchState();
@@ -3298,17 +3393,7 @@ export function App() {
     try {
       const route = parseNavigablePaneRoute(url);
       const isWebTarget = isWebPaneRoute(route);
-      // Create tab with the popup URL
-      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
-        workspace_id: activeWorkspaceId,
-        title_last: "New Pane",
-        url_last: url,
-        color: pickTabColor(),
-        resume_state: isWebTarget ? "live_loading" : "unloaded"
-      });
-      const tab = resp.tab;
-      console.debug("ui:create-tab-from-popup:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
-      setWorkbenchTabs((prev) => [...prev, tab]);
+      const tabId = generateClientTabId();
 
       // Compute pane position near the opener pane (cascaded offset)
       let x = desktopCameraRef.current.x + 40;
@@ -3329,16 +3414,22 @@ export function App() {
         y = centered.y;
       }
 
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-        workspace_id: activeWorkspaceId,
-        tab_id: tab.tab_id,
+      const { tab, pane } = await createNodeBackedPaneForTab({
+        workspaceId: activeWorkspaceId,
+        tabId,
+        title: "New Pane",
+        url,
+        color: pickTabColor(),
+        resumeState: isWebTarget ? "live_loading" : "unloaded",
         x,
         y,
         w: DEFAULT_PANE_W,
         h: DEFAULT_PANE_H,
-        is_focused: true
+        isFocused: true,
+        position: workbenchTabs.length,
       });
-      const pane = paneResp.pane;
+      console.debug("ui:create-tab-from-popup:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
+      setWorkbenchTabs((prev) => [...prev, tab]);
       console.debug("ui:create-tab-from-popup:pane-created pane_id=", pane.pane_id);
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
@@ -3370,31 +3461,27 @@ export function App() {
     }
     setWorkspaceActionError("");
     try {
-      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
-        workspace_id: activeWorkspaceId,
-        title_last: "New Pane",
-        url_last: DEFAULT_NEW_TAB_URL,
-        color: pickTabColor(),
-        resume_state: "unloaded"
-      });
-      const tab = resp.tab;
-      console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
-      setWorkbenchTabs((prev) => [...prev, tab]);
-
       // Auto-create pane for the new entry at centered viewport coordinates.
       const centered = centeredPaneWorldPosition();
       const x = centered.x;
       const y = centered.y;
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-        workspace_id: activeWorkspaceId,
-        tab_id: tab.tab_id,
+      const tabId = generateClientTabId();
+      const { tab, pane } = await createNodeBackedPaneForTab({
+        workspaceId: activeWorkspaceId,
+        tabId,
+        title: "New Pane",
+        url: DEFAULT_NEW_TAB_URL,
+        color: pickTabColor(),
+        resumeState: "unloaded",
         x,
         y,
         w: DEFAULT_PANE_W,
         h: DEFAULT_PANE_H,
-        is_focused: true
+        isFocused: true,
+        position: workbenchTabs.length,
       });
-      const pane = paneResp.pane;
+      console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
+      setWorkbenchTabs((prev) => [...prev, tab]);
       console.debug("ui:create-tab:pane-created pane_id=", pane.pane_id);
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
@@ -3629,21 +3716,27 @@ export function App() {
     if (!activeWorkspaceId || !tabId) return;
     try {
       // Panes are layout instances; multiple panes can point at the same tab.
-      const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-        workspace_id: activeWorkspaceId,
-        tab_id: tabId,
+      const tab = workbenchTabs.find((row) => row.tab_id === tabId) ?? null;
+      const { pane } = await createNodeBackedPaneForTab({
+        workspaceId: activeWorkspaceId,
+        tabId,
+        title: tab?.title_last || "New Pane",
+        url: tab?.url_last || DEFAULT_NEW_TAB_URL,
+        color: tab?.color || pickTabColor(),
+        resumeState: tab?.resume_state || "unloaded",
+        lastScroll: tab?.last_scroll || null,
+        offlineArtifacts: tab?.offline_artifacts || null,
         x,
         y,
         w: DEFAULT_PANE_W,
         h: DEFAULT_PANE_H,
-        is_focused: true
+        isFocused: true,
+        position: tab?.position ?? 0,
       });
-      const pane = resp.pane;
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
       await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
       await focusPane(pane.pane_id);
-      const tab = workbenchTabs.find((row) => row.tab_id === tabId);
       await ensureLiveForPane(pane, { url: tab?.url_last });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
