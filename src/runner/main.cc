@@ -5730,6 +5730,53 @@ namespace aw::runner
       agent_payload["agent_api_version"] = "v1";
       agent_payload["state_scope"] = "full";
 
+      integrations::AgentAuditConfig state_audit_cfg;
+      state_audit_cfg.log_path = base / "agent_audit" / "actions.agent.jsonl";
+      state_audit_cfg.user_managed_path = true;
+      state_audit_cfg.audit_state_reads = false;
+
+      auto maybe_append_agent_state_read = [&](const nlohmann::json &settings,
+                                               const bool has_requested_audit_read,
+                                               const bool requested_audit_read,
+                                               const nlohmann::json &payload,
+                                               std::string *append_error) -> bool
+      {
+        const auto cfg = integrations::ParseAgentAuditConfig(settings);
+        const bool should_audit_read = has_requested_audit_read
+                                           ? requested_audit_read
+                                           : cfg.audit_state_reads;
+        if (!should_audit_read)
+        {
+          return true;
+        }
+        nlohmann::json audit_payload = nlohmann::json::object();
+        audit_payload["workspace_id"] =
+            payload.contains("workspace_id") ? payload.at("workspace_id") : nlohmann::json(nullptr);
+        const auto node_count =
+            payload.contains("nodes") && payload.at("nodes").is_array()
+                ? payload.at("nodes").size()
+                : static_cast<size_t>(0);
+        const auto edge_count =
+            payload.contains("edges") && payload.at("edges").is_array()
+                ? payload.at("edges").size()
+                : static_cast<size_t>(0);
+        audit_payload["node_count"] = node_count;
+        audit_payload["edge_count"] = edge_count;
+
+        nlohmann::json entry = nlohmann::json::object();
+        entry["ts"] = NowIsoUtcForLog();
+        entry["level"] = "audit";
+        entry["channel"] = "agent";
+        entry["kind"] = "agent.state_read";
+        entry["run_id"] = "vnext_state_selfcheck";
+        entry["origin"] = "";
+        entry["url"] = "";
+        entry["adapter_id"] = "";
+        entry["state_id"] = "";
+        entry["payload"] = audit_payload;
+        return integrations::AppendAuditEntry(cfg, entry, append_error);
+      };
+
       aw::store::WorkspaceRow default_workspace;
       if (!api.CreateWorkspace("Default Workspace", std::nullopt, std::nullopt, true,
                                &default_workspace, &err))
@@ -5777,6 +5824,43 @@ namespace aw::runner
       if (!build_err.empty())
       {
         fail(build_err);
+      }
+
+      nlohmann::json audit_settings_disabled = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(state_audit_cfg, &audit_settings_disabled);
+      std::string append_err;
+      if (!maybe_append_agent_state_read(audit_settings_disabled, false, false, agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (disabled default) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_disabled, true, true, agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (explicit opt-in) failed" : append_err);
+      }
+
+      integrations::AgentAuditConfig state_audit_cfg_enabled = state_audit_cfg;
+      state_audit_cfg_enabled.audit_state_reads = true;
+      nlohmann::json audit_settings_enabled = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(state_audit_cfg_enabled, &audit_settings_enabled);
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (config default) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, true, false, agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (explicit suppress) failed" : append_err);
+      }
+
+      integrations::AgentEventReadOptions state_read_opts;
+      state_read_opts.cursor = 0;
+      state_read_opts.limit = 20;
+      state_read_opts.include_agent = true;
+      std::vector<integrations::AgentAuditEvent> state_read_events;
+      int64_t state_read_next_cursor = 0;
+      if (!integrations::ReadAuditEvents(state_audit_cfg, state_read_opts, &state_read_events,
+                                         &state_read_next_cursor, &append_err))
+      {
+        fail(append_err.empty() ? "ReadAuditEvents state read failed" : append_err);
       }
 
       if (!vnext_payload.value("ok", false) ||
@@ -5917,6 +6001,26 @@ namespace aw::runner
       {
         fail("vnext state payload did not let requested workspace_id override preferred/default workspace");
       }
+      if (state_read_events.size() != 2)
+      {
+        fail("agent.state_read audit override matrix produced unexpected event count");
+      }
+      for (const auto &event : state_read_events)
+      {
+        if (!event.entry.is_object() ||
+            event.entry.value("kind", std::string()) != "agent.state_read")
+        {
+          fail("unexpected event kind in state read audit log");
+        }
+        const auto payload = event.entry.value("payload", nlohmann::json::object());
+        if (!payload.is_object() ||
+            payload.value("workspace_id", std::string()) != workspace.workspace_id ||
+            payload.value("node_count", static_cast<size_t>(0)) != vnext_payload.at("nodes").size() ||
+            payload.value("edge_count", static_cast<size_t>(0)) != vnext_payload.at("edges").size())
+        {
+          fail("agent.state_read audit payload mismatch");
+        }
+      }
 
       lines.push_back("workspace_id=" + workspace.workspace_id);
       lines.push_back("node_count=" + std::to_string(vnext_payload.at("nodes").size()));
@@ -5927,6 +6031,8 @@ namespace aw::runner
       lines.push_back("preferred_selected_workspace_id=" + preferred_selected_payload.value("workspace_id", std::string()));
       lines.push_back("requested_selected_workspace_id=" + requested_selected_payload.value("workspace_id", std::string()));
       lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_state_read_events=" + std::to_string(state_read_events.size()));
+      lines.push_back("agent_state_read_cursor=" + std::to_string(state_read_next_cursor));
 
       ok = true;
     }

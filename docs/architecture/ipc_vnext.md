@@ -40,6 +40,10 @@ explicit request, persisted `last_workspace_id`, default workspace, then the fir
 the list. If no workspace exists yet, the payload remains successful and returns `workspace_id = null`
 with empty `workspaces`/`nodes`/`edges`/`folder_items`/`legacy_mappings` collections.
 
+`agent.getState` may emit an `agent.state_read` audit record containing `workspace_id`,
+`node_count`, and `edge_count`. The read-audit decision is deterministic: an explicit `audit_read`
+ request overrides settings, otherwise the persisted `audit_state_reads` default is used.
+
 `vnext.applyAction` accepts an `action` object with a required `type` and an optional
 `correlation_id`. When provided, the same `correlation_id` is echoed in the action result and in
 the emitted `vnext.action` audit/event payload so polling consumers can correlate requests,
