@@ -29,6 +29,11 @@ The vNext contract family introduced:
 
 This establishes a normalized shape for state/action/event flow and future protocol upgrades.
 
+`vnext.applyAction` accepts an `action` object with a required `type` and an optional
+`correlation_id`. When provided, the same `correlation_id` is echoed in the action result and in
+the emitted `vnext.action` audit/event payload so polling consumers can correlate requests,
+responses, and incremental events without inventing side channels.
+
 ## Agent API v1
 
 Agent-focused endpoints support:
@@ -47,6 +52,7 @@ Agent actions are logged for traceability.
 - event stream compatibility for audit and replay consumers
 - `vnext.subscribeEvents` returns `mode = "poll_jsonl_cursor"` with `cursor`, `next_cursor`, and `events`
 - `vnext.applyAction` appends `vnext.action` entries to `actions.jsonl` so graph consumers can poll incremental changes
+- `correlation_id` is optional but, when present on an action, is mirrored on the response payload and top-level event payload for traceability
 
 ## Migration and Compatibility
 

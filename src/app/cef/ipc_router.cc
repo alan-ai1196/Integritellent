@@ -2236,12 +2236,23 @@ namespace aw
       {
         return ErrorResponse(400, "action.type is required");
       }
+      if (action.contains("correlation_id") &&
+          !action.at("correlation_id").is_null() &&
+          !action.at("correlation_id").is_string())
+      {
+        return ErrorResponse(400, "action.correlation_id must be string or null");
+      }
+      const auto correlation_id = opt_string(action, "correlation_id");
 
       std::string err;
       nlohmann::json resp;
       resp["ok"] = true;
       resp["contract_version"] = "vnext-1";
       resp["action_type"] = action_type;
+      if (correlation_id)
+      {
+        resp["correlation_id"] = *correlation_id;
+      }
 
       if (action_type == "node.create")
       {
@@ -4632,6 +4643,9 @@ namespace aw
         vnext_payload["action"] = action;
         vnext_payload["ok"] = response.ok;
         nlohmann::json response_payload = nlohmann::json::object();
+        if (action.contains("correlation_id") && action.at("correlation_id").is_string()) {
+          vnext_payload["correlation_id"] = action.at("correlation_id");
+        }
         if (is_agent_action) {
           vnext_payload["agent_id"] = agent_id;
         }
@@ -4639,6 +4653,9 @@ namespace aw
           try {
             response_payload = util::ParseJsonStrict(response.payload);
             vnext_payload["result"] = response_payload;
+            if (response_payload.contains("correlation_id") && response_payload.at("correlation_id").is_string()) {
+              vnext_payload["correlation_id"] = response_payload.at("correlation_id");
+            }
           } catch (...) {
             vnext_payload["result"] = nlohmann::json::object();
           }
@@ -4652,6 +4669,9 @@ namespace aw
           audit_payload["agent_id"] = agent_id;
           audit_payload["action"] = action;
           audit_payload["ok"] = response.ok;
+          if (vnext_payload.contains("correlation_id") && vnext_payload.at("correlation_id").is_string()) {
+            audit_payload["correlation_id"] = vnext_payload.at("correlation_id");
+          }
           if (response.ok) {
             try {
               audit_payload["result"] = util::ParseJsonStrict(response.payload);
