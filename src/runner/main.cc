@@ -4984,7 +4984,6 @@ namespace aw::runner
 
       nlohmann::json action_edge = {
           {"type", "edge.create"},
-          {"correlation_id", "agent-edge-create"},
           {"workspace_id", source_workspace.workspace_id},
           {"from_node_id", parent_node_id},
           {"to_node_id", child_node_id},
@@ -4997,7 +4996,6 @@ namespace aw::runner
       }
       append_audit_entry("agent.action", nlohmann::json{
                                              {"agent_id", "selfcheck-agent"},
-                           {"correlation_id", action_edge.at("correlation_id")},
                                              {"action", action_edge},
                                              {"result", edge_result.payload},
                                              {"ok", true},
@@ -5154,9 +5152,56 @@ namespace aw::runner
         fail("missing agent.action event for " + expected_action_type);
       };
 
+      auto require_agent_no_correlation = [&](const std::string &expected_action_type,
+                                              const std::string &expected_label,
+                                              const std::string &expected_title,
+                                              const std::string &expected_node_id)
+      {
+        for (const auto &event : events)
+        {
+          if (!event.entry.is_object() ||
+              event.entry.value("kind", std::string()) != "agent.action")
+          {
+            continue;
+          }
+          const auto payload = event.entry.value("payload", nlohmann::json::object());
+          if (!payload.is_object() ||
+              !payload.contains("action") || !payload.at("action").is_object() ||
+              !payload.contains("result") || !payload.at("result").is_object())
+          {
+            continue;
+          }
+          const auto &action_payload = payload.at("action");
+          const auto &result_payload = payload.at("result");
+          if (action_payload.value("type", std::string()) != expected_action_type)
+          {
+            continue;
+          }
+          if (!expected_title.empty() &&
+              action_payload.value("title", std::string()) != expected_title)
+          {
+            continue;
+          }
+          if (!expected_node_id.empty() &&
+              action_payload.value("node_id", std::string()) != expected_node_id)
+          {
+            continue;
+          }
+          if (payload.contains("correlation_id") ||
+              action_payload.contains("correlation_id") ||
+              result_payload.contains("correlation_id"))
+          {
+            fail(expected_label + " unexpectedly contained correlation_id");
+          }
+          return;
+        }
+        fail("missing agent.action event for " + expected_label);
+      };
+
       require_agent_correlation("node.create", "agent-parent-create", "Parent Pane", "");
       require_agent_correlation("node.update", "agent-child-minimize", "", child_node_id);
       require_agent_correlation("node.delete", "agent-delete-target-remove", "", delete_target_node_id);
+      require_agent_no_correlation("edge.create", "edge.create", "", "");
 
       const auto replay_db_path = base / "replay" / "workspace" / "integritellent.db";
       aw::util::EnsureDir(replay_db_path.parent_path());
@@ -5233,10 +5278,19 @@ namespace aw::runner
           id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
               replay_result.payload.at("edge").at("edge_id").get<std::string>();
         }
-        if (payload.value("correlation_id", std::string()) !=
-                replay_action.value("correlation_id", std::string()) ||
-            replay_result.payload.value("correlation_id", std::string()) !=
-                replay_action.value("correlation_id", std::string()))
+        const auto source_correlation = payload.value("correlation_id", std::string());
+        const auto replay_correlation = replay_action.value("correlation_id", std::string());
+        const auto result_correlation = replay_result.payload.value("correlation_id", std::string());
+        if (source_correlation != replay_correlation ||
+            result_correlation != replay_correlation)
+        {
+          replay_failed += 1;
+          continue;
+        }
+        if (source_correlation.empty() &&
+            (payload.contains("correlation_id") ||
+             replay_action.contains("correlation_id") ||
+             replay_result.payload.contains("correlation_id")))
         {
           replay_failed += 1;
           continue;
@@ -5775,8 +5829,50 @@ namespace aw::runner
         }
       };
 
+      auto require_no_correlation = [&](const integrations::AgentAuditEvent *event,
+                                        const std::string &label)
+      {
+        if (!event ||
+            !event->entry.is_object() ||
+            !event->entry.contains("payload") ||
+            !event->entry.at("payload").is_object())
+        {
+          fail(label + " event payload missing");
+        }
+        const auto &payload = event->entry.at("payload");
+        if (payload.contains("correlation_id"))
+        {
+          fail(label + " event unexpectedly had top-level correlation_id");
+        }
+        if (!payload.contains("action") || !payload.at("action").is_object())
+        {
+          fail(label + " event action missing");
+        }
+        if (payload.at("action").contains("correlation_id"))
+        {
+          fail(label + " event action unexpectedly had correlation_id");
+        }
+        if (!payload.contains("result") || !payload.at("result").is_object())
+        {
+          fail(label + " event result missing");
+        }
+        if (payload.at("result").contains("correlation_id"))
+        {
+          fail(label + " event result unexpectedly had correlation_id");
+        }
+      };
+
       const auto *alpha_event = find_event("node.create", "Alpha Pane", "");
       require_correlation(alpha_event, alpha_correlation_id, "alpha create");
+
+      const auto *beta_event = find_event("node.create", "Beta Pane", "");
+      require_no_correlation(beta_event, "beta create");
+
+      const auto *gamma_event = find_event("node.create", "Gamma Pane", "");
+      require_no_correlation(gamma_event, "gamma create");
+
+      const auto *edge_event = find_event("edge.create", "", "");
+      require_no_correlation(edge_event, "edge.create");
 
       const auto *update_event = find_event("node.update", "", updated_second->node_id);
       require_correlation(update_event, update_correlation_id, "node.update");
