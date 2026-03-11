@@ -5536,6 +5536,7 @@ namespace aw::runner
 
       auto build_vnext_payload = [&](aw::store::StoreApi &store_api,
                                      const std::string &requested_workspace_id,
+                                     const std::optional<std::string> &preferred_workspace_id,
                                      std::string *build_error) -> nlohmann::json
       {
         std::string err;
@@ -5550,6 +5551,10 @@ namespace aw::runner
         }
 
         std::string workspace_id = requested_workspace_id;
+        if (workspace_id.empty() && preferred_workspace_id && !preferred_workspace_id->empty())
+        {
+          workspace_id = *preferred_workspace_id;
+        }
         if (workspace_id.empty())
         {
           for (const auto &workspace : workspaces)
@@ -5716,7 +5721,7 @@ namespace aw::runner
       }
 
       std::string build_err;
-      auto vnext_payload = build_vnext_payload(api, workspace.workspace_id, &build_err);
+      auto vnext_payload = build_vnext_payload(api, workspace.workspace_id, std::nullopt, &build_err);
       if (!build_err.empty())
       {
         fail(build_err);
@@ -5724,6 +5729,55 @@ namespace aw::runner
       auto agent_payload = vnext_payload;
       agent_payload["agent_api_version"] = "v1";
       agent_payload["state_scope"] = "full";
+
+      aw::store::WorkspaceRow default_workspace;
+      if (!api.CreateWorkspace("Default Workspace", std::nullopt, std::nullopt, true,
+                               &default_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace default failed" : err);
+      }
+      aw::store::WorkspaceRow first_workspace;
+      if (!api.CreateWorkspace("First Workspace", std::nullopt, std::nullopt, false,
+                               &first_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace first failed" : err);
+      }
+      aw::store::WorkspaceRow last_workspace;
+      if (!api.CreateWorkspace("Last Workspace", std::nullopt, std::nullopt, false,
+                               &last_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace last failed" : err);
+      }
+
+      aw::store::StoreDb empty_db(aw::store::StoreDbConfig{base / "empty" / "integritellent.db"});
+      const auto empty_open = empty_db.Open();
+      if (!empty_open.ok)
+      {
+        fail(empty_open.error.empty() ? "failed to open empty vnext state selfcheck db" : empty_open.error);
+      }
+      aw::store::StoreApi empty_api(&empty_db);
+      std::string empty_build_err;
+      auto empty_payload = build_vnext_payload(empty_api, "", std::nullopt, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+
+      auto default_selected_payload = build_vnext_payload(api, "", std::nullopt, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto preferred_selected_payload = build_vnext_payload(api, "", last_workspace.workspace_id, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_selected_payload = build_vnext_payload(api, first_workspace.workspace_id, last_workspace.workspace_id, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
 
       if (!vnext_payload.value("ok", false) ||
           vnext_payload.value("contract_version", std::string()) != "vnext-1")
@@ -5820,12 +5874,59 @@ namespace aw::runner
       {
         fail("agent state payload diverged from vnext state counts");
       }
+      if (!empty_payload.value("ok", false) ||
+          empty_payload.value("contract_version", std::string()) != "vnext-1")
+      {
+        fail("empty vnext state payload missing ok/contract_version");
+      }
+      if (!empty_payload.contains("workspace_id") || !empty_payload.at("workspace_id").is_null())
+      {
+        fail("empty vnext state payload should return null workspace_id");
+      }
+      if (!empty_payload.contains("workspaces") || !empty_payload.at("workspaces").is_array() ||
+          !empty_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should return empty workspaces array");
+      }
+      if (!empty_payload.contains("nodes") || !empty_payload.at("nodes").is_array() ||
+          !empty_payload.at("nodes").empty() ||
+          !empty_payload.contains("edges") || !empty_payload.at("edges").is_array() ||
+          !empty_payload.at("edges").empty())
+      {
+        fail("empty vnext state payload should return empty node/edge arrays");
+      }
+      if (!empty_payload.contains("folder_items") || !empty_payload.at("folder_items").is_object() ||
+          !empty_payload.at("folder_items").empty())
+      {
+        fail("empty vnext state payload should return empty folder_items object");
+      }
+      if (!empty_payload.contains("legacy_mappings") || !empty_payload.at("legacy_mappings").is_array() ||
+          !empty_payload.at("legacy_mappings").empty())
+      {
+        fail("empty vnext state payload should return empty legacy mappings array");
+      }
+      if (default_selected_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not prefer default workspace when no workspace was requested");
+      }
+      if (preferred_selected_payload.value("workspace_id", std::string()) != last_workspace.workspace_id)
+      {
+        fail("vnext state payload did not honor preferred last_workspace_id before default workspace");
+      }
+      if (requested_selected_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override preferred/default workspace");
+      }
 
       lines.push_back("workspace_id=" + workspace.workspace_id);
       lines.push_back("node_count=" + std::to_string(vnext_payload.at("nodes").size()));
       lines.push_back("edge_count=" + std::to_string(vnext_payload.at("edges").size()));
       lines.push_back("folder_item_count=" + std::to_string(vnext_payload.at("folder_items").at(folder_node.node_id).size()));
       lines.push_back("legacy_mapping_count=" + std::to_string(vnext_payload.at("legacy_mappings").size()));
+      lines.push_back("default_selected_workspace_id=" + default_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("preferred_selected_workspace_id=" + preferred_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("requested_selected_workspace_id=" + requested_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
 
       ok = true;
     }

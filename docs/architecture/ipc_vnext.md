@@ -35,6 +35,11 @@ This establishes a normalized shape for state/action/event flow and future proto
 adds agent-only query metadata (`agent_api_version = "v1"`, `state_scope = "full"`) rather
 than introducing a separate graph shape.
 
+When `workspace_id` is omitted, migrated state reads select the active workspace in this order:
+explicit request, persisted `last_workspace_id`, default workspace, then the first workspace in
+the list. If no workspace exists yet, the payload remains successful and returns `workspace_id = null`
+with empty `workspaces`/`nodes`/`edges`/`folder_items`/`legacy_mappings` collections.
+
 `vnext.applyAction` accepts an `action` object with a required `type` and an optional
 `correlation_id`. When provided, the same `correlation_id` is echoed in the action result and in
 the emitted `vnext.action` audit/event payload so polling consumers can correlate requests,
