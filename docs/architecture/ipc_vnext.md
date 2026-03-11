@@ -29,6 +29,12 @@ The vNext contract family introduced:
 
 This establishes a normalized shape for state/action/event flow and future protocol upgrades.
 
+`vnext.getState` returns a versioned graph snapshot envelope with `ok`,
+`contract_version = "vnext-1"`, `workspace_id`, `workspaces`, `nodes`, `edges`,
+`folder_items`, and `legacy_mappings`. `agent.getState` preserves the same state payload and
+adds agent-only query metadata (`agent_api_version = "v1"`, `state_scope = "full"`) rather
+than introducing a separate graph shape.
+
 `vnext.applyAction` accepts an `action` object with a required `type` and an optional
 `correlation_id`. When provided, the same `correlation_id` is echoed in the action result and in
 the emitted `vnext.action` audit/event payload so polling consumers can correlate requests,
@@ -50,9 +56,11 @@ mutations without a separate action dialect.
 ## Eventing Expectations
 
 - deterministic action responses
+- deterministic state/query envelopes for `vnext.getState` / `agent.getState`
 - explicit error payloads
 - event stream compatibility for audit and replay consumers
 - migrated action results are versioned with `contract_version = "vnext-1"`
+- migrated state/query results are also versioned with `contract_version = "vnext-1"`
 - migrated audit/event envelopes should stay self-consistent: `ok = true` on successful events and `action.type` should match `result.action_type`
 - `vnext.subscribeEvents` returns `mode = "poll_jsonl_cursor"` with `cursor`, `next_cursor`, and `events`
 - `vnext.applyAction` appends `vnext.action` entries to `actions.jsonl` so graph consumers can poll incremental changes

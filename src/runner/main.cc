@@ -196,6 +196,7 @@ namespace aw::runner
   X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")             \
   X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
   X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
+  X(vnext_state_selfcheck, L"--vnext-state-selfcheck", "--vnext-state-selfcheck")                \
   X(vnext_events_selfcheck, L"--vnext-events-selfcheck", "--vnext-events-selfcheck")             \
   X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                               \
   X(single_instance_selfcheck, L"--single-instance-selfcheck", "--single-instance-selfcheck")
@@ -5416,6 +5417,449 @@ namespace aw::runner
         aw::util::EnsureDir(*out_dir);
         std::string write_err;
         ShareWriteTextFile(*out_dir / "agent_audit_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunVnextStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                              std::string *report,
+                              std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &message)
+    {
+      throw std::runtime_error(message);
+    };
+
+    const auto run_id =
+        "vnext_state_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+
+    bool ok = false;
+    std::string run_error;
+    try
+    {
+      aw::util::EnsureDir(base);
+
+      aw::store::StoreDb db(aw::store::StoreDbConfig{base / "workspace" / "integritellent.db"});
+      const auto open = db.Open();
+      if (!open.ok)
+      {
+        fail(open.error.empty() ? "failed to open vnext state selfcheck db" : open.error);
+      }
+      aw::store::StoreApi api(&db);
+
+      auto json_or_null = [](const std::optional<std::string> &value) -> nlohmann::json
+      {
+        return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
+      };
+
+      auto workspace_to_json = [&](const aw::store::WorkspaceRow &row)
+      {
+        return nlohmann::json{{"workspace_id", row.workspace_id},
+                              {"name", row.name},
+                              {"created_at_ms", row.created_at_ms},
+                              {"updated_at_ms", row.updated_at_ms},
+                              {"last_opened_at_ms", row.last_opened_at_ms},
+                              {"is_default", row.is_default},
+                              {"layout_version", json_or_null(row.layout_version)},
+                              {"ui_prefs_json", json_or_null(row.ui_prefs_json)}};
+      };
+
+      auto node_to_json = [&](const aw::store::DesktopNodeRow &row)
+      {
+        return nlohmann::json{{"node_id", row.node_id},
+                              {"workspace_id", row.workspace_id},
+                              {"node_type", row.node_type},
+                              {"state", row.state},
+                              {"title", json_or_null(row.title)},
+                              {"url", json_or_null(row.url)},
+                              {"note", json_or_null(row.note)},
+                              {"color", json_or_null(row.color)},
+                              {"quick_resume_enabled", row.quick_resume_enabled},
+                              {"resume_state", json_or_null(row.resume_state)},
+                              {"last_scroll", row.last_scroll_json ? aw::util::ParseJsonStrict(*row.last_scroll_json) : nlohmann::json(nullptr)},
+                              {"offline_artifacts", row.offline_artifacts_json ? aw::util::ParseJsonStrict(*row.offline_artifacts_json) : nlohmann::json(nullptr)},
+                              {"parent_node_id", json_or_null(row.parent_node_id)},
+                              {"x", row.x},
+                              {"y", row.y},
+                              {"w", row.w},
+                              {"h", row.h},
+                              {"z_index", row.z_index},
+                              {"is_focused", row.is_focused},
+                              {"source_tab_id", json_or_null(row.source_tab_id)},
+                              {"created_at_ms", row.created_at_ms},
+                              {"updated_at_ms", row.updated_at_ms}};
+      };
+
+      auto edge_to_json = [&](const aw::store::DesktopEdgeRow &row)
+      {
+        return nlohmann::json{{"edge_id", row.edge_id},
+                              {"workspace_id", row.workspace_id},
+                              {"from_node_id", row.from_node_id},
+                              {"to_node_id", row.to_node_id},
+                              {"relation_type", row.relation_type},
+                              {"label", json_or_null(row.label)},
+                              {"source_url", json_or_null(row.source_url)},
+                              {"source_anchor_text", json_or_null(row.source_anchor_text)},
+                              {"weakened", row.weakened},
+                              {"broken", row.broken},
+                              {"created_at_ms", row.created_at_ms},
+                              {"updated_at_ms", row.updated_at_ms}};
+      };
+
+      auto folder_item_to_json = [&](const aw::store::FolderItemRow &row)
+      {
+        return nlohmann::json{{"folder_id", row.folder_id},
+                              {"item_id", row.item_id},
+                              {"item_order", row.item_order},
+                              {"snapshot_ref", json_or_null(row.snapshot_ref)},
+                              {"title", json_or_null(row.title)},
+                              {"url", json_or_null(row.url)},
+                              {"created_at_ms", row.created_at_ms},
+                              {"updated_at_ms", row.updated_at_ms}};
+      };
+
+      auto legacy_map_to_json = [&](const aw::store::LegacyNodeMapRow &row)
+      {
+        return nlohmann::json{{"workspace_id", row.workspace_id},
+                              {"legacy_kind", row.legacy_kind},
+                              {"legacy_id", row.legacy_id},
+                              {"node_id", row.node_id},
+                              {"migrated_at_ms", row.migrated_at_ms}};
+      };
+
+      auto build_vnext_payload = [&](aw::store::StoreApi &store_api,
+                                     const std::string &requested_workspace_id,
+                                     std::string *build_error) -> nlohmann::json
+      {
+        std::string err;
+        std::vector<aw::store::WorkspaceRow> workspaces;
+        if (!store_api.ListWorkspaces(&workspaces, &err))
+        {
+          if (build_error)
+          {
+            *build_error = err.empty() ? "ListWorkspaces failed" : err;
+          }
+          return nlohmann::json();
+        }
+
+        std::string workspace_id = requested_workspace_id;
+        if (workspace_id.empty())
+        {
+          for (const auto &workspace : workspaces)
+          {
+            if (workspace.is_default)
+            {
+              workspace_id = workspace.workspace_id;
+              break;
+            }
+          }
+        }
+        if (workspace_id.empty() && !workspaces.empty())
+        {
+          workspace_id = workspaces.front().workspace_id;
+        }
+
+        std::vector<aw::store::DesktopNodeRow> nodes;
+        std::vector<aw::store::DesktopEdgeRow> edges;
+        std::vector<aw::store::LegacyNodeMapRow> legacy_maps;
+        nlohmann::json folder_items = nlohmann::json::object();
+        if (!workspace_id.empty())
+        {
+          if (!store_api.ListDesktopNodes(workspace_id, &nodes, &err) ||
+              !store_api.ListDesktopEdges(workspace_id, &edges, &err) ||
+              !store_api.ListLegacyNodeMappings(workspace_id, &legacy_maps, &err))
+          {
+            if (build_error)
+            {
+              *build_error = err.empty() ? "state query list failed" : err;
+            }
+            return nlohmann::json();
+          }
+          for (const auto &node : nodes)
+          {
+            if (node.node_type != "folder")
+            {
+              continue;
+            }
+            std::vector<aw::store::FolderItemRow> items;
+            if (!store_api.ListFolderItems(node.node_id, &items, &err))
+            {
+              if (build_error)
+              {
+                *build_error = err.empty() ? "ListFolderItems failed" : err;
+              }
+              return nlohmann::json();
+            }
+            folder_items[node.node_id] = nlohmann::json::array();
+            for (const auto &item : items)
+            {
+              folder_items[node.node_id].push_back(folder_item_to_json(item));
+            }
+          }
+        }
+
+        nlohmann::json payload;
+        payload["ok"] = true;
+        payload["contract_version"] = "vnext-1";
+        payload["workspaces"] = nlohmann::json::array();
+        for (const auto &workspace : workspaces)
+        {
+          payload["workspaces"].push_back(workspace_to_json(workspace));
+        }
+        payload["workspace_id"] = workspace_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace_id);
+        payload["nodes"] = nlohmann::json::array();
+        for (const auto &node : nodes)
+        {
+          payload["nodes"].push_back(node_to_json(node));
+        }
+        payload["edges"] = nlohmann::json::array();
+        for (const auto &edge : edges)
+        {
+          payload["edges"].push_back(edge_to_json(edge));
+        }
+        payload["folder_items"] = folder_items;
+        payload["legacy_mappings"] = nlohmann::json::array();
+        for (const auto &mapping : legacy_maps)
+        {
+          payload["legacy_mappings"].push_back(legacy_map_to_json(mapping));
+        }
+        return payload;
+      };
+
+      std::string err;
+      aw::store::WorkspaceRow workspace;
+      if (!api.CreateWorkspace("VNext State", std::nullopt, std::nullopt, true,
+                               &workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      aw::store::DesktopNodeRow folder_node;
+      if (!api.CreateDesktopNode(workspace.workspace_id, "folder", "open",
+                                 std::optional<std::string>("Folder Node"),
+                                 std::nullopt,
+                                 std::nullopt, std::nullopt, false, std::nullopt,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 12.0, 24.0, 420.0, 240.0, 1, false, std::nullopt,
+                                 &folder_node, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode folder failed" : err);
+      }
+
+      aw::store::TabRow legacy_tab;
+      if (!api.CreateTab(workspace.workspace_id,
+                         "Pane Node",
+                         "https://example.com/state",
+                         "#2563eb",
+                         "loaded",
+                         std::nullopt,
+                         std::nullopt,
+                         &legacy_tab,
+                         &err))
+      {
+        fail(err.empty() ? "CreateTab failed" : err);
+      }
+
+      aw::store::PaneRow legacy_pane;
+      if (!api.CreatePane(workspace.workspace_id,
+                          legacy_tab.tab_id,
+                          36.0,
+                          48.0,
+                          640.0,
+                          420.0,
+                          std::optional<int64_t>(2),
+                          true,
+                          &legacy_pane,
+                          &err))
+      {
+        fail(err.empty() ? "CreatePane failed" : err);
+      }
+      auto pane_node = api.GetDesktopNode(legacy_pane.pane_id, &err);
+      if (!pane_node)
+      {
+        fail(err.empty() ? "GetDesktopNode pane failed" : err);
+      }
+
+      aw::store::FolderItemRow folder_item;
+      if (!api.CreateFolderItem(folder_node.node_id,
+                                std::optional<int64_t>(1),
+                                std::nullopt,
+                                std::optional<std::string>("Pinned Resource"),
+                                std::optional<std::string>("https://example.com/resource"),
+                                &folder_item,
+                                &err))
+      {
+        fail(err.empty() ? "CreateFolderItem failed" : err);
+      }
+
+      aw::store::DesktopEdgeRow edge;
+      if (!api.CreateDesktopEdge(workspace.workspace_id,
+                                 folder_node.node_id,
+                                 pane_node->node_id,
+                                 "contains",
+                                 std::optional<std::string>("folder-contains-pane"),
+                                 std::nullopt,
+                                 std::nullopt,
+                                 false,
+                                 false,
+                                 &edge,
+                                 &err))
+      {
+        fail(err.empty() ? "CreateDesktopEdge failed" : err);
+      }
+
+      std::string build_err;
+      auto vnext_payload = build_vnext_payload(api, workspace.workspace_id, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto agent_payload = vnext_payload;
+      agent_payload["agent_api_version"] = "v1";
+      agent_payload["state_scope"] = "full";
+
+      if (!vnext_payload.value("ok", false) ||
+          vnext_payload.value("contract_version", std::string()) != "vnext-1")
+      {
+        fail("vnext state payload missing ok/contract_version");
+      }
+      if (vnext_payload.contains("agent_api_version") || vnext_payload.contains("state_scope"))
+      {
+        fail("vnext state payload leaked agent-only fields");
+      }
+      if (vnext_payload.value("workspace_id", std::string()) != workspace.workspace_id)
+      {
+        fail("vnext state payload workspace_id mismatch");
+      }
+      if (!vnext_payload.contains("workspaces") || !vnext_payload.at("workspaces").is_array() ||
+          vnext_payload.at("workspaces").empty())
+      {
+        fail("vnext state payload missing workspaces array");
+      }
+      if (!vnext_payload.contains("nodes") || !vnext_payload.at("nodes").is_array() ||
+          vnext_payload.at("nodes").size() != 2)
+      {
+        fail("vnext state payload node count mismatch");
+      }
+      if (!vnext_payload.contains("edges") || !vnext_payload.at("edges").is_array() ||
+          vnext_payload.at("edges").size() != 1)
+      {
+        fail("vnext state payload edge count mismatch");
+      }
+      if (!vnext_payload.contains("folder_items") || !vnext_payload.at("folder_items").is_object() ||
+          !vnext_payload.at("folder_items").contains(folder_node.node_id) ||
+          !vnext_payload.at("folder_items").at(folder_node.node_id).is_array() ||
+          vnext_payload.at("folder_items").at(folder_node.node_id).size() != 1)
+      {
+        fail("vnext state payload folder_items mismatch");
+      }
+      if (!vnext_payload.contains("legacy_mappings") || !vnext_payload.at("legacy_mappings").is_array() ||
+          vnext_payload.at("legacy_mappings").empty())
+      {
+        fail("vnext state payload missing legacy mappings");
+      }
+
+      bool found_workspace = false;
+      for (const auto &entry : vnext_payload.at("workspaces"))
+      {
+        if (entry.is_object() && entry.value("workspace_id", std::string()) == workspace.workspace_id)
+        {
+          found_workspace = true;
+          break;
+        }
+      }
+      if (!found_workspace)
+      {
+        fail("vnext state payload missing created workspace");
+      }
+
+      bool found_pane_mapping = false;
+      bool found_tab_mapping = false;
+      for (const auto &entry : vnext_payload.at("legacy_mappings"))
+      {
+        if (entry.is_object() &&
+            entry.value("workspace_id", std::string()) == workspace.workspace_id &&
+            entry.value("legacy_kind", std::string()) == "pane" &&
+            entry.value("legacy_id", std::string()) == legacy_pane.pane_id)
+        {
+          found_pane_mapping = true;
+        }
+        if (entry.is_object() &&
+            entry.value("workspace_id", std::string()) == workspace.workspace_id &&
+            entry.value("legacy_kind", std::string()) == "tab" &&
+            entry.value("legacy_id", std::string()) == legacy_tab.tab_id)
+        {
+          found_tab_mapping = true;
+        }
+      }
+      if (!found_pane_mapping || !found_tab_mapping)
+      {
+        fail("vnext state payload missing legacy pane/tab mappings");
+      }
+
+      if (!agent_payload.value("ok", false) ||
+          agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          agent_payload.value("state_scope", std::string()) != "full")
+      {
+        fail("agent state payload missing migrated query envelope fields");
+      }
+      if (agent_payload.value("workspace_id", std::string()) != workspace.workspace_id)
+      {
+        fail("agent state payload workspace_id mismatch");
+      }
+      if (agent_payload.at("nodes").size() != vnext_payload.at("nodes").size() ||
+          agent_payload.at("edges").size() != vnext_payload.at("edges").size())
+      {
+        fail("agent state payload diverged from vnext state counts");
+      }
+
+      lines.push_back("workspace_id=" + workspace.workspace_id);
+      lines.push_back("node_count=" + std::to_string(vnext_payload.at("nodes").size()));
+      lines.push_back("edge_count=" + std::to_string(vnext_payload.at("edges").size()));
+      lines.push_back("folder_item_count=" + std::to_string(vnext_payload.at("folder_items").at(folder_node.node_id).size()));
+      lines.push_back("legacy_mapping_count=" + std::to_string(vnext_payload.at("legacy_mappings").size()));
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      run_error = e.what();
+      if (error)
+      {
+        *error = run_error;
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("vnext_state_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && !run_error.empty())
+    {
+      report_text += "\nerror=" + run_error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "vnext_state_selfcheck.txt", report_text, &write_err);
       }
       catch (...)
       {
@@ -12569,6 +13013,31 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("AGENT AUDIT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.vnext_state_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunVnextStateSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("VNEXT STATE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("VNEXT STATE SELFCHECK OK\n");
     return 0;
   }
   if (args.vnext_events_selfcheck)

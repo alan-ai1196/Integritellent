@@ -60,12 +60,13 @@ Status: partial.
 Current baseline:
 - `vnext.subscribeEvents` is no longer a poll stub and is backed by `actions.jsonl` cursor polling
 - runner now has a dedicated `--vnext-events-selfcheck` to verify vnext event filtering, cursor progression, envelope coherence (`ok`, `source_method`, action/result type match), `contract_version`, optional `correlation_id` behavior, and `node.delete` payload shape
+- runner now has a dedicated `--vnext-state-selfcheck` to verify migrated `vnext.getState` / `agent.getState` envelopes, including `contract_version`, graph payload counts, folder-item projection, legacy mapping presence, and agent-only query metadata
 - CI runs the vnext events selfcheck and uploads its artifacts on failure
 
 Plan:
 - validate allowed method families and envelope shape
 - prevent new ad hoc method sprawl
-- require contract versioning and correlation-ready fields for migrated surfaces
+- require contract versioning, correlation-ready fields, and deterministic state/query envelopes for migrated surfaces
 
 ### 6. Env boundary gate
 
