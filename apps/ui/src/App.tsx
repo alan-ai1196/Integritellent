@@ -3664,6 +3664,13 @@ export function App() {
 
     // 3) finally, call native to delete panes and tab
     try {
+      await Promise.all(
+        panesToDelete.map((pane) =>
+          liveStatesRef.current[pane.pane_id]?.attached
+            ? callLive("live.detach", { pane_id: pane.pane_id }, { silent: true, timeoutMs: 2000 }).catch(() => null)
+            : Promise.resolve(null)
+        )
+      );
       for (const nodeId of tabNodeIdsToDelete) {
         await markNodeEdgesBroken(nodeId);
       }
@@ -4142,6 +4149,9 @@ export function App() {
 
     // 4) finally call native to delete
     try {
+      if (liveStatesRef.current[paneId]?.attached) {
+        await callLive("live.detach", { pane_id: paneId }, { silent: true, timeoutMs: 2000 });
+      }
       if (node) {
         await markNodeEdgesBroken(node.node_id);
       }
