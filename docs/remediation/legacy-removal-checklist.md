@@ -59,6 +59,7 @@ This checklist tracks the removal of runtime legacy desktop APIs and dual-stack 
 - [x] Legacy desktop write handlers fail closed or are removed.
 - [ ] Capability handlers expose graph-oriented command/query/event surfaces.
 - [x] Native event stream produces real subscription events instead of stubs.
+- [x] `node.delete` defensively detaches live pane runtime state even if a caller skips an explicit `live.detach`.
 
 ### Store
 

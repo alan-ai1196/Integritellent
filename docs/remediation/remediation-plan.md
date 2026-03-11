@@ -125,7 +125,7 @@ Deliverables:
 ### Native / CEF
 
 - `src/app/win/main_window.cc` already follows the right close direction: UI-thread routing, `TryCloseBrowser()`, `OnBrowserBeforeClose`, per-env `CefRequestContext` cache roots, and explicit browser ownership handoff to `LiveBrowserManager`.
-- `src/app/live_browser_manager.cc` owns live pane attach/detach state, but UI still decides too much of the pane lifecycle and directly sequences attach/detach/navigation behavior.
+- `src/app/live_browser_manager.cc` owns live pane attach/detach state; UI still sequences much of the pane lifecycle, but native `node.delete` now includes a defensive detach fallback for deleted pane nodes.
 - `src/app/cef/ipc_router.cc` still combines desktop legacy CRUD, vnext actions, live pane control, snapshot/share, env, plugin, agent, collab, settings, storage, and diagnostics in one file.
 
 ### Store / DB

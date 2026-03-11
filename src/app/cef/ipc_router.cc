@@ -2399,11 +2399,22 @@ namespace aw
         {
           return ErrorResponse(400, "node.delete: node_id is required");
         }
+        auto row = api.GetDesktopNode(node_id, &err);
+        if (!row)
+        {
+          if (err.empty())
+          {
+            return ErrorResponse(404, "node not found");
+          }
+          return ErrorResponse(500, err);
+        }
+        const auto deleted_node = DesktopNodeRowToJson(*row);
         if (!api.DeleteDesktopNode(node_id, &err))
         {
           return ErrorResponse(500, err.empty() ? "DeleteDesktopNode failed" : err);
         }
         resp["deleted_node_id"] = node_id;
+        resp["deleted_node"] = deleted_node;
         return OkResponse(resp);
       }
 
@@ -4612,19 +4623,22 @@ namespace aw
         const auto action = params.at("action");
         const bool is_agent_action = method == "agent.applyAction";
         const auto agent_id = params.value("agent_id", std::string("default-agent"));
-        auto future = worker->Post([action, is_agent_action, agent_id](aw::store::StoreApi &api)
+        auto *main_window = main_window_;
+        auto future = worker->Post([action, is_agent_action, agent_id, main_window](aw::store::StoreApi &api)
                                    {
         auto response = ApplyVnextAction(api, action);
         nlohmann::json vnext_payload = nlohmann::json::object();
         vnext_payload["source_method"] = is_agent_action ? "agent.applyAction" : "vnext.applyAction";
         vnext_payload["action"] = action;
         vnext_payload["ok"] = response.ok;
+        nlohmann::json response_payload = nlohmann::json::object();
         if (is_agent_action) {
           vnext_payload["agent_id"] = agent_id;
         }
         if (response.ok) {
           try {
-            vnext_payload["result"] = util::ParseJsonStrict(response.payload);
+            response_payload = util::ParseJsonStrict(response.payload);
+            vnext_payload["result"] = response_payload;
           } catch (...) {
             vnext_payload["result"] = nlohmann::json::object();
           }
@@ -4649,6 +4663,29 @@ namespace aw
             audit_payload["error"] = response.error;
           }
           AppendAgentAudit(LoadUiSettings(), "agent.action", audit_payload);
+        }
+        if (response.ok &&
+            action.value("type", std::string()) == "node.delete" &&
+            response_payload.is_object() &&
+            response_payload.contains("deleted_node") &&
+            response_payload.at("deleted_node").is_object()) {
+          const auto &deleted_node = response_payload.at("deleted_node");
+          const auto node_type = deleted_node.value("node_type", std::string());
+          const auto deleted_node_id = deleted_node.value("node_id", std::string());
+          if (node_type == "pane" && !deleted_node_id.empty()) {
+            PostToUi([main_window, deleted_node_id]() {
+              if (!main_window || !main_window->live_manager()) {
+                return;
+              }
+              std::string detach_err;
+              if (!main_window->live_manager()->Detach(deleted_node_id, &detach_err) &&
+                  !detach_err.empty()) {
+                spdlog::warn("vnext.node.delete detach fallback failed pane_id={} error={}",
+                             deleted_node_id,
+                             detach_err);
+              }
+            });
+          }
         }
         return response; });
         StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
