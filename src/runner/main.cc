@@ -4699,8 +4699,28 @@ namespace aw::runner
         {
           return make_error(400, "action.type is required");
         }
+        if (action.contains("correlation_id") &&
+            !action.at("correlation_id").is_null() &&
+            !action.at("correlation_id").is_string())
+        {
+          return make_error(400, "action.correlation_id must be string or null");
+        }
         const auto action_type = action.at("type").get<std::string>();
+        const auto correlation_id = opt_string(action, "correlation_id");
         std::string err;
+
+        auto add_common_fields = [&](nlohmann::json *payload)
+        {
+          if (!payload || !payload->is_object())
+          {
+            return;
+          }
+          (*payload)["contract_version"] = "vnext-1";
+          if (correlation_id)
+          {
+            (*payload)["correlation_id"] = *correlation_id;
+          }
+        };
 
         if (action_type == "node.create")
         {
@@ -4750,6 +4770,7 @@ namespace aw::runner
                    {"node_type", row.node_type},
                }},
           };
+          add_common_fields(&out.payload);
           return out;
         }
 
@@ -4795,6 +4816,41 @@ namespace aw::runner
                    {"node_type", row->node_type},
                }},
           };
+          add_common_fields(&out.payload);
+          return out;
+        }
+
+        if (action_type == "node.delete")
+        {
+          const auto node_id = action.value("node_id", "");
+          if (node_id.empty())
+          {
+            return make_error(400, "node.delete node_id is required");
+          }
+          auto row = api.GetDesktopNode(node_id, &err);
+          if (!row)
+          {
+            return make_error(err.empty() ? 404 : 500, err.empty() ? "node not found" : err);
+          }
+          const auto deleted_node = nlohmann::json{
+              {"node_id", row->node_id},
+              {"workspace_id", row->workspace_id},
+              {"state", row->state},
+              {"node_type", row->node_type},
+          };
+          if (!api.DeleteDesktopNode(node_id, &err))
+          {
+            return make_error(500, err.empty() ? "DeleteDesktopNode failed" : err);
+          }
+          ActionApplyResult out;
+          out.ok = true;
+          out.payload = nlohmann::json{
+              {"ok", true},
+              {"action_type", action_type},
+              {"deleted_node_id", node_id},
+              {"deleted_node", deleted_node},
+          };
+          add_common_fields(&out.payload);
           return out;
         }
 
@@ -4836,6 +4892,7 @@ namespace aw::runner
                    {"to_node_id", edge.to_node_id},
                }},
           };
+          add_common_fields(&out.payload);
           return out;
         }
 
@@ -4880,6 +4937,7 @@ namespace aw::runner
 
       nlohmann::json action_parent = {
           {"type", "node.create"},
+          {"correlation_id", "agent-parent-create"},
           {"workspace_id", source_workspace.workspace_id},
           {"node_type", "pane"},
           {"title", "Parent Pane"},
@@ -4894,6 +4952,7 @@ namespace aw::runner
           parent_result.payload.at("node").at("node_id").get<std::string>();
       append_audit_entry("agent.action", nlohmann::json{
                                              {"agent_id", "selfcheck-agent"},
+                           {"correlation_id", action_parent.at("correlation_id")},
                                              {"action", action_parent},
                                              {"result", parent_result.payload},
                                              {"ok", true},
@@ -4901,6 +4960,7 @@ namespace aw::runner
 
       nlohmann::json action_child = {
           {"type", "node.create"},
+          {"correlation_id", "agent-child-create"},
           {"workspace_id", source_workspace.workspace_id},
           {"node_type", "pane"},
           {"title", "Child Pane"},
@@ -4916,6 +4976,7 @@ namespace aw::runner
           child_result.payload.at("node").at("node_id").get<std::string>();
       append_audit_entry("agent.action", nlohmann::json{
                                              {"agent_id", "selfcheck-agent"},
+                           {"correlation_id", action_child.at("correlation_id")},
                                              {"action", action_child},
                                              {"result", child_result.payload},
                                              {"ok", true},
@@ -4923,6 +4984,7 @@ namespace aw::runner
 
       nlohmann::json action_edge = {
           {"type", "edge.create"},
+          {"correlation_id", "agent-edge-create"},
           {"workspace_id", source_workspace.workspace_id},
           {"from_node_id", parent_node_id},
           {"to_node_id", child_node_id},
@@ -4935,6 +4997,7 @@ namespace aw::runner
       }
       append_audit_entry("agent.action", nlohmann::json{
                                              {"agent_id", "selfcheck-agent"},
+                           {"correlation_id", action_edge.at("correlation_id")},
                                              {"action", action_edge},
                                              {"result", edge_result.payload},
                                              {"ok", true},
@@ -4942,6 +5005,7 @@ namespace aw::runner
 
       nlohmann::json action_minimize = {
           {"type", "node.update"},
+          {"correlation_id", "agent-child-minimize"},
           {"node_id", child_node_id},
           {"state", "minimized"},
       };
@@ -4952,10 +5016,52 @@ namespace aw::runner
       }
       append_audit_entry("agent.action", nlohmann::json{
                                              {"agent_id", "selfcheck-agent"},
+                           {"correlation_id", action_minimize.at("correlation_id")},
                                              {"action", action_minimize},
                                              {"result", minimize_result.payload},
                                              {"ok", true},
                                          });
+
+        nlohmann::json action_delete_target_create = {
+          {"type", "node.create"},
+          {"correlation_id", "agent-delete-target-create"},
+          {"workspace_id", source_workspace.workspace_id},
+          {"node_type", "pane"},
+          {"title", "Delete Target"},
+          {"url", "https://example.com/delete"},
+        };
+        auto delete_target_result = apply_action(source_api, action_delete_target_create);
+        if (!delete_target_result.ok)
+        {
+        fail(delete_target_result.error);
+        }
+        const auto delete_target_node_id =
+          delete_target_result.payload.at("node").at("node_id").get<std::string>();
+        append_audit_entry("agent.action", nlohmann::json{
+                           {"agent_id", "selfcheck-agent"},
+                           {"correlation_id", action_delete_target_create.at("correlation_id")},
+                           {"action", action_delete_target_create},
+                           {"result", delete_target_result.payload},
+                           {"ok", true},
+                         });
+
+        nlohmann::json action_delete_target = {
+          {"type", "node.delete"},
+          {"correlation_id", "agent-delete-target-remove"},
+          {"node_id", delete_target_node_id},
+        };
+        auto delete_result = apply_action(source_api, action_delete_target);
+        if (!delete_result.ok)
+        {
+        fail(delete_result.error);
+        }
+        append_audit_entry("agent.action", nlohmann::json{
+                           {"agent_id", "selfcheck-agent"},
+                           {"correlation_id", action_delete_target.at("correlation_id")},
+                           {"action", action_delete_target},
+                           {"result", delete_result.payload},
+                           {"ok", true},
+                         });
 
       append_audit_entry("agent.action.share_export", nlohmann::json{
                                                           {"agent_id", "selfcheck-agent"},
@@ -4997,10 +5103,60 @@ namespace aw::runner
           events.begin(), events.end(), [](const integrations::AgentAuditEvent &event)
           { return event.entry.is_object() &&
                    event.entry.value("kind", std::string()) == "agent.action"; });
-      if (action_event_count < 4)
+      if (action_event_count < 6)
       {
         fail("insufficient agent.action events recorded");
       }
+
+      auto require_agent_correlation = [&](const std::string &expected_action_type,
+                                           const std::string &expected_correlation,
+                                           const std::string &expected_title,
+                                           const std::string &expected_node_id)
+      {
+        for (const auto &event : events)
+        {
+          if (!event.entry.is_object() ||
+              event.entry.value("kind", std::string()) != "agent.action")
+          {
+            continue;
+          }
+          const auto payload = event.entry.value("payload", nlohmann::json::object());
+          if (!payload.is_object() ||
+              !payload.contains("action") || !payload.at("action").is_object() ||
+              !payload.contains("result") || !payload.at("result").is_object())
+          {
+            continue;
+          }
+          const auto &action_payload = payload.at("action");
+          const auto &result_payload = payload.at("result");
+          if (action_payload.value("type", std::string()) != expected_action_type)
+          {
+            continue;
+          }
+          if (!expected_title.empty() &&
+              action_payload.value("title", std::string()) != expected_title)
+          {
+            continue;
+          }
+          if (!expected_node_id.empty() &&
+              action_payload.value("node_id", std::string()) != expected_node_id)
+          {
+            continue;
+          }
+          if (payload.value("correlation_id", std::string()) != expected_correlation ||
+              action_payload.value("correlation_id", std::string()) != expected_correlation ||
+              result_payload.value("correlation_id", std::string()) != expected_correlation)
+          {
+            fail("agent.action correlation_id propagation mismatch for " + expected_action_type);
+          }
+          return;
+        }
+        fail("missing agent.action event for " + expected_action_type);
+      };
+
+      require_agent_correlation("node.create", "agent-parent-create", "Parent Pane", "");
+      require_agent_correlation("node.update", "agent-child-minimize", "", child_node_id);
+      require_agent_correlation("node.delete", "agent-delete-target-remove", "", delete_target_node_id);
 
       const auto replay_db_path = base / "replay" / "workspace" / "integritellent.db";
       aw::util::EnsureDir(replay_db_path.parent_path());
@@ -5077,6 +5233,14 @@ namespace aw::runner
           id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
               replay_result.payload.at("edge").at("edge_id").get<std::string>();
         }
+        if (payload.value("correlation_id", std::string()) !=
+                replay_action.value("correlation_id", std::string()) ||
+            replay_result.payload.value("correlation_id", std::string()) !=
+                replay_action.value("correlation_id", std::string()))
+        {
+          replay_failed += 1;
+          continue;
+        }
       }
 
       if (replay_failed > 0)
@@ -5098,12 +5262,28 @@ namespace aw::runner
           replay_nodes.begin(), replay_nodes.end(),
           [](const aw::store::DesktopNodeRow &row)
           { return row.state == "minimized"; });
+      const auto deleted_source_count = std::count_if(
+          source_nodes.begin(), source_nodes.end(),
+          [&](const aw::store::DesktopNodeRow &row)
+          { return row.node_id == delete_target_node_id; });
+      const auto replay_deleted_node_id_it = id_map.node_ids.find(delete_target_node_id);
+      const auto deleted_replay_count = std::count_if(
+          replay_nodes.begin(), replay_nodes.end(),
+          [&](const aw::store::DesktopNodeRow &row)
+          {
+            return replay_deleted_node_id_it != id_map.node_ids.end() &&
+                   row.node_id == replay_deleted_node_id_it->second;
+          });
 
       if (source_nodes.size() != replay_nodes.size() ||
           source_edges.size() != replay_edges.size() ||
           minimized_source_count != minimized_replay_count)
       {
         fail("replay result diverges from source state");
+      }
+      if (deleted_source_count != 0 || deleted_replay_count != 0)
+      {
+        fail("deleted replay target still exists after agent action replay");
       }
 
       lines.push_back("source_workspace_id=" + source_workspace.workspace_id);
@@ -5118,6 +5298,7 @@ namespace aw::runner
       lines.push_back("replay_failed=" + std::to_string(replay_failed));
       lines.push_back("minimized_nodes_source=" + std::to_string(minimized_source_count));
       lines.push_back("minimized_nodes_replay=" + std::to_string(minimized_replay_count));
+      lines.push_back("deleted_target_node_id=" + delete_target_node_id);
 
       ok = true;
     }

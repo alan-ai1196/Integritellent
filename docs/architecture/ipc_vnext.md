@@ -43,7 +43,9 @@ Agent-focused endpoints support:
 - replay support
 - audit configuration
 
-Agent actions are logged for traceability.
+`agent.applyAction` reuses the same graph action shape as `vnext.applyAction`, including optional
+`correlation_id` echoing in audit/result payloads, so audit and replay consumers can trace agent
+mutations without a separate action dialect.
 
 ## Eventing Expectations
 
