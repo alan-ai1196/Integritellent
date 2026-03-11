@@ -2440,6 +2440,47 @@ export function App() {
     };
   }
 
+  function findDesktopNodesForTab(tabId: string) {
+    return desktopNodes.filter(
+      (node) =>
+        node.node_type === "pane" &&
+        (node.source_tab_id === tabId || node.node_id === tabId)
+    );
+  }
+
+  async function updateDesktopNode(
+    nodeId: string,
+    patch: Record<string, any>
+  ): Promise<DesktopNode> {
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("vnext.applyAction", {
+      action: {
+        type: "node.update",
+        node_id: nodeId,
+        ...patch,
+      },
+    });
+    if (!resp?.ok || !resp.node) {
+      throw new Error(`Failed to update desktop node ${nodeId}.`);
+    }
+    mergeDesktopNode(resp.node);
+    return resp.node;
+  }
+
+  async function updateDesktopNodesForTab(tabId: string, patch: Record<string, any>) {
+    const nodes = findDesktopNodesForTab(tabId);
+    if (!nodes.length) return;
+    await Promise.all(nodes.map((node) => updateDesktopNode(node.node_id, patch)));
+  }
+
+  async function deleteDesktopNode(nodeId: string) {
+    await nativeCall("vnext.applyAction", {
+      action: {
+        type: "node.delete",
+        node_id: nodeId,
+      },
+    });
+  }
+
   function getOfflineArtifacts(tab?: WorkbenchTab | null) {
     if (!tab || !tab.offline_artifacts || typeof tab.offline_artifacts !== "object") {
       return null;
@@ -3519,7 +3560,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, url_last: nextUrl } : tab))
     );
     try {
-      await nativeCall("desktop.updateTab", { tab_id: tabId, url_last: nextUrl });
+      await updateDesktopNodesForTab(tabId, { url: nextUrl });
       await reconcileEdgeDriftForTab(tabId, nextUrl);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3532,7 +3573,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, title_last: nextTitle } : tab))
     );
     try {
-      await nativeCall("desktop.updateTab", { tab_id: tabId, title_last: nextTitle });
+      await updateDesktopNodesForTab(tabId, { title: nextTitle });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3544,7 +3585,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, resume_state: resumeState } : tab))
     );
     try {
-      await nativeCall("desktop.updateTab", { tab_id: tabId, resume_state: resumeState });
+      await updateDesktopNodesForTab(tabId, { resume_state: resumeState });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3560,9 +3601,8 @@ export function App() {
 
     const wasActive = activeTabId === tabId;
     const panesToDelete = workbenchPanes.filter((p) => p.tab_id === tabId);
-    const paneNodeIdsToDelete = panesToDelete
-      .map((pane) => findDesktopNodeForPane(pane)?.node_id)
-      .filter((nodeId): nodeId is string => Boolean(nodeId));
+    const tabNodesToDelete = findDesktopNodesForTab(tabId);
+    const tabNodeIdsToDelete = tabNodesToDelete.map((node) => node.node_id);
 
     // choose next active tab if needed
     const nextTab = workbenchTabs.find((t) => t.tab_id !== tabId);
@@ -3609,7 +3649,7 @@ export function App() {
       return next;
     });
     setDesktopNodes((prev) =>
-      prev.filter((row) => !paneNodeIdsToDelete.includes(row.node_id))
+      prev.filter((row) => !tabNodeIdsToDelete.includes(row.node_id))
     );
 
     if (wasActive) {
@@ -3624,23 +3664,12 @@ export function App() {
 
     // 3) finally, call native to delete panes and tab
     try {
-      for (const nodeId of paneNodeIdsToDelete) {
+      for (const nodeId of tabNodeIdsToDelete) {
         await markNodeEdgesBroken(nodeId);
       }
       await Promise.all(
-        panesToDelete.map((p) => nativeCall("desktop.deletePane", { pane_id: p.pane_id }).catch(() => { }))
+        tabNodeIdsToDelete.map((nodeId) => deleteDesktopNode(nodeId).catch(() => { }))
       );
-      await Promise.all(
-        paneNodeIdsToDelete.map((nodeId) =>
-          nativeCall("vnext.applyAction", {
-            action: {
-              type: "node.delete",
-              node_id: nodeId,
-            },
-          }).catch(() => { })
-        )
-      );
-      await nativeCall("desktop.deleteTab", { tab_id: tabId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3713,7 +3742,7 @@ export function App() {
   }
 
   async function createPaneForTab(tabId: string, x: number, y: number) {
-    if (!activeWorkspaceId || !tabId) return;
+    if (!activeWorkspaceId || !tabId) return null;
     try {
       // Panes are layout instances; multiple panes can point at the same tab.
       const tab = workbenchTabs.find((row) => row.tab_id === tabId) ?? null;
@@ -3738,8 +3767,10 @@ export function App() {
       await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
       await focusPane(pane.pane_id);
       await ensureLiveForPane(pane, { url: tab?.url_last });
+      return pane;
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
+      return null;
     }
   }
 
@@ -3945,7 +3976,7 @@ export function App() {
       prev.map((pane) => (pane.pane_id === paneId ? { ...pane, note } : pane))
     );
     try {
-      await nativeCall("desktop.updatePane", { pane_id: paneId, note });
+      await updateDesktopNode(paneId, { note });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -4019,8 +4050,7 @@ export function App() {
 
   async function persistPaneLayout(pane: WorkbenchPane) {
     try {
-      await nativeCall("desktop.updatePane", {
-        pane_id: pane.pane_id,
+      await updateDesktopNode(pane.pane_id, {
         x: pane.x,
         y: pane.y,
         w: pane.w,
@@ -4115,15 +4145,9 @@ export function App() {
       if (node) {
         await markNodeEdgesBroken(node.node_id);
       }
-      await nativeCall("desktop.deletePane", { pane_id: paneId });
+      await deleteDesktopNode(paneId);
       paneDeleted = true;
       if (node) {
-        await nativeCall("vnext.applyAction", {
-          action: {
-            type: "node.delete",
-            node_id: node.node_id,
-          },
-        });
         setDesktopNodes((prev) => prev.filter((row) => row.node_id !== node?.node_id));
       }
     } catch (e) {
@@ -6784,48 +6808,52 @@ export function App() {
       if (!workspaceId) return;
 
       let tabId = activeTabId;
+      let pane: WorkbenchPane | null = null;
       if (!tabId) {
-        const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
-          workspace_id: workspaceId,
-          title_last: "New tab",
-          url_last: url,
+        const centered = centeredPaneWorldPosition();
+        const created = await createNodeBackedPaneForTab({
+          workspaceId,
+          tabId: generateClientTabId(),
+          title: "New tab",
+          url,
           color: pickTabColor(),
-          resume_state: "live_loading"
+          resumeState: "live_loading",
+          x: centered.x,
+          y: centered.y,
+          w: DEFAULT_PANE_W,
+          h: DEFAULT_PANE_H,
+          isFocused: true,
+          position: workbenchTabs.length,
         });
-        tabId = resp.tab.tab_id;
+        tabId = created.tab.tab_id;
+        pane = created.pane;
+        setWorkbenchTabs((prev) => [...prev, created.tab]);
+        setWorkbenchPanes((prev) => [...prev, created.pane]);
+        setPaneAutoLiveDisabled((prev) => ({ ...prev, [created.pane.pane_id]: false }));
+        await bindPaneToEnvironment(created.pane.pane_id, effectiveDefaultEnvId());
       } else {
-        await nativeCall("desktop.updateTab", { tab_id: tabId, url_last: url });
+        await updateTabUrl(tabId, url);
       }
       if (!tabId) return;
 
-      await nativeCall("desktop.setActiveTab", { workspace_id: workspaceId, tab_id: tabId });
+      await setActiveTabRaw(tabId);
 
-      let paneId = workbenchPanes.find((pane) => pane.tab_id === tabId)?.pane_id;
+      let paneId = pane?.pane_id ?? workbenchPanes.find((row) => row.tab_id === tabId)?.pane_id;
       if (!paneId) {
         const centered = centeredPaneWorldPosition();
-        const x = centered.x;
-        const y = centered.y;
-        const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-          workspace_id: workspaceId,
-          tab_id: tabId,
-          x,
-          y,
-          w: DEFAULT_PANE_W,
-          h: DEFAULT_PANE_H,
-          is_focused: true
-        });
-        paneId = resp.pane.pane_id;
-        await bindPaneToEnvironment(paneId, effectiveDefaultEnvId());
+        pane = await createPaneForTab(tabId, centered.x, centered.y);
+        paneId = pane?.pane_id ?? "";
       } else {
         await nativeCall("desktop.focusPane", { workspace_id: workspaceId, pane_id: paneId });
       }
 
-      await loadWorkbenchState();
       setActiveSection("Workbench");
       await sleep(120);
       if (paneId) {
-        const pane = { pane_id: paneId, tab_id: tabId } as WorkbenchPane;
-        await attachLive(pane, { url });
+        const targetPane = pane ?? panesRef.current.find((row) => row.pane_id === paneId) ?? null;
+        if (targetPane) {
+          await attachLive(targetPane, { url });
+        }
       }
     } catch (e) {
       setLiveError((e as Error).message);
