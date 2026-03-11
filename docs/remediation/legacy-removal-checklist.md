@@ -4,15 +4,15 @@ This checklist tracks the removal of runtime legacy desktop APIs and dual-stack 
 
 ## Runtime symbols to remove from core paths
 
-- [ ] `desktop.createTab`
-- [ ] `desktop.createPane`
-- [ ] `desktop.updateTab`
-- [ ] `desktop.updatePane`
-- [ ] `desktop.deleteTab`
-- [ ] `desktop.deletePane`
+- [x] `desktop.createTab`
+- [x] `desktop.createPane`
+- [x] `desktop.updateTab`
+- [x] `desktop.updatePane`
+- [x] `desktop.deleteTab`
+- [x] `desktop.deletePane`
 - [ ] `desktop.createPaneSnapshot` as a legacy-only special path if a vnext policy surface replaces it
-- [ ] `desktop.getState` as the primary UI state load path
-- [ ] `compat_mode = "dual-stack"` from `BuildVnextStateResponse`
+- [x] `desktop.getState` as the primary UI state load path
+- [x] `compat_mode = "dual-stack"` from `BuildVnextStateResponse`
 - [ ] `TabRow` / `PaneRow` as runtime write-side truth carriers
 
 ## Current runtime callers identified in scan
@@ -50,13 +50,13 @@ This checklist tracks the removal of runtime legacy desktop APIs and dual-stack 
 
 ### UI
 
-- [ ] `App.tsx` and extracted modules use graph actions/events instead of tab/pane CRUD writes.
-- [ ] UI bootstrapping derives from graph state and event streams rather than `desktop.getState` + graph hydration split.
-- [ ] Delete/create/update flows are graph-first and event-reconciled.
+- [x] `App.tsx` and extracted modules use graph actions/events instead of tab/pane CRUD writes.
+- [x] UI bootstrapping derives from graph state and event streams rather than `desktop.getState` + graph hydration split.
+- [x] Delete/create/update flows are graph-first and event-reconciled.
 
 ### Native
 
-- [ ] Legacy desktop write handlers fail closed or are removed.
+- [x] Legacy desktop write handlers fail closed or are removed.
 - [ ] Capability handlers expose graph-oriented command/query/event surfaces.
 - [ ] Native event stream produces real subscription events instead of stubs.
 

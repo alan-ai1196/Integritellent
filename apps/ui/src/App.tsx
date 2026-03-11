@@ -313,7 +313,9 @@ type DesktopNode = {
 
 type VNextStateResponse = {
   ok: boolean;
+  contract_version?: string;
   workspace_id?: string;
+  workspaces?: WorkbenchWorkspace[];
   nodes?: DesktopNode[];
   edges?: DesktopEdge[];
 };
@@ -368,17 +370,6 @@ type TabTitleEdit = {
   tab_id: string;
   value: string;
   original: string;
-};
-
-type WorkbenchStateResponse = {
-  ok: boolean;
-  workspaces?: WorkbenchWorkspace[];
-  workspace?: WorkbenchWorkspace | null;
-  active_workspace_id?: string | null;
-  tabs?: WorkbenchTab[];
-  panes?: WorkbenchPane[];
-  active_tab_id?: string | null;
-  live?: LivePaneState[] | null;
 };
 
 type PluginListResponse = {
@@ -2481,6 +2472,58 @@ export function App() {
     });
   }
 
+  function buildPaneAutoLiveDisabledFromNodes(nodes: DesktopNode[]) {
+    const disabled: Record<string, boolean> = {};
+    for (const node of nodes) {
+      if (node.node_type !== "pane") continue;
+      if (node.state === "closed" || node.quick_resume_enabled) {
+        disabled[node.node_id] = true;
+        if (node.source_tab_id) {
+          disabled[node.source_tab_id] = true;
+        }
+      }
+    }
+    return disabled;
+  }
+
+  function buildWorkbenchProjection(
+    workspaceId: string,
+    nodes: DesktopNode[],
+    workspaces: WorkbenchWorkspace[]
+  ) {
+    const paneNodes = nodes
+      .filter((node) => node.workspace_id === workspaceId && node.node_type === "pane")
+      .sort((a, b) => a.z_index - b.z_index || a.node_id.localeCompare(b.node_id));
+
+    const panes = paneNodes.map((node) => workbenchPaneFromDesktopNode(node));
+
+    const tabSourceNodes = [...paneNodes].sort((a, b) => {
+      const aRank = a.state === "open" ? 0 : 1;
+      const bRank = b.state === "open" ? 0 : 1;
+      return aRank - bRank || a.z_index - b.z_index || a.node_id.localeCompare(b.node_id);
+    });
+
+    const tabs: WorkbenchTab[] = [];
+    const seen = new Set<string>();
+    for (const node of tabSourceNodes) {
+      const tabId = node.source_tab_id || node.node_id;
+      if (seen.has(tabId)) continue;
+      seen.add(tabId);
+      tabs.push(workbenchTabFromDesktopNode(node, tabs.length));
+    }
+
+    const activeWorkspace = workspaces.find((row) => row.workspace_id === workspaceId) ?? null;
+    const preferredActiveTabId =
+      activeWorkspace?.ui_prefs && typeof activeWorkspace.ui_prefs.active_tab_id === "string"
+        ? activeWorkspace.ui_prefs.active_tab_id
+        : "";
+    const activeTabId = tabs.some((tab) => tab.tab_id === preferredActiveTabId)
+      ? preferredActiveTabId
+      : (tabs[0]?.tab_id ?? "");
+
+    return { tabs, panes, activeTabId };
+  }
+
   function getOfflineArtifacts(tab?: WorkbenchTab | null) {
     if (!tab || !tab.offline_artifacts || typeof tab.offline_artifacts !== "object") {
       return null;
@@ -2538,20 +2581,32 @@ export function App() {
     setWorkbenchLoading(true);
     setWorkbenchError("");
     try {
-      const resp = await nativeCall<WorkbenchStateResponse>("desktop.getState");
-      if (!resp.ok) throw new Error("Failed to load workbench state.");
-      const nextWorkspaceId = resp.active_workspace_id ?? "";
-      const nextTabs = resp.tabs ?? [];
-      const nextPanes = resp.panes ?? [];
-      setWorkspaces(resp.workspaces ?? []);
+      const [graphResp, liveResp] = await Promise.all([
+        nativeCall<VNextStateResponse>("vnext.getState"),
+        nativeCall<LiveStateResponse>("live.getState").catch(() => ({ ok: true, states: [] })),
+      ]);
+      if (!graphResp.ok) throw new Error("Failed to load workbench state.");
+
+      const nextWorkspaceId = graphResp.workspace_id ?? "";
+      const nextWorkspaces = graphResp.workspaces ?? [];
+      const nextNodes = graphResp.nodes ?? [];
+      const nextEdges = graphResp.edges ?? [];
+      const projection = buildWorkbenchProjection(nextWorkspaceId, nextNodes, nextWorkspaces);
+
+      setWorkspaces(nextWorkspaces);
       setActiveWorkspaceId(nextWorkspaceId);
-      setWorkbenchTabs(nextTabs);
-      setWorkbenchPanes(nextPanes);
-      setActiveTabId(resp.active_tab_id ?? "");
-      setLiveStates(normalizeLiveStates(resp.live ?? null));
-      const graph = await loadDesktopGraphState(nextWorkspaceId);
+      setWorkbenchTabs(projection.tabs);
+      setWorkbenchPanes(projection.panes);
+      setActiveTabId(projection.activeTabId);
+      setDesktopNodes(nextNodes);
+      setDesktopEdges(nextEdges);
+      setPaneAutoLiveDisabled(buildPaneAutoLiveDisabledFromNodes(nextNodes));
+      const liveStateRows = Array.isArray(liveResp.states)
+        ? liveResp.states
+        : (("state" in liveResp) && liveResp.state ? [liveResp.state] : []);
+      setLiveStates(normalizeLiveStates(liveStateRows));
       await loadEnvState();
-      await ensureWorkspaceEntryPoint(nextWorkspaceId, nextPanes, graph.nodes);
+      await ensureWorkspaceEntryPoint(nextWorkspaceId, projection.panes, nextNodes);
     } catch (e) {
       setWorkbenchError((e as Error).message);
     } finally {

@@ -135,9 +135,9 @@ Deliverables:
 
 ### UI / state
 
-- `apps/ui/src/App.tsx` still creates, updates, and deletes tabs/panes through `desktop.*` calls while also issuing `vnext.applyAction` for node/edge changes.
-- `loadWorkbenchState()` still hydrates legacy `desktop.getState` and then separately hydrates graph state.
-- Empty-workspace bootstrap, popup/new-tab flows, URL updates, pane layout persistence, and delete flows still depend on legacy CRUD.
+- `apps/ui/src/App.tsx` now creates, updates, and deletes workbench topology through graph-backed node actions rather than legacy desktop CRUD writes.
+- `loadWorkbenchState()` now composes `vnext.getState + live.getState` and projects tabs/panes/activeTab locally from graph nodes.
+- Empty-workspace bootstrap, popup/new-tab flows, URL updates, pane layout persistence, delete flows, and external open-url flows have been drained off legacy desktop CRUD.
 
 ### Integrations
 

@@ -52,8 +52,6 @@
 #include <atomic>
 #include <unordered_set>
 
-
-
 namespace aw
 {
   namespace
@@ -260,25 +258,25 @@ namespace aw
       return static_cast<bool>(out);
     }
 
-    nlohmann::json BuildStorageGovernanceJson(const nlohmann::json& settings)
+    nlohmann::json BuildStorageGovernanceJson(const nlohmann::json &settings)
     {
       const auto parsed = integrations::ParseStorageQuotaConfig(settings);
       return integrations::SerializeStorageQuotaConfig(parsed);
     }
 
-    bool IsStorageDegradedMode(const nlohmann::json& settings)
+    bool IsStorageDegradedMode(const nlohmann::json &settings)
     {
       return integrations::ShouldBlockNewPersistentAssets(
           integrations::ParseStorageQuotaConfig(settings));
     }
 
-    nlohmann::json BuildStorageUsageJson(const std::filesystem::path& appdata_dir)
+    nlohmann::json BuildStorageUsageJson(const std::filesystem::path &appdata_dir)
     {
       const auto usage = integrations::ComputeStorageUsage(appdata_dir);
       nlohmann::json out = nlohmann::json::object();
       out["total_bytes"] = static_cast<int64_t>(usage.total_bytes);
       out["categories"] = nlohmann::json::object();
-      for (const auto& category : integrations::StorageCategories())
+      for (const auto &category : integrations::StorageCategories())
       {
         const auto it = usage.by_category_bytes.find(category);
         const uint64_t bytes = it == usage.by_category_bytes.end() ? 0 : it->second;
@@ -287,15 +285,15 @@ namespace aw
       return out;
     }
 
-    nlohmann::json EnsurePluginSettingsValues(nlohmann::json* settings,
-                                              const integrations::PluginManifest& manifest,
-                                              bool* changed)
+    nlohmann::json EnsurePluginSettingsValues(nlohmann::json *settings,
+                                              const integrations::PluginManifest &manifest,
+                                              bool *changed)
     {
       if (!settings || !settings->is_object())
       {
         return integrations::BuildPluginDefaultSettings(manifest);
       }
-      auto& root = *settings;
+      auto &root = *settings;
       if (!root.contains("plugin_settings") || !root.at("plugin_settings").is_object())
       {
         root["plugin_settings"] = nlohmann::json::object();
@@ -304,7 +302,7 @@ namespace aw
           *changed = true;
         }
       }
-      auto& plugins = root["plugin_settings"];
+      auto &plugins = root["plugin_settings"];
       if (!plugins.contains(manifest.plugin_id) || !plugins.at(manifest.plugin_id).is_object())
       {
         plugins[manifest.plugin_id] = nlohmann::json::object();
@@ -313,7 +311,7 @@ namespace aw
           *changed = true;
         }
       }
-      auto& entry = plugins[manifest.plugin_id];
+      auto &entry = plugins[manifest.plugin_id];
       nlohmann::json current_values = nlohmann::json::object();
       if (entry.contains("values") && entry.at("values").is_object())
       {
@@ -339,10 +337,10 @@ namespace aw
     }
 
     std::optional<integrations::PluginManifest> FindPluginManifest(
-        const std::vector<integrations::PluginManifest>& manifests,
-        const std::string& plugin_id)
+        const std::vector<integrations::PluginManifest> &manifests,
+        const std::string &plugin_id)
     {
-      for (const auto& manifest : manifests)
+      for (const auto &manifest : manifests)
       {
         if (manifest.plugin_id == plugin_id)
         {
@@ -361,7 +359,7 @@ namespace aw
       return v;
     }
 
-    bool IsValidRenderBackend(const std::string& v)
+    bool IsValidRenderBackend(const std::string &v)
     {
       // Supported values exposed to UI.
       return v == "auto" || v == "d3d11on12" || v == "gl" || v == "safe";
@@ -2170,7 +2168,6 @@ namespace aw
       nlohmann::json resp;
       resp["ok"] = true;
       resp["contract_version"] = "vnext-1";
-      resp["compat_mode"] = "dual-stack";
       resp["workspaces"] = nlohmann::json::array();
       for (const auto &ws : workspaces)
       {
@@ -2862,46 +2859,53 @@ namespace aw
       // temporary storage for recently detached panes
       static std::unordered_map<std::string, Clock::time_point> g_detach_block_until;
 
-      auto Now = []() { return Clock::now(); };
+      auto Now = []()
+      { return Clock::now(); };
 
-      auto CleanupDetachBlocks = [&](Clock::time_point now) {
-        for (auto it = g_detach_block_until.begin(); it != g_detach_block_until.end();) {
-          if (it->second <= now) it = g_detach_block_until.erase(it);
-          else ++it;
+      auto CleanupDetachBlocks = [&](Clock::time_point now)
+      {
+        for (auto it = g_detach_block_until.begin(); it != g_detach_block_until.end();)
+        {
+          if (it->second <= now)
+            it = g_detach_block_until.erase(it);
+          else
+            ++it;
         }
-        };
+      };
 
-      auto IsDetachBlocked = [&](const std::string& pane_id) -> bool {
+      auto IsDetachBlocked = [&](const std::string &pane_id) -> bool
+      {
         auto it = g_detach_block_until.find(pane_id);
         return it != g_detach_block_until.end() && it->second > Now();
-        };
+      };
 
       CleanupDetachBlocks(Now());
 
-
-      static std::atomic<uint64_t> g_ipc_seq{ 0 };
+      static std::atomic<uint64_t> g_ipc_seq{0};
       const uint64_t ipc_seq = ++g_ipc_seq;
       const auto is_query_canceled = [this, query_id]()
       { return IsQueryCanceled(query_id); };
       const auto forget_query_cancellation = [this, query_id]()
       { ForgetQueryCancellation(query_id); };
 
-      auto GetStrParam = [&](const char* key) -> std::string {
+      auto GetStrParam = [&](const char *key) -> std::string
+      {
         auto it = params.find(key);
-        if (it != params.end() && it->is_string()) {
+        if (it != params.end() && it->is_string())
+        {
           return it->get<std::string>();
         }
         return "";
-        };
+      };
 
       const std::string pane_id = GetStrParam("pane_id");
       const std::string tab_id = GetStrParam("tab_id");
 
       if (method == "live.attach" || method == "live.detach" || method == "live.setBounds" ||
-        method == "live.navigate" || method == "desktop.focusPane") {
+          method == "live.navigate" || method == "desktop.focusPane")
+      {
         spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, pane_id, tab_id);
       }
-
 
       if (method == "ping")
       {
@@ -2995,18 +2999,18 @@ namespace aw
         share_defaults_out["include_urls"] = share_defaults.value("include_urls", false);
         share_defaults_out["include_scroll"] = share_defaults.value("include_scroll", false);
         share_defaults_out["include_screenshot"] =
-          share_defaults.value("include_screenshot", false);
+            share_defaults.value("include_screenshot", false);
         share_defaults_out["include_mhtml"] = share_defaults.value("include_mhtml", false);
 
         // Render settings (stored preference)
         std::string render_backend = NormalizeRenderBackend(
-          settings.value("render_backend", std::string("auto")));
+            settings.value("render_backend", std::string("auto")));
         if (!IsValidRenderBackend(render_backend))
         {
           render_backend = "auto";
         }
         const bool render_auto_fallback =
-          settings.value("render_auto_fallback", true);
+            settings.value("render_auto_fallback", true);
 
         // Runtime introspection (what is actually active this run)
         const std::string render_effective = GetEffectiveRenderBackendFromCommandLine();
@@ -3017,10 +3021,10 @@ namespace aw
         resp["ok"] = true;
         resp["developer_mode"] = settings.value("developer_mode", false);
         resp["offline_cache_max_mhtml_mb"] =
-          settings.value("offline_cache_max_mhtml_mb", 50);
+            settings.value("offline_cache_max_mhtml_mb", 50);
         resp["share_defaults"] = share_defaults_out;
         resp["share_sensitive_prompt_ack"] =
-          settings.value("share_sensitive_prompt_ack", false);
+            settings.value("share_sensitive_prompt_ack", false);
         resp["dev_ui_forced"] = util::IsDevUiForced();
 
         // New fields
@@ -3030,8 +3034,8 @@ namespace aw
         resp["render_dx12_present"] = dx12_present;
         resp["render_recommended"] = render_recommended;
         resp["search_engine_url_template"] =
-          settings.value("search_engine_url_template",
-                         std::string("https://www.bing.com/search?q={query}"));
+            settings.value("search_engine_url_template",
+                           std::string("https://www.bing.com/search?q={query}"));
         resp["max_query_chars"] = settings.value("max_query_chars", 512);
         resp["link_open_mode"] = settings.value("link_open_mode", std::string("child"));
         resp["settings_schema_version"] =
@@ -3056,7 +3060,6 @@ namespace aw
         return true;
       }
 
-
       if (method == "app.setUiSettings")
       {
         const bool has_dev_mode = params.contains("developer_mode");
@@ -3075,10 +3078,10 @@ namespace aw
         const bool has_storage_governance = params.contains("storage_governance");
 
         if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack &&
-          !has_render_backend && !has_render_auto_fallback &&
-          !has_search_engine_template && !has_max_query_chars &&
-          !has_link_open_mode && !has_locale && !has_dock_mru &&
-          !has_storage_governance)
+            !has_render_backend && !has_render_auto_fallback &&
+            !has_search_engine_template && !has_max_query_chars &&
+            !has_link_open_mode && !has_locale && !has_dock_mru &&
+            !has_storage_governance)
         {
           callback->Failure(400, "app.setUiSettings: no settings provided");
           return true;
@@ -3105,7 +3108,7 @@ namespace aw
             callback->Failure(400, "app.setUiSettings: share_defaults must be object");
             return true;
           }
-          const auto& defaults = params.at("share_defaults");
+          const auto &defaults = params.at("share_defaults");
           nlohmann::json stored;
           stored["include_urls"] = defaults.value("include_urls", false);
           stored["include_scroll"] = defaults.value("include_scroll", false);
@@ -3123,7 +3126,7 @@ namespace aw
         if (has_render_backend)
         {
           std::string backend = NormalizeRenderBackend(
-            params.value("render_backend", std::string("auto")));
+              params.value("render_backend", std::string("auto")));
           if (!IsValidRenderBackend(backend))
           {
             callback->Failure(400, "app.setUiSettings: render_backend invalid");
@@ -3146,7 +3149,7 @@ namespace aw
             return true;
           }
           settings["search_engine_url_template"] =
-            params.at("search_engine_url_template").get<std::string>();
+              params.at("search_engine_url_template").get<std::string>();
         }
 
         if (has_max_query_chars)
@@ -3249,7 +3252,7 @@ namespace aw
         if (has_cache_cap)
         {
           resp["offline_cache_max_mhtml_mb"] =
-            settings.value("offline_cache_max_mhtml_mb", 50);
+              settings.value("offline_cache_max_mhtml_mb", 50);
         }
         if (has_share_defaults)
         {
@@ -3258,7 +3261,7 @@ namespace aw
         if (has_share_ack)
         {
           resp["share_sensitive_prompt_ack"] =
-            settings.value("share_sensitive_prompt_ack", false);
+              settings.value("share_sensitive_prompt_ack", false);
         }
         if (has_locale || normalized_changed)
         {
@@ -3278,7 +3281,7 @@ namespace aw
         if (has_search_engine_template)
         {
           resp["search_engine_url_template"] =
-            settings.value("search_engine_url_template", "");
+              settings.value("search_engine_url_template", "");
         }
         if (has_max_query_chars)
         {
@@ -3315,7 +3318,7 @@ namespace aw
         nlohmann::json resp;
         resp["ok"] = true;
         resp["plugins"] = nlohmann::json::array();
-        for (const auto& manifest : manifests)
+        for (const auto &manifest : manifests)
         {
           auto row = integrations::PluginManifestToJson(manifest);
           row["settings"] = EnsurePluginSettingsValues(&settings, manifest, &settings_changed);
@@ -3413,7 +3416,7 @@ namespace aw
 
         auto settings = LoadUiSettings();
         auto merged = EnsurePluginSettingsValues(&settings, *plugin, nullptr);
-        const auto& updates = params.at("values");
+        const auto &updates = params.at("values");
         for (auto it = updates.begin(); it != updates.end(); ++it)
         {
           const auto schema_it = plugin->settings_schema.properties.find(it.key());
@@ -3553,7 +3556,6 @@ namespace aw
         callback->Success(resp.dump());
         return true;
       }
-
 
       if (method == "app.requestExit")
       {
@@ -3784,15 +3786,18 @@ namespace aw
           callback->Failure(400, std::string("live.attach: ") + err);
           return true;
         }
-        if (!pane_id.empty() && g_deleted_panes.count(pane_id)) {
+        if (!pane_id.empty() && g_deleted_panes.count(pane_id))
+        {
           callback->Failure(410, "live.attach blocked: pane deleted");
           return true;
         }
-        if (!tab_id.empty() && g_deleted_tabs.count(tab_id)) {
+        if (!tab_id.empty() && g_deleted_tabs.count(tab_id))
+        {
           callback->Failure(410, "live.attach blocked: tab deleted");
           return true;
         }
-        if (!pane_id.empty() && IsDetachBlocked(pane_id)) {
+        if (!pane_id.empty() && IsDetachBlocked(pane_id))
+        {
           callback->Failure(409, "live.attach blocked: recently detached");
           return true;
         }
@@ -3801,11 +3806,11 @@ namespace aw
         auto future = std::async(std::launch::async,
                                  [main_window = main_window_, worker, pane_id, tab_id, bounds]()
                                  {
-          std::string resolved_env_id = "env_default";
-          if (worker && !pane_id.empty())
-          {
-            auto env_future = worker->Post([pane_id](store::StoreApi &api)
-                                           {
+                                   std::string resolved_env_id = "env_default";
+                                   if (worker && !pane_id.empty())
+                                   {
+                                     auto env_future = worker->Post([pane_id](store::StoreApi &api)
+                                                                    {
               std::string err;
               const auto binding = api.GetPaneEnvironmentBinding(pane_id, &err);
               if (binding && !binding->env_id.empty())
@@ -3828,13 +3833,13 @@ namespace aw
                 }
               }
               return std::string("env_default"); });
-            resolved_env_id = env_future.get();
-          }
+                                     resolved_env_id = env_future.get();
+                                   }
 
-          auto ui_promise = std::make_shared<std::promise<IpcResponse>>();
-          auto ui_future = ui_promise->get_future();
-          PostToUi([main_window, ui_promise, pane_id, tab_id, bounds, resolved_env_id]() mutable
-                   {
+                                   auto ui_promise = std::make_shared<std::promise<IpcResponse>>();
+                                   auto ui_future = ui_promise->get_future();
+                                   PostToUi([main_window, ui_promise, pane_id, tab_id, bounds, resolved_env_id]() mutable
+                                            {
             IpcResponse resp;
             std::string attach_err;
             if (!main_window || !main_window->live_manager())
@@ -3857,10 +3862,9 @@ namespace aw
               }
               resp = OkResponse(payload);
             }
-            ui_promise->set_value(std::move(resp));
-          });
-          return ui_future.get();
-        });
+            ui_promise->set_value(std::move(resp)); });
+                                   return ui_future.get();
+                                 });
         StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         spdlog::info("ipc#{} SOURCE live.attach pane_id={} tab_id={}", ipc_seq, pane_id, tab_id);
         return true;
@@ -3911,7 +3915,8 @@ namespace aw
         }
         std::string err;
         // 2 秒内禁止立即复活（避免 detach 后 UI 又马上 attach）
-        if (!pane_id.empty()) {
+        if (!pane_id.empty())
+        {
           g_detach_block_until[pane_id] = Now() + std::chrono::seconds(2);
         }
 
@@ -4407,138 +4412,6 @@ namespace aw
         }
 
         callback->Success(nlohmann::json({{"ok", true}, {"items", items}}).dump());
-        return true;
-      }
-
-      if (method == "desktop.getState")
-      {
-        auto worker = main_window_->store_worker();
-        if (!worker)
-        {
-          callback->Failure(409, "store worker not ready");
-          return true;
-        }
-        std::vector<aw::LivePaneState> live_states;
-        if (main_window_->live_manager())
-        {
-          live_states = main_window_->live_manager()->GetStates();
-        }
-        auto future = worker->Post([live_states](aw::store::StoreApi &api)
-                                   {
-        std::vector<aw::store::WorkspaceRow> workspaces;
-        std::string err;
-        if (!api.ListWorkspaces(&workspaces, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListWorkspaces failed" : err);
-        }
-
-        std::string active_workspace_id;
-        const auto settings = LoadUiSettings();
-        if (settings.contains("last_workspace_id") &&
-            settings.at("last_workspace_id").is_string()) {
-          active_workspace_id = settings.at("last_workspace_id").get<std::string>();
-        }
-
-        auto find_workspace = [&](const std::string& id)
-            -> std::optional<aw::store::WorkspaceRow> {
-          for (const auto& row : workspaces) {
-            if (row.workspace_id == id) {
-              return row;
-            }
-          }
-          return std::nullopt;
-        };
-
-        std::optional<aw::store::WorkspaceRow> active_workspace;
-        if (!active_workspace_id.empty()) {
-          active_workspace = find_workspace(active_workspace_id);
-          if (!active_workspace) {
-            active_workspace_id.clear();
-          }
-        }
-        if (active_workspace_id.empty()) {
-          for (const auto& row : workspaces) {
-            if (row.is_default) {
-              active_workspace = row;
-              active_workspace_id = row.workspace_id;
-              break;
-            }
-          }
-        }
-        if (active_workspace_id.empty() && !workspaces.empty()) {
-          active_workspace = workspaces.front();
-          active_workspace_id = workspaces.front().workspace_id;
-        }
-
-        std::vector<aw::store::TabRow> tabs;
-        std::vector<aw::store::PaneRow> panes;
-        if (!active_workspace_id.empty()) {
-          if (!api.ListTabs(active_workspace_id, &tabs, &err)) {
-            return ErrorResponse(500, err.empty() ? "ListTabs failed" : err);
-          }
-          if (!api.ListPanes(active_workspace_id, &panes, &err)) {
-            return ErrorResponse(500, err.empty() ? "ListPanes failed" : err);
-          }
-        }
-
-        std::string active_tab_id;
-        if (active_workspace && active_workspace->ui_prefs_json) {
-          try {
-            const auto prefs = util::ParseJsonStrict(*active_workspace->ui_prefs_json);
-            if (prefs.is_object() && prefs.contains("active_tab_id") &&
-                prefs.at("active_tab_id").is_string()) {
-              active_tab_id = prefs.at("active_tab_id").get<std::string>();
-            }
-          } catch (...) {
-          }
-        }
-        if (!active_tab_id.empty()) {
-          const auto it = std::find_if(tabs.begin(), tabs.end(),
-                                       [&](const aw::store::TabRow& row) {
-                                         return row.tab_id == active_tab_id;
-                                       });
-          if (it == tabs.end()) {
-            active_tab_id.clear();
-          }
-        }
-        if (active_tab_id.empty() && !tabs.empty()) {
-          active_tab_id = tabs.front().tab_id;
-        }
-
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["workspaces"] = nlohmann::json::array();
-        for (const auto& row : workspaces) {
-          resp["workspaces"].push_back(WorkspaceRowToJson(row));
-        }
-        if (active_workspace) {
-          resp["workspace"] = WorkspaceRowToJson(*active_workspace);
-        } else {
-          resp["workspace"] = nullptr;
-        }
-        if (active_workspace_id.empty()) {
-          resp["active_workspace_id"] = nullptr;
-        } else {
-          resp["active_workspace_id"] = active_workspace_id;
-        }
-        resp["tabs"] = nlohmann::json::array();
-        for (const auto& row : tabs) {
-          resp["tabs"].push_back(TabRowToJson(row));
-        }
-        resp["panes"] = nlohmann::json::array();
-        for (const auto& row : panes) {
-          resp["panes"].push_back(PaneRowToJson(row));
-        }
-        if (active_tab_id.empty()) {
-          resp["active_tab_id"] = nullptr;
-        } else {
-          resp["active_tab_id"] = active_tab_id;
-        }
-        resp["live"] = nlohmann::json::array();
-        for (const auto &state : live_states) {
-          resp["live"].push_back(LivePaneStateToJson(state));
-        }
-        return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -7129,4 +7002,3 @@ namespace aw
   }
 
 } // namespace aw
-

@@ -144,7 +144,7 @@ export function subscribeNativeMessages(
   listener: (message: NativeUiMessage) => void
 ): () => void {
   if (!window.nativeBridge?.subscribe) {
-    return () => {};
+    return () => { };
   }
   return window.nativeBridge.subscribe(listener);
 }
