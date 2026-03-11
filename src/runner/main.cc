@@ -5869,6 +5869,28 @@ namespace aw::runner
         fail(build_err);
       }
 
+      const auto empty_string_workspace_settings = nlohmann::json{{"last_workspace_id", ""}};
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(empty_string_workspace_settings), &err))
+      {
+        fail(err.empty() ? "failed to write empty-string ui_settings.json for state selfcheck" : err);
+      }
+      auto empty_string_workspace_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      const auto non_string_workspace_settings = nlohmann::json{{"last_workspace_id", 42}};
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(non_string_workspace_settings), &err))
+      {
+        fail(err.empty() ? "failed to write non-string ui_settings.json for state selfcheck" : err);
+      }
+      auto non_string_workspace_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
       const auto missing_workspace_settings = nlohmann::json{{"last_workspace_id", "missing-workspace-id"}};
       if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(missing_workspace_settings), &err))
       {
@@ -6072,6 +6094,14 @@ namespace aw::runner
       {
         fail("vnext state payload did not honor persisted last_workspace_id before default workspace");
       }
+      if (empty_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore empty-string last_workspace_id and fall back to default workspace");
+      }
+      if (non_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore non-string last_workspace_id and fall back to default workspace");
+      }
       if (missing_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
       {
         fail("vnext state payload did not ignore nonexistent persisted last_workspace_id and fall back to default workspace");
@@ -6112,6 +6142,8 @@ namespace aw::runner
       lines.push_back("legacy_mapping_count=" + std::to_string(vnext_payload.at("legacy_mappings").size()));
       lines.push_back("default_selected_workspace_id=" + default_selected_payload.value("workspace_id", std::string()));
       lines.push_back("persisted_selected_workspace_id=" + persisted_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("empty_string_settings_selected_workspace_id=" + empty_string_workspace_payload.value("workspace_id", std::string()));
+      lines.push_back("non_string_settings_selected_workspace_id=" + non_string_workspace_payload.value("workspace_id", std::string()));
       lines.push_back("missing_settings_selected_workspace_id=" + missing_workspace_payload.value("workspace_id", std::string()));
       lines.push_back("malformed_settings_selected_workspace_id=" + malformed_settings_payload.value("workspace_id", std::string()));
       lines.push_back("requested_selected_workspace_id=" + requested_selected_payload.value("workspace_id", std::string()));
