@@ -5127,6 +5127,10 @@ namespace aw::runner
           }
           const auto &action_payload = payload.at("action");
           const auto &result_payload = payload.at("result");
+          if (result_payload.value("contract_version", std::string()) != "vnext-1")
+          {
+            fail("agent.action contract_version mismatch for " + expected_action_type);
+          }
           if (action_payload.value("type", std::string()) != expected_action_type)
           {
             continue;
@@ -5173,6 +5177,10 @@ namespace aw::runner
           }
           const auto &action_payload = payload.at("action");
           const auto &result_payload = payload.at("result");
+          if (result_payload.value("contract_version", std::string()) != "vnext-1")
+          {
+            fail(expected_label + " contract_version mismatch");
+          }
           if (action_payload.value("type", std::string()) != expected_action_type)
           {
             continue;
@@ -5281,6 +5289,11 @@ namespace aw::runner
         const auto source_correlation = payload.value("correlation_id", std::string());
         const auto replay_correlation = replay_action.value("correlation_id", std::string());
         const auto result_correlation = replay_result.payload.value("correlation_id", std::string());
+        if (replay_result.payload.value("contract_version", std::string()) != "vnext-1")
+        {
+          replay_failed += 1;
+          continue;
+        }
         if (source_correlation != replay_correlation ||
             result_correlation != replay_correlation)
         {
@@ -5801,6 +5814,24 @@ namespace aw::runner
         return nullptr;
       };
 
+
+      for (const auto *event : all_events)
+      {
+        if (!event ||
+            !event->entry.is_object() ||
+            !event->entry.contains("payload") ||
+            !event->entry.at("payload").is_object())
+        {
+          fail("vnext event payload missing");
+        }
+        const auto &payload = event->entry.at("payload");
+        if (!payload.contains("result") ||
+            !payload.at("result").is_object() ||
+            payload.at("result").value("contract_version", std::string()) != "vnext-1")
+        {
+          fail("vnext event contract_version mismatch");
+        }
+      }
       auto require_correlation = [&](const integrations::AgentAuditEvent *event,
                                      const std::string &expected,
                                      const std::string &label)

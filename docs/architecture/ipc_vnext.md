@@ -52,6 +52,7 @@ mutations without a separate action dialect.
 - deterministic action responses
 - explicit error payloads
 - event stream compatibility for audit and replay consumers
+- migrated action results are versioned with `contract_version = "vnext-1"`
 - `vnext.subscribeEvents` returns `mode = "poll_jsonl_cursor"` with `cursor`, `next_cursor`, and `events`
 - `vnext.applyAction` appends `vnext.action` entries to `actions.jsonl` so graph consumers can poll incremental changes
 - `correlation_id` is optional but, when present on an action, is mirrored on the response payload and top-level event payload for traceability
