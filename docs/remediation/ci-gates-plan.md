@@ -1,0 +1,112 @@
+# CI Gates Plan
+
+This document turns the audit gate recommendations into concrete CI/selfcheck work.
+
+## Immediate gates to land
+
+### 1. Workflow concurrency
+
+Status: planned in R0, lightweight and safe to enable immediately.
+
+Target:
+- workflow-level concurrency on `.github/workflows/e2e.yml`
+- group by workflow name + ref
+- `cancel-in-progress: true`
+
+Reason:
+- prevent expensive overlapping Windows CEF builds on the same branch
+- align with GitHub Actions best practices
+
+### 2. Failure triage bundle
+
+Status: partial coverage already exists.
+
+Current baseline:
+- many selfchecks already upload artifacts on failure
+- diagnostics zip/raw fallback already exists
+
+Next step:
+- consolidate failure triage into a predictable bundle that always includes runner outputs, DB, manifest-ish metadata, selfcheck stdout, and diagnostics traces
+
+### 3. God-file growth gate
+
+Status: baseline measurement needed.
+
+Targets:
+- `src/app/cef/ipc_router.cc`
+- `apps/ui/src/App.tsx`
+
+Phase plan:
+- R0: emit warning/baseline metrics
+- R3/R4 onward: convert to hard threshold or bounded-delta failure
+
+### 4. Legacy symbol gate
+
+Status: partial existing gate only covers older `tab.*` / `pane.*`-style symbols.
+
+Next step:
+- inventory all runtime `desktop.*` write calls
+- allow docs and migration notes
+- fail only after R1 freeze is complete
+
+### 5. IPC contract gate
+
+Status: not implemented.
+
+Plan:
+- validate allowed method families and envelope shape
+- prevent new ad hoc method sprawl
+- require contract versioning and correlation-ready fields for migrated surfaces
+
+### 6. Env boundary gate
+
+Status: not implemented.
+
+Plan:
+- scan persistent output roots and require env ownership declarations
+- flag bypass paths outside governance/env ownership surfaces
+
+### 7. Snapshot/share round-trip gate
+
+Status: not implemented as one unified round-trip flow.
+
+Plan:
+- export -> remove local state -> import -> run consistency/invariant selfcheck
+- move from legacy-vnext comparison to pure vnext invariant checks after cutoff
+
+### 8. Consistency / invariants suite
+
+Status: runner has strong selfcheck infrastructure.
+
+Plan:
+- before R8: add legacy-vnext consistency suite
+- after R8: replace with pure vnext graph invariants suite
+
+## Runner hooks available now
+
+The runner already exposes a strong base for future checks in `src/runner/main.cc`, including:
+
+- workspace selfcheck
+- node migration selfcheck
+- graph link spawn selfcheck
+- env isolation selfcheck
+- storage gc selfcheck
+- snapshot/share selfchecks
+- livepane / quick-resume / plugin / agent audit / collab selfchecks
+
+These should be extended, not replaced.
+
+## Implementation sequence
+
+1. R0: workflow concurrency + god-file baseline warning + remediation docs
+2. R1: legacy symbol inventory report, then hard fail after caller freeze
+3. R2: IPC contract docs + envelope validation gate
+4. R5/R6: env boundary, plugin capability, audit completeness, storage enforcement gates
+5. R7/R8: round-trip gate + pure vnext invariants + final legacy symbol ban
+
+## Success criteria
+
+- every new architecture rule is enforced by CI or runner selfcheck
+- failure output is downloadable without rerunning locally
+- legacy regressions are blocked mechanically, not by reviewer memory
+- god files stop growing while capability splits are in progress
