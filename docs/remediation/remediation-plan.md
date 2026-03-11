@@ -143,7 +143,7 @@ Deliverables:
 
 - Snapshot/share/agent/collab/storage capability endpoints already exist, but they are parallel IPC families rather than one contract plane.
 - `agent.applyAction` already reuses `ApplyVnextAction`, which is a useful anchor for later unification.
-- `vnext.subscribeEvents` is still a poll stub, while agent events use JSONL cursor polling.
+- `vnext.subscribeEvents` now uses JSONL cursor polling over `actions.jsonl`, and `vnext.applyAction` appends `vnext.action` audit events for graph mutation consumers.
 
 ### Runner / workflow
 

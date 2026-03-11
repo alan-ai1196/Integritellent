@@ -45,6 +45,8 @@ Agent actions are logged for traceability.
 - deterministic action responses
 - explicit error payloads
 - event stream compatibility for audit and replay consumers
+- `vnext.subscribeEvents` returns `mode = "poll_jsonl_cursor"` with `cursor`, `next_cursor`, and `events`
+- `vnext.applyAction` appends `vnext.action` entries to `actions.jsonl` so graph consumers can poll incremental changes
 
 ## Migration and Compatibility
 

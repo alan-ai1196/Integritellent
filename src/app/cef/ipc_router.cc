@@ -2497,6 +2497,120 @@ namespace aw
       return ErrorResponse(400, "unsupported vnext action: " + action_type);
     }
 
+    bool IsVnextEvent(const nlohmann::json &entry)
+    {
+      if (!entry.is_object())
+      {
+        return false;
+      }
+      if (entry.contains("channel") && entry.at("channel").is_string())
+      {
+        if (entry.at("channel").get<std::string>() == "vnext")
+        {
+          return true;
+        }
+      }
+      if (entry.contains("kind") && entry.at("kind").is_string())
+      {
+        const auto kind = entry.at("kind").get<std::string>();
+        return kind.rfind("vnext.", 0) == 0;
+      }
+      return false;
+    }
+
+    bool ReadVnextEvents(const std::filesystem::path &log_path,
+                         int64_t cursor,
+                         int limit,
+                         std::vector<integrations::AgentAuditEvent> *out_events,
+                         int64_t *next_cursor,
+                         std::string *error)
+    {
+      if (!out_events || !next_cursor)
+      {
+        if (error)
+        {
+          *error = "out_events/next_cursor must be provided";
+        }
+        return false;
+      }
+
+      out_events->clear();
+      *next_cursor = std::max<int64_t>(0, cursor);
+
+      std::error_code ec;
+      if (!std::filesystem::exists(log_path, ec) || ec)
+      {
+        return true;
+      }
+
+      std::ifstream in(log_path, std::ios::in | std::ios::binary);
+      if (!in.is_open())
+      {
+        if (error)
+        {
+          *error = "failed to open vnext event log path for read";
+        }
+        return false;
+      }
+
+      const int capped_limit = std::clamp(limit, 1, 1000);
+      int64_t line_no = 0;
+      std::string line;
+      while (std::getline(in, line))
+      {
+        line_no += 1;
+        *next_cursor = line_no;
+        if (line_no <= cursor)
+        {
+          continue;
+        }
+
+        nlohmann::json parsed;
+        try
+        {
+          parsed = util::ParseJsonStrict(line);
+        }
+        catch (...)
+        {
+          continue;
+        }
+
+        if (!IsVnextEvent(parsed))
+        {
+          continue;
+        }
+
+        integrations::AgentAuditEvent event;
+        event.seq = line_no;
+        event.entry = std::move(parsed);
+        out_events->push_back(std::move(event));
+        if (static_cast<int>(out_events->size()) >= capped_limit)
+        {
+          break;
+        }
+      }
+
+      return true;
+    }
+
+    void AppendVnextAudit(const std::string &kind,
+                          const std::string &run_id,
+                          const nlohmann::json &payload)
+    {
+      nlohmann::json entry = nlohmann::json::object();
+      entry["ts"] = NowIsoUtc();
+      entry["level"] = "audit";
+      entry["channel"] = "vnext";
+      entry["kind"] = kind;
+      entry["run_id"] = run_id;
+      entry["origin"] = "";
+      entry["url"] = "";
+      entry["adapter_id"] = "";
+      entry["state_id"] = "";
+      entry["payload"] = payload;
+      audit::GlobalActionLog().Append(entry);
+    }
+
     void AppendAgentAudit(const nlohmann::json &settings,
                           const std::string &kind,
                           const nlohmann::json &payload)
@@ -4481,14 +4595,36 @@ namespace aw
       {
         static std::atomic<uint64_t> g_vnext_sub_seq{0};
         const auto seq = ++g_vnext_sub_seq;
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["contract_version"] = "vnext-1";
-        resp["subscription_id"] = "vnext_sub_" + std::to_string(seq);
-        resp["mode"] = "poll_stub";
-        resp["events"] = nlohmann::json::array();
-        resp["note"] = "event stream skeleton is active in P1; full stream lands in later phases";
-        callback->Success(resp.dump());
+        const int64_t cursor = std::max<int64_t>(0, params.value("cursor", 0ll));
+        const int limit = params.value("limit", 100);
+
+        auto future = std::async(std::launch::async, [seq, cursor, limit]()
+                                 {
+          const auto log_path = util::GetActionsLogPath();
+          std::vector<integrations::AgentAuditEvent> events;
+          int64_t next_cursor = cursor;
+          std::string err;
+          if (!ReadVnextEvents(log_path, cursor, limit, &events, &next_cursor, &err)) {
+            return ErrorResponse(500, err.empty() ? "vnext.subscribeEvents failed" : err);
+          }
+
+          nlohmann::json resp;
+          resp["ok"] = true;
+          resp["contract_version"] = "vnext-1";
+          resp["subscription_id"] = "vnext_sub_" + std::to_string(seq);
+          resp["mode"] = "poll_jsonl_cursor";
+          resp["cursor"] = cursor;
+          resp["next_cursor"] = next_cursor;
+          resp["events"] = nlohmann::json::array();
+          for (const auto &event : events) {
+            resp["events"].push_back(nlohmann::json{
+                {"seq", event.seq},
+                {"entry", event.entry},
+            });
+          }
+          resp["actions_log_path"] = PathToUtf8(log_path);
+          return OkResponse(resp); });
+        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
@@ -4566,6 +4702,24 @@ namespace aw
         auto future = worker->Post([action, is_agent_action, agent_id](aw::store::StoreApi &api)
                                    {
         auto response = ApplyVnextAction(api, action);
+        nlohmann::json vnext_payload = nlohmann::json::object();
+        vnext_payload["source_method"] = is_agent_action ? "agent.applyAction" : "vnext.applyAction";
+        vnext_payload["action"] = action;
+        vnext_payload["ok"] = response.ok;
+        if (is_agent_action) {
+          vnext_payload["agent_id"] = agent_id;
+        }
+        if (response.ok) {
+          try {
+            vnext_payload["result"] = util::ParseJsonStrict(response.payload);
+          } catch (...) {
+            vnext_payload["result"] = nlohmann::json::object();
+          }
+        } else {
+          vnext_payload["error_code"] = response.error_code;
+          vnext_payload["error"] = response.error;
+        }
+        AppendVnextAudit("vnext.action", is_agent_action ? "agent_api" : "vnext_api", vnext_payload);
         if (is_agent_action) {
           nlohmann::json audit_payload = nlohmann::json::object();
           audit_payload["agent_id"] = agent_id;
@@ -5721,27 +5875,40 @@ namespace aw
         if (tab->workspace_id != workspace_id) {
           return ErrorResponse(400, "tab does not belong to workspace");
         }
-        auto row = api.GetPane(pane_id, &err);
-        if (!row) {
+        auto workspace = api.GetWorkspace(workspace_id, &err);
+        if (!workspace) {
           if (err.empty()) {
-            return ErrorResponse(404, "pane not found");
+            return ErrorResponse(404, "workspace not found");
           }
           return ErrorResponse(500, err);
         }
-        if (x) row->x = *x;
-        if (y) row->y = *y;
-        if (w) row->w = *w;
-        if (h) row->h = *h;
-        if (z_index) row->z_index = *z_index;
-        if (is_focused) row->is_focused = *is_focused;
-        if (tab_id) row->tab_id = *tab_id;
-        if (note) row->note = *note;
-        if (!api.UpsertPaneRow(*row, &err)) {
-          return ErrorResponse(500, err.empty() ? "UpsertPane failed" : err);
+
+        nlohmann::json prefs = nlohmann::json::object();
+        if (workspace->ui_prefs_json && !workspace->ui_prefs_json->empty()) {
+          try {
+            prefs = util::ParseJsonStrict(*workspace->ui_prefs_json);
+          } catch (const std::exception& e) {
+            return ErrorResponse(500, std::string("invalid workspace ui_prefs: ") + e.what());
+          }
+          if (!prefs.is_object()) {
+            prefs = nlohmann::json::object();
+          }
+        }
+
+        prefs["active_tab_id"] = tab_id;
+        try {
+          workspace->ui_prefs_json = util::DumpCanonical(prefs);
+        } catch (const std::exception& e) {
+          return ErrorResponse(500, e.what());
+        }
+        workspace->updated_at_ms = NowUnixMs();
+        if (!api.UpsertWorkspaceRow(*workspace, &err)) {
+          return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
         }
         nlohmann::json resp;
         resp["ok"] = true;
-        resp["pane"] = PaneRowToJson(*row);
+        resp["workspace_id"] = workspace_id;
+        resp["tab_id"] = tab_id;
         return OkResponse(resp); });
         StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
