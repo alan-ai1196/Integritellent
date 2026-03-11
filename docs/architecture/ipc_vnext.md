@@ -36,8 +36,8 @@ adds agent-only query metadata (`agent_api_version = "v1"`, `state_scope = "full
 than introducing a separate graph shape.
 
 When `workspace_id` is omitted, migrated state reads select the active workspace in this order:
-explicit request, persisted `last_workspace_id`, default workspace, then the first workspace in
-the list. If no workspace exists yet, the payload remains successful and returns `workspace_id = null`
+explicit request, persisted `last_workspace_id` from `ui_settings.json`, default workspace, then the
+first workspace in the list. If no workspace exists yet, the payload remains successful and returns `workspace_id = null`
 with empty `workspaces`/`nodes`/`edges`/`folder_items`/`legacy_mappings` collections.
 
 `agent.getState` may emit an `agent.state_read` audit record containing `workspace_id`,
