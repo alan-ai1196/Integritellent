@@ -179,6 +179,9 @@ should keep mirroring that request-first selection even when `ui_settings.json` 
 malformed.
 When the populated read omits `workspace_id` and a default workspace exists, the read-audit
 payload should likewise log that default-selected workspace with zero node/edge counts.
+If `ui_settings.json` instead supplies a valid persisted `last_workspace_id`, that populated
+read-audit payload should log the same persisted-selected workspace before any default-workspace
+fallback is considered.
 That same fallback should remain stable when both a requested `workspace_id` is missing and the
 persisted `last_workspace_id` is an empty string.
 The same fallback should remain stable when the requested `workspace_id` is missing and that
