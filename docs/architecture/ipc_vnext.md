@@ -117,6 +117,8 @@ should still be honored before any fallback is considered.
 If that explicit request is missing too, the same populated + dangling-settings branch should
 still resolve to the default workspace when one exists.
 The same request-first rule still applies when `ui_settings.json` itself is malformed.
+If that explicit request is missing too, the same populated + malformed-settings branch should
+still resolve to the default workspace when one exists.
 Those invalid-settings fallbacks apply symmetrically to both `vnext.getState` and `agent.getState`
 in populated workspace sets; the agent wrapper should not introduce different selection behavior.
 
