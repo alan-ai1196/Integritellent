@@ -5876,6 +5876,37 @@ namespace aw::runner
         fail(empty_build_err);
       }
 
+      aw::store::StoreDb no_default_db(aw::store::StoreDbConfig{base / "no_default" / "integritellent.db"});
+      const auto no_default_open = no_default_db.Open();
+      if (!no_default_open.ok)
+      {
+        fail(no_default_open.error.empty() ? "failed to open no-default vnext state selfcheck db" : no_default_open.error);
+      }
+      aw::store::StoreApi no_default_api(&no_default_db);
+      aw::store::WorkspaceRow no_default_first_workspace;
+      if (!no_default_api.CreateWorkspace("No Default First", std::nullopt, std::nullopt, false,
+                                          &no_default_first_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace no-default first failed" : err);
+      }
+      aw::store::WorkspaceRow no_default_second_workspace;
+      if (!no_default_api.CreateWorkspace("No Default Second", std::nullopt, std::nullopt, false,
+                                          &no_default_second_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace no-default second failed" : err);
+      }
+      std::string no_default_build_err;
+      auto no_default_payload = build_vnext_payload(no_default_api, "", std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_agent_payload = build_agent_payload(no_default_api, "", std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+
       auto default_selected_payload = build_vnext_payload(api, "", std::nullopt, &build_err);
       if (!build_err.empty())
       {
@@ -6193,6 +6224,14 @@ namespace aw::runner
       {
         fail("agent state payload did not prefer default workspace when no workspace was requested");
       }
+      if (no_default_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not fall back to first workspace when no default workspace existed");
+      }
+      if (no_default_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not fall back to first workspace when no default workspace existed");
+      }
       if (persisted_selected_payload.value("workspace_id", std::string()) != last_workspace.workspace_id)
       {
         fail("vnext state payload did not honor persisted last_workspace_id before default workspace");
@@ -6273,6 +6312,7 @@ namespace aw::runner
       lines.push_back("folder_item_count=" + std::to_string(vnext_payload.at("folder_items").at(folder_node.node_id).size()));
       lines.push_back("legacy_mapping_count=" + std::to_string(vnext_payload.at("legacy_mappings").size()));
       lines.push_back("default_selected_workspace_id=" + default_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("no_default_selected_workspace_id=" + no_default_payload.value("workspace_id", std::string()));
       lines.push_back("persisted_selected_workspace_id=" + persisted_selected_payload.value("workspace_id", std::string()));
       lines.push_back("empty_string_settings_selected_workspace_id=" + empty_string_workspace_payload.value("workspace_id", std::string()));
       lines.push_back("non_string_settings_selected_workspace_id=" + non_string_workspace_payload.value("workspace_id", std::string()));
@@ -6282,6 +6322,7 @@ namespace aw::runner
       lines.push_back("missing_requested_selected_workspace_id=" + missing_requested_payload.value("workspace_id", std::string()));
       lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_default_selected_workspace_id=" + default_selected_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_no_default_selected_workspace_id=" + no_default_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_persisted_selected_workspace_id=" + persisted_selected_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_requested_selected_workspace_id=" + requested_selected_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_missing_requested_selected_workspace_id=" + missing_requested_agent_payload.value("workspace_id", std::string()));
