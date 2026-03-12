@@ -81,6 +81,8 @@ non-string, malformed, or dangling `last_workspace_id` values should all be igno
 endpoints still land on the first workspace in storage order.
 Those invalid persisted values still do not outrank an explicit request in no-default sets: a valid
 `workspace_id` should win even when `last_workspace_id` is an empty string.
+If that explicit request is missing too, the same no-default + empty-string-settings branch should
+still resolve to the first workspace in storage order.
 The same request-first rule still applies there when `last_workspace_id` is present but non-string.
 That same request-first rule still applies there when `last_workspace_id` is dangling.
 The same request-first rule still applies there when `ui_settings.json` itself is malformed.
