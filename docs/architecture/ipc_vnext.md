@@ -95,6 +95,8 @@ should still win even if `ui_settings.json` currently contains an empty-string `
 The same request-first rule still applies when `last_workspace_id` is present but non-string.
 If `ui_settings.json` names a `last_workspace_id` that no longer exists, migrated state reads also
 ignore that dangling value and fall back to the same default-workspace / first-workspace chain.
+That dangling persisted value also does not outrank an explicit request: a valid `workspace_id`
+should still be honored before any fallback is considered.
 Those invalid-settings fallbacks apply symmetrically to both `vnext.getState` and `agent.getState`
 in populated workspace sets; the agent wrapper should not introduce different selection behavior.
 
