@@ -43,6 +43,8 @@ When `workspace_id` is omitted, migrated state reads select the active workspace
 explicit request, persisted `last_workspace_id` from `ui_settings.json`, default workspace, then the
 first workspace in the list. If no workspace exists yet, the payload remains successful and returns `workspace_id = null`
 with empty `workspaces`/`nodes`/`edges`/`folder_items`/`legacy_mappings` collections.
+If an explicit `workspace_id` is provided but does not exist anymore, migrated state reads also
+fall back to the same default-workspace / first-workspace chain instead of returning a dangling selection.
 If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
 default-workspace / first-workspace fallback chain instead of failing the query.
 If `ui_settings.json` contains an empty-string or non-string `last_workspace_id`, migrated state reads

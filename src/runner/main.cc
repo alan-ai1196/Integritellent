@@ -5963,6 +5963,16 @@ namespace aw::runner
       {
         fail(build_err);
       }
+      auto missing_requested_payload = build_vnext_payload(api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_agent_payload = build_agent_payload(api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
 
       nlohmann::json audit_settings_disabled = nlohmann::json::object();
       integrations::ApplyAgentAuditConfigToSettings(state_audit_cfg, &audit_settings_disabled);
@@ -6215,6 +6225,14 @@ namespace aw::runner
       {
         fail("agent state payload did not let requested workspace_id override persisted/default workspace");
       }
+      if (missing_requested_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore missing requested workspace_id and fall back to default workspace");
+      }
+      if (missing_requested_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore missing requested workspace_id and fall back to default workspace");
+      }
       if (state_read_events.size() != 2)
       {
         fail("agent.state_read audit override matrix produced unexpected event count");
@@ -6261,10 +6279,12 @@ namespace aw::runner
       lines.push_back("missing_settings_selected_workspace_id=" + missing_workspace_payload.value("workspace_id", std::string()));
       lines.push_back("malformed_settings_selected_workspace_id=" + malformed_settings_payload.value("workspace_id", std::string()));
       lines.push_back("requested_selected_workspace_id=" + requested_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("missing_requested_selected_workspace_id=" + missing_requested_payload.value("workspace_id", std::string()));
       lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_default_selected_workspace_id=" + default_selected_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_persisted_selected_workspace_id=" + persisted_selected_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_requested_selected_workspace_id=" + requested_selected_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_missing_requested_selected_workspace_id=" + missing_requested_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_empty_workspace_id_is_null=" + std::string(empty_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_state_read_events=" + std::to_string(state_read_events.size()));
       lines.push_back("agent_state_read_cursor=" + std::to_string(state_read_next_cursor));
