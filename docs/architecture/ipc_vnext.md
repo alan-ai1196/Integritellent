@@ -143,6 +143,8 @@ It should stay equally true when that persisted `last_workspace_id` is present b
 string.
 The same first-workspace fallback should also be reflected when that persisted `last_workspace_id`
 is present but non-string.
+That same first-workspace fallback should still be reflected even when a valid persisted
+`last_workspace_id` is also present but the explicit request itself fails to resolve.
 Empty `agent.getState` reads should keep that audit payload shape stable as well, with
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
