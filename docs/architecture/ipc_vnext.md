@@ -82,6 +82,7 @@ endpoints still land on the first workspace in storage order.
 Those invalid persisted values still do not outrank an explicit request in no-default sets: a valid
 `workspace_id` should win even when `last_workspace_id` is an empty string.
 The same request-first rule still applies there when `last_workspace_id` is present but non-string.
+That same request-first rule still applies there when `last_workspace_id` is dangling.
 If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
 default-workspace / first-workspace fallback chain instead of failing the query.
 That includes populated workspace sets too: if a caller passes an explicit `ui_settings.json` path
