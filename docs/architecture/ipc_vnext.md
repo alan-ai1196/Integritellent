@@ -145,6 +145,8 @@ The same stable null/zero payload should also be preserved when `last_workspace_
 non-string.
 It should remain just as stable when `last_workspace_id` points at a workspace that no longer exists.
 The same empty read audit shape should also survive malformed `ui_settings.json` input.
+That same stable payload should also be emitted when the caller explicitly requests a missing
+`workspace_id` against an otherwise-empty database.
 Explicit `audit_read = false` should still suppress that audit emission even for otherwise-audited
 empty reads.
 Conversely, explicit `audit_read = true` should still opt an empty read into the same stable null/zero
