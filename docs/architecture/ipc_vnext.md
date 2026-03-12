@@ -59,6 +59,8 @@ That same empty-state result should hold even when the caller also provides an e
 `workspace_id` alongside that non-string persisted value.
 The same is true for malformed `ui_settings.json` in an empty database; migrated reads should still
 return the normal successful empty-state shape instead of failing.
+That same empty-state result should hold even when the caller also provides an explicit missing
+`workspace_id` alongside malformed settings input.
 When no default workspace exists, both `vnext.getState` and `agent.getState` should fall back to the
 first workspace in storage order rather than returning `null` or a dangling selection.
 That same precedence still applies in no-default scenarios: a persisted `last_workspace_id` should
