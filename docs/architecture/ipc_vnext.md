@@ -87,6 +87,8 @@ The same request-first rule still applies there when `last_workspace_id` is pres
 If that explicit request is missing too, the same no-default + non-string-settings branch should
 still resolve to the first workspace in storage order.
 That same request-first rule still applies there when `last_workspace_id` is dangling.
+If that explicit request is missing too, the same no-default + dangling-settings branch should
+still resolve to the first workspace in storage order.
 The same request-first rule still applies there when `ui_settings.json` itself is malformed.
 If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
 default-workspace / first-workspace fallback chain instead of failing the query.
