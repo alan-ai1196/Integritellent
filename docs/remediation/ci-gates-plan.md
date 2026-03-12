@@ -64,6 +64,7 @@ Current baseline:
 - that shared workspace-selection coverage also now includes the no-default + missing-request branch, asserting both endpoints still fall back to the first workspace when neither the request nor persisted settings resolve
 - the state selfcheck also covers the empty-database + missing-request branch, asserting both endpoints stay successful and return the normal empty-state shape instead of failing the query
 - the state selfcheck also covers the empty-database + dangling persisted-selection branch, asserting both endpoints still return the normal successful empty-state shape instead of synthesizing a selection
+- the state selfcheck also covers the empty-database + malformed-settings branch, asserting both endpoints still return the normal successful empty-state shape instead of failing the query
 - CI runs the vnext events selfcheck and uploads its artifacts on failure
 
 Plan:
