@@ -149,6 +149,8 @@ That same stable payload should also be emitted when the caller explicitly reque
 `workspace_id` against an otherwise-empty database.
 That remains true even when the same empty read also passes an explicit `ui_settings.json` path that
 does not exist.
+It should stay equally stable when the missing explicit request is paired with an empty-string
+persisted `last_workspace_id`.
 Explicit `audit_read = false` should still suppress that audit emission even for otherwise-audited
 empty reads.
 Conversely, explicit `audit_read = true` should still opt an empty read into the same stable null/zero
