@@ -153,6 +153,8 @@ In populated workspace sets with a default workspace, a missing explicit request
 reflected in the read-audit payload as the default-workspace fallback with zero node/edge counts.
 That same default-workspace fallback should also be reflected when the read points at an explicit
 `ui_settings.json` path that does not exist.
+The same remains true when both the explicit `workspace_id` request and that settings path fail to
+resolve; the read-audit payload should still follow the default-workspace fallback.
 Empty `agent.getState` reads should keep that audit payload shape stable as well, with
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
