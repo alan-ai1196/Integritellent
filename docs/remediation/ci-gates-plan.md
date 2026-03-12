@@ -69,6 +69,7 @@ Current baseline:
 - the state selfcheck also covers the empty-database + non-string persisted-selection branch, asserting both endpoints still return the normal successful empty-state shape instead of synthesizing a selection
 - the state selfcheck also covers the empty-database + malformed-settings branch, asserting both endpoints still return the normal successful empty-state shape instead of failing the query
 - empty `agent.state_read` audit coverage now also exercises the missing-settings-file path, asserting the same stable null/zero payload is logged for both empty read variants
+- empty `agent.state_read` audit coverage also now verifies explicit `audit_read=false` still suppresses emission for empty reads even when empty-read auditing is enabled by default
 - CI runs the vnext events selfcheck and uploads its artifacts on failure
 
 Plan:

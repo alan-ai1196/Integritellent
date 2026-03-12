@@ -77,6 +77,8 @@ Empty `agent.getState` reads should keep that audit payload shape stable as well
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
 `ui_settings.json` path rather than the default no-settings path.
+Explicit `audit_read = false` should still suppress that audit emission even for otherwise-audited
+empty reads.
 
 `vnext.applyAction` accepts an `action` object with a required `type` and an optional
 `correlation_id`. When provided, the same `correlation_id` is echoed in the action result and in
