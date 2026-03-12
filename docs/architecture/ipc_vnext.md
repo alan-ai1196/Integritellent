@@ -159,6 +159,9 @@ If the populated read instead carries a valid explicit `workspace_id`, the read-
 should mirror that request-first selection even when the settings path does not exist.
 That same default-workspace fallback should also be reflected when `ui_settings.json` exists but
 stores an empty-string `last_workspace_id`.
+If the populated read instead carries a valid explicit `workspace_id`, the read-audit payload
+should keep mirroring that request-first selection even when `last_workspace_id` is an empty
+string.
 The same default-workspace fallback should also be reflected when that persisted `last_workspace_id`
 exists but is non-string.
 That same default-workspace fallback should also be reflected when persisted `last_workspace_id`
