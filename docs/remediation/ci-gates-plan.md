@@ -106,6 +106,7 @@ Current baseline:
 - empty `agent.state_read` audit coverage now also exercises the dangling persisted-selection path, asserting the same stable null/zero payload is logged when `last_workspace_id` no longer resolves
 - empty `agent.state_read` audit coverage now also exercises the malformed-settings path, asserting the same stable null/zero payload is logged when `ui_settings.json` cannot be parsed
 - empty `agent.state_read` audit coverage now also exercises the missing-request path, asserting the same stable null/zero payload is logged when an explicit `workspace_id` does not resolve in an empty database
+- empty `agent.state_read` audit coverage now also exercises the missing-request-over-missing-settings path, asserting the same stable null/zero payload is logged when both the explicit request and settings path fail to resolve in an empty database
 - empty `agent.state_read` audit coverage also now verifies explicit `audit_read=false` still suppresses emission for empty reads even when empty-read auditing is enabled by default
 - empty `agent.state_read` audit coverage also now verifies explicit `audit_read=true` still opt-ins empty reads to the same stable null/zero payload when empty-read auditing is disabled by default
 - CI runs the vnext events selfcheck and uploads its artifacts on failure
