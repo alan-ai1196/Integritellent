@@ -114,6 +114,7 @@ Current baseline:
 - populated `agent.state_read` audit coverage now also exercises the default-workspace non-string-settings branch, asserting the logged payload falls back to the default workspace with zero node/edge counts when persisted selection is non-string
 - populated `agent.state_read` audit coverage now also exercises the default-workspace dangling-settings branch, asserting the logged payload falls back to the default workspace with zero node/edge counts when persisted selection no longer resolves
 - populated `agent.state_read` audit coverage now also exercises the default-workspace malformed-settings branch, asserting the logged payload falls back to the default workspace with zero node/edge counts when settings parsing fails
+- populated `agent.state_read` audit coverage now also exercises the default-workspace missing-request-over-empty-string branch, asserting the logged payload still falls back to the default workspace with zero node/edge counts when both inputs fail to resolve
 - empty `agent.state_read` audit coverage now also exercises the missing-settings-file path, asserting the same stable null/zero payload is logged for both empty read variants
 - empty `agent.state_read` audit coverage now also exercises the empty-string persisted-selection path, asserting the same stable null/zero payload is logged for that invalid-settings variant too
 - empty `agent.state_read` audit coverage now also exercises the non-string persisted-selection path, asserting the same stable null/zero payload is logged for that invalid-settings variant too
