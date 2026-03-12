@@ -47,6 +47,8 @@ That same successful empty-state behavior still applies when a caller explicitly
 `workspace_id` before any workspace exists.
 It also applies when `ui_settings.json` names a persisted `last_workspace_id` but the database is
 still empty: migrated reads should keep returning the normal successful empty-state shape.
+The same is true when that persisted `last_workspace_id` is an empty string in an empty database;
+the query should still resolve to the normal successful empty-state shape.
 The same is true for malformed `ui_settings.json` in an empty database; migrated reads should still
 return the normal successful empty-state shape instead of failing.
 When no default workspace exists, both `vnext.getState` and `agent.getState` should fall back to the

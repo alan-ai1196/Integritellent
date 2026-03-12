@@ -5903,6 +5903,21 @@ namespace aw::runner
       {
         fail(empty_build_err);
       }
+      const auto empty_empty_string_settings = nlohmann::json{{"last_workspace_id", ""}};
+      if (!ShareWriteTextFile(empty_ui_settings_path, aw::util::DumpCanonical(empty_empty_string_settings), &err))
+      {
+        fail(err.empty() ? "failed to write empty-string empty ui_settings.json for state selfcheck" : err);
+      }
+      auto empty_empty_string_payload = build_vnext_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_empty_string_agent_payload = build_agent_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
       if (!ShareWriteTextFile(empty_ui_settings_path, "{not-json", &err))
       {
         fail(err.empty() ? "failed to write malformed empty ui_settings.json for state selfcheck" : err);
@@ -6330,6 +6345,28 @@ namespace aw::runner
       {
         fail("empty agent state payload should stay empty and successful when persisted last_workspace_id is missing");
       }
+      if (!empty_empty_string_payload.value("ok", false) ||
+          empty_empty_string_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_empty_string_payload.contains("workspace_id") ||
+          !empty_empty_string_payload.at("workspace_id").is_null() ||
+          !empty_empty_string_payload.contains("workspaces") ||
+          !empty_empty_string_payload.at("workspaces").is_array() ||
+          !empty_empty_string_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when persisted last_workspace_id is an empty string");
+      }
+      if (!empty_empty_string_agent_payload.value("ok", false) ||
+          empty_empty_string_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_empty_string_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_empty_string_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_empty_string_agent_payload.contains("workspace_id") ||
+          !empty_empty_string_agent_payload.at("workspace_id").is_null() ||
+          !empty_empty_string_agent_payload.contains("workspaces") ||
+          !empty_empty_string_agent_payload.at("workspaces").is_array() ||
+          !empty_empty_string_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when persisted last_workspace_id is an empty string");
+      }
       if (!empty_malformed_settings_payload.value("ok", false) ||
           empty_malformed_settings_payload.value("contract_version", std::string()) != "vnext-1" ||
           !empty_malformed_settings_payload.contains("workspace_id") ||
@@ -6482,6 +6519,8 @@ namespace aw::runner
               std::string(empty_missing_requested_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("empty_persisted_workspace_id_is_null=" +
               std::string(empty_persisted_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("empty_empty_string_workspace_id_is_null=" +
+              std::string(empty_empty_string_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("empty_malformed_workspace_id_is_null=" +
               std::string(empty_malformed_settings_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_default_selected_workspace_id=" + default_selected_agent_payload.value("workspace_id", std::string()));
@@ -6497,6 +6536,8 @@ namespace aw::runner
               std::string(empty_missing_requested_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_empty_persisted_workspace_id_is_null=" +
               std::string(empty_persisted_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_empty_empty_string_workspace_id_is_null=" +
+              std::string(empty_empty_string_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_empty_malformed_workspace_id_is_null=" +
               std::string(empty_malformed_settings_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_state_read_events=" + std::to_string(state_read_events.size()));
