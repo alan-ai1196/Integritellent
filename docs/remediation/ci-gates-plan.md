@@ -101,6 +101,7 @@ Current baseline:
 - the state selfcheck also covers the empty-database + malformed-settings branch, asserting both endpoints still return the normal successful empty-state shape instead of failing the query
 - the state selfcheck also covers the empty-database + missing-request-over-malformed branch, asserting both endpoints still return the normal successful empty-state shape when both the explicit request and malformed settings fail to resolve
 - populated `agent.state_read` audit coverage now also exercises the no-default + missing-request path, asserting the logged `workspace_id` follows first-workspace fallback with zero node/edge counts
+- populated `agent.state_read` audit coverage now also exercises the no-default + missing-request-over-missing-settings path, asserting the same first-workspace/zero-count payload is logged when the settings path is absent too
 - empty `agent.state_read` audit coverage now also exercises the missing-settings-file path, asserting the same stable null/zero payload is logged for both empty read variants
 - empty `agent.state_read` audit coverage now also exercises the empty-string persisted-selection path, asserting the same stable null/zero payload is logged for that invalid-settings variant too
 - empty `agent.state_read` audit coverage now also exercises the non-string persisted-selection path, asserting the same stable null/zero payload is logged for that invalid-settings variant too
