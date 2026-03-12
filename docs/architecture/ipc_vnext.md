@@ -147,6 +147,8 @@ That same first-workspace fallback should still be reflected even when a valid p
 `last_workspace_id` is also present but the explicit request itself fails to resolve.
 It should remain just as true when the persisted `last_workspace_id` points at a workspace that no
 longer exists.
+The same fallback should also survive malformed `ui_settings.json` input in that no-default,
+missing-request path.
 Empty `agent.getState` reads should keep that audit payload shape stable as well, with
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
