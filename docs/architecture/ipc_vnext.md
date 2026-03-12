@@ -139,6 +139,8 @@ When no default workspace exists and an explicit `workspace_id` fails to resolve
 payload should follow the same first-workspace fallback as the returned state.
 That remains true even when the same read also points at a `ui_settings.json` path that does not
 exist.
+It should stay equally true when that persisted `last_workspace_id` is present but an empty
+string.
 Empty `agent.getState` reads should keep that audit payload shape stable as well, with
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
