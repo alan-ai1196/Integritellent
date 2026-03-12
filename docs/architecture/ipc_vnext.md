@@ -152,6 +152,8 @@ does not exist.
 It should stay equally stable when the missing explicit request is paired with an empty-string
 persisted `last_workspace_id`.
 The same should hold when that persisted `last_workspace_id` is present but non-string.
+It should remain just as stable when the missing explicit request is paired with a dangling
+persisted `last_workspace_id`.
 Explicit `audit_read = false` should still suppress that audit emission even for otherwise-audited
 empty reads.
 Conversely, explicit `audit_read = true` should still opt an empty read into the same stable null/zero
