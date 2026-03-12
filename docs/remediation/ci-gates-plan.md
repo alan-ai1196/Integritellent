@@ -65,6 +65,7 @@ Current baseline:
 - that invalid-settings fallback coverage now explicitly checks the populated-workspace agent mirror too, so `agent.getState` cannot drift from `vnext.getState` when `ui_settings.json` is empty-string, non-string, malformed, or dangling
 - that shared workspace-selection coverage also now includes the no-default + missing-request branch, asserting both endpoints still fall back to the first workspace when neither the request nor persisted settings resolve
 - that no-default workspace-selection coverage now also includes a valid explicit request branch, asserting both endpoints still honor `workspace_id` before first-workspace fallback when no default workspace exists
+- that no-default workspace-selection coverage now also includes the request-over-persisted branch, asserting both endpoints still honor explicit `workspace_id` before a valid persisted `last_workspace_id`
 - that no-default workspace-selection coverage also now includes an explicit missing `ui_settings.json` path, asserting both endpoints still fall back to the first workspace when no default workspace exists
 - that no-default workspace-selection coverage now also includes invalid persisted settings (empty-string, non-string, malformed, and dangling), asserting both endpoints still fall back to the first workspace when no default workspace exists
 - the state selfcheck also covers the empty-database + missing-request branch, asserting both endpoints stay successful and return the normal empty-state shape instead of failing the query

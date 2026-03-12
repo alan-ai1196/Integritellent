@@ -61,6 +61,8 @@ That same precedence still applies in no-default scenarios: a persisted `last_wo
 win before the first-workspace fallback is used.
 An explicit valid `workspace_id` still has the highest priority there too; it should win even when
 the only alternative would have been the first-workspace fallback.
+That remains true even when a valid persisted `last_workspace_id` is present in `ui_settings.json`:
+an explicit request should still win.
 If an explicit `workspace_id` is provided but does not exist anymore, migrated state reads also
 fall back to the same default-workspace / first-workspace chain instead of returning a dangling selection.
 That missing-request fallback stays consistent in no-default workspace sets too: when no persisted
