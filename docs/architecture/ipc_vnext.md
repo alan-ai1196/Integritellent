@@ -165,6 +165,8 @@ The same default-workspace fallback should also be reflected when `ui_settings.j
 malformed.
 That same fallback should remain stable when both a requested `workspace_id` is missing and the
 persisted `last_workspace_id` is an empty string.
+The same fallback should remain stable when the requested `workspace_id` is missing and that
+persisted `last_workspace_id` is present but non-string.
 Empty `agent.getState` reads should keep that audit payload shape stable as well, with
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
