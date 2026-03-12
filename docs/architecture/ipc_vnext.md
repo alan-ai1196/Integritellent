@@ -83,6 +83,7 @@ Those invalid persisted values still do not outrank an explicit request in no-de
 `workspace_id` should win even when `last_workspace_id` is an empty string.
 The same request-first rule still applies there when `last_workspace_id` is present but non-string.
 That same request-first rule still applies there when `last_workspace_id` is dangling.
+The same request-first rule still applies there when `ui_settings.json` itself is malformed.
 If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
 default-workspace / first-workspace fallback chain instead of failing the query.
 That includes populated workspace sets too: if a caller passes an explicit `ui_settings.json` path
