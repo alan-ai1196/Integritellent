@@ -51,6 +51,8 @@ It also applies when `ui_settings.json` names a persisted `last_workspace_id` bu
 still empty: migrated reads should keep returning the normal successful empty-state shape.
 The same is true when that persisted `last_workspace_id` is an empty string in an empty database;
 the query should still resolve to the normal successful empty-state shape.
+That same empty-state result should hold even when the caller also provides an explicit missing
+`workspace_id`; neither input should synthesize a selection in an empty database.
 Likewise, a non-string persisted `last_workspace_id` in an empty database should still be ignored
 and resolve to the normal successful empty-state shape.
 The same is true for malformed `ui_settings.json` in an empty database; migrated reads should still
