@@ -71,6 +71,8 @@ Even if `ui_settings.json` contains a valid persisted `last_workspace_id`, a mis
 still stays on that default/first fallback path instead of re-consulting persisted selection.
 The same first-workspace fallback still applies there when a caller provides an explicit
 `ui_settings.json` path that does not exist.
+An explicit valid `workspace_id` still wins over that missing-settings-path case; the request should
+be honored before any first-workspace fallback is considered.
 The same is true for invalid persisted settings in no-default workspace sets: empty-string,
 non-string, malformed, or dangling `last_workspace_id` values should all be ignored so both
 endpoints still land on the first workspace in storage order.

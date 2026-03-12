@@ -68,6 +68,7 @@ Current baseline:
 - that no-default workspace-selection coverage now also includes a valid explicit request branch, asserting both endpoints still honor `workspace_id` before first-workspace fallback when no default workspace exists
 - that no-default workspace-selection coverage now also includes the request-over-persisted branch, asserting both endpoints still honor explicit `workspace_id` before a valid persisted `last_workspace_id`
 - that no-default workspace-selection coverage also now includes an explicit missing `ui_settings.json` path, asserting both endpoints still fall back to the first workspace when no default workspace exists
+- that no-default workspace-selection coverage also now includes the request-over-missing-settings-path branch, asserting both endpoints still honor explicit `workspace_id` before the first-workspace fallback when the settings path does not exist
 - that no-default workspace-selection coverage now also includes invalid persisted settings (empty-string, non-string, malformed, and dangling), asserting both endpoints still fall back to the first workspace when no default workspace exists
 - the state selfcheck also covers the empty-database + missing-request branch, asserting both endpoints stay successful and return the normal empty-state shape instead of failing the query
 - the state selfcheck also covers the empty-database + missing-settings-file branch, asserting both endpoints stay successful and return the normal empty-state shape when an explicit `ui_settings.json` path does not exist yet
