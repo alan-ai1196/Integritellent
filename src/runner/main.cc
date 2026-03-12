@@ -6147,6 +6147,10 @@ namespace aw::runner
       {
         fail(append_err.empty() ? "append agent.state_read (empty state) failed" : append_err);
       }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_missing_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty missing settings state) failed" : append_err);
+      }
 
       integrations::AgentEventReadOptions state_read_opts;
       state_read_opts.cursor = 0;
@@ -6553,18 +6557,26 @@ namespace aw::runner
           fail("agent.state_read audit payload mismatch");
         }
       }
-      if (empty_state_read_events.size() != 1)
+      if (empty_state_read_events.size() != 2)
       {
         fail("empty agent.state_read audit produced unexpected event count");
       }
-      const auto empty_state_payload = empty_state_read_events.front().entry.value("payload", nlohmann::json::object());
-      if (!empty_state_payload.is_object() ||
-          !empty_state_payload.contains("workspace_id") ||
-          !empty_state_payload.at("workspace_id").is_null() ||
-          empty_state_payload.value("node_count", static_cast<size_t>(1)) != 0 ||
-          empty_state_payload.value("edge_count", static_cast<size_t>(1)) != 0)
+      for (const auto &event : empty_state_read_events)
       {
-        fail("empty agent.state_read audit payload mismatch");
+        if (!event.entry.is_object() ||
+            event.entry.value("kind", std::string()) != "agent.state_read")
+        {
+          fail("unexpected event kind in empty state read audit log");
+        }
+        const auto empty_state_payload = event.entry.value("payload", nlohmann::json::object());
+        if (!empty_state_payload.is_object() ||
+            !empty_state_payload.contains("workspace_id") ||
+            !empty_state_payload.at("workspace_id").is_null() ||
+            empty_state_payload.value("node_count", static_cast<size_t>(1)) != 0 ||
+            empty_state_payload.value("edge_count", static_cast<size_t>(1)) != 0)
+        {
+          fail("empty agent.state_read audit payload mismatch");
+        }
       }
 
       lines.push_back("workspace_id=" + workspace.workspace_id);
