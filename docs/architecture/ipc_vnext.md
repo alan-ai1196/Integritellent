@@ -108,6 +108,8 @@ should still win even if `ui_settings.json` currently contains an empty-string `
 If that explicit request is missing too, the same populated + empty-string-settings branch should
 still resolve to the default workspace when one exists.
 The same request-first rule still applies when `last_workspace_id` is present but non-string.
+If that explicit request is missing too, the same populated + non-string-settings branch should
+still resolve to the default workspace when one exists.
 If `ui_settings.json` names a `last_workspace_id` that no longer exists, migrated state reads also
 ignore that dangling value and fall back to the same default-workspace / first-workspace chain.
 That dangling persisted value also does not outrank an explicit request: a valid `workspace_id`
