@@ -86,6 +86,8 @@ that does not exist, both endpoints should still resolve to the default workspac
 If that same populated query also includes an explicit-but-missing `workspace_id`, both endpoints
 should keep following the default-workspace fallback instead of failing or reviving a stale
 selection.
+If the populated query instead carries a valid explicit `workspace_id`, that request should still
+win over the missing-settings-path fallback and return the requested workspace.
 If `ui_settings.json` contains an empty-string or non-string `last_workspace_id`, migrated state reads
 also ignore that invalid value and continue with the same default-workspace / first-workspace fallback chain.
 If `ui_settings.json` names a `last_workspace_id` that no longer exists, migrated state reads also
