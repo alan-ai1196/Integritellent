@@ -70,6 +70,8 @@ non-string, malformed, or dangling `last_workspace_id` values should all be igno
 endpoints still land on the first workspace in storage order.
 If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
 default-workspace / first-workspace fallback chain instead of failing the query.
+That includes populated workspace sets too: if a caller passes an explicit `ui_settings.json` path
+that does not exist, both endpoints should still resolve to the default workspace when one exists.
 If `ui_settings.json` contains an empty-string or non-string `last_workspace_id`, migrated state reads
 also ignore that invalid value and continue with the same default-workspace / first-workspace fallback chain.
 If `ui_settings.json` names a `last_workspace_id` that no longer exists, migrated state reads also
