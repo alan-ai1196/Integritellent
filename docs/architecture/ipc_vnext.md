@@ -69,6 +69,8 @@ If `ui_settings.json` contains an empty-string or non-string `last_workspace_id`
 also ignore that invalid value and continue with the same default-workspace / first-workspace fallback chain.
 If `ui_settings.json` names a `last_workspace_id` that no longer exists, migrated state reads also
 ignore that dangling value and fall back to the same default-workspace / first-workspace chain.
+Those invalid-settings fallbacks apply symmetrically to both `vnext.getState` and `agent.getState`
+in populated workspace sets; the agent wrapper should not introduce different selection behavior.
 
 `agent.getState` may emit an `agent.state_read` audit record containing `workspace_id`,
 `node_count`, and `edge_count`. The read-audit decision is deterministic: an explicit `audit_read`
