@@ -6122,12 +6122,27 @@ namespace aw::runner
       {
         fail("empty agent state payload should return null workspace_id");
       }
+      if (!empty_agent_payload.contains("workspaces") || !empty_agent_payload.at("workspaces").is_array() ||
+          !empty_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should return empty workspaces array");
+      }
       if (!empty_agent_payload.contains("nodes") || !empty_agent_payload.at("nodes").is_array() ||
           !empty_agent_payload.at("nodes").empty() ||
           !empty_agent_payload.contains("edges") || !empty_agent_payload.at("edges").is_array() ||
           !empty_agent_payload.at("edges").empty())
       {
         fail("empty agent state payload should return empty node/edge arrays");
+      }
+      if (!empty_agent_payload.contains("folder_items") || !empty_agent_payload.at("folder_items").is_object() ||
+          !empty_agent_payload.at("folder_items").empty())
+      {
+        fail("empty agent state payload should return empty folder_items object");
+      }
+      if (!empty_agent_payload.contains("legacy_mappings") || !empty_agent_payload.at("legacy_mappings").is_array() ||
+          !empty_agent_payload.at("legacy_mappings").empty())
+      {
+        fail("empty agent state payload should return empty legacy mappings array");
       }
       if (!empty_payload.value("ok", false) ||
           empty_payload.value("contract_version", std::string()) != "vnext-1")

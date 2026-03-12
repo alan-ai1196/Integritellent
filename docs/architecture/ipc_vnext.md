@@ -36,6 +36,8 @@ adds agent-only query metadata (`agent_api_version = "v1"`, `state_scope = "full
 than introducing a separate graph shape.
 `agent.getState` also preserves the same workspace-selection and empty-state semantics as
 `vnext.getState`; the agent wrapper should only add metadata and optional read-audit side effects.
+That includes the full empty collection shape: successful responses still return empty
+`workspaces`, `nodes`, `edges`, `folder_items`, and `legacy_mappings` collections.
 
 When `workspace_id` is omitted, migrated state reads select the active workspace in this order:
 explicit request, persisted `last_workspace_id` from `ui_settings.json`, default workspace, then the
