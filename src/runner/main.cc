@@ -6624,6 +6624,10 @@ namespace aw::runner
       {
         fail(append_err.empty() ? "append agent.state_read (malformed settings fallback) failed" : append_err);
       }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, requested_over_malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (requested over malformed settings) failed" : append_err);
+      }
       if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_requested_over_empty_string_workspace_agent_payload, &append_err))
       {
         fail(append_err.empty() ? "append agent.state_read (missing requested over empty-string settings fallback) failed" : append_err);
@@ -6737,7 +6741,7 @@ namespace aw::runner
 
       integrations::AgentEventReadOptions state_read_opts;
       state_read_opts.cursor = 0;
-      state_read_opts.limit = 24;
+      state_read_opts.limit = 25;
       state_read_opts.include_agent = true;
       std::vector<integrations::AgentAuditEvent> state_read_events;
       int64_t state_read_next_cursor = 0;
@@ -7498,7 +7502,7 @@ namespace aw::runner
       {
         fail("agent state payload did not ignore missing requested workspace_id and fall back to default workspace");
       }
-      if (state_read_events.size() != 24)
+      if (state_read_events.size() != 25)
       {
         fail("agent.state_read audit override matrix produced unexpected event count");
       }
@@ -7516,6 +7520,7 @@ namespace aw::runner
           default_workspace.workspace_id,
           first_workspace.workspace_id,
           default_workspace.workspace_id,
+          first_workspace.workspace_id,
           default_workspace.workspace_id,
           default_workspace.workspace_id,
           default_workspace.workspace_id,

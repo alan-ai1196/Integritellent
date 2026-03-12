@@ -174,6 +174,9 @@ should keep mirroring that request-first selection even when `last_workspace_id`
 workspace that no longer exists.
 The same default-workspace fallback should also be reflected when `ui_settings.json` itself is
 malformed.
+If the populated read instead carries a valid explicit `workspace_id`, the read-audit payload
+should keep mirroring that request-first selection even when `ui_settings.json` itself is
+malformed.
 That same fallback should remain stable when both a requested `workspace_id` is missing and the
 persisted `last_workspace_id` is an empty string.
 The same fallback should remain stable when the requested `workspace_id` is missing and that
