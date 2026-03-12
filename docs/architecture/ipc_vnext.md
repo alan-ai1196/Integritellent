@@ -45,6 +45,8 @@ first workspace in the list. If no workspace exists yet, the payload remains suc
 with empty `workspaces`/`nodes`/`edges`/`folder_items`/`legacy_mappings` collections.
 That same successful empty-state behavior still applies when a caller explicitly requests a missing
 `workspace_id` before any workspace exists.
+It also applies when `ui_settings.json` names a persisted `last_workspace_id` but the database is
+still empty: migrated reads should keep returning the normal successful empty-state shape.
 When no default workspace exists, both `vnext.getState` and `agent.getState` should fall back to the
 first workspace in storage order rather than returning `null` or a dangling selection.
 That same precedence still applies in no-default scenarios: a persisted `last_workspace_id` should

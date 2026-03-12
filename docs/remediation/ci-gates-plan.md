@@ -63,6 +63,7 @@ Current baseline:
 - runner now has a dedicated `--vnext-state-selfcheck` to verify migrated `vnext.getState` / `agent.getState` envelopes, including `contract_version`, graph payload counts, folder-item projection, legacy mapping presence, full empty-workspace shape, shared workspace selection precedence (including explicit missing requests, no-default first-workspace fallback, and persisted `last_workspace_id` even without a default workspace), empty/non-string/malformed/dangling `ui_settings.json` fallback behavior, `agent.state_read` audit override semantics (including stable empty-state audit payloads), and agent-only query metadata
 - that shared workspace-selection coverage also now includes the no-default + missing-request branch, asserting both endpoints still fall back to the first workspace when neither the request nor persisted settings resolve
 - the state selfcheck also covers the empty-database + missing-request branch, asserting both endpoints stay successful and return the normal empty-state shape instead of failing the query
+- the state selfcheck also covers the empty-database + dangling persisted-selection branch, asserting both endpoints still return the normal successful empty-state shape instead of synthesizing a selection
 - CI runs the vnext events selfcheck and uploads its artifacts on failure
 
 Plan:
