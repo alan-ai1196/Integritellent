@@ -6137,6 +6137,18 @@ namespace aw::runner
       {
         fail(no_default_build_err);
       }
+      auto no_default_requested_over_non_string_payload = build_vnext_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_non_string_agent_payload = build_agent_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
       const auto no_default_missing_workspace_settings = nlohmann::json{{"last_workspace_id", "missing-no-default-workspace-id"}};
       if (!ShareWriteTextFile(no_default_ui_settings_path, aw::util::DumpCanonical(no_default_missing_workspace_settings), &err))
       {
@@ -6876,6 +6888,14 @@ namespace aw::runner
       {
         fail("agent state payload did not ignore non-string last_workspace_id and fall back to first workspace when no default existed");
       }
+      if (no_default_requested_over_non_string_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override non-string last_workspace_id when no default workspace existed");
+      }
+      if (no_default_requested_over_non_string_agent_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override non-string last_workspace_id when no default workspace existed");
+      }
       if (no_default_missing_workspace_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
       {
         fail("vnext state payload did not ignore nonexistent persisted last_workspace_id and fall back to first workspace when no default existed");
@@ -7066,6 +7086,8 @@ namespace aw::runner
             lines.push_back("no_default_requested_over_empty_string_settings_selected_workspace_id=" +
               no_default_requested_over_empty_string_payload.value("workspace_id", std::string()));
             lines.push_back("no_default_non_string_settings_selected_workspace_id=" + no_default_non_string_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_requested_over_non_string_settings_selected_workspace_id=" +
+              no_default_requested_over_non_string_payload.value("workspace_id", std::string()));
             lines.push_back("no_default_missing_settings_selected_workspace_id=" + no_default_missing_workspace_payload.value("workspace_id", std::string()));
             lines.push_back("no_default_malformed_settings_selected_workspace_id=" + no_default_malformed_settings_payload.value("workspace_id", std::string()));
       lines.push_back("persisted_selected_workspace_id=" + persisted_selected_payload.value("workspace_id", std::string()));
@@ -7122,6 +7144,8 @@ namespace aw::runner
             lines.push_back("agent_no_default_requested_over_empty_string_settings_selected_workspace_id=" +
               no_default_requested_over_empty_string_agent_payload.value("workspace_id", std::string()));
             lines.push_back("agent_no_default_non_string_settings_selected_workspace_id=" + no_default_non_string_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_requested_over_non_string_settings_selected_workspace_id=" +
+              no_default_requested_over_non_string_agent_payload.value("workspace_id", std::string()));
             lines.push_back("agent_no_default_missing_settings_selected_workspace_id=" + no_default_missing_workspace_agent_payload.value("workspace_id", std::string()));
             lines.push_back("agent_no_default_malformed_settings_selected_workspace_id=" + no_default_malformed_settings_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_persisted_selected_workspace_id=" + persisted_selected_agent_payload.value("workspace_id", std::string()));
