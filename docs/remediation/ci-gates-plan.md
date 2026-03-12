@@ -105,6 +105,7 @@ Current baseline:
 - populated `agent.state_read` audit coverage now also exercises the no-default + missing-request-over-empty-string path, asserting the same first-workspace/zero-count payload is logged when persisted selection is an empty string too
 - populated `agent.state_read` audit coverage now also exercises the no-default + missing-request-over-non-string path, asserting the same first-workspace/zero-count payload is logged when persisted selection is non-string too
 - populated `agent.state_read` audit coverage now also exercises the no-default + missing-request-over-persisted path, asserting the same first-workspace/zero-count payload is logged even when a valid persisted selection is present too
+- populated `agent.state_read` audit coverage now also exercises the no-default + missing-request-over-dangling path, asserting the same first-workspace/zero-count payload is logged when persisted selection no longer resolves
 - empty `agent.state_read` audit coverage now also exercises the missing-settings-file path, asserting the same stable null/zero payload is logged for both empty read variants
 - empty `agent.state_read` audit coverage now also exercises the empty-string persisted-selection path, asserting the same stable null/zero payload is logged for that invalid-settings variant too
 - empty `agent.state_read` audit coverage now also exercises the non-string persisted-selection path, asserting the same stable null/zero payload is logged for that invalid-settings variant too
