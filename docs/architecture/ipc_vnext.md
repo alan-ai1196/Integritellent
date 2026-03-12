@@ -63,6 +63,9 @@ If an explicit `workspace_id` is provided but does not exist anymore, migrated s
 fall back to the same default-workspace / first-workspace chain instead of returning a dangling selection.
 That missing-request fallback stays consistent in no-default workspace sets too: when no persisted
 selection applies, both endpoints still land on the first workspace in storage order.
+The same is true for invalid persisted settings in no-default workspace sets: empty-string,
+non-string, malformed, or dangling `last_workspace_id` values should all be ignored so both
+endpoints still land on the first workspace in storage order.
 If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
 default-workspace / first-workspace fallback chain instead of failing the query.
 If `ui_settings.json` contains an empty-string or non-string `last_workspace_id`, migrated state reads
