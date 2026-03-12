@@ -155,6 +155,8 @@ That same default-workspace fallback should also be reflected when the read poin
 `ui_settings.json` path that does not exist.
 The same remains true when both the explicit `workspace_id` request and that settings path fail to
 resolve; the read-audit payload should still follow the default-workspace fallback.
+If the populated read instead carries a valid explicit `workspace_id`, the read-audit payload
+should mirror that request-first selection even when the settings path does not exist.
 That same default-workspace fallback should also be reflected when `ui_settings.json` exists but
 stores an empty-string `last_workspace_id`.
 The same default-workspace fallback should also be reflected when that persisted `last_workspace_id`
