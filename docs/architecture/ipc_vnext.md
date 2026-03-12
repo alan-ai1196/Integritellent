@@ -90,6 +90,8 @@ If the populated query instead carries a valid explicit `workspace_id`, that req
 win over the missing-settings-path fallback and return the requested workspace.
 If `ui_settings.json` contains an empty-string or non-string `last_workspace_id`, migrated state reads
 also ignore that invalid value and continue with the same default-workspace / first-workspace fallback chain.
+Those invalid persisted values do not weaken explicit-request precedence: a valid `workspace_id`
+should still win even if `ui_settings.json` currently contains an empty-string `last_workspace_id`.
 If `ui_settings.json` names a `last_workspace_id` that no longer exists, migrated state reads also
 ignore that dangling value and fall back to the same default-workspace / first-workspace chain.
 Those invalid-settings fallbacks apply symmetrically to both `vnext.getState` and `agent.getState`
