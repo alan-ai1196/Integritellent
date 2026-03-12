@@ -45,6 +45,8 @@ first workspace in the list. If no workspace exists yet, the payload remains suc
 with empty `workspaces`/`nodes`/`edges`/`folder_items`/`legacy_mappings` collections.
 When no default workspace exists, both `vnext.getState` and `agent.getState` should fall back to the
 first workspace in storage order rather than returning `null` or a dangling selection.
+That same precedence still applies in no-default scenarios: a persisted `last_workspace_id` should
+win before the first-workspace fallback is used.
 If an explicit `workspace_id` is provided but does not exist anymore, migrated state reads also
 fall back to the same default-workspace / first-workspace chain instead of returning a dangling selection.
 If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
