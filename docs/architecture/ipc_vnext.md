@@ -59,6 +59,8 @@ When no default workspace exists, both `vnext.getState` and `agent.getState` sho
 first workspace in storage order rather than returning `null` or a dangling selection.
 That same precedence still applies in no-default scenarios: a persisted `last_workspace_id` should
 win before the first-workspace fallback is used.
+An explicit valid `workspace_id` still has the highest priority there too; it should win even when
+the only alternative would have been the first-workspace fallback.
 If an explicit `workspace_id` is provided but does not exist anymore, migrated state reads also
 fall back to the same default-workspace / first-workspace chain instead of returning a dangling selection.
 That missing-request fallback stays consistent in no-default workspace sets too: when no persisted
