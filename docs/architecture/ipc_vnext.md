@@ -139,6 +139,8 @@ Empty `agent.getState` reads should keep that audit payload shape stable as well
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
 `ui_settings.json` path rather than the default no-settings path.
+It also applies when `ui_settings.json` exists but contains an empty-string `last_workspace_id`; the
+empty read audit payload should stay on the same null/zero shape.
 Explicit `audit_read = false` should still suppress that audit emission even for otherwise-audited
 empty reads.
 Conversely, explicit `audit_read = true` should still opt an empty read into the same stable null/zero
