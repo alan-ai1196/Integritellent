@@ -6599,6 +6599,10 @@ namespace aw::runner
       {
         fail(append_err.empty() ? "append agent.state_read (empty empty-string settings state) failed" : append_err);
       }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_non_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty non-string settings state) failed" : append_err);
+      }
       if (!maybe_append_agent_state_read(empty_audit_settings_enabled, true, false, empty_missing_requested_agent_payload, &append_err))
       {
         fail(append_err.empty() ? "append agent.state_read (empty explicit suppress) failed" : append_err);
@@ -7394,7 +7398,7 @@ namespace aw::runner
           fail("agent.state_read audit payload mismatch");
         }
       }
-      if (empty_state_read_events.size() != 3)
+      if (empty_state_read_events.size() != 4)
       {
         fail("empty agent.state_read audit produced unexpected event count");
       }
