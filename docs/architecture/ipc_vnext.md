@@ -97,6 +97,7 @@ If `ui_settings.json` names a `last_workspace_id` that no longer exists, migrate
 ignore that dangling value and fall back to the same default-workspace / first-workspace chain.
 That dangling persisted value also does not outrank an explicit request: a valid `workspace_id`
 should still be honored before any fallback is considered.
+The same request-first rule still applies when `ui_settings.json` itself is malformed.
 Those invalid-settings fallbacks apply symmetrically to both `vnext.getState` and `agent.getState`
 in populated workspace sets; the agent wrapper should not introduce different selection behavior.
 
