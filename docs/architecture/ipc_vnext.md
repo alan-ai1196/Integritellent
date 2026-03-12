@@ -47,6 +47,8 @@ That same successful empty-state behavior still applies when a caller explicitly
 `workspace_id` before any workspace exists.
 It also applies when a caller passes an explicit `ui_settings.json` path that does not exist yet;
 empty-database reads should still resolve to the normal successful empty-state shape.
+That same empty-state result should hold even when the caller also provides an explicit missing
+`workspace_id` alongside that missing settings path.
 It also applies when `ui_settings.json` names a persisted `last_workspace_id` but the database is
 still empty: migrated reads should keep returning the normal successful empty-state shape.
 That same empty-state result should hold even when the caller also provides an explicit missing
