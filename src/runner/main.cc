@@ -6342,6 +6342,18 @@ namespace aw::runner
       {
         fail(build_err);
       }
+      auto missing_requested_over_empty_string_workspace_payload = build_vnext_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_empty_string_workspace_agent_payload = build_agent_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
 
       const auto non_string_workspace_settings = nlohmann::json{{"last_workspace_id", 42}};
       if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(non_string_workspace_settings), &err))
@@ -7056,6 +7068,14 @@ namespace aw::runner
       {
         fail("agent state payload did not let requested workspace_id override empty-string last_workspace_id");
       }
+      if (missing_requested_over_empty_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and empty-string last_workspace_id before falling back to default workspace");
+      }
+      if (missing_requested_over_empty_string_workspace_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and empty-string last_workspace_id before falling back to default workspace");
+      }
       if (non_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
       {
         fail("vnext state payload did not ignore non-string last_workspace_id and fall back to default workspace");
@@ -7226,6 +7246,8 @@ namespace aw::runner
       lines.push_back("empty_string_settings_selected_workspace_id=" + empty_string_workspace_payload.value("workspace_id", std::string()));
       lines.push_back("requested_over_empty_string_settings_selected_workspace_id=" +
               requested_over_empty_string_workspace_payload.value("workspace_id", std::string()));
+            lines.push_back("missing_requested_over_empty_string_settings_selected_workspace_id=" +
+              missing_requested_over_empty_string_workspace_payload.value("workspace_id", std::string()));
       lines.push_back("non_string_settings_selected_workspace_id=" + non_string_workspace_payload.value("workspace_id", std::string()));
       lines.push_back("requested_over_non_string_settings_selected_workspace_id=" +
               requested_over_non_string_workspace_payload.value("workspace_id", std::string()));
@@ -7296,6 +7318,8 @@ namespace aw::runner
       lines.push_back("agent_empty_string_settings_selected_workspace_id=" + empty_string_workspace_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_requested_over_empty_string_settings_selected_workspace_id=" +
               requested_over_empty_string_workspace_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_missing_requested_over_empty_string_settings_selected_workspace_id=" +
+              missing_requested_over_empty_string_workspace_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_non_string_settings_selected_workspace_id=" + non_string_workspace_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_requested_over_non_string_settings_selected_workspace_id=" +
               requested_over_non_string_workspace_agent_payload.value("workspace_id", std::string()));
