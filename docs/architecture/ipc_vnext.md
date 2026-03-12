@@ -51,6 +51,8 @@ ignore that dangling value and fall back to the same default-workspace / first-w
 `agent.getState` may emit an `agent.state_read` audit record containing `workspace_id`,
 `node_count`, and `edge_count`. The read-audit decision is deterministic: an explicit `audit_read`
  request overrides settings, otherwise the persisted `audit_state_reads` default is used.
+Empty `agent.getState` reads should keep that audit payload shape stable as well, with
+`workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 
 `vnext.applyAction` accepts an `action` object with a required `type` and an optional
 `correlation_id`. When provided, the same `correlation_id` is echoed in the action result and in

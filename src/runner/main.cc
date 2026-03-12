@@ -5791,6 +5791,11 @@ namespace aw::runner
       state_audit_cfg.user_managed_path = true;
       state_audit_cfg.audit_state_reads = false;
 
+      integrations::AgentAuditConfig empty_state_audit_cfg;
+      empty_state_audit_cfg.log_path = base / "agent_audit_empty" / "actions.agent.jsonl";
+      empty_state_audit_cfg.user_managed_path = true;
+      empty_state_audit_cfg.audit_state_reads = true;
+
       auto maybe_append_agent_state_read = [&](const nlohmann::json &settings,
                                                const bool has_requested_audit_read,
                                                const bool requested_audit_read,
@@ -5984,6 +5989,13 @@ namespace aw::runner
         fail(append_err.empty() ? "append agent.state_read (explicit suppress) failed" : append_err);
       }
 
+      nlohmann::json empty_audit_settings_enabled = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(empty_state_audit_cfg, &empty_audit_settings_enabled);
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty state) failed" : append_err);
+      }
+
       integrations::AgentEventReadOptions state_read_opts;
       state_read_opts.cursor = 0;
       state_read_opts.limit = 20;
@@ -5994,6 +6006,14 @@ namespace aw::runner
                                          &state_read_next_cursor, &append_err))
       {
         fail(append_err.empty() ? "ReadAuditEvents state read failed" : append_err);
+      }
+
+      std::vector<integrations::AgentAuditEvent> empty_state_read_events;
+      int64_t empty_state_read_next_cursor = 0;
+      if (!integrations::ReadAuditEvents(empty_state_audit_cfg, state_read_opts, &empty_state_read_events,
+                                         &empty_state_read_next_cursor, &append_err))
+      {
+        fail(append_err.empty() ? "ReadAuditEvents empty state read failed" : append_err);
       }
 
       if (!vnext_payload.value("ok", false) ||
@@ -6200,6 +6220,19 @@ namespace aw::runner
           fail("agent.state_read audit payload mismatch");
         }
       }
+      if (empty_state_read_events.size() != 1)
+      {
+        fail("empty agent.state_read audit produced unexpected event count");
+      }
+      const auto empty_state_payload = empty_state_read_events.front().entry.value("payload", nlohmann::json::object());
+      if (!empty_state_payload.is_object() ||
+          !empty_state_payload.contains("workspace_id") ||
+          !empty_state_payload.at("workspace_id").is_null() ||
+          empty_state_payload.value("node_count", static_cast<size_t>(1)) != 0 ||
+          empty_state_payload.value("edge_count", static_cast<size_t>(1)) != 0)
+      {
+        fail("empty agent.state_read audit payload mismatch");
+      }
 
       lines.push_back("workspace_id=" + workspace.workspace_id);
       lines.push_back("node_count=" + std::to_string(vnext_payload.at("nodes").size()));
@@ -6220,6 +6253,8 @@ namespace aw::runner
       lines.push_back("agent_empty_workspace_id_is_null=" + std::string(empty_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_state_read_events=" + std::to_string(state_read_events.size()));
       lines.push_back("agent_state_read_cursor=" + std::to_string(state_read_next_cursor));
+      lines.push_back("agent_empty_state_read_events=" + std::to_string(empty_state_read_events.size()));
+      lines.push_back("agent_empty_state_read_cursor=" + std::to_string(empty_state_read_next_cursor));
 
       ok = true;
     }
