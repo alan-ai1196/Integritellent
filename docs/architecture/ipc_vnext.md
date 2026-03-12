@@ -34,6 +34,8 @@ This establishes a normalized shape for state/action/event flow and future proto
 `folder_items`, and `legacy_mappings`. `agent.getState` preserves the same state payload and
 adds agent-only query metadata (`agent_api_version = "v1"`, `state_scope = "full"`) rather
 than introducing a separate graph shape.
+`agent.getState` also preserves the same workspace-selection and empty-state semantics as
+`vnext.getState`; the agent wrapper should only add metadata and optional read-audit side effects.
 
 When `workspace_id` is omitted, migrated state reads select the active workspace in this order:
 explicit request, persisted `last_workspace_id` from `ui_settings.json`, default workspace, then the

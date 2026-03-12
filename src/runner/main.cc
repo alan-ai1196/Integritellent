@@ -5766,9 +5766,25 @@ namespace aw::runner
       {
         fail(build_err);
       }
-      auto agent_payload = vnext_payload;
-      agent_payload["agent_api_version"] = "v1";
-      agent_payload["state_scope"] = "full";
+      auto build_agent_payload = [&](aw::store::StoreApi &store_api,
+                                     const std::string &requested_workspace_id,
+                                     const std::optional<std::filesystem::path> &settings_path,
+                                     std::string *agent_build_error) -> nlohmann::json
+      {
+        auto payload = build_vnext_payload(store_api, requested_workspace_id, settings_path, agent_build_error);
+        if (!agent_build_error || !agent_build_error->empty())
+        {
+          return payload;
+        }
+        payload["agent_api_version"] = "v1";
+        payload["state_scope"] = "full";
+        return payload;
+      };
+      auto agent_payload = build_agent_payload(api, workspace.workspace_id, std::nullopt, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
 
       integrations::AgentAuditConfig state_audit_cfg;
       state_audit_cfg.log_path = base / "agent_audit" / "actions.agent.jsonl";
@@ -5849,8 +5865,18 @@ namespace aw::runner
       {
         fail(empty_build_err);
       }
+      auto empty_agent_payload = build_agent_payload(empty_api, "", std::nullopt, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
 
       auto default_selected_payload = build_vnext_payload(api, "", std::nullopt, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto default_selected_agent_payload = build_agent_payload(api, "", std::nullopt, &build_err);
       if (!build_err.empty())
       {
         fail(build_err);
@@ -5864,6 +5890,11 @@ namespace aw::runner
       }
 
       auto persisted_selected_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto persisted_selected_agent_payload = build_agent_payload(api, "", ui_settings_path, &build_err);
       if (!build_err.empty())
       {
         fail(build_err);
@@ -5918,6 +5949,11 @@ namespace aw::runner
       }
 
       auto requested_selected_payload = build_vnext_payload(api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_selected_agent_payload = build_agent_payload(api, first_workspace.workspace_id, ui_settings_path, &build_err);
       if (!build_err.empty())
       {
         fail(build_err);
@@ -6055,6 +6091,24 @@ namespace aw::runner
       {
         fail("agent state payload diverged from vnext state counts");
       }
+      if (!empty_agent_payload.value("ok", false) ||
+          empty_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_agent_payload.value("state_scope", std::string()) != "full")
+      {
+        fail("empty agent state payload missing migrated query envelope fields");
+      }
+      if (!empty_agent_payload.contains("workspace_id") || !empty_agent_payload.at("workspace_id").is_null())
+      {
+        fail("empty agent state payload should return null workspace_id");
+      }
+      if (!empty_agent_payload.contains("nodes") || !empty_agent_payload.at("nodes").is_array() ||
+          !empty_agent_payload.at("nodes").empty() ||
+          !empty_agent_payload.contains("edges") || !empty_agent_payload.at("edges").is_array() ||
+          !empty_agent_payload.at("edges").empty())
+      {
+        fail("empty agent state payload should return empty node/edge arrays");
+      }
       if (!empty_payload.value("ok", false) ||
           empty_payload.value("contract_version", std::string()) != "vnext-1")
       {
@@ -6090,9 +6144,17 @@ namespace aw::runner
       {
         fail("vnext state payload did not prefer default workspace when no workspace was requested");
       }
+      if (default_selected_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not prefer default workspace when no workspace was requested");
+      }
       if (persisted_selected_payload.value("workspace_id", std::string()) != last_workspace.workspace_id)
       {
         fail("vnext state payload did not honor persisted last_workspace_id before default workspace");
+      }
+      if (persisted_selected_agent_payload.value("workspace_id", std::string()) != last_workspace.workspace_id)
+      {
+        fail("agent state payload did not honor persisted last_workspace_id before default workspace");
       }
       if (empty_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
       {
@@ -6113,6 +6175,10 @@ namespace aw::runner
       if (requested_selected_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
       {
         fail("vnext state payload did not let requested workspace_id override persisted/default workspace");
+      }
+      if (requested_selected_agent_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override persisted/default workspace");
       }
       if (state_read_events.size() != 2)
       {
@@ -6148,6 +6214,10 @@ namespace aw::runner
       lines.push_back("malformed_settings_selected_workspace_id=" + malformed_settings_payload.value("workspace_id", std::string()));
       lines.push_back("requested_selected_workspace_id=" + requested_selected_payload.value("workspace_id", std::string()));
       lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_default_selected_workspace_id=" + default_selected_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_persisted_selected_workspace_id=" + persisted_selected_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_requested_selected_workspace_id=" + requested_selected_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_empty_workspace_id_is_null=" + std::string(empty_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_state_read_events=" + std::to_string(state_read_events.size()));
       lines.push_back("agent_state_read_cursor=" + std::to_string(state_read_next_cursor));
 
