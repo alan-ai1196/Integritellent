@@ -6604,6 +6604,10 @@ namespace aw::runner
       {
         fail(append_err.empty() ? "append agent.state_read (dangling settings fallback) failed" : append_err);
       }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (malformed settings fallback) failed" : append_err);
+      }
       if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_agent_payload, &append_err))
       {
         fail(append_err.empty() ? "append agent.state_read (no-default missing requested fallback) failed" : append_err);
@@ -7462,13 +7466,14 @@ namespace aw::runner
       {
         fail("agent state payload did not ignore missing requested workspace_id and fall back to default workspace");
       }
-      if (state_read_events.size() != 15)
+      if (state_read_events.size() != 16)
       {
         fail("agent.state_read audit override matrix produced unexpected event count");
       }
       const std::vector<std::string> expected_state_read_workspace_ids = {
           workspace.workspace_id,
           workspace.workspace_id,
+          default_workspace.workspace_id,
           default_workspace.workspace_id,
           default_workspace.workspace_id,
           default_workspace.workspace_id,
@@ -7499,10 +7504,12 @@ namespace aw::runner
           static_cast<size_t>(0),
           static_cast<size_t>(0),
           static_cast<size_t>(0),
+          static_cast<size_t>(0),
       };
       const std::vector<size_t> expected_state_read_edge_counts = {
           vnext_payload.at("edges").size(),
           vnext_payload.at("edges").size(),
+          static_cast<size_t>(0),
           static_cast<size_t>(0),
           static_cast<size_t>(0),
           static_cast<size_t>(0),
