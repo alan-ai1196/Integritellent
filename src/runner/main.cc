@@ -6580,6 +6580,10 @@ namespace aw::runner
       {
         fail(append_err.empty() ? "append agent.state_read (config default) failed" : append_err);
       }
+        if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, default_selected_agent_payload, &append_err))
+        {
+          fail(append_err.empty() ? "append agent.state_read (default selected fallback) failed" : append_err);
+        }
       if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_requested_agent_payload, &append_err))
       {
         fail(append_err.empty() ? "append agent.state_read (missing requested fallback) failed" : append_err);
@@ -6741,7 +6745,7 @@ namespace aw::runner
 
       integrations::AgentEventReadOptions state_read_opts;
       state_read_opts.cursor = 0;
-      state_read_opts.limit = 25;
+      state_read_opts.limit = 26;
       state_read_opts.include_agent = true;
       std::vector<integrations::AgentAuditEvent> state_read_events;
       int64_t state_read_next_cursor = 0;
@@ -7502,7 +7506,7 @@ namespace aw::runner
       {
         fail("agent state payload did not ignore missing requested workspace_id and fall back to default workspace");
       }
-      if (state_read_events.size() != 25)
+      if (state_read_events.size() != 26)
       {
         fail("agent.state_read audit override matrix produced unexpected event count");
       }
@@ -7512,7 +7516,6 @@ namespace aw::runner
           default_workspace.workspace_id,
           default_workspace.workspace_id,
           default_workspace.workspace_id,
-          first_workspace.workspace_id,
           default_workspace.workspace_id,
           first_workspace.workspace_id,
           default_workspace.workspace_id,
@@ -7522,25 +7525,27 @@ namespace aw::runner
           default_workspace.workspace_id,
           first_workspace.workspace_id,
           default_workspace.workspace_id,
+          first_workspace.workspace_id,
           default_workspace.workspace_id,
           default_workspace.workspace_id,
           default_workspace.workspace_id,
+          default_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
-          no_default_first_workspace.workspace_id,
+            no_default_first_workspace.workspace_id,
       };
       std::vector<size_t> expected_state_read_node_counts(
           expected_state_read_workspace_ids.size(), static_cast<size_t>(0));
       expected_state_read_node_counts.at(0) = vnext_payload.at("nodes").size();
-      expected_state_read_node_counts.at(1) = vnext_payload.at("nodes").size();
+          expected_state_read_node_counts.at(1) = vnext_payload.at("nodes").size();
       std::vector<size_t> expected_state_read_edge_counts(
           expected_state_read_workspace_ids.size(), static_cast<size_t>(0));
       expected_state_read_edge_counts.at(0) = vnext_payload.at("edges").size();
-      expected_state_read_edge_counts.at(1) = vnext_payload.at("edges").size();
+          expected_state_read_edge_counts.at(1) = vnext_payload.at("edges").size();
       for (size_t i = 0; i < state_read_events.size(); ++i)
       {
         const auto &event = state_read_events.at(i);
