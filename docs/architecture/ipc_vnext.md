@@ -135,6 +135,8 @@ in populated workspace sets; the agent wrapper should not introduce different se
 `agent.getState` may emit an `agent.state_read` audit record containing `workspace_id`,
 `node_count`, and `edge_count`. The read-audit decision is deterministic: an explicit `audit_read`
  request overrides settings, otherwise the persisted `audit_state_reads` default is used.
+When no default workspace exists and an explicit `workspace_id` fails to resolve, that audit
+payload should follow the same first-workspace fallback as the returned state.
 Empty `agent.getState` reads should keep that audit payload shape stable as well, with
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
