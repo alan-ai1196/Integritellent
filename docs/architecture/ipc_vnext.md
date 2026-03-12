@@ -143,6 +143,7 @@ It also applies when `ui_settings.json` exists but contains an empty-string `las
 empty read audit payload should stay on the same null/zero shape.
 The same stable null/zero payload should also be preserved when `last_workspace_id` is present but
 non-string.
+It should remain just as stable when `last_workspace_id` points at a workspace that no longer exists.
 Explicit `audit_read = false` should still suppress that audit emission even for otherwise-audited
 empty reads.
 Conversely, explicit `audit_read = true` should still opt an empty read into the same stable null/zero
