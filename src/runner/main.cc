@@ -5887,6 +5887,17 @@ namespace aw::runner
       {
         fail(empty_build_err);
       }
+      const auto empty_missing_settings_path = base / "missing_empty_ui_settings.json";
+      auto empty_missing_settings_payload = build_vnext_payload(empty_api, "", empty_missing_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_settings_agent_payload = build_agent_payload(empty_api, "", empty_missing_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
       const auto empty_ui_settings_path = base / "empty_ui_settings.json";
       const auto empty_persisted_settings = nlohmann::json{{"last_workspace_id", "missing-empty-persisted-workspace-id"}};
       if (!ShareWriteTextFile(empty_ui_settings_path, aw::util::DumpCanonical(empty_persisted_settings), &err))
@@ -6338,6 +6349,28 @@ namespace aw::runner
       {
         fail("empty agent state payload should stay empty and successful when requested workspace_id is missing");
       }
+      if (!empty_missing_settings_payload.value("ok", false) ||
+          empty_missing_settings_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_settings_payload.contains("workspace_id") ||
+          !empty_missing_settings_payload.at("workspace_id").is_null() ||
+          !empty_missing_settings_payload.contains("workspaces") ||
+          !empty_missing_settings_payload.at("workspaces").is_array() ||
+          !empty_missing_settings_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when ui_settings.json path is missing");
+      }
+      if (!empty_missing_settings_agent_payload.value("ok", false) ||
+          empty_missing_settings_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_settings_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_settings_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_settings_agent_payload.contains("workspace_id") ||
+          !empty_missing_settings_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_settings_agent_payload.contains("workspaces") ||
+          !empty_missing_settings_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_settings_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when ui_settings.json path is missing");
+      }
       if (!empty_persisted_payload.value("ok", false) ||
           empty_persisted_payload.value("contract_version", std::string()) != "vnext-1" ||
           !empty_persisted_payload.contains("workspace_id") ||
@@ -6554,6 +6587,8 @@ namespace aw::runner
       lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("empty_missing_requested_workspace_id_is_null=" +
               std::string(empty_missing_requested_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("empty_missing_settings_workspace_id_is_null=" +
+              std::string(empty_missing_settings_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("empty_persisted_workspace_id_is_null=" +
               std::string(empty_persisted_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("empty_empty_string_workspace_id_is_null=" +
@@ -6573,6 +6608,8 @@ namespace aw::runner
       lines.push_back("agent_empty_workspace_id_is_null=" + std::string(empty_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_empty_missing_requested_workspace_id_is_null=" +
               std::string(empty_missing_requested_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_empty_missing_settings_workspace_id_is_null=" +
+              std::string(empty_missing_settings_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_empty_persisted_workspace_id_is_null=" +
               std::string(empty_persisted_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_empty_empty_string_workspace_id_is_null=" +

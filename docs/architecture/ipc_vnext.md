@@ -45,6 +45,8 @@ first workspace in the list. If no workspace exists yet, the payload remains suc
 with empty `workspaces`/`nodes`/`edges`/`folder_items`/`legacy_mappings` collections.
 That same successful empty-state behavior still applies when a caller explicitly requests a missing
 `workspace_id` before any workspace exists.
+It also applies when a caller passes an explicit `ui_settings.json` path that does not exist yet;
+empty-database reads should still resolve to the normal successful empty-state shape.
 It also applies when `ui_settings.json` names a persisted `last_workspace_id` but the database is
 still empty: migrated reads should keep returning the normal successful empty-state shape.
 The same is true when that persisted `last_workspace_id` is an empty string in an empty database;
