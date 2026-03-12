@@ -63,6 +63,8 @@ If an explicit `workspace_id` is provided but does not exist anymore, migrated s
 fall back to the same default-workspace / first-workspace chain instead of returning a dangling selection.
 That missing-request fallback stays consistent in no-default workspace sets too: when no persisted
 selection applies, both endpoints still land on the first workspace in storage order.
+The same first-workspace fallback still applies there when a caller provides an explicit
+`ui_settings.json` path that does not exist.
 The same is true for invalid persisted settings in no-default workspace sets: empty-string,
 non-string, malformed, or dangling `last_workspace_id` values should all be ignored so both
 endpoints still land on the first workspace in storage order.
