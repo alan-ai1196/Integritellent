@@ -159,6 +159,8 @@ That same default-workspace fallback should also be reflected when `ui_settings.
 stores an empty-string `last_workspace_id`.
 The same default-workspace fallback should also be reflected when that persisted `last_workspace_id`
 exists but is non-string.
+That same default-workspace fallback should also be reflected when persisted `last_workspace_id`
+points at a workspace that no longer exists.
 Empty `agent.getState` reads should keep that audit payload shape stable as well, with
 `workspace_id = null` and zero node/edge counts instead of omitting fields or failing.
 That stability also applies when the empty read came through an explicit-but-missing
