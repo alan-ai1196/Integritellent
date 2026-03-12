@@ -139,6 +139,8 @@ When no default workspace exists and the read omits `workspace_id`, that audit p
 the first workspace selected by the no-default fallback chain.
 When no default workspace exists and an explicit `workspace_id` fails to resolve, that audit
 payload should follow the same first-workspace fallback as the returned state.
+If that no-default populated read instead carries a valid explicit `workspace_id`, the read-audit
+payload should mirror that request-first selection before any first-workspace fallback is used.
 That remains true even when the same read also points at a `ui_settings.json` path that does not
 exist.
 It should stay equally true when that persisted `last_workspace_id` is present but an empty
