@@ -182,6 +182,8 @@ payload should likewise log that default-selected workspace with zero node/edge 
 If `ui_settings.json` instead supplies a valid persisted `last_workspace_id`, that populated
 read-audit payload should log the same persisted-selected workspace before any default-workspace
 fallback is considered.
+If that populated read also carries a valid explicit `workspace_id`, the read-audit payload should
+still mirror that request-first selection even when persisted `last_workspace_id` is valid.
 That same fallback should remain stable when both a requested `workspace_id` is missing and the
 persisted `last_workspace_id` is an empty string.
 The same fallback should remain stable when the requested `workspace_id` is missing and that
