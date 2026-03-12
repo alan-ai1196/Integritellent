@@ -92,6 +92,7 @@ Current baseline:
 - the state selfcheck also covers the empty-database + missing-request branch, asserting both endpoints stay successful and return the normal empty-state shape instead of failing the query
 - the state selfcheck also covers the empty-database + missing-settings-file branch, asserting both endpoints stay successful and return the normal empty-state shape when an explicit `ui_settings.json` path does not exist yet
 - the state selfcheck also covers the empty-database + dangling persisted-selection branch, asserting both endpoints still return the normal successful empty-state shape instead of synthesizing a selection
+- the state selfcheck also covers the empty-database + missing-request-over-dangling branch, asserting both endpoints still return the normal successful empty-state shape when both the explicit request and dangling persisted selection fail to resolve
 - the state selfcheck also covers the empty-database + empty-string persisted-selection branch, asserting both endpoints still return the normal successful empty-state shape instead of synthesizing a selection
 - the state selfcheck also covers the empty-database + missing-request-over-empty-string branch, asserting both endpoints still return the normal successful empty-state shape when both the explicit request and persisted empty-string selection fail to resolve
 - the state selfcheck also covers the empty-database + non-string persisted-selection branch, asserting both endpoints still return the normal successful empty-state shape instead of synthesizing a selection

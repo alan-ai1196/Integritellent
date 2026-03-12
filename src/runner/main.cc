@@ -5919,6 +5919,18 @@ namespace aw::runner
       {
         fail(empty_build_err);
       }
+      auto empty_missing_requested_over_persisted_payload = build_vnext_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_persisted_agent_payload = build_agent_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
       const auto empty_empty_string_settings = nlohmann::json{{"last_workspace_id", ""}};
       if (!ShareWriteTextFile(empty_ui_settings_path, aw::util::DumpCanonical(empty_empty_string_settings), &err))
       {
@@ -6836,6 +6848,28 @@ namespace aw::runner
       {
         fail("empty agent state payload should stay empty and successful when persisted last_workspace_id is missing");
       }
+      if (!empty_missing_requested_over_persisted_payload.value("ok", false) ||
+          empty_missing_requested_over_persisted_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_requested_over_persisted_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_persisted_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_persisted_payload.contains("workspaces") ||
+          !empty_missing_requested_over_persisted_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_persisted_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when both requested workspace_id and dangling persisted last_workspace_id fail to resolve");
+      }
+      if (!empty_missing_requested_over_persisted_agent_payload.value("ok", false) ||
+          empty_missing_requested_over_persisted_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_requested_over_persisted_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_requested_over_persisted_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_requested_over_persisted_agent_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_persisted_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_persisted_agent_payload.contains("workspaces") ||
+          !empty_missing_requested_over_persisted_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_persisted_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when both requested workspace_id and dangling persisted last_workspace_id fail to resolve");
+      }
       if (!empty_empty_string_payload.value("ok", false) ||
           empty_empty_string_payload.value("contract_version", std::string()) != "vnext-1" ||
           !empty_empty_string_payload.contains("workspace_id") ||
@@ -7434,6 +7468,8 @@ namespace aw::runner
               std::string(empty_missing_settings_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("empty_persisted_workspace_id_is_null=" +
               std::string(empty_persisted_payload.at("workspace_id").is_null() ? "true" : "false"));
+            lines.push_back("empty_missing_requested_over_persisted_workspace_id_is_null=" +
+              std::string(empty_missing_requested_over_persisted_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("empty_empty_string_workspace_id_is_null=" +
               std::string(empty_empty_string_payload.at("workspace_id").is_null() ? "true" : "false"));
             lines.push_back("empty_missing_requested_over_empty_string_workspace_id_is_null=" +
@@ -7518,6 +7554,8 @@ namespace aw::runner
               std::string(empty_missing_settings_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_empty_persisted_workspace_id_is_null=" +
               std::string(empty_persisted_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+            lines.push_back("agent_empty_missing_requested_over_persisted_workspace_id_is_null=" +
+              std::string(empty_missing_requested_over_persisted_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_empty_empty_string_workspace_id_is_null=" +
               std::string(empty_empty_string_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
             lines.push_back("agent_empty_missing_requested_over_empty_string_workspace_id_is_null=" +
