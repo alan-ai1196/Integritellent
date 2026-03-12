@@ -84,6 +84,8 @@ Those invalid persisted values still do not outrank an explicit request in no-de
 If that explicit request is missing too, the same no-default + empty-string-settings branch should
 still resolve to the first workspace in storage order.
 The same request-first rule still applies there when `last_workspace_id` is present but non-string.
+If that explicit request is missing too, the same no-default + non-string-settings branch should
+still resolve to the first workspace in storage order.
 That same request-first rule still applies there when `last_workspace_id` is dangling.
 The same request-first rule still applies there when `ui_settings.json` itself is malformed.
 If `ui_settings.json` is missing or malformed, migrated state reads ignore it and continue with the
