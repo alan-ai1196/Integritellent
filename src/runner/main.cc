@@ -5906,6 +5906,18 @@ namespace aw::runner
       {
         fail(no_default_build_err);
       }
+      auto no_default_missing_requested_payload = build_vnext_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_agent_payload = build_agent_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
       const auto no_default_ui_settings_path = base / "no_default_ui_settings.json";
       const auto no_default_persisted_settings = nlohmann::json{{"last_workspace_id", no_default_second_workspace.workspace_id}};
       if (!ShareWriteTextFile(no_default_ui_settings_path, aw::util::DumpCanonical(no_default_persisted_settings), &err))
@@ -6248,6 +6260,16 @@ namespace aw::runner
       {
         fail("agent state payload did not fall back to first workspace when no default workspace existed");
       }
+      if (no_default_missing_requested_payload.value("workspace_id", std::string()) !=
+          no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore missing requested workspace_id and fall back to first workspace when no default workspace existed");
+      }
+      if (no_default_missing_requested_agent_payload.value("workspace_id", std::string()) !=
+          no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore missing requested workspace_id and fall back to first workspace when no default workspace existed");
+      }
       if (no_default_persisted_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
       {
         fail("vnext state payload did not honor persisted last_workspace_id before first-workspace fallback when no default existed");
@@ -6337,6 +6359,8 @@ namespace aw::runner
       lines.push_back("legacy_mapping_count=" + std::to_string(vnext_payload.at("legacy_mappings").size()));
       lines.push_back("default_selected_workspace_id=" + default_selected_payload.value("workspace_id", std::string()));
       lines.push_back("no_default_selected_workspace_id=" + no_default_payload.value("workspace_id", std::string()));
+      lines.push_back("no_default_missing_requested_selected_workspace_id=" +
+              no_default_missing_requested_payload.value("workspace_id", std::string()));
       lines.push_back("no_default_persisted_selected_workspace_id=" + no_default_persisted_payload.value("workspace_id", std::string()));
       lines.push_back("persisted_selected_workspace_id=" + persisted_selected_payload.value("workspace_id", std::string()));
       lines.push_back("empty_string_settings_selected_workspace_id=" + empty_string_workspace_payload.value("workspace_id", std::string()));
@@ -6348,6 +6372,8 @@ namespace aw::runner
       lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
       lines.push_back("agent_default_selected_workspace_id=" + default_selected_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_no_default_selected_workspace_id=" + no_default_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_no_default_missing_requested_selected_workspace_id=" +
+              no_default_missing_requested_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_no_default_persisted_selected_workspace_id=" + no_default_persisted_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_persisted_selected_workspace_id=" + persisted_selected_agent_payload.value("workspace_id", std::string()));
       lines.push_back("agent_requested_selected_workspace_id=" + requested_selected_agent_payload.value("workspace_id", std::string()));
