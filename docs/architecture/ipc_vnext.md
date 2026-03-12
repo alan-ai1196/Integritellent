@@ -79,6 +79,8 @@ That stability also applies when the empty read came through an explicit-but-mis
 `ui_settings.json` path rather than the default no-settings path.
 Explicit `audit_read = false` should still suppress that audit emission even for otherwise-audited
 empty reads.
+Conversely, explicit `audit_read = true` should still opt an empty read into the same stable null/zero
+payload even when empty-read auditing is disabled by default.
 
 `vnext.applyAction` accepts an `action` object with a required `type` and an optional
 `correlation_id`. When provided, the same `correlation_id` is echoed in the action result and in
