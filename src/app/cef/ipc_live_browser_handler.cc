@@ -1,4 +1,5 @@
 #include "app/cef/ipc_live_browser_handler.h"
+#include "app/cef/ipc_handler_support.h"
 
 #include <algorithm>
 #include <chrono>
@@ -295,8 +296,7 @@ namespace aw
 
         auto ui_promise = std::make_shared<std::promise<IpcResponse>>();
         auto ui_future = ui_promise->get_future();
-        post_to_ui([main_window, ui_promise, pane_id, tab_id, bounds, resolved_env_id]() mutable
-                   {
+        post_to_ui([main_window, ui_promise, pane_id, tab_id, bounds, resolved_env_id]() mutable {
           IpcResponse resp;
           std::string attach_err;
           if (!main_window || !main_window->live_manager()) {
@@ -313,8 +313,10 @@ namespace aw
             }
             resp = OkResponse(payload);
           }
-          ui_promise->set_value(std::move(resp)); });
-        return ui_future.get(); });
+          ui_promise->set_value(std::move(resp));
+        });
+        return ui_future.get();
+      });
       StartAsyncResponse(callback, std::move(future), IpcAsyncDeps{});
       spdlog::info("ipc#{} SOURCE live.attach pane_id={} tab_id={}", ipc_seq, pane_id, tab_id);
       return true;

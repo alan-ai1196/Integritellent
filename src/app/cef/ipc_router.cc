@@ -3,6 +3,7 @@
 #include "app/cef/ipc_desktop_graph_handler.h"
 #include "app/cef/ipc_env_handler.h"
 #include "app/cef/ipc_live_browser_handler.h"
+#include "app/cef/ipc_share_template_handler.h"
 #include "app/cef/ipc_agent_audit_handler.h"
 #include "app/cef/ipc_handler_support.h"
 #include "app/cef/ipc_settings_plugin_storage_handler.h"
@@ -597,6 +598,17 @@ namespace aw
       deps.post_delayed_to_ui = [](int delay_ms, std::function<void()> fn)
       {
         PostDelayedToUi(delay_ms, std::move(fn));
+      };
+      return deps;
+    }
+
+    ShareTemplateHandlerDeps MakeShareTemplateHandlerDeps(MainWindow *main_window)
+    {
+      ShareTemplateHandlerDeps deps;
+      deps.main_window = main_window;
+      deps.post_to_ui = [](std::function<void()> fn)
+      {
+        PostToUi(std::move(fn));
       };
       return deps;
     }
@@ -3099,6 +3111,11 @@ namespace aw
         return true;
       }
 
+      if (HandleShareTemplateQuery(method, params, callback, MakeShareTemplateHandlerDeps(main_window_)))
+      {
+        return true;
+      }
+
       if (method == "app.requestExit")
       {
         if (main_window_)
@@ -3138,129 +3155,6 @@ namespace aw
         resp["ok"] = true;
         resp["path"] = result.bundle_path.string();
         resp["dir"] = result.bundle_dir.string();
-        return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
-        return true;
-      }
-
-      if (method == "share.exportTemplate" || method == "share.exportTemplateSafe")
-      {
-        integrations::TemplateExportParams opts;
-        const auto workspace_id = params.value("workspace_id", "");
-        if (workspace_id.empty())
-        {
-          callback->Failure(400, "share.exportTemplate: missing workspace_id");
-          return true;
-        }
-        opts.workspace_id = workspace_id;
-        const auto out_dir = params.value("out_dir", "");
-        if (!out_dir.empty())
-        {
-          opts.out_dir = util::Utf8ToPath(out_dir);
-        }
-        opts.name = params.value("name", "");
-        opts.description = params.value("description", "");
-        opts.include_urls = params.value("include_urls", false);
-        opts.include_scroll = params.value("include_scroll", false);
-        opts.include_screenshot = params.value("include_screenshot", false);
-        opts.include_mhtml = params.value("include_mhtml", false);
-        auto future = std::async(std::launch::async, [opts]()
-                                 {
-        auto result = integrations::ExportTemplateSafe(opts);
-        if (!result.ok) {
-          return ErrorResponse(500, result.error.empty() ? "export failed" : result.error);
-        }
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["output_dir"] = result.output_dir.string();
-        resp["zip_path"] = result.zip_path.string();
-        resp["path"] = result.zip_path.string();
-        resp["readme_path"] = result.readme_path.string();
-        resp["share_card_path"] = result.share_card_path.string();
-        resp["share_card_text"] = result.share_card_text;
-        return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
-        return true;
-      }
-
-      if (method == "share.importTemplate" || method == "share.importTemplateSafe")
-      {
-        const auto zip_path = params.value("zip_path", "");
-        if (zip_path.empty())
-        {
-          callback->Failure(400, "share.importTemplate: missing zip_path");
-          return true;
-        }
-        main_window_->StopStoreWorker();
-        integrations::TemplateImportParams opts;
-        opts.zip_path = util::Utf8ToPath(zip_path);
-        opts.appdata_dir = util::GetAppDataDir();
-        if (params.contains("selected_content_types") &&
-            params.at("selected_content_types").is_array())
-        {
-          for (const auto &entry : params.at("selected_content_types"))
-          {
-            if (entry.is_string())
-            {
-              opts.selected_content_types.push_back(entry.get<std::string>());
-            }
-          }
-        }
-        opts.workspace_conflict_policy =
-            params.value("workspace_conflict_policy", "copy");
-        const auto requested_env_policy = params.value("env_conflict_policy", "copy");
-        opts.env_conflict_policy = "copy";
-        if (requested_env_policy == "overwrite")
-        {
-          spdlog::warn("share.importTemplate: env overwrite policy requested but v1 forces copy");
-        }
-        std::thread([callback, opts, main_window = main_window_]() mutable
-                    {
-        auto result = integrations::ImportTemplateSafe(opts);
-        PostToUi([callback, main_window, result = std::move(result)]() mutable {
-          if (main_window) {
-            main_window->RestartStoreWorker();
-            main_window->PrimeLogIndexStateToEnd();
-          }
-          if (!result.ok) {
-            callback->Failure(500, result.error.empty() ? "import failed" : result.error);
-            return;
-          }
-          nlohmann::json resp;
-          resp["ok"] = true;
-          resp["workspace_id"] = result.workspace_id;
-          resp["workspace_root"] = result.workspace_root.string();
-          resp["imported_content_types"] = result.imported_content_types;
-          resp["env_conflict_policy_applied"] = "copy";
-          callback->Success(resp.dump());
-        }); })
-            .detach();
-        return true;
-      }
-
-      if (method == "templates.list")
-      {
-        auto future = std::async(std::launch::async, []()
-                                 {
-        const auto exe_dir = std::filesystem::path(util::GetExeDir());
-        auto built_in_root = exe_dir / "templates";
-        const auto templates_resolution = util::GetTemplatesDirResolution();
-        if (templates_resolution.priority == util::UiRootPriority::kP1) {
-          built_in_root = templates_resolution.path;
-        }
-        const auto user_root = std::filesystem::path(util::GetAppDataRoot()) / "templates";
-
-        std::vector<nlohmann::json> built_in = CollectTemplates(built_in_root, "built_in");
-        std::vector<nlohmann::json> user;
-        std::error_code ec;
-        if (!std::filesystem::equivalent(built_in_root, user_root, ec)) {
-          user = CollectTemplates(user_root, "user");
-        }
-
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["built_in"] = built_in;
-        resp["user"] = user;
         return OkResponse(resp); });
         StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
