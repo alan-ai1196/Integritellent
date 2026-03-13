@@ -157,6 +157,10 @@ add_executable(Integritellent WIN32
   src/app/cef/ipc_live_browser_handler.h
   src/app/cef/ipc_share_template_handler.cc
   src/app/cef/ipc_share_template_handler.h
+  src/app/cef/ipc_snapshot_handler.cc
+  src/app/cef/ipc_snapshot_handler.h
+  src/app/cef/ipc_workspace_handler.cc
+  src/app/cef/ipc_workspace_handler.h
   src/app/cef/ipc_agent_audit_handler.cc
   src/app/cef/ipc_agent_audit_handler.h
   src/app/cef/ipc_collab_handler.cc

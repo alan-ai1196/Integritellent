@@ -87,6 +87,7 @@ Deliverables:
 - capability handlers for desktop graph, live panes, env, share/snapshot, governance, plugin, agent/audit, collab, workspace/settings
 - reduced `ipc_router.cc`
 - first extracted seam landed on settings/plugin/storage via a dedicated handler module so `ipc_router.cc` now delegates that capability family instead of inlining it
+- completed routing split leaves `ipc_router.cc` with dispatch plus system glue only; capability entry points now resolve through dedicated handler modules under `src/app/cef/`
 
 ### R4 — split React shell
 
@@ -127,7 +128,7 @@ Deliverables:
 
 - `src/app/win/main_window.cc` already follows the right close direction: UI-thread routing, `TryCloseBrowser()`, `OnBrowserBeforeClose`, per-env `CefRequestContext` cache roots, and explicit browser ownership handoff to `LiveBrowserManager`.
 - `src/app/live_browser_manager.cc` owns live pane attach/detach state; UI still sequences much of the pane lifecycle, but native `node.delete` now includes a defensive detach fallback for deleted pane nodes.
-- `src/app/cef/ipc_router.cc` still combines many domains, but the first R3 extraction has moved settings/plugin/storage handling into `src/app/cef/ipc_settings_plugin_storage_handler.cc`, establishing the capability-handler pattern without touching `MainWindow` lifecycle ownership.
+- `src/app/cef/ipc_router.cc` no longer owns capability dispatch for product domains. Those entry points now route through dedicated handler modules, while the router keeps registration, dispatch order, and a thin set of system-only methods (`ping`, build-info, request-exit, support bundle export, shell/file helpers, safe-mode override, log tailing).
 
 ### Store / DB
 
