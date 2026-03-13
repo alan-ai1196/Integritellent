@@ -727,278 +727,7 @@ namespace aw
       return deps;
     }
 
-    SnapshotHandlerDeps MakeSnapshotHandlerDeps(MainWindow *main_window)
-    {
-      SnapshotHandlerDeps deps;
-      deps.load_ui_settings = []()
-      {
-        return LoadUiSettings();
-      };
-      deps.is_storage_degraded_mode = [](const nlohmann::json &settings)
-      {
-        return IsStorageDegradedMode(settings);
-      };
-      deps.start_workspace_snapshot = [main_window](const std::string &note,
-                                                   CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                                                   IpcAsyncDeps async_deps)
-      {
-        auto worker = main_window ? main_window->store_worker() : nullptr;
-        if (!main_window || !worker)
-        {
-          PostFailure(callback, 409, "store worker not ready");
-          return;
-        }
-        auto ctx = std::make_shared<SnapshotCaptureContext>();
-        ctx->main_window = main_window;
-        ctx->worker = worker;
-        ctx->callback = callback;
-        ctx->is_query_canceled = async_deps.is_query_canceled;
-        ctx->forget_query_cancellation = async_deps.forget_query_cancellation;
-        ctx->note = note;
-        ctx->Start();
-      };
-      deps.start_pane_snapshot = [main_window](const std::string &pane_id,
-                                              const std::string &note,
-                                              CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                                              IpcAsyncDeps async_deps)
-      {
-        auto worker = main_window ? main_window->store_worker() : nullptr;
-        if (!worker)
-        {
-          PostFailure(callback, 409, "store worker not ready");
-          return;
-        }
-        auto future = worker->Post([pane_id, note](aw::store::StoreApi &api)
-                                   {
-          std::string err;
-          const auto pane = api.GetPane(pane_id, &err);
-          if (!pane) return ErrorResponse(404, err.empty() ? "pane not found" : err);
-          const auto tab = api.GetTab(pane->tab_id, &err);
-          if (!tab) return ErrorResponse(404, err.empty() ? "tab not found" : err);
-          nlohmann::json payload = nlohmann::json::object();
-          payload["snapshot_version"] = "0.2";
-          payload["created_at_ms"] = NowUnixMs();
-          payload["kind"] = "manual";
-          payload["reason"] = "manual_freeze";
-          payload["scope"] = "pane";
-          payload["scope_id"] = pane_id;
-          payload["pane"] = nlohmann::json{{"pane_id", pane->pane_id},
-                                           {"workspace_id", pane->workspace_id},
-                                           {"tab_id", pane->tab_id},
-                                           {"note", pane->note},
-                                           {"x", pane->x},
-                                           {"y", pane->y},
-                                           {"w", pane->w},
-                                           {"h", pane->h},
-                                           {"z_index", pane->z_index},
-                                           {"is_focused", pane->is_focused}};
-          payload["tab"] = nlohmann::json{{"tab_id", tab->tab_id},
-                                          {"title_last", tab->title_last},
-                                          {"url_last", tab->url_last},
-                                          {"color", tab->color},
-                                          {"resume_state", tab->resume_state},
-                                          {"last_scroll", ParseJsonOrNull(tab->last_scroll_json)},
-                                          {"offline_artifacts", ParseJsonOrNull(tab->offline_artifacts_json)}};
-          integrations::SnapshotCreateParams create_params;
-          create_params.title = "Pane Snapshot";
-          create_params.kind = "manual";
-          create_params.reason = "manual_freeze";
-          if (!note.empty()) create_params.note = note;
-          create_params.scope = "pane";
-          create_params.scope_id = pane_id;
-          create_params.payload = payload;
-          integrations::SnapshotRecord record;
-          if (!integrations::CreateSnapshotBlock(api, create_params, &record, &err)) {
-            return ErrorResponse(500, err.empty() ? "CreateSnapshotBlock failed" : err);
-          }
-          return OkResponse(nlohmann::json{{"ok", true}, {"snapshot_id", record.snapshot_id}, {"scope", "pane"}, {"scope_id", pane_id}}); });
-        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      };
-      deps.start_freeze_now = [main_window](const std::string &note,
-                                           CefRefPtr<CefMessageRouterBrowserSide::Callback> callback)
-      {
-        auto worker = main_window ? main_window->store_worker() : nullptr;
-        nlohmann::json details;
-        details["note"] = note;
-        const auto op_id = main_window->op_manager().Start("freeze", "Freeze started", details);
-        if (!worker)
-        {
-          main_window->op_manager().Fail(op_id, 409, "store worker not ready", "Freeze failed");
-        }
-        else
-        {
-          auto ctx = std::make_shared<FreezeNowContext>();
-          ctx->main_window = main_window;
-          ctx->worker = worker;
-          ctx->op_id = op_id;
-          ctx->note = note;
-          ctx->Start();
-        }
-        callback->Success(aw::util::DumpCanonical(nlohmann::json{{"ok", true}, {"op_id", op_id}}));
-      };
-      deps.restore_workspace_snapshot = [main_window](const std::string &snapshot_id,
-                                                      CefRefPtr<CefMessageRouterBrowserSide::Callback> callback)
-      {
-        auto worker = main_window ? main_window->store_worker() : nullptr;
-        if (!worker)
-        {
-          PostFailure(callback, 409, "store worker not ready");
-          return;
-        }
-        auto future = worker->Post([snapshot_id](aw::store::StoreApi &api)
-                                   { return LoadSnapshotPayload(api, snapshot_id); });
-        std::thread([callback, future = std::move(future), main_window]() mutable
-                    {
-          SnapshotLoadResult load;
-          try {
-            load = future.get();
-          } catch (const std::exception &e) {
-            PostFailure(callback, 500, e.what());
-            return;
-          }
-          if (!load.ok) {
-            PostFailure(callback, 500, load.error.empty() ? "failed to load snapshot payload" : load.error);
-            return;
-          }
-          PostToUi([callback, main_window, load = std::move(load)]() mutable {
-            auto ctx = std::make_shared<SnapshotRestoreContext>();
-            ctx->main_window = main_window;
-            ctx->callback = callback;
-            ctx->snapshot_id = std::move(load.snapshot_id);
-            ctx->payload = std::move(load.payload);
-            ctx->digest_mismatch = load.digest_mismatch;
-            ctx->Start();
-          }); }).detach();
-      };
-      deps.list_pane_snapshots = [main_window](const std::string &pane_id,
-                                              CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                                              IpcAsyncDeps async_deps)
-      {
-        auto worker = main_window ? main_window->store_worker() : nullptr;
-        if (!worker)
-        {
-          PostFailure(callback, 409, "store worker not ready");
-          return;
-        }
-        auto future = worker->Post([pane_id](aw::store::StoreApi &api)
-                                   {
-          std::string err;
-          std::vector<aw::store::RelationRow> rels;
-          if (!api.ListRelationsFrom(pane_id, integrations::kPaneSnapshotRelation, &rels, &err)) {
-            return ErrorResponse(500, err.empty() ? "ListRelationsFrom failed" : err);
-          }
-          nlohmann::json rows = nlohmann::json::array();
-          for (const auto &rel : rels) {
-            const auto block = api.GetBlock(rel.to_id, &err);
-            if (!block || block->block.type != "snapshot") continue;
-            nlohmann::json row;
-            row["snapshot_id"] = block->block.id;
-            row["pane_id"] = pane_id;
-            row["created_at_ms"] = block->block.created_at_ms;
-            row["updated_at_ms"] = block->block.updated_at_ms;
-            row["title"] = ReadPropText(block->properties, "_title").value_or("");
-            row["kind"] = ReadPropText(block->properties, "_kind").value_or("");
-            row["reason"] = ReadPropText(block->properties, "_reason").value_or("");
-            row["scope"] = ReadPropText(block->properties, "_scope").value_or("pane");
-            rows.push_back(std::move(row));
-          }
-          return OkResponse(nlohmann::json{{"ok", true}, {"rows", rows}}); });
-        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      };
-      deps.restore_pane_snapshot = [main_window](const std::string &snapshot_id,
-                                                const std::string &target_pane_id,
-                                                CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                                                IpcAsyncDeps async_deps)
-      {
-        auto worker = main_window ? main_window->store_worker() : nullptr;
-        if (!worker)
-        {
-          PostFailure(callback, 409, "store worker not ready");
-          return;
-        }
-        auto future = worker->Post([snapshot_id, target_pane_id](aw::store::StoreApi &api)
-                                   {
-          auto load = LoadSnapshotPayload(api, snapshot_id);
-          if (!load.ok) {
-            return ErrorResponse(500, load.error.empty() ? "failed to load snapshot payload" : load.error);
-          }
-          std::string err;
-          std::string pane_id = target_pane_id;
-          if (pane_id.empty()) {
-            const auto pane_obj = load.payload.value("pane", nlohmann::json::object());
-            if (pane_obj.is_object() && pane_obj.contains("pane_id") && pane_obj.at("pane_id").is_string()) {
-              pane_id = pane_obj.at("pane_id").get<std::string>();
-            }
-          }
-          if (pane_id.empty()) return ErrorResponse(400, "pane.restoreSnapshot: missing target pane");
-          const auto pane = api.GetPane(pane_id, &err);
-          if (!pane) return ErrorResponse(404, err.empty() ? "pane not found" : err);
-          auto tab = api.GetTab(pane->tab_id, &err);
-          if (!tab) return ErrorResponse(404, err.empty() ? "tab not found" : err);
-          const auto tab_payload = load.payload.value("tab", nlohmann::json::object());
-          if (tab_payload.is_object()) {
-            if (tab_payload.contains("title_last") && tab_payload.at("title_last").is_string()) tab->title_last = tab_payload.at("title_last").get<std::string>();
-            if (tab_payload.contains("url_last") && tab_payload.at("url_last").is_string()) tab->url_last = tab_payload.at("url_last").get<std::string>();
-            if (tab_payload.contains("resume_state") && tab_payload.at("resume_state").is_string()) tab->resume_state = tab_payload.at("resume_state").get<std::string>();
-            if (tab_payload.contains("last_scroll") && tab_payload.at("last_scroll").is_object()) tab->last_scroll_json = aw::util::DumpCanonical(tab_payload.at("last_scroll"));
-            if (tab_payload.contains("offline_artifacts") && tab_payload.at("offline_artifacts").is_object()) tab->offline_artifacts_json = aw::util::DumpCanonical(tab_payload.at("offline_artifacts"));
-          }
-          if (!api.UpsertTabRow(*tab, &err)) return ErrorResponse(500, err.empty() ? "UpsertTabRow failed" : err);
-          auto node = api.GetDesktopNode(pane_id, &err);
-          if (node) {
-            node->title = tab->title_last;
-            node->url = tab->url_last;
-            node->resume_state = tab->resume_state;
-            node->last_scroll_json = tab->last_scroll_json;
-            node->offline_artifacts_json = tab->offline_artifacts_json;
-            node->state = "open";
-            node->updated_at_ms = NowUnixMs();
-            if (!api.UpsertDesktopNodeRow(*node, &err)) return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
-          }
-          return OkResponse(nlohmann::json{{"ok", true}, {"snapshot_id", snapshot_id}, {"pane_id", pane_id}}); });
-        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      };
-      deps.pin_snapshot = [main_window](const std::string &snapshot_id,
-                                       bool pinned,
-                                       CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                                       IpcAsyncDeps async_deps)
-      {
-        auto worker = main_window ? main_window->store_worker() : nullptr;
-        if (!worker)
-        {
-          PostFailure(callback, 409, "store worker not ready");
-          return;
-        }
-        auto future = worker->Post([snapshot_id, pinned](aw::store::StoreApi &api)
-                                   {
-          std::string err;
-          if (!integrations::SetSnapshotPinned(api, snapshot_id, pinned, &err)) {
-            return ErrorResponse(500, err.empty() ? "SetSnapshotPinned failed" : err);
-          }
-          return OkResponse(nlohmann::json{{"ok", true}}); });
-        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      };
-      deps.delete_snapshot = [main_window](const std::string &snapshot_id,
-                                          CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                                          IpcAsyncDeps async_deps)
-      {
-        auto worker = main_window ? main_window->store_worker() : nullptr;
-        if (!worker)
-        {
-          PostFailure(callback, 409, "store worker not ready");
-          return;
-        }
-        auto future = worker->Post([snapshot_id](aw::store::StoreApi &api)
-                                   {
-          std::string err;
-          if (!integrations::DeleteSnapshot(api, snapshot_id, &err)) {
-            return ErrorResponse(500, err.empty() ? "DeleteSnapshot failed" : err);
-          }
-          return OkResponse(nlohmann::json{{"ok", true}}); });
-        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      };
-      return deps;
-    }
+    SnapshotHandlerDeps MakeSnapshotHandlerDeps(MainWindow *main_window);
 
     void LogSnapshotRestore(const std::string &level,
                             const std::string &kind,
@@ -2071,6 +1800,280 @@ namespace aw
         PostSuccess(callback, util::DumpCanonical(resp));
       }
     };
+
+    SnapshotHandlerDeps MakeSnapshotHandlerDeps(MainWindow *main_window)
+    {
+      SnapshotHandlerDeps deps;
+      deps.load_ui_settings = []()
+      {
+        return LoadUiSettings();
+      };
+      deps.is_storage_degraded_mode = [](const nlohmann::json &settings)
+      {
+        return IsStorageDegradedMode(settings);
+      };
+      deps.start_workspace_snapshot = [main_window](const std::string &note,
+                                                   CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                                                   IpcAsyncDeps async_deps)
+      {
+        auto worker = main_window ? main_window->store_worker() : nullptr;
+        if (!main_window || !worker)
+        {
+          PostFailure(callback, 409, "store worker not ready");
+          return;
+        }
+        auto ctx = std::make_shared<SnapshotCaptureContext>();
+        ctx->main_window = main_window;
+        ctx->worker = worker;
+        ctx->callback = callback;
+        ctx->is_query_canceled = async_deps.is_query_canceled;
+        ctx->forget_query_cancellation = async_deps.forget_query_cancellation;
+        ctx->note = note;
+        ctx->Start();
+      };
+      deps.start_pane_snapshot = [main_window](const std::string &pane_id,
+                                              const std::string &note,
+                                              CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                                              IpcAsyncDeps async_deps)
+      {
+        auto worker = main_window ? main_window->store_worker() : nullptr;
+        if (!worker)
+        {
+          PostFailure(callback, 409, "store worker not ready");
+          return;
+        }
+        auto future = worker->Post([pane_id, note](aw::store::StoreApi &api)
+                                   {
+          std::string err;
+          const auto pane = api.GetPane(pane_id, &err);
+          if (!pane) return ErrorResponse(404, err.empty() ? "pane not found" : err);
+          const auto tab = api.GetTab(pane->tab_id, &err);
+          if (!tab) return ErrorResponse(404, err.empty() ? "tab not found" : err);
+          nlohmann::json payload = nlohmann::json::object();
+          payload["snapshot_version"] = "0.2";
+          payload["created_at_ms"] = NowUnixMs();
+          payload["kind"] = "manual";
+          payload["reason"] = "manual_freeze";
+          payload["scope"] = "pane";
+          payload["scope_id"] = pane_id;
+          payload["pane"] = nlohmann::json{{"pane_id", pane->pane_id},
+                                           {"workspace_id", pane->workspace_id},
+                                           {"tab_id", pane->tab_id},
+                                           {"note", pane->note},
+                                           {"x", pane->x},
+                                           {"y", pane->y},
+                                           {"w", pane->w},
+                                           {"h", pane->h},
+                                           {"z_index", pane->z_index},
+                                           {"is_focused", pane->is_focused}};
+          payload["tab"] = nlohmann::json{{"tab_id", tab->tab_id},
+                                          {"title_last", tab->title_last},
+                                          {"url_last", tab->url_last},
+                                          {"color", tab->color},
+                                          {"resume_state", tab->resume_state},
+                                          {"last_scroll", ParseJsonOrNull(tab->last_scroll_json)},
+                                          {"offline_artifacts", ParseJsonOrNull(tab->offline_artifacts_json)}};
+          integrations::SnapshotCreateParams create_params;
+          create_params.title = "Pane Snapshot";
+          create_params.kind = "manual";
+          create_params.reason = "manual_freeze";
+          if (!note.empty()) create_params.note = note;
+          create_params.scope = "pane";
+          create_params.scope_id = pane_id;
+          create_params.payload = payload;
+          integrations::SnapshotRecord record;
+          if (!integrations::CreateSnapshotBlock(api, create_params, &record, &err)) {
+            return ErrorResponse(500, err.empty() ? "CreateSnapshotBlock failed" : err);
+          }
+          return OkResponse(nlohmann::json{{"ok", true}, {"snapshot_id", record.snapshot_id}, {"scope", "pane"}, {"scope_id", pane_id}}); });
+        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+      };
+      deps.start_freeze_now = [main_window](const std::string &note,
+                                           CefRefPtr<CefMessageRouterBrowserSide::Callback> callback)
+      {
+        auto worker = main_window ? main_window->store_worker() : nullptr;
+        nlohmann::json details;
+        details["note"] = note;
+        const auto op_id = main_window->op_manager().Start("freeze", "Freeze started", details);
+        if (!worker)
+        {
+          main_window->op_manager().Fail(op_id, 409, "store worker not ready", "Freeze failed");
+        }
+        else
+        {
+          auto ctx = std::make_shared<FreezeNowContext>();
+          ctx->main_window = main_window;
+          ctx->worker = worker;
+          ctx->op_id = op_id;
+          ctx->note = note;
+          ctx->Start();
+        }
+        callback->Success(aw::util::DumpCanonical(nlohmann::json{{"ok", true}, {"op_id", op_id}}));
+      };
+      deps.restore_workspace_snapshot = [main_window](const std::string &snapshot_id,
+                                                      CefRefPtr<CefMessageRouterBrowserSide::Callback> callback)
+      {
+        auto worker = main_window ? main_window->store_worker() : nullptr;
+        if (!worker)
+        {
+          PostFailure(callback, 409, "store worker not ready");
+          return;
+        }
+        auto future = worker->Post([snapshot_id](aw::store::StoreApi &api)
+                                   { return LoadSnapshotPayload(api, snapshot_id); });
+        std::thread([callback, future = std::move(future), main_window]() mutable
+                    {
+          SnapshotLoadResult load;
+          try {
+            load = future.get();
+          } catch (const std::exception &e) {
+            PostFailure(callback, 500, e.what());
+            return;
+          }
+          if (!load.ok) {
+            PostFailure(callback, 500, load.error.empty() ? "failed to load snapshot payload" : load.error);
+            return;
+          }
+          PostToUi([callback, main_window, load = std::move(load)]() mutable {
+            auto ctx = std::make_shared<SnapshotRestoreContext>();
+            ctx->main_window = main_window;
+            ctx->callback = callback;
+            ctx->snapshot_id = std::move(load.snapshot_id);
+            ctx->payload = std::move(load.payload);
+            ctx->digest_mismatch = load.digest_mismatch;
+            ctx->Start();
+          });
+        }).detach();
+      };
+      deps.list_pane_snapshots = [main_window](const std::string &pane_id,
+                                              CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                                              IpcAsyncDeps async_deps)
+      {
+        auto worker = main_window ? main_window->store_worker() : nullptr;
+        if (!worker)
+        {
+          PostFailure(callback, 409, "store worker not ready");
+          return;
+        }
+        auto future = worker->Post([pane_id](aw::store::StoreApi &api)
+                                   {
+          std::string err;
+          std::vector<aw::store::RelationRow> rels;
+          if (!api.ListRelationsFrom(pane_id, integrations::kPaneSnapshotRelation, &rels, &err)) {
+            return ErrorResponse(500, err.empty() ? "ListRelationsFrom failed" : err);
+          }
+          nlohmann::json rows = nlohmann::json::array();
+          for (const auto &rel : rels) {
+            const auto block = api.GetBlock(rel.to_id, &err);
+            if (!block || block->block.type != "snapshot") continue;
+            nlohmann::json row;
+            row["snapshot_id"] = block->block.id;
+            row["pane_id"] = pane_id;
+            row["created_at_ms"] = block->block.created_at_ms;
+            row["updated_at_ms"] = block->block.updated_at_ms;
+            row["title"] = ReadPropText(block->properties, "_title").value_or("");
+            row["kind"] = ReadPropText(block->properties, "_kind").value_or("");
+            row["reason"] = ReadPropText(block->properties, "_reason").value_or("");
+            row["scope"] = ReadPropText(block->properties, "_scope").value_or("pane");
+            rows.push_back(std::move(row));
+          }
+          return OkResponse(nlohmann::json{{"ok", true}, {"rows", rows}}); });
+        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+      };
+      deps.restore_pane_snapshot = [main_window](const std::string &snapshot_id,
+                                                const std::string &target_pane_id,
+                                                CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                                                IpcAsyncDeps async_deps)
+      {
+        auto worker = main_window ? main_window->store_worker() : nullptr;
+        if (!worker)
+        {
+          PostFailure(callback, 409, "store worker not ready");
+          return;
+        }
+        auto future = worker->Post([snapshot_id, target_pane_id](aw::store::StoreApi &api)
+                                   {
+          auto load = LoadSnapshotPayload(api, snapshot_id);
+          if (!load.ok) {
+            return ErrorResponse(500, load.error.empty() ? "failed to load snapshot payload" : load.error);
+          }
+          std::string err;
+          std::string pane_id = target_pane_id;
+          if (pane_id.empty()) {
+            const auto pane_obj = load.payload.value("pane", nlohmann::json::object());
+            if (pane_obj.is_object() && pane_obj.contains("pane_id") && pane_obj.at("pane_id").is_string()) {
+              pane_id = pane_obj.at("pane_id").get<std::string>();
+            }
+          }
+          if (pane_id.empty()) return ErrorResponse(400, "pane.restoreSnapshot: missing target pane");
+          const auto pane = api.GetPane(pane_id, &err);
+          if (!pane) return ErrorResponse(404, err.empty() ? "pane not found" : err);
+          auto tab = api.GetTab(pane->tab_id, &err);
+          if (!tab) return ErrorResponse(404, err.empty() ? "tab not found" : err);
+          const auto tab_payload = load.payload.value("tab", nlohmann::json::object());
+          if (tab_payload.is_object()) {
+            if (tab_payload.contains("title_last") && tab_payload.at("title_last").is_string()) tab->title_last = tab_payload.at("title_last").get<std::string>();
+            if (tab_payload.contains("url_last") && tab_payload.at("url_last").is_string()) tab->url_last = tab_payload.at("url_last").get<std::string>();
+            if (tab_payload.contains("resume_state") && tab_payload.at("resume_state").is_string()) tab->resume_state = tab_payload.at("resume_state").get<std::string>();
+            if (tab_payload.contains("last_scroll") && tab_payload.at("last_scroll").is_object()) tab->last_scroll_json = aw::util::DumpCanonical(tab_payload.at("last_scroll"));
+            if (tab_payload.contains("offline_artifacts") && tab_payload.at("offline_artifacts").is_object()) tab->offline_artifacts_json = aw::util::DumpCanonical(tab_payload.at("offline_artifacts"));
+          }
+          if (!api.UpsertTabRow(*tab, &err)) return ErrorResponse(500, err.empty() ? "UpsertTabRow failed" : err);
+          auto node = api.GetDesktopNode(pane_id, &err);
+          if (node) {
+            node->title = tab->title_last;
+            node->url = tab->url_last;
+            node->resume_state = tab->resume_state;
+            node->last_scroll_json = tab->last_scroll_json;
+            node->offline_artifacts_json = tab->offline_artifacts_json;
+            node->state = "open";
+            node->updated_at_ms = NowUnixMs();
+            if (!api.UpsertDesktopNodeRow(*node, &err)) return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
+          }
+          return OkResponse(nlohmann::json{{"ok", true}, {"snapshot_id", snapshot_id}, {"pane_id", pane_id}}); });
+        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+      };
+      deps.pin_snapshot = [main_window](const std::string &snapshot_id,
+                                       bool pinned,
+                                       CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                                       IpcAsyncDeps async_deps)
+      {
+        auto worker = main_window ? main_window->store_worker() : nullptr;
+        if (!worker)
+        {
+          PostFailure(callback, 409, "store worker not ready");
+          return;
+        }
+        auto future = worker->Post([snapshot_id, pinned](aw::store::StoreApi &api)
+                                   {
+          std::string err;
+          if (!integrations::SetSnapshotPinned(api, snapshot_id, pinned, &err)) {
+            return ErrorResponse(500, err.empty() ? "SetSnapshotPinned failed" : err);
+          }
+          return OkResponse(nlohmann::json{{"ok", true}}); });
+        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+      };
+      deps.delete_snapshot = [main_window](const std::string &snapshot_id,
+                                          CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                                          IpcAsyncDeps async_deps)
+      {
+        auto worker = main_window ? main_window->store_worker() : nullptr;
+        if (!worker)
+        {
+          PostFailure(callback, 409, "store worker not ready");
+          return;
+        }
+        auto future = worker->Post([snapshot_id](aw::store::StoreApi &api)
+                                   {
+          std::string err;
+          if (!integrations::DeleteSnapshot(api, snapshot_id, &err)) {
+            return ErrorResponse(500, err.empty() ? "DeleteSnapshot failed" : err);
+          }
+          return OkResponse(nlohmann::json{{"ok", true}}); });
+        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+      };
+      return deps;
+    }
 
     std::optional<nlohmann::json> ParseValueJson(const aw::store::PropertyValue &value)
     {
@@ -3395,7 +3398,7 @@ namespace aw
               params,
               callback,
               IpcAsyncDeps{is_query_canceled, forget_query_cancellation},
-              MakeSnapshotHandlerDeps(main_window_, is_query_canceled, forget_query_cancellation)))
+              MakeSnapshotHandlerDeps(main_window_)))
       {
         return true;
       }
