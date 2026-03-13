@@ -1,6 +1,7 @@
 #include "app/cef/ipc_router.h"
 #include "app/cef/ipc_collab_handler.h"
 #include "app/cef/ipc_env_handler.h"
+#include "app/cef/ipc_handler_support.h"
 #include "app/cef/ipc_settings_plugin_storage_handler.h"
 
 #include <algorithm>
@@ -104,29 +105,6 @@ namespace aw
     {
       CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
     }
-
-    void PostSuccess(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                     std::string payload)
-    {
-      PostToUi([callback, payload = std::move(payload)]() mutable
-               { callback->Success(payload); });
-    }
-
-    void PostFailure(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                     int code,
-                     std::string message)
-    {
-      PostToUi([callback, code, message = std::move(message)]() mutable
-               { callback->Failure(code, message.c_str()); });
-    }
-
-    struct IpcResponse
-    {
-      bool ok = false;
-      int error_code = 500;
-      std::string payload;
-      std::string error;
-    };
 
     std::string SelectLivePaneId(MainWindow *main_window, const nlohmann::json &params);
     CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id);
@@ -650,67 +628,6 @@ namespace aw
       entry["state_id"] = "";
       entry["payload"] = payload.is_null() ? nlohmann::json::object() : payload;
       audit::GlobalActionLog().Append(entry);
-    }
-
-    IpcResponse OkResponse(const nlohmann::json &resp)
-    {
-      IpcResponse out;
-      try
-      {
-        out.ok = true;
-        out.payload = aw::util::DumpCanonical(resp);
-        return out;
-      }
-      catch (const std::exception &e)
-      {
-        out.ok = false;
-        out.error_code = 500;
-        out.error = e.what();
-        return out;
-      }
-    }
-
-    IpcResponse ErrorResponse(int code, std::string message)
-    {
-      IpcResponse out;
-      out.ok = false;
-      out.error_code = code;
-      out.error = std::move(message);
-      return out;
-    }
-
-    void StartAsyncResponse(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
-                            std::future<IpcResponse> future,
-                            std::function<bool()> is_canceled = {},
-                            std::function<void()> on_complete = {})
-    {
-      std::thread([callback, future = std::move(future),
-                   is_canceled = std::move(is_canceled),
-                   on_complete = std::move(on_complete)]() mutable
-                  {
-    IpcResponse resp;
-    try {
-      // Never wait indefinitely for a worker callback.
-      const auto status = future.wait_for(std::chrono::seconds(60));
-      if (status != std::future_status::ready) {
-        resp = ErrorResponse(504, "timeout waiting for async operation");
-      } else {
-        resp = future.get();
-      }
-    } catch (const std::exception& e) {
-      resp = ErrorResponse(500, e.what());
-    }
-    if (!is_canceled || !is_canceled()) {
-      if (resp.ok) {
-        PostSuccess(callback, std::move(resp.payload));
-      } else {
-        PostFailure(callback, resp.error_code, std::move(resp.error));
-      }
-    }
-    if (on_complete) {
-      on_complete();
-    } })
-          .detach();
     }
 
     struct SnapshotCaptureContext : public std::enable_shared_from_this<SnapshotCaptureContext>
@@ -2677,122 +2594,6 @@ namespace aw
       {
         spdlog::warn("agent audit append failed: {}", ignored);
       }
-    }
-
-    struct CollabRegistry
-    {
-      std::mutex mu;
-      std::unordered_map<std::string, integrations::CollabSessionState> sessions;
-    };
-
-    CollabRegistry &GlobalCollabRegistry()
-    {
-      static CollabRegistry registry;
-      return registry;
-    }
-
-    std::vector<std::string> JsonArrayToStrings(const nlohmann::json &value)
-    {
-      std::vector<std::string> out;
-      if (!value.is_array())
-      {
-        return out;
-      }
-      for (const auto &item : value)
-      {
-        if (item.is_string())
-        {
-          out.push_back(item.get<std::string>());
-        }
-      }
-      return out;
-    }
-
-    bool ParseCollabEvent(const nlohmann::json &value,
-                          integrations::CollabEvent *out,
-                          std::string *error)
-    {
-      if (!out)
-      {
-        if (error)
-        {
-          *error = "event output is null";
-        }
-        return false;
-      }
-      if (!value.is_object())
-      {
-        if (error)
-        {
-          *error = "event must be object";
-        }
-        return false;
-      }
-      const auto type = value.value("type", "");
-      const auto pane_id = value.value("pane_id", "");
-      if (type.empty() || pane_id.empty())
-      {
-        if (error)
-        {
-          *error = "event requires type and pane_id";
-        }
-        return false;
-      }
-      if (type != "navigate" && type != "scroll" && type != "link_click")
-      {
-        if (error)
-        {
-          *error = "event type must be navigate|scroll|link_click";
-        }
-        return false;
-      }
-      out->type = type;
-      out->pane_id = pane_id;
-      out->url = value.value("url", "");
-      out->scroll_y = value.value("scroll_y", 0.0);
-      out->ts_ms = value.value("ts_ms", 0ll);
-      if ((type == "navigate" || type == "link_click") && out->url.empty())
-      {
-        if (error)
-        {
-          *error = "navigate/link_click event requires url";
-        }
-        return false;
-      }
-      return true;
-    }
-
-    nlohmann::json CollabSessionToJson(const integrations::CollabSessionState &session)
-    {
-      nlohmann::json out = integrations::SerializeCollabSessionState(session);
-      out["ok"] = true;
-      out["collab_version"] = "v1";
-      out["transport"] = "lan-sim";
-      return out;
-    }
-
-    void AppendCollabAuditIfEnabled(const nlohmann::json &settings,
-                                    const std::string &kind,
-                                    const nlohmann::json &payload)
-    {
-      const auto config = integrations::ParseAgentAuditConfig(settings);
-      if (!config.audit_collab_events)
-      {
-        return;
-      }
-      nlohmann::json entry = nlohmann::json::object();
-      entry["ts"] = NowIsoUtc();
-      entry["level"] = "audit";
-      entry["channel"] = "collab";
-      entry["kind"] = kind;
-      entry["run_id"] = "collab_api";
-      entry["origin"] = "";
-      entry["url"] = "";
-      entry["adapter_id"] = "";
-      entry["state_id"] = "";
-      entry["payload"] = payload;
-      std::string ignored;
-      integrations::AppendAuditEntry(config, entry, &ignored);
     }
 
     nlohmann::json LivePaneStateToJson(const aw::LivePaneState &state)

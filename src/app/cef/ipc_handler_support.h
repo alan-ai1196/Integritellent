@@ -35,5 +35,9 @@ namespace aw
   void StartAsyncResponse(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
                           std::future<IpcResponse> future,
                           IpcAsyncDeps deps);
+  void StartAsyncResponse(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                          std::future<IpcResponse> future,
+                          std::function<bool()> is_query_canceled,
+                          std::function<void()> forget_query_cancellation);
 
 } // namespace aw
