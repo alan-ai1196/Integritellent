@@ -10,6 +10,7 @@
 #include "integrations/agent_runtime.h"
 #include "store/store_worker.h"
 #include "util/app_paths.h"
+#include "util/fs.h"
 #include "util/json.h"
 #include "util/json_canon.h"
 

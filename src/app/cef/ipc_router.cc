@@ -111,6 +111,15 @@ namespace aw
     CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id);
     CefRefPtr<bridge::DevToolsClient> GetLiveDevTools(MainWindow *main_window,
                                                       const std::string &pane_id);
+    IpcResponse BuildVnextStateResponse(aw::store::StoreApi &api,
+                                        const std::string &requested_workspace_id);
+    IpcResponse ApplyVnextAction(aw::store::StoreApi &api, const nlohmann::json &action);
+    void AppendVnextAudit(const std::string &kind,
+                          const std::string &run_id,
+                          const nlohmann::json &payload);
+    void AppendAgentAudit(const nlohmann::json &settings,
+                          const std::string &kind,
+                          const nlohmann::json &payload);
     nlohmann::json EnvironmentRowToJson(const aw::store::EnvironmentRow &row);
     nlohmann::json PaneEnvBindingRowToJson(const aw::store::PaneEnvBindingRow &row);
 
