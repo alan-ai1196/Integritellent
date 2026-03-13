@@ -1,6 +1,7 @@
 #include "app/cef/ipc_router.h"
 #include "app/cef/ipc_collab_handler.h"
 #include "app/cef/ipc_env_handler.h"
+#include "app/cef/ipc_agent_audit_handler.h"
 #include "app/cef/ipc_handler_support.h"
 #include "app/cef/ipc_settings_plugin_storage_handler.h"
 
@@ -485,6 +486,59 @@ namespace aw
       deps.now_iso_utc = []()
       {
         return NowIsoUtc();
+      };
+      return deps;
+    }
+
+    AgentAuditHandlerDeps MakeAgentAuditHandlerDeps(MainWindow *main_window)
+    {
+      AgentAuditHandlerDeps deps;
+      deps.get_store_worker = [main_window]()
+      {
+        return main_window ? main_window->store_worker() : std::shared_ptr<store::StoreWorker>();
+      };
+      deps.load_ui_settings = []()
+      {
+        return LoadUiSettings();
+      };
+      deps.write_ui_settings = [](const nlohmann::json &settings, std::string *error)
+      {
+        return WriteUiSettings(settings, error);
+      };
+      deps.build_vnext_state_response = [](aw::store::StoreApi &api, const std::string &requested_workspace_id)
+      {
+        return BuildVnextStateResponse(api, requested_workspace_id);
+      };
+      deps.apply_vnext_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
+      {
+        return ApplyVnextAction(api, action);
+      };
+      deps.append_vnext_audit = [](const std::string &kind,
+                                   const std::string &run_id,
+                                   const nlohmann::json &payload)
+      {
+        AppendVnextAudit(kind, run_id, payload);
+      };
+      deps.append_agent_audit = [](const nlohmann::json &settings,
+                                   const std::string &kind,
+                                   const nlohmann::json &payload)
+      {
+        AppendAgentAudit(settings, kind, payload);
+      };
+      deps.detach_deleted_pane = [main_window](const std::string &pane_id)
+      {
+        PostToUi([main_window, pane_id]()
+                 {
+          if (!main_window || !main_window->live_manager()) {
+            return;
+          }
+          std::string detach_err;
+          if (!main_window->live_manager()->Detach(pane_id, &detach_err) &&
+              !detach_err.empty()) {
+            spdlog::warn("vnext.node.delete detach fallback failed pane_id={} error={}",
+                         pane_id,
+                         detach_err);
+          } });
       };
       return deps;
     }
@@ -2962,6 +3016,16 @@ namespace aw
         return true;
       }
 
+      if (HandleAgentAuditQuery(
+              method,
+              params,
+              callback,
+              IpcAsyncDeps{is_query_canceled, forget_query_cancellation},
+              MakeAgentAuditHandlerDeps(main_window_)))
+      {
+        return true;
+      }
+
       if (method == "app.requestExit")
       {
         if (main_window_)
@@ -3820,7 +3884,7 @@ namespace aw
         return true;
       }
 
-      if (method == "vnext.getState" || method == "agent.getState")
+      if (method == "vnext.getState")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -3828,56 +3892,10 @@ namespace aw
           callback->Failure(409, "store worker not ready");
           return true;
         }
-        const bool is_agent_read = method == "agent.getState";
         const auto requested_workspace_id = params.value("workspace_id", "");
-        const bool requested_audit_read = params.value("audit_read", false);
-        const bool has_requested_audit_read = params.contains("audit_read");
-        auto future = worker->Post([requested_workspace_id, is_agent_read,
-                                    requested_audit_read, has_requested_audit_read](aw::store::StoreApi &api)
+        auto future = worker->Post([requested_workspace_id](aw::store::StoreApi &api)
                                    {
-        auto response = BuildVnextStateResponse(api, requested_workspace_id);
-        if (!response.ok || !is_agent_read) {
-          return response;
-        }
-
-        nlohmann::json payload;
-        try {
-          payload = util::ParseJsonStrict(response.payload);
-        } catch (...) {
-          return ErrorResponse(500, "agent.getState: invalid internal payload");
-        }
-        payload["agent_api_version"] = "v1";
-        payload["state_scope"] = "full";
-
-        const auto settings = LoadUiSettings();
-        const auto config = integrations::ParseAgentAuditConfig(settings);
-        const bool should_audit_read = has_requested_audit_read
-                                           ? requested_audit_read
-                                           : config.audit_state_reads;
-        if (should_audit_read) {
-          nlohmann::json audit_payload = nlohmann::json::object();
-          audit_payload["workspace_id"] =
-              payload.contains("workspace_id") ? payload.at("workspace_id")
-                                               : nlohmann::json(nullptr);
-          const auto node_count =
-              payload.contains("nodes") && payload.at("nodes").is_array()
-                  ? payload.at("nodes").size()
-                  : static_cast<size_t>(0);
-          const auto edge_count =
-              payload.contains("edges") && payload.at("edges").is_array()
-                  ? payload.at("edges").size()
-                  : static_cast<size_t>(0);
-          audit_payload["node_count"] = node_count;
-          audit_payload["edge_count"] = edge_count;
-          AppendAgentAudit(settings, "agent.state_read", audit_payload);
-        }
-
-        try {
-          response.payload = util::DumpCanonical(payload);
-        } catch (const std::exception& e) {
-          return ErrorResponse(500, e.what());
-        }
-        return response; });
+        return BuildVnextStateResponse(api, requested_workspace_id); });
         StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
@@ -3928,62 +3946,7 @@ namespace aw
         return true;
       }
 
-      if (method == "agent.subscribeEvents")
-      {
-        static std::atomic<uint64_t> g_agent_sub_seq{0};
-        const auto seq = ++g_agent_sub_seq;
-        const int64_t cursor = std::max<int64_t>(0, params.value("cursor", 0ll));
-        const int limit = params.value("limit", 100);
-        const bool has_include_user = params.contains("include_user_events");
-        const bool has_include_collab = params.contains("include_collab_events");
-        const bool include_user_override = params.value("include_user_events", false);
-        const bool include_collab_override = params.value("include_collab_events", false);
-
-        auto future = std::async(std::launch::async, [seq, cursor, limit,
-                                                      has_include_user, has_include_collab,
-                                                      include_user_override,
-                                                      include_collab_override]()
-                                 {
-          const auto settings = LoadUiSettings();
-          const auto config = integrations::ParseAgentAuditConfig(settings);
-
-          integrations::AgentEventReadOptions opts;
-          opts.cursor = cursor;
-          opts.limit = limit;
-          opts.include_agent = true;
-          opts.include_user = has_include_user ? include_user_override : config.audit_user_events;
-          opts.include_collab = has_include_collab ? include_collab_override
-                                                   : config.audit_collab_events;
-
-          std::vector<integrations::AgentAuditEvent> events;
-          int64_t next_cursor = cursor;
-          std::string err;
-          if (!integrations::ReadAuditEvents(config, opts, &events, &next_cursor, &err)) {
-            return ErrorResponse(500, err.empty() ? "agent.subscribeEvents failed" : err);
-          }
-
-          nlohmann::json resp;
-          resp["ok"] = true;
-          resp["agent_api_version"] = "v1";
-          resp["subscription_id"] = "agent_sub_" + std::to_string(seq);
-          resp["mode"] = "poll_jsonl_cursor";
-          resp["cursor"] = cursor;
-          resp["next_cursor"] = next_cursor;
-          resp["events"] = nlohmann::json::array();
-          for (const auto& event : events) {
-            resp["events"].push_back(nlohmann::json{
-                {"seq", event.seq},
-                {"entry", event.entry},
-            });
-          }
-          resp["audit_log_path"] = PathToUtf8(config.log_path);
-          resp["audit_log_user_managed"] = config.user_managed_path;
-          return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
-        return true;
-      }
-
-      if (method == "vnext.applyAction" || method == "agent.applyAction")
+      if (method == "vnext.applyAction")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -3997,22 +3960,16 @@ namespace aw
           return true;
         }
         const auto action = params.at("action");
-        const bool is_agent_action = method == "agent.applyAction";
-        const auto agent_id = params.value("agent_id", std::string("default-agent"));
-        auto *main_window = main_window_;
-        auto future = worker->Post([action, is_agent_action, agent_id, main_window](aw::store::StoreApi &api)
+        auto future = worker->Post([action](aw::store::StoreApi &api)
                                    {
         auto response = ApplyVnextAction(api, action);
         nlohmann::json vnext_payload = nlohmann::json::object();
-        vnext_payload["source_method"] = is_agent_action ? "agent.applyAction" : "vnext.applyAction";
+        vnext_payload["source_method"] = "vnext.applyAction";
         vnext_payload["action"] = action;
         vnext_payload["ok"] = response.ok;
         nlohmann::json response_payload = nlohmann::json::object();
         if (action.contains("correlation_id") && action.at("correlation_id").is_string()) {
           vnext_payload["correlation_id"] = action.at("correlation_id");
-        }
-        if (is_agent_action) {
-          vnext_payload["agent_id"] = agent_id;
         }
         if (response.ok) {
           try {
@@ -4028,249 +3985,9 @@ namespace aw
           vnext_payload["error_code"] = response.error_code;
           vnext_payload["error"] = response.error;
         }
-        AppendVnextAudit("vnext.action", is_agent_action ? "agent_api" : "vnext_api", vnext_payload);
-        if (is_agent_action) {
-          nlohmann::json audit_payload = nlohmann::json::object();
-          audit_payload["agent_id"] = agent_id;
-          audit_payload["action"] = action;
-          audit_payload["ok"] = response.ok;
-          if (vnext_payload.contains("correlation_id") && vnext_payload.at("correlation_id").is_string()) {
-            audit_payload["correlation_id"] = vnext_payload.at("correlation_id");
-          }
-          if (response.ok) {
-            try {
-              audit_payload["result"] = util::ParseJsonStrict(response.payload);
-            } catch (...) {
-              audit_payload["result"] = nlohmann::json::object();
-            }
-          } else {
-            audit_payload["error_code"] = response.error_code;
-            audit_payload["error"] = response.error;
-          }
-          AppendAgentAudit(LoadUiSettings(), "agent.action", audit_payload);
-        }
-        if (response.ok &&
-            action.value("type", std::string()) == "node.delete" &&
-            response_payload.is_object() &&
-            response_payload.contains("deleted_node") &&
-            response_payload.at("deleted_node").is_object()) {
-          const auto &deleted_node = response_payload.at("deleted_node");
-          const auto node_type = deleted_node.value("node_type", std::string());
-          const auto deleted_node_id = deleted_node.value("node_id", std::string());
-          if (node_type == "pane" && !deleted_node_id.empty()) {
-            PostToUi([main_window, deleted_node_id]() {
-              if (!main_window || !main_window->live_manager()) {
-                return;
-              }
-              std::string detach_err;
-              if (!main_window->live_manager()->Detach(deleted_node_id, &detach_err) &&
-                  !detach_err.empty()) {
-                spdlog::warn("vnext.node.delete detach fallback failed pane_id={} error={}",
-                             deleted_node_id,
-                             detach_err);
-              }
-            });
-          }
-        }
+        AppendVnextAudit("vnext.action", "vnext_api", vnext_payload);
         return response; });
         StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
-        return true;
-      }
-
-      if (method == "agent.replayActions")
-      {
-        auto worker = main_window_->store_worker();
-        if (!worker)
-        {
-          callback->Failure(409, "store worker not ready");
-          return true;
-        }
-        const int64_t from_cursor = std::max<int64_t>(0, params.value("from_cursor", 0ll));
-        const int limit = params.value("limit", 500);
-        const auto target_workspace_id = params.value("target_workspace_id", std::string());
-        auto future = worker->Post([from_cursor, limit, target_workspace_id](aw::store::StoreApi &api)
-                                   {
-          const auto settings = LoadUiSettings();
-          const auto config = integrations::ParseAgentAuditConfig(settings);
-
-          integrations::AgentEventReadOptions read_opts;
-          read_opts.cursor = from_cursor;
-          read_opts.limit = limit;
-          read_opts.include_agent = true;
-          read_opts.include_user = false;
-          read_opts.include_collab = false;
-
-          std::vector<integrations::AgentAuditEvent> events;
-          int64_t next_cursor = from_cursor;
-          std::string err;
-          if (!integrations::ReadAuditEvents(config, read_opts, &events, &next_cursor, &err)) {
-            return ErrorResponse(500, err.empty() ? "agent.replayActions failed to read log"
-                                                  : err);
-          }
-
-          integrations::ReplayIdMap id_map;
-          int applied = 0;
-          int failed = 0;
-          nlohmann::json failures = nlohmann::json::array();
-          for (const auto& event : events) {
-            if (!event.entry.is_object()) {
-              continue;
-            }
-            if (!event.entry.contains("kind") || !event.entry.at("kind").is_string()) {
-              continue;
-            }
-            if (event.entry.at("kind").get<std::string>() != "agent.action") {
-              continue;
-            }
-            const auto payload = event.entry.value("payload", nlohmann::json::object());
-            if (!payload.is_object() ||
-                !payload.contains("action") ||
-                !payload.at("action").is_object()) {
-              continue;
-            }
-
-            auto action = payload.at("action");
-            integrations::RewriteActionIdsForReplay(&action, id_map);
-            if (!target_workspace_id.empty() &&
-                action.contains("workspace_id") &&
-                action.at("workspace_id").is_string()) {
-              action["workspace_id"] = target_workspace_id;
-            }
-
-            const auto result = ApplyVnextAction(api, action);
-            if (!result.ok) {
-              failed += 1;
-              failures.push_back(nlohmann::json{
-                  {"seq", event.seq},
-                  {"error_code", result.error_code},
-                  {"error", result.error},
-              });
-              continue;
-            }
-            applied += 1;
-
-            nlohmann::json replay_result;
-            try {
-              replay_result = util::ParseJsonStrict(result.payload);
-            } catch (...) {
-              replay_result = nlohmann::json::object();
-            }
-            const auto source_result = payload.value("result", nlohmann::json::object());
-            const auto action_type = action.value("type", "");
-            if (action_type == "node.create" &&
-                source_result.is_object() &&
-                source_result.contains("node") &&
-                source_result.at("node").is_object() &&
-                source_result.at("node").contains("node_id") &&
-                source_result.at("node").at("node_id").is_string() &&
-                replay_result.contains("node") &&
-                replay_result.at("node").is_object() &&
-                replay_result.at("node").contains("node_id") &&
-                replay_result.at("node").at("node_id").is_string()) {
-              id_map.node_ids[source_result.at("node").at("node_id").get<std::string>()] =
-                  replay_result.at("node").at("node_id").get<std::string>();
-            }
-            if (action_type == "edge.create" &&
-                source_result.is_object() &&
-                source_result.contains("edge") &&
-                source_result.at("edge").is_object() &&
-                source_result.at("edge").contains("edge_id") &&
-                source_result.at("edge").at("edge_id").is_string() &&
-                replay_result.contains("edge") &&
-                replay_result.at("edge").is_object() &&
-                replay_result.at("edge").contains("edge_id") &&
-                replay_result.at("edge").at("edge_id").is_string()) {
-              id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
-                  replay_result.at("edge").at("edge_id").get<std::string>();
-            }
-          }
-
-          nlohmann::json resp;
-          resp["ok"] = true;
-          resp["agent_api_version"] = "v1";
-          resp["from_cursor"] = from_cursor;
-          resp["next_cursor"] = next_cursor;
-          resp["applied_count"] = applied;
-          resp["failed_count"] = failed;
-          resp["failures"] = failures;
-          resp["target_workspace_id"] =
-              target_workspace_id.empty() ? nlohmann::json(nullptr)
-                                          : nlohmann::json(target_workspace_id);
-          return OkResponse(resp); });
-        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
-        return true;
-      }
-
-      if (method == "agent.configureAudit")
-      {
-        auto settings = LoadUiSettings();
-        auto config = integrations::ParseAgentAuditConfig(settings);
-        if (params.contains("log_path"))
-        {
-          if (!params.at("log_path").is_string())
-          {
-            callback->Failure(400, "agent.configureAudit: log_path must be string");
-            return true;
-          }
-          const auto log_path_text = params.at("log_path").get<std::string>();
-          if (log_path_text.empty())
-          {
-            config.log_path = util::GetActionsLogPath();
-            config.user_managed_path = false;
-          }
-          else
-          {
-            config.log_path = util::Utf8ToPath(log_path_text);
-            config.user_managed_path = true;
-          }
-        }
-        if (params.contains("audit_state_reads"))
-        {
-          if (!params.at("audit_state_reads").is_boolean())
-          {
-            callback->Failure(400, "agent.configureAudit: audit_state_reads must be boolean");
-            return true;
-          }
-          config.audit_state_reads = params.at("audit_state_reads").get<bool>();
-        }
-        if (params.contains("audit_user_events"))
-        {
-          if (!params.at("audit_user_events").is_boolean())
-          {
-            callback->Failure(400, "agent.configureAudit: audit_user_events must be boolean");
-            return true;
-          }
-          config.audit_user_events = params.at("audit_user_events").get<bool>();
-        }
-        if (params.contains("audit_collab_events"))
-        {
-          if (!params.at("audit_collab_events").is_boolean())
-          {
-            callback->Failure(400, "agent.configureAudit: audit_collab_events must be boolean");
-            return true;
-          }
-          config.audit_collab_events = params.at("audit_collab_events").get<bool>();
-        }
-
-        integrations::ApplyAgentAuditConfigToSettings(config, &settings);
-        std::string err;
-        if (!WriteUiSettings(settings, &err))
-        {
-          callback->Failure(500, err.empty() ? "agent.configureAudit: failed to persist settings"
-                                             : err.c_str());
-          return true;
-        }
-
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["agent_api_version"] = "v1";
-        resp["audit_log_path"] = PathToUtf8(config.log_path);
-        resp["audit_log_user_managed"] = config.user_managed_path;
-        resp["audit_state_reads"] = config.audit_state_reads;
-        resp["audit_user_events"] = config.audit_user_events;
-        resp["audit_collab_events"] = config.audit_collab_events;
-        resp["gc_managed"] = !config.user_managed_path;
-        callback->Success(resp.dump());
         return true;
       }
 
