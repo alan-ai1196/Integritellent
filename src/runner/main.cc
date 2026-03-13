@@ -6684,6 +6684,10 @@ namespace aw::runner
       {
         fail(append_err.empty() ? "append agent.state_read (no-default persisted selected workspace) failed" : append_err);
       }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_requested_over_persisted_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default requested over persisted settings) failed" : append_err);
+      }
       if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_over_empty_string_agent_payload, &append_err))
       {
         fail(append_err.empty() ? "append agent.state_read (no-default missing requested over empty-string settings fallback) failed" : append_err);
@@ -6773,7 +6777,7 @@ namespace aw::runner
 
       integrations::AgentEventReadOptions state_read_opts;
       state_read_opts.cursor = 0;
-      state_read_opts.limit = 33;
+      state_read_opts.limit = 34;
       state_read_opts.include_agent = true;
       std::vector<integrations::AgentAuditEvent> state_read_events;
       int64_t state_read_next_cursor = 0;
@@ -7534,7 +7538,7 @@ namespace aw::runner
       {
         fail("agent state payload did not ignore missing requested workspace_id and fall back to default workspace");
       }
-      if (state_read_events.size() != 33)
+      if (state_read_events.size() != 34)
       {
         fail("agent.state_read audit override matrix produced unexpected event count");
       }
@@ -7567,6 +7571,7 @@ namespace aw::runner
           no_default_second_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
           no_default_second_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
           no_default_first_workspace.workspace_id,
           no_default_first_workspace.workspace_id,

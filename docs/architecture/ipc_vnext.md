@@ -140,6 +140,8 @@ the first workspace selected by the no-default fallback chain.
 If `ui_settings.json` supplies a valid persisted `last_workspace_id` in that same no-default
 workspace set, the read-audit payload should mirror that persisted-selected workspace before any
 first-workspace fallback is used.
+That same persisted-selection input still does not outrank an explicit valid `workspace_id`; the
+read-audit payload should keep mirroring the request-first workspace when both are present.
 If the caller instead points at an explicit `ui_settings.json` path that does not exist in that
 same no-default workspace set, the read-audit payload should stay on the first-workspace fallback
 rather than failing or synthesizing a selection.
