@@ -116,12 +116,15 @@ namespace aw
     }
     std::string GetEnvLower(const char* key)
     {
-      const char* v = std::getenv(key);
-      if (!v)
+      char* value = nullptr;
+      size_t len = 0;
+      if (_dupenv_s(&value, &len, key) != 0 || !value)
       {
         return "";
       }
-      return aw::util::ToLowerAscii(std::string(v));
+      std::string out = aw::util::ToLowerAscii(std::string(value));
+      free(value);
+      return out;
     }
 
     std::filesystem::path GetUiSettingsPathForStartup()

@@ -11,8 +11,12 @@
 namespace aw::util {
 
 std::filesystem::path Utf8ToPath(std::string_view s) {
-  // On Windows std::filesystem::path accepts UTF-8 via u8path.
-  return std::filesystem::u8path(s.begin(), s.end());
+  std::u8string utf8;
+  utf8.reserve(s.size());
+  for (char c : s) {
+    utf8.push_back(static_cast<char8_t>(c));
+  }
+  return std::filesystem::path(utf8);
 }
 
 std::string ToLowerAscii(std::string s) {

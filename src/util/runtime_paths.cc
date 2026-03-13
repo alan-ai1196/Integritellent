@@ -364,12 +364,23 @@ namespace aw::util
 
     std::filesystem::path ResolveAppDataBase()
     {
-      const wchar_t *appdata = _wgetenv(L"APPDATA");
-      if (!appdata || wcslen(appdata) == 0)
+      const DWORD required = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
+      if (required == 0)
       {
         return GetExePathPath().parent_path() / "appdata";
       }
-      return std::filesystem::path(appdata);
+      std::wstring buffer;
+      buffer.resize(required);
+      const DWORD written = GetEnvironmentVariableW(L"APPDATA", buffer.data(), required);
+      if (written == 0)
+      {
+        return GetExePathPath().parent_path() / "appdata";
+      }
+      if (!buffer.empty() && buffer.back() == L'\0')
+      {
+        buffer.pop_back();
+      }
+      return std::filesystem::path(buffer);
     }
 
     AppDataState ComputeAppDataState(const std::filesystem::path &base)

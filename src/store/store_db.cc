@@ -714,6 +714,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
   bool StoreDb::ApplyMigration(int version, const char *name, const std::string &sql,
                                std::string *error)
   {
+    (void)name;
     if (!ExecSql(db_, "BEGIN IMMEDIATE;", error))
     {
       return false;

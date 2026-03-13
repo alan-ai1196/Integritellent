@@ -3249,13 +3249,13 @@ namespace aw
         return "";
       };
 
-      const std::string pane_id = GetStrParam("pane_id");
-      const std::string tab_id = GetStrParam("tab_id");
+      const std::string requested_pane_id = GetStrParam("pane_id");
+      const std::string requested_tab_id = GetStrParam("tab_id");
 
       if (method == "live.attach" || method == "live.detach" || method == "live.setBounds" ||
           method == "live.navigate" || method == "desktop.focusPane")
       {
-        spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, pane_id, tab_id);
+        spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, requested_pane_id, requested_tab_id);
       }
 
       if (method == "ping")
