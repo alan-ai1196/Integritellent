@@ -151,6 +151,10 @@ add_executable(Integritellent WIN32
   src/app/workspace_layout.h
   src/app/cef/client_app.cc
   src/app/cef/client_handler.cc
+  src/app/cef/ipc_env_handler.cc
+  src/app/cef/ipc_env_handler.h
+  src/app/cef/ipc_handler_support.cc
+  src/app/cef/ipc_handler_support.h
   src/app/cef/ipc_settings_plugin_storage_handler.cc
   src/app/cef/ipc_settings_plugin_storage_handler.h
   src/app/cef/scheme_handler.cc
