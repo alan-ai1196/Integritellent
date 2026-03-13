@@ -14,10 +14,49 @@ $sharedGlobs = @(
   "--glob", "!.git/**"
 )
 
-function Invoke-RipgrepPatterns {
+function Get-TargetFiles {
+  $files = @()
+  foreach ($target in $targets) {
+    if (-not (Test-Path $target)) {
+      continue
+    }
+    $files += Get-ChildItem -Path $target -Recurse -File -ErrorAction SilentlyContinue |
+      Where-Object {
+        $path = $_.FullName.Replace('\', '/')
+        $path -notmatch '/apps/ui/dist/' -and
+        $path -notmatch '/out/' -and
+        $path -notmatch '/docs/' -and
+        $path -notmatch '/\.git/'
+      }
+  }
+  return $files
+}
+
+function Invoke-SelectStringPatterns {
   param(
     [string[]]$Patterns
   )
+
+  $regex = ($Patterns | ForEach-Object { "(?:$_)" }) -join "|"
+  $matches = @()
+  foreach ($file in Get-TargetFiles) {
+    $fileMatches = Select-String -Path $file.FullName -Pattern $regex -AllMatches -CaseSensitive -ErrorAction SilentlyContinue
+    foreach ($match in $fileMatches) {
+      $matches += "{0}:{1}:{2}" -f $match.Path, $match.LineNumber, $match.Line.Trim()
+    }
+  }
+  return $matches
+}
+
+function Invoke-PatternSearch {
+  param(
+    [string[]]$Patterns
+  )
+
+  $rg = Get-Command rg -ErrorAction SilentlyContinue
+  if (-not $rg) {
+    return @(Invoke-SelectStringPatterns -Patterns $Patterns)
+  }
 
   $rgArgs = @("-n", "-S")
   foreach ($pattern in $Patterns) {
@@ -26,7 +65,7 @@ function Invoke-RipgrepPatterns {
   $rgArgs += $targets
   $rgArgs += $sharedGlobs
 
-  $matches = & rg @rgArgs
+  $matches = & $rg.Source @rgArgs
   $exit = $LASTEXITCODE
   if ($exit -gt 1) {
     throw "rg execution failed with exit code $exit"
@@ -56,7 +95,7 @@ $inventoryPatterns = @(
 )
 
 if ($InventoryOnly) {
-  $inventoryMatches = Invoke-RipgrepPatterns -Patterns $inventoryPatterns
+  $inventoryMatches = Invoke-PatternSearch -Patterns $inventoryPatterns
   $reportLines = @()
   $reportLines += "legacy_desktop_write_path_inventory"
   $reportLines += "generated_at=$(Get-Date -Format o)"
@@ -88,7 +127,7 @@ if ($InventoryOnly) {
 }
 
 if ($EnforceDesktopWritePaths) {
-  $inventoryMatches = Invoke-RipgrepPatterns -Patterns $inventoryPatterns
+  $inventoryMatches = Invoke-PatternSearch -Patterns $inventoryPatterns
   if ($inventoryMatches.Count -gt 0) {
     Write-Host "Legacy desktop write paths found:"
     Write-Host ($inventoryMatches -join [Environment]::NewLine)
@@ -99,7 +138,7 @@ if ($EnforceDesktopWritePaths) {
   exit 0
 }
 
-$matches = Invoke-RipgrepPatterns -Patterns $gatePatterns
+$matches = Invoke-PatternSearch -Patterns $gatePatterns
 if ($matches.Count -gt 0) {
   Write-Host "Legacy API symbols found:"
   Write-Host ($matches -join [Environment]::NewLine)
