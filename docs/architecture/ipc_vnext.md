@@ -137,6 +137,9 @@ in populated workspace sets; the agent wrapper should not introduce different se
  request overrides settings, otherwise the persisted `audit_state_reads` default is used.
 When no default workspace exists and the read omits `workspace_id`, that audit payload should log
 the first workspace selected by the no-default fallback chain.
+If `ui_settings.json` supplies a valid persisted `last_workspace_id` in that same no-default
+workspace set, the read-audit payload should mirror that persisted-selected workspace before any
+first-workspace fallback is used.
 When no default workspace exists and an explicit `workspace_id` fails to resolve, that audit
 payload should follow the same first-workspace fallback as the returned state.
 If that no-default populated read instead carries a valid explicit `workspace_id`, the read-audit
