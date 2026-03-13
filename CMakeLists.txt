@@ -151,6 +151,8 @@ add_executable(Integritellent WIN32
   src/app/workspace_layout.h
   src/app/cef/client_app.cc
   src/app/cef/client_handler.cc
+  src/app/cef/ipc_desktop_graph_handler.cc
+  src/app/cef/ipc_desktop_graph_handler.h
   src/app/cef/ipc_agent_audit_handler.cc
   src/app/cef/ipc_agent_audit_handler.h
   src/app/cef/ipc_collab_handler.cc
