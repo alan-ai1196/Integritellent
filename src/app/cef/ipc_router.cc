@@ -2,6 +2,7 @@
 #include "app/cef/ipc_collab_handler.h"
 #include "app/cef/ipc_desktop_graph_handler.h"
 #include "app/cef/ipc_env_handler.h"
+#include "app/cef/ipc_live_browser_handler.h"
 #include "app/cef/ipc_agent_audit_handler.h"
 #include "app/cef/ipc_handler_support.h"
 #include "app/cef/ipc_settings_plugin_storage_handler.h"
@@ -573,6 +574,29 @@ namespace aw
                                    const nlohmann::json &payload)
       {
         AppendVnextAudit(kind, run_id, payload);
+      };
+      return deps;
+    }
+
+    LiveBrowserHandlerDeps MakeLiveBrowserHandlerDeps(MainWindow *main_window)
+    {
+      LiveBrowserHandlerDeps deps;
+      deps.main_window = main_window;
+      deps.load_ui_settings = []()
+      {
+        return LoadUiSettings();
+      };
+      deps.is_storage_degraded_mode = [](const nlohmann::json &settings)
+      {
+        return IsStorageDegradedMode(settings);
+      };
+      deps.post_to_ui = [](std::function<void()> fn)
+      {
+        PostToUi(std::move(fn));
+      };
+      deps.post_delayed_to_ui = [](int delay_ms, std::function<void()> fn)
+      {
+        PostDelayedToUi(delay_ms, std::move(fn));
       };
       return deps;
     }
@@ -3070,6 +3094,11 @@ namespace aw
         return true;
       }
 
+      if (HandleLiveBrowserQuery(method, params, ipc_seq, callback, MakeLiveBrowserHandlerDeps(main_window_)))
+      {
+        return true;
+      }
+
       if (method == "app.requestExit")
       {
         if (main_window_)
@@ -3237,471 +3266,6 @@ namespace aw
         return true;
       }
 
-      if (method == "openUrl")
-      {
-        const auto url = params.value("url", "");
-        if (url.empty())
-        {
-          callback->Failure(400, "openUrl: missing params.url");
-          return true;
-        }
-        main_window_->LoadUrlInWebPanel(url);
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "live.getState")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.getState: live manager unavailable");
-          return true;
-        }
-        nlohmann::json resp;
-        resp["ok"] = true;
-        const auto pane_id = params.value("pane_id", "");
-        if (!pane_id.empty())
-        {
-          const auto state = main_window_->live_manager()->GetState(pane_id);
-          if (!state)
-          {
-            callback->Failure(404, "live.getState: pane not attached");
-            return true;
-          }
-          resp["state"] = LivePaneStateToJson(*state);
-        }
-        else
-        {
-          resp["states"] = nlohmann::json::array();
-          const auto states = main_window_->live_manager()->GetStates();
-          for (const auto &state : states)
-          {
-            resp["states"].push_back(LivePaneStateToJson(state));
-          }
-        }
-        callback->Success(resp.dump());
-        return true;
-      }
-
-      if (method == "live.attach")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.attach: live manager unavailable");
-          return true;
-        }
-        const auto pane_id = params.value("pane_id", "");
-        const auto tab_id = params.value("tab_id", "");
-        CefRect bounds;
-        std::string err;
-        if (!ParseLiveBounds(params, &bounds, &err))
-        {
-          callback->Failure(400, std::string("live.attach: ") + err);
-          return true;
-        }
-        if (!pane_id.empty() && g_deleted_panes.count(pane_id))
-        {
-          callback->Failure(410, "live.attach blocked: pane deleted");
-          return true;
-        }
-        if (!tab_id.empty() && g_deleted_tabs.count(tab_id))
-        {
-          callback->Failure(410, "live.attach blocked: tab deleted");
-          return true;
-        }
-        if (!pane_id.empty() && IsDetachBlocked(pane_id))
-        {
-          callback->Failure(409, "live.attach blocked: recently detached");
-          return true;
-        }
-
-        auto worker = main_window_->store_worker();
-        auto future = std::async(std::launch::async,
-                                 [main_window = main_window_, worker, pane_id, tab_id, bounds]()
-                                 {
-                                   std::string resolved_env_id = "env_default";
-                                   if (worker && !pane_id.empty())
-                                   {
-                                     auto env_future = worker->Post([pane_id](store::StoreApi &api)
-                                                                    {
-              std::string err;
-              const auto binding = api.GetPaneEnvironmentBinding(pane_id, &err);
-              if (binding && !binding->env_id.empty())
-              {
-                return binding->env_id;
-              }
-              std::vector<store::EnvironmentRow> envs;
-              if (api.ListEnvironments(&envs, &err))
-              {
-                for (const auto &env : envs)
-                {
-                  if (env.is_default)
-                  {
-                    return env.env_id;
-                  }
-                }
-                if (!envs.empty())
-                {
-                  return envs.front().env_id;
-                }
-              }
-              return std::string("env_default"); });
-                                     resolved_env_id = env_future.get();
-                                   }
-
-                                   auto ui_promise = std::make_shared<std::promise<IpcResponse>>();
-                                   auto ui_future = ui_promise->get_future();
-                                   PostToUi([main_window, ui_promise, pane_id, tab_id, bounds, resolved_env_id]() mutable
-                                            {
-            IpcResponse resp;
-            std::string attach_err;
-            if (!main_window || !main_window->live_manager())
-            {
-              resp = ErrorResponse(500, "live.attach: live manager unavailable");
-            }
-            else if (!main_window->live_manager()->Attach(
-                         pane_id, tab_id, resolved_env_id, bounds, &attach_err))
-            {
-              resp = ErrorResponse(500, attach_err.empty() ? "live.attach failed" : attach_err);
-            }
-            else
-            {
-              nlohmann::json payload;
-              payload["ok"] = true;
-              const auto state = main_window->live_manager()->GetState(pane_id);
-              if (state)
-              {
-                payload["state"] = LivePaneStateToJson(*state);
-              }
-              resp = OkResponse(payload);
-            }
-            ui_promise->set_value(std::move(resp)); });
-                                   return ui_future.get();
-                                 });
-        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
-        spdlog::info("ipc#{} SOURCE live.attach pane_id={} tab_id={}", ipc_seq, pane_id, tab_id);
-        return true;
-      }
-
-      if (method == "live.setBounds")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.setBounds: live manager unavailable");
-          return true;
-        }
-        const auto pane_id = params.value("pane_id", "");
-        if (pane_id.empty())
-        {
-          callback->Failure(400, "live.setBounds: missing pane_id");
-          return true;
-        }
-        CefRect bounds;
-        std::string err;
-        if (!ParseLiveBounds(params, &bounds, &err))
-        {
-          callback->Failure(400, std::string("live.setBounds: ") + err);
-          return true;
-        }
-        const bool visible = params.value("visible", true);
-        if (!main_window_->live_manager()->SetBounds(pane_id, bounds, visible, &err))
-        {
-          callback->Failure(500, err.empty() ? "live.setBounds failed" : err);
-          return true;
-        }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "live.detach")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.detach: live manager unavailable");
-          return true;
-        }
-        const auto pane_id = params.value("pane_id", "");
-        if (pane_id.empty())
-        {
-          callback->Failure(400, "live.detach: missing pane_id");
-          return true;
-        }
-        std::string err;
-        // 2 秒内禁止立即复活（避免 detach 后 UI 又马上 attach）
-        if (!pane_id.empty())
-        {
-          g_detach_block_until[pane_id] = Now() + std::chrono::seconds(2);
-        }
-
-        if (!main_window_->live_manager()->Detach(pane_id, &err))
-        {
-          callback->Failure(500, err.empty() ? "live.detach failed" : err);
-          return true;
-        }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        spdlog::info("ipc#{} SOURCE live.detach pane_id={}", ipc_seq, pane_id);
-        return true;
-      }
-
-      if (method == "live.navigate")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.navigate: live manager unavailable");
-          return true;
-        }
-        const auto pane_id = params.value("pane_id", "");
-        if (pane_id.empty())
-        {
-          callback->Failure(400, "live.navigate: missing pane_id");
-          return true;
-        }
-        const auto url = params.value("url", "");
-        if (url.empty())
-        {
-          callback->Failure(400, "live.navigate: missing url");
-          return true;
-        }
-        std::string err;
-        if (!main_window_->live_manager()->Navigate(pane_id, url, &err))
-        {
-          callback->Failure(500, err.empty() ? "live.navigate failed" : err);
-          return true;
-        }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "live.back")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.back: live manager unavailable");
-          return true;
-        }
-        const auto pane_id = params.value("pane_id", "");
-        if (pane_id.empty())
-        {
-          callback->Failure(400, "live.back: missing pane_id");
-          return true;
-        }
-        std::string err;
-        if (!main_window_->live_manager()->Back(pane_id, &err))
-        {
-          callback->Failure(500, err.empty() ? "live.back failed" : err);
-          return true;
-        }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "live.forward")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.forward: live manager unavailable");
-          return true;
-        }
-        const auto pane_id = params.value("pane_id", "");
-        if (pane_id.empty())
-        {
-          callback->Failure(400, "live.forward: missing pane_id");
-          return true;
-        }
-        std::string err;
-        if (!main_window_->live_manager()->Forward(pane_id, &err))
-        {
-          callback->Failure(500, err.empty() ? "live.forward failed" : err);
-          return true;
-        }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "live.reload")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.reload: live manager unavailable");
-          return true;
-        }
-        const auto pane_id = params.value("pane_id", "");
-        if (pane_id.empty())
-        {
-          callback->Failure(400, "live.reload: missing pane_id");
-          return true;
-        }
-        std::string err;
-        if (!main_window_->live_manager()->Reload(pane_id, &err))
-        {
-          callback->Failure(500, err.empty() ? "live.reload failed" : err);
-          return true;
-        }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "live.stop")
-      {
-        if (!main_window_->live_manager())
-        {
-          callback->Failure(500, "live.stop: live manager unavailable");
-          return true;
-        }
-        const auto pane_id = params.value("pane_id", "");
-        if (pane_id.empty())
-        {
-          callback->Failure(400, "live.stop: missing pane_id");
-          return true;
-        }
-        std::string err;
-        if (!main_window_->live_manager()->Stop(pane_id, &err))
-        {
-          callback->Failure(500, err.empty() ? "live.stop failed" : err);
-          return true;
-        }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "live.restoreScroll")
-      {
-        const auto pane_id = params.value("pane_id", "");
-        if (pane_id.empty())
-        {
-          callback->Failure(400, "live.restoreScroll: missing pane_id");
-          return true;
-        }
-        const auto devtools = GetLiveDevTools(main_window_, pane_id);
-        const auto state = main_window_->live_manager()
-                               ? main_window_->live_manager()->GetState(pane_id)
-                               : std::nullopt;
-        if (!devtools || !state || !state->attached)
-        {
-          callback->Failure(409, "live.restoreScroll: live pane unavailable");
-          return true;
-        }
-        const bool has_scroll_y =
-            params.contains("scroll_y") && params.at("scroll_y").is_number();
-        const bool has_ratio =
-            params.contains("scroll_ratio") && params.at("scroll_ratio").is_number();
-        if (!has_scroll_y && !has_ratio)
-        {
-          callback->Failure(400, "live.restoreScroll: missing scroll_y or scroll_ratio");
-          return true;
-        }
-        const double scroll_y = params.value("scroll_y", 0.0);
-        const double scroll_ratio = params.value("scroll_ratio", 0.0);
-        const int timeout_ms = params.value("timeout_ms", 3000);
-
-        nlohmann::json p;
-        if (has_scroll_y)
-        {
-          p["expression"] =
-              "(() => { const y=" + std::to_string(scroll_y) +
-              "; window.scrollTo(0, y); return {y: window.scrollY, h: document.documentElement.scrollHeight, vh: window.innerHeight}; })()";
-        }
-        else
-        {
-          p["expression"] =
-              "(() => { const ratio=" + std::to_string(scroll_ratio) +
-              "; const h=document.documentElement.scrollHeight; const vh=window.innerHeight || 1; const y=Math.max(0, (h - vh) * ratio); window.scrollTo(0, y); return {y, h, vh}; })()";
-        }
-        p["returnByValue"] = true;
-        p["awaitPromise"] = true;
-
-        auto done = std::make_shared<bool>(false);
-        PostDelayedToUi(timeout_ms, [callback, done]()
-                        {
-          if (*done) {
-            return;
-          }
-          *done = true;
-          callback->Failure(504, "live.restoreScroll timed out"); });
-
-        devtools->Execute(
-            "Runtime.evaluate", p,
-            [callback, done](bool ok, const nlohmann::json &, const std::string &error)
-            {
-              if (*done)
-              {
-                return;
-              }
-              *done = true;
-              if (!ok)
-              {
-                callback->Failure(500, error.empty() ? "scroll restore failed" : error.c_str());
-                return;
-              }
-              callback->Success(nlohmann::json({{"ok", true}, {"scrolled", true}}).dump());
-            });
-        return true;
-      }
-
-      if (method == "offline.cacheNow")
-      {
-        if (IsStorageDegradedMode(LoadUiSettings()))
-        {
-          callback->Failure(409, "offline.cacheNow blocked: storage governance degraded mode");
-          return true;
-        }
-        auto manager = main_window_->offline_cache_manager();
-        if (!manager)
-        {
-          callback->Failure(409, "offline.cacheNow: manager unavailable");
-          return true;
-        }
-        const auto workspace_id = params.value("workspace_id", "");
-        const auto tab_id = params.value("tab_id", "");
-        auto pane_id = params.value("pane_id", "");
-        if (workspace_id.empty() || tab_id.empty())
-        {
-          callback->Failure(400, "offline.cacheNow: missing workspace_id/tab_id");
-          return true;
-        }
-        if (pane_id.empty())
-        {
-          pane_id = SelectLivePaneId(main_window_, params);
-        }
-        if (pane_id.empty())
-        {
-          callback->Failure(409, "offline.cacheNow: pane_id unavailable");
-          return true;
-        }
-        aw::app::OfflineCacheRequest req;
-        req.workspace_id = workspace_id;
-        req.tab_id = tab_id;
-        req.pane_id = pane_id;
-        req.url = params.value("url", "");
-        req.reason = params.value("reason", "manual");
-        req.capture_scroll = params.value("capture_scroll", true);
-        req.capture_mhtml = params.value("capture_mhtml", true);
-        req.capture_screenshot = params.value("capture_screenshot", true);
-        req.max_mhtml_mb = params.value("max_mhtml_mb", 50);
-        const auto op_id = manager->Enqueue(req);
-        callback->Success(nlohmann::json({{"ok", true}, {"op_id", op_id}}).dump());
-        return true;
-      }
-
-      if (method == "offline.cancel")
-      {
-        auto manager = main_window_->offline_cache_manager();
-        if (!manager)
-        {
-          callback->Failure(409, "offline.cancel: manager unavailable");
-          return true;
-        }
-        const auto op_id = params.value("op_id", "");
-        if (op_id.empty())
-        {
-          callback->Failure(400, "offline.cancel: missing op_id");
-          return true;
-        }
-        const bool canceled = manager->Cancel(op_id);
-        callback->Success(nlohmann::json({{"ok", true}, {"canceled", canceled}}).dump());
-        return true;
-      }
-
       if (method == "shell.pickFolder")
       {
         const auto title = params.value("title", "Select Folder");
@@ -3817,59 +3381,6 @@ namespace aw
           return true;
         }
         callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "getSnapshot" || method == "listInteractables")
-      {
-        const auto pane_id = SelectLivePaneId(main_window_, params);
-        const auto web = GetLiveBrowser(main_window_, pane_id);
-        const auto devtools = GetLiveDevTools(main_window_, pane_id);
-        if (!web || !devtools)
-        {
-          callback->Failure(409, "web browser not ready");
-          return true;
-        }
-
-        const std::string current_url = web->GetMainFrame()->GetURL().ToString();
-        std::string title;
-        if (main_window_->live_manager())
-        {
-          const auto state = main_window_->live_manager()->GetState(pane_id);
-          if (state)
-          {
-            title = state->title;
-          }
-        }
-
-        devtools->Execute(
-            "Accessibility.getFullAXTree", nlohmann::json::object(),
-            [callback, method, current_url, title](bool ok, const nlohmann::json &payload,
-                                                   const std::string &error)
-            {
-              if (!ok)
-              {
-                callback->Failure(500, error.c_str());
-                return;
-              }
-
-              const auto snapshot = bridge::BuildSnapshotFromAxTree(current_url, title, payload);
-              nlohmann::json resp;
-              resp["ok"] = true;
-              resp["url"] = snapshot.url;
-              resp["origin"] = snapshot.origin;
-              resp["title"] = snapshot.title;
-              resp["ax_tree_hash"] = snapshot.ax_tree_hash;
-              if (method == "listInteractables")
-              {
-                resp["interactables"] = snapshot.interactables;
-              }
-              else
-              {
-                resp["snapshot"] = snapshot;
-              }
-              callback->Success(resp.dump());
-            });
         return true;
       }
 
