@@ -143,6 +143,9 @@ first-workspace fallback is used.
 If the caller instead points at an explicit `ui_settings.json` path that does not exist in that
 same no-default workspace set, the read-audit payload should stay on the first-workspace fallback
 rather than failing or synthesizing a selection.
+If that same no-default read also carries a valid explicit `workspace_id`, the read-audit payload
+should still mirror that request-first selection even though the settings path itself does not
+exist.
 When no default workspace exists and an explicit `workspace_id` fails to resolve, that audit
 payload should follow the same first-workspace fallback as the returned state.
 If that no-default populated read instead carries a valid explicit `workspace_id`, the read-audit
