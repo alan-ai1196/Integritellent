@@ -151,6 +151,8 @@ add_executable(Integritellent WIN32
   src/app/workspace_layout.h
   src/app/cef/client_app.cc
   src/app/cef/client_handler.cc
+  src/app/cef/ipc_settings_plugin_storage_handler.cc
+  src/app/cef/ipc_settings_plugin_storage_handler.h
   src/app/cef/scheme_handler.cc
   src/app/cef/ipc_router.cc
   src/bridge/devtools_client.cc

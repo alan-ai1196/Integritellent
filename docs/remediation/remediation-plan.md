@@ -86,6 +86,7 @@ Deliverables:
 Deliverables:
 - capability handlers for desktop graph, live panes, env, share/snapshot, governance, plugin, agent/audit, collab, workspace/settings
 - reduced `ipc_router.cc`
+- first extracted seam landed on settings/plugin/storage via a dedicated handler module so `ipc_router.cc` now delegates that capability family instead of inlining it
 
 ### R4 — split React shell
 
@@ -126,7 +127,7 @@ Deliverables:
 
 - `src/app/win/main_window.cc` already follows the right close direction: UI-thread routing, `TryCloseBrowser()`, `OnBrowserBeforeClose`, per-env `CefRequestContext` cache roots, and explicit browser ownership handoff to `LiveBrowserManager`.
 - `src/app/live_browser_manager.cc` owns live pane attach/detach state; UI still sequences much of the pane lifecycle, but native `node.delete` now includes a defensive detach fallback for deleted pane nodes.
-- `src/app/cef/ipc_router.cc` still combines desktop legacy CRUD, vnext actions, live pane control, snapshot/share, env, plugin, agent, collab, settings, storage, and diagnostics in one file.
+- `src/app/cef/ipc_router.cc` still combines many domains, but the first R3 extraction has moved settings/plugin/storage handling into `src/app/cef/ipc_settings_plugin_storage_handler.cc`, establishing the capability-handler pattern without touching `MainWindow` lifecycle ownership.
 
 ### Store / DB
 
