@@ -74,12 +74,34 @@ std::optional<std::filesystem::path> TryCanonicalize(const std::filesystem::path
 
 bool IsPathWithinRoot(const std::filesystem::path& path,
                       const std::filesystem::path& root) {
-  auto p = path;
-  auto r = root;
-  p.make_preferred();
-  r.make_preferred();
-  const auto p_str = p.wstring();
-  const auto r_str = r.wstring();
+  auto normalize = [](const std::filesystem::path& input) {
+    std::error_code ec;
+    auto value = std::filesystem::weakly_canonical(input, ec);
+    if (ec) {
+      ec.clear();
+      value = std::filesystem::absolute(input, ec);
+      if (ec) {
+        value = input;
+      }
+    }
+    value.make_preferred();
+    auto text = value.wstring();
+    // Normalize Win32 verbatim prefixes so canonicalized and non-canonicalized
+    // paths compare consistently on GitHub Actions runners.
+    constexpr std::wstring_view verbatim_prefix = L"\\\\?\\";
+    constexpr std::wstring_view unc_prefix = L"UNC\\";
+    if (text.rfind(verbatim_prefix, 0) == 0) {
+      text.erase(0, verbatim_prefix.size());
+      if (text.rfind(unc_prefix, 0) == 0) {
+        text.erase(0, unc_prefix.size());
+        text.insert(0, L"\\\\");
+      }
+    }
+    return text;
+  };
+
+  const auto p_str = normalize(path);
+  const auto r_str = normalize(root);
   if (p_str.size() < r_str.size()) {
     return false;
   }
