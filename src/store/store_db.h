@@ -45,6 +45,7 @@ namespace aw::store
     bool RunMigrations(std::string *error);
     bool ApplyMigration(int version, const char *name, const std::string &sql,
                         std::string *error);
+    bool HasSchemaVersion(int version, bool *out, std::string *error) const;
     bool InsertSchemaVersion(int version, std::string *error);
     int CurrentSchemaVersion(std::string *error) const;
     bool BackupCorruptDb(std::string *error);
