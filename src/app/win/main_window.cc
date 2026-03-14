@@ -957,6 +957,14 @@ namespace aw
         }
       }
 
+      std::vector<store::DesktopNodeRow> nodes;
+      if (!api.ListDesktopNodes(workspace.workspace_id, &nodes, &err))
+      {
+        spdlog::warn("SingleInstance persist: ListDesktopNodes failed: {}",
+                     err.empty() ? "unknown" : err);
+        return;
+      }
+
       nlohmann::json prefs = nlohmann::json::object();
       if (workspace.ui_prefs_json)
       {
@@ -973,53 +981,146 @@ namespace aw
         }
       }
 
-      std::string active_tab_id = prefs.value("active_tab_id", "");
-      if (!active_tab_id.empty())
+      auto logical_tab_id_for = [](const store::DesktopNodeRow &node)
       {
-        const auto tab = api.GetTab(active_tab_id, &err);
-        if (!tab || tab->workspace_id != workspace.workspace_id)
+        if (node.source_tab_id && !node.source_tab_id->empty())
         {
-          active_tab_id.clear();
+          return *node.source_tab_id;
+        }
+        return node.node_id;
+      };
+
+      auto node_order = [](const store::DesktopNodeRow &a, const store::DesktopNodeRow &b)
+      {
+        if (a.is_focused != b.is_focused)
+        {
+          return a.is_focused && !b.is_focused;
+        }
+        if (a.state != b.state)
+        {
+          return a.state == "open" && b.state != "open";
+        }
+        if (a.z_index != b.z_index)
+        {
+          return a.z_index > b.z_index;
+        }
+        return a.updated_at_ms > b.updated_at_ms;
+      };
+
+      const std::string preferred_tab_id = prefs.value("active_tab_id", "");
+      std::sort(nodes.begin(), nodes.end(), node_order);
+
+      store::DesktopNodeRow *target_node = nullptr;
+      for (auto &node : nodes)
+      {
+        if (node.node_type != "pane" || node.state != "open")
+        {
+          continue;
+        }
+        if (!preferred_tab_id.empty() && logical_tab_id_for(node) == preferred_tab_id)
+        {
+          target_node = &node;
+          break;
+        }
+      }
+      if (!target_node)
+      {
+        for (auto &node : nodes)
+        {
+          if (node.node_type != "pane" || node.state != "open")
+          {
+            continue;
+          }
+          target_node = &node;
+          break;
         }
       }
 
-      if (active_tab_id.empty())
+      std::string active_tab_id = preferred_tab_id;
+      std::string target_node_id;
+      if (target_node)
       {
-        std::vector<store::TabRow> tabs;
-        if (api.ListTabs(workspace.workspace_id, &tabs, &err) && !tabs.empty())
+        target_node->url = url;
+        if (!target_node->title || target_node->title->empty())
         {
-          active_tab_id = tabs.front().tab_id;
+          target_node->title = "New tab";
         }
-      }
-
-      if (active_tab_id.empty())
-      {
-        store::TabRow tab;
-        if (!api.CreateTab(workspace.workspace_id, "New tab", url, "#94a3b8",
-                           "unloaded", std::nullopt, std::nullopt, &tab, &err))
+        if (!target_node->color || target_node->color->empty())
         {
-          spdlog::warn("SingleInstance persist: CreateTab failed: {}",
+          target_node->color = "#94a3b8";
+        }
+        if (!target_node->resume_state || target_node->resume_state->empty())
+        {
+          target_node->resume_state = "unloaded";
+        }
+        target_node->state = "open";
+        target_node->is_focused = true;
+        target_node->updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(*target_node, &err))
+        {
+          spdlog::warn("SingleInstance persist: UpsertDesktopNodeRow failed: {}",
                        err.empty() ? "unknown" : err);
           return;
         }
-        active_tab_id = tab.tab_id;
+        target_node_id = target_node->node_id;
+        active_tab_id = logical_tab_id_for(*target_node);
       }
       else
       {
-        auto tab = api.GetTab(active_tab_id, &err);
-        if (tab)
+        std::optional<std::string> source_tab_id;
+        if (!active_tab_id.empty())
         {
-          tab->url_last = url;
-          if (tab->title_last.empty())
+          source_tab_id = active_tab_id;
+        }
+        else
+        {
+          for (const auto &node : nodes)
           {
-            tab->title_last = "New tab";
-          }
-          if (!api.UpsertTabRow(*tab, &err))
-          {
-            spdlog::warn("SingleInstance persist: UpsertTabRow failed: {}",
-                         err.empty() ? "unknown" : err);
+            if (node.node_type != "pane")
+            {
+              continue;
+            }
+            active_tab_id = logical_tab_id_for(node);
+            source_tab_id = active_tab_id;
+            break;
           }
         }
+
+        store::DesktopNodeRow created;
+        if (!api.CreateDesktopNode(workspace.workspace_id,
+                                   "pane",
+                                   "open",
+                                   std::optional<std::string>("New tab"),
+                                   std::optional<std::string>(url),
+                                   std::nullopt,
+                                   std::optional<std::string>("#94a3b8"),
+                                   false,
+                                   std::optional<std::string>("unloaded"),
+                                   std::nullopt,
+                                   std::nullopt,
+                                   std::nullopt,
+                                   40.0,
+                                   40.0,
+                                   420.0,
+                                   280.0,
+                                   std::nullopt,
+                                   true,
+                                   source_tab_id,
+                                   &created,
+                                   &err))
+        {
+          spdlog::warn("SingleInstance persist: CreateDesktopNode failed: {}",
+                       err.empty() ? "unknown" : err);
+          return;
+        }
+        target_node_id = created.node_id;
+        active_tab_id = logical_tab_id_for(created);
+      }
+
+      if (!api.FocusDesktopNode(workspace.workspace_id, target_node_id, &err))
+      {
+        spdlog::warn("SingleInstance persist: FocusDesktopNode failed: {}",
+                     err.empty() ? "unknown" : err);
       }
 
       prefs["active_tab_id"] = active_tab_id;
@@ -1030,41 +1131,6 @@ namespace aw
       {
         spdlog::warn("SingleInstance persist: UpsertWorkspace failed: {}",
                      err.empty() ? "unknown" : err);
-      }
-
-      std::vector<store::PaneRow> panes;
-      std::string pane_id;
-      if (api.ListPanes(workspace.workspace_id, &panes, &err))
-      {
-        for (const auto &pane : panes)
-        {
-          if (pane.tab_id == active_tab_id)
-          {
-            pane_id = pane.pane_id;
-            break;
-          }
-        }
-      }
-      if (pane_id.empty())
-      {
-        store::PaneRow pane;
-        if (api.CreatePane(workspace.workspace_id, active_tab_id, 40, 40, 420, 280,
-                           std::nullopt, true, &pane, &err))
-        {
-          pane_id = pane.pane_id;
-        }
-        else
-        {
-          spdlog::warn("SingleInstance persist: CreatePane failed: {}",
-                       err.empty() ? "unknown" : err);
-        }
-      }
-      else
-      {
-        if (!api.FocusPane(workspace.workspace_id, pane_id, &err) && !err.empty())
-        {
-          spdlog::warn("SingleInstance persist: FocusPane failed: {}", err);
-        }
       } });
     spdlog::info("SingleInstance persisted open-url url={}", url);
   }
