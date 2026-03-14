@@ -571,7 +571,6 @@ namespace aw::app
       }
       const bool offline_ready = mhtml_ok;
       const std::string resume_state = offline_ready ? "offline_ready" : "offline_unavailable";
-      const int64_t now_ms = NowUnixMs();
       const std::string ts_utc = NowIsoUtc();
       const int64_t size_bytes =
           mhtml_ok ? static_cast<int64_t>(mhtml_data.size()) : 0;

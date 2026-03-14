@@ -53,6 +53,23 @@ namespace aw
       return true;
     }
 
+    const char *TerminationStatusName(ClientHandler::TerminationStatus status)
+    {
+      switch (status)
+      {
+      case TS_ABNORMAL_TERMINATION:
+        return "abnormal_termination";
+      case TS_PROCESS_WAS_KILLED:
+        return "process_was_killed";
+      case TS_PROCESS_CRASHED:
+        return "process_crashed";
+      case TS_PROCESS_OOM:
+        return "process_oom";
+      default:
+        return "unknown";
+      }
+    }
+
   } // namespace
 
   ClientHandler::ClientHandler(BrowserRole role,
@@ -180,6 +197,11 @@ namespace aw
                                                 int /*error_code*/,
                                                 const CefString & /*error_string*/)
   {
+    spdlog::warn("Render process terminated role={} browser_id={} pane_id={} status={}",
+                 role_ == BrowserRole::kUi ? "ui" : "web",
+                 browser ? browser->GetIdentifier() : -1,
+                 pane_id_,
+                 TerminationStatusName(status));
     if (ipc_router_)
     {
       ipc_router_->router()->OnRenderProcessTerminated(browser);
@@ -298,8 +320,11 @@ namespace aw
     {
       return;
     }
-    spdlog::warn("Load error (role={}): {} url={}",
-                 role_ == BrowserRole::kUi ? "ui" : "web", errorText.ToString(),
+    spdlog::warn("Load error role={} browser_id={} pane_id={} error={} url={}",
+                 role_ == BrowserRole::kUi ? "ui" : "web",
+                 browser ? browser->GetIdentifier() : -1,
+                 pane_id_,
+                 errorText.ToString(),
                  failedUrl.ToString());
   }
 
