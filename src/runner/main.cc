@@ -10248,13 +10248,30 @@ namespace aw::runner
       }
     };
 
+    auto contains_ordered = [&](std::initializer_list<std::string_view> tokens)
+    {
+      std::size_t cursor = 0;
+      for (const auto token : tokens)
+      {
+        const auto pos = app_tsx.find(token.data(), cursor, token.size());
+        if (pos == std::string::npos)
+        {
+          return false;
+        }
+        cursor = pos + token.size();
+      }
+      return true;
+    };
+
     if (ok)
     {
       require(app_tsx.find("const DEFAULT_NEW_TAB_URL = \"app://newtab\"") != std::string::npos,
               "default_newtab_url");
       require(app_tsx.find("createTabFromPopup(DEFAULT_NEW_TAB_URL)") != std::string::npos,
               "new_pane_uses_default_newtab");
-      require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
+      require(contains_ordered({"async function createWorkbenchTab(",
+                                "createNodeBackedPaneForTab({",
+                                "url: DEFAULT_NEW_TAB_URL,"}),
               "bootstrap_uses_default_newtab");
       require(app_tsx.find("runNewtabQuery(") != std::string::npos,
               "newtab_query_handler_present");
@@ -10335,6 +10352,21 @@ namespace aw::runner
       }
     };
 
+    auto contains_ordered = [&](std::initializer_list<std::string_view> tokens)
+    {
+      std::size_t cursor = 0;
+      for (const auto token : tokens)
+      {
+        const auto pos = app_tsx.find(token.data(), cursor, token.size());
+        if (pos == std::string::npos)
+        {
+          return false;
+        }
+        cursor = pos + token.size();
+      }
+      return true;
+    };
+
     if (ok)
     {
       require(app_tsx.find("ensureWorkspaceEntryPoint(") != std::string::npos,
@@ -10350,7 +10382,9 @@ namespace aw::runner
               "bootstrap_guard_lifecycle_present");
       require(app_tsx.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
               "empty_workspace_notice_present");
-      require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
+      require(contains_ordered({"async function ensureWorkspaceEntryPoint(",
+                                "createNodeBackedPaneForTab({",
+                                "url: DEFAULT_NEW_TAB_URL,"}),
               "empty_workspace_bootstrap_url");
     }
 
