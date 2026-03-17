@@ -5128,7 +5128,7 @@ namespace aw::runner
                 {"action", action},
                 {"result", result},
             },
-            nlohmann::json{{"source_method", "agent.applyAction"}},
+            nlohmann::json{{"source_method", "agent.action.apply"}},
             correlation_id,
             std::nullopt,
             "evt");
@@ -8281,11 +8281,11 @@ namespace aw::runner
             action_context(action, result),
             action_target(action_type, action, result),
             nlohmann::json{{"ok", true}, {"action", action}, {"result", result}},
-            nlohmann::json{{"source_method", "vnext.applyAction"}},
+            nlohmann::json{{"source_method", "world.action.apply"}},
             correlation_id,
             std::nullopt,
             "evt");
-        append_entry("vnext", "vnext.action",
+        append_entry("world", "world.action",
                      aw::engine::contracts::EnvelopeToJson(envelope));
       };
 
@@ -8515,7 +8515,7 @@ namespace aw::runner
       first_read.include_agent = false;
       first_read.include_user = false;
       first_read.include_collab = false;
-      first_read.include_vnext = true;
+      first_read.include_world = true;
 
       std::vector<integrations::AgentAuditEvent> first_batch;
       int64_t first_next_cursor = 0;
@@ -8553,16 +8553,16 @@ namespace aw::runner
 
       for (const auto &event : first_batch)
       {
-        if (!integrations::IsVnextEvent(event.entry))
+        if (!integrations::IsWorldEvent(event.entry))
         {
-          fail("first batch contained non-vnext event");
+          fail("first batch contained non-world event");
         }
       }
       for (const auto &event : second_batch)
       {
-        if (!integrations::IsVnextEvent(event.entry))
+        if (!integrations::IsWorldEvent(event.entry))
         {
-          fail("second batch contained non-vnext event");
+          fail("second batch contained non-world event");
         }
       }
 
@@ -8669,7 +8669,7 @@ namespace aw::runner
         {
           fail("vnext event envelope_version mismatch");
         }
-        if (payload.at("meta").value("source_method", std::string()) != "vnext.applyAction")
+        if (payload.at("meta").value("source_method", std::string()) != "world.action.apply")
         {
           fail("vnext event source_method mismatch");
         }

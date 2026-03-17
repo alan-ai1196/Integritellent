@@ -117,10 +117,10 @@ namespace aw
     CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id);
     CefRefPtr<bridge::DevToolsClient> GetLiveDevTools(MainWindow *main_window,
                                                       const std::string &pane_id);
-    IpcResponse BuildVnextStateResponse(aw::store::StoreApi &api,
+    IpcResponse BuildWorldStateResponse(aw::store::StoreApi &api,
                                         const std::string &requested_workspace_id);
-    IpcResponse ApplyVnextAction(aw::store::StoreApi &api, const nlohmann::json &action);
-    void AppendVnextAudit(const std::string &kind,
+    IpcResponse ApplyWorldAction(aw::store::StoreApi &api, const nlohmann::json &action);
+    void AppendWorldAudit(const std::string &kind,
                           const std::string &run_id,
                           const nlohmann::json &payload);
     void AppendAgentAudit(const nlohmann::json &settings,
@@ -549,19 +549,19 @@ namespace aw
       {
         return WriteUiSettings(settings, error);
       };
-      deps.build_vnext_state_response = [](aw::store::StoreApi &api, const std::string &requested_workspace_id)
+      deps.build_world_state_response = [](aw::store::StoreApi &api, const std::string &requested_workspace_id)
       {
-        return BuildVnextStateResponse(api, requested_workspace_id);
+        return BuildWorldStateResponse(api, requested_workspace_id);
       };
-      deps.apply_vnext_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
+      deps.apply_world_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
       {
-        return ApplyVnextAction(api, action);
+        return ApplyWorldAction(api, action);
       };
-      deps.append_vnext_audit = [](const std::string &kind,
+      deps.append_world_audit = [](const std::string &kind,
                                    const std::string &run_id,
                                    const nlohmann::json &payload)
       {
-        AppendVnextAudit(kind, run_id, payload);
+        AppendWorldAudit(kind, run_id, payload);
       };
       deps.append_agent_audit = [](const nlohmann::json &settings,
                                    const std::string &kind,
@@ -594,19 +594,19 @@ namespace aw
       {
         return main_window ? main_window->store_worker() : std::shared_ptr<store::StoreWorker>();
       };
-      deps.build_vnext_state_response = [](aw::store::StoreApi &api, const std::string &requested_workspace_id)
+      deps.build_world_state_response = [](aw::store::StoreApi &api, const std::string &requested_workspace_id)
       {
-        return BuildVnextStateResponse(api, requested_workspace_id);
+        return BuildWorldStateResponse(api, requested_workspace_id);
       };
-      deps.apply_vnext_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
+      deps.apply_world_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
       {
-        return ApplyVnextAction(api, action);
+        return ApplyWorldAction(api, action);
       };
-      deps.append_vnext_audit = [](const std::string &kind,
+      deps.append_world_audit = [](const std::string &kind,
                                    const std::string &run_id,
                                    const nlohmann::json &payload)
       {
-        AppendVnextAudit(kind, run_id, payload);
+        AppendWorldAudit(kind, run_id, payload);
       };
       return deps;
     }
@@ -2495,7 +2495,7 @@ namespace aw
       return out;
     }
 
-    IpcResponse BuildVnextStateResponse(aw::store::StoreApi &api,
+    IpcResponse BuildWorldStateResponse(aw::store::StoreApi &api,
                                         const std::string &requested_workspace_id)
     {
       std::string err;
@@ -2644,7 +2644,7 @@ namespace aw
       return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope));
     }
 
-    IpcResponse ApplyVnextAction(aw::store::StoreApi &api, const nlohmann::json &action)
+    IpcResponse ApplyWorldAction(aw::store::StoreApi &api, const nlohmann::json &action)
     {
       auto opt_string = [&](const nlohmann::json &obj, const char *key)
           -> std::optional<std::string>
@@ -2969,7 +2969,7 @@ namespace aw
       return ErrorResponse(400, "unsupported vnext action: " + action_type);
     }
 
-    void AppendVnextAudit(const std::string &kind,
+    void AppendWorldAudit(const std::string &kind,
                           const std::string &run_id,
                           const nlohmann::json &payload)
     {

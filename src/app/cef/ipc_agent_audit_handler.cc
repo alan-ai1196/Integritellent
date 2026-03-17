@@ -146,7 +146,7 @@ namespace aw
       auto future = worker->Post([deps, requested_workspace_id,
                                   requested_audit_read, has_requested_audit_read](aw::store::StoreApi &api)
                                  {
-        auto response = deps.build_vnext_state_response(api, requested_workspace_id);
+        auto response = deps.build_world_state_response(api, requested_workspace_id);
         if (!response.ok) {
           return response;
         }
@@ -278,7 +278,7 @@ namespace aw
       const auto agent_id = params.value("agent_id", std::string("default-agent"));
       auto future = worker->Post([deps, action, agent_id](aw::store::StoreApi &api)
                                  {
-        auto response = deps.apply_vnext_action(api, action);
+        auto response = deps.apply_world_action(api, action);
         nlohmann::json response_payload = nlohmann::json::object();
         if (response.ok) {
           try {
@@ -319,7 +319,7 @@ namespace aw
             "evt");
         const auto action_envelope_json =
             aw::engine::contracts::EnvelopeToJson(action_envelope);
-        deps.append_vnext_audit("world.action", "agent_api", action_envelope_json);
+        deps.append_world_audit("world.action", "agent_api", action_envelope_json);
 
         const auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
         deps.append_agent_audit(settings, "agent.action", action_envelope_json);
@@ -402,7 +402,7 @@ namespace aw
             action["workspace_id"] = target_workspace_id;
           }
 
-          const auto result = deps.apply_vnext_action(api, action);
+          const auto result = deps.apply_world_action(api, action);
           if (!result.ok) {
             failed += 1;
             failures.push_back(nlohmann::json{

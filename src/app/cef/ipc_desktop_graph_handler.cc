@@ -147,7 +147,7 @@ namespace aw
       }
       const auto requested_workspace_id = params.value("workspace_id", "");
       auto future = worker->Post([deps, requested_workspace_id](aw::store::StoreApi &api)
-                                 { return deps.build_vnext_state_response(api, requested_workspace_id); });
+                                 { return deps.build_world_state_response(api, requested_workspace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -214,7 +214,7 @@ namespace aw
       const auto action = params.at("action");
       auto future = worker->Post([deps, action](aw::store::StoreApi &api)
                                  {
-        auto response = deps.apply_vnext_action(api, action);
+        auto response = deps.apply_world_action(api, action);
         nlohmann::json response_payload = nlohmann::json::object();
         if (response.ok) {
           try {
@@ -251,7 +251,7 @@ namespace aw
             correlation_id,
             std::nullopt,
             "evt");
-        deps.append_vnext_audit("world.action", "world_api",
+        deps.append_world_audit("world.action", "world_api",
                                 aw::engine::contracts::EnvelopeToJson(envelope));
         return response; });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));

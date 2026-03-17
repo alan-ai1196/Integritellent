@@ -22,13 +22,13 @@ namespace aw
     std::function<nlohmann::json()> load_ui_settings;
     std::function<bool(const nlohmann::json &settings, std::string *error)> write_ui_settings;
     std::function<IpcResponse(store::StoreApi &api, const std::string &requested_workspace_id)>
-        build_vnext_state_response;
+        build_world_state_response;
     std::function<IpcResponse(store::StoreApi &api, const nlohmann::json &action)>
-        apply_vnext_action;
+        apply_world_action;
     std::function<void(const std::string &kind,
                        const std::string &run_id,
                        const nlohmann::json &payload)>
-        append_vnext_audit;
+        append_world_audit;
     std::function<void(const nlohmann::json &settings,
                        const std::string &kind,
                        const nlohmann::json &payload)>

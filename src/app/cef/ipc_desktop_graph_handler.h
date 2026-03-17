@@ -20,13 +20,13 @@ namespace aw
   {
     std::function<std::shared_ptr<store::StoreWorker>()> get_store_worker;
     std::function<IpcResponse(store::StoreApi &api, const std::string &requested_workspace_id)>
-        build_vnext_state_response;
+        build_world_state_response;
     std::function<IpcResponse(store::StoreApi &api, const nlohmann::json &action)>
-        apply_vnext_action;
+        apply_world_action;
     std::function<void(const std::string &kind,
                        const std::string &run_id,
                        const nlohmann::json &payload)>
-        append_vnext_audit;
+        append_world_audit;
   };
 
   bool HandleDesktopGraphQuery(const std::string &method,
