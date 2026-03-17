@@ -1,8 +1,8 @@
 # Legacy Removal Checklist
 
-This checklist tracks the removal of runtime legacy desktop APIs and dual-stack behavior.
+This checklist tracks all architecture residue that conflicts with the current authority-set docs. It is broader than the original `desktop.*` write-path cleanup.
 
-## Runtime symbols to remove from core paths
+## Runtime symbol and contract removals
 
 - [x] `desktop.createTab`
 - [x] `desktop.createPane`
@@ -10,72 +10,69 @@ This checklist tracks the removal of runtime legacy desktop APIs and dual-stack 
 - [x] `desktop.updatePane`
 - [x] `desktop.deleteTab`
 - [x] `desktop.deletePane`
-- [ ] `desktop.createPaneSnapshot` as a legacy-only special path if a vnext policy surface replaces it
+- [ ] `desktop.createPaneSnapshot`
+- [ ] `desktop.listPaneSnapshots`
+- [ ] `desktop.restorePaneSnapshot`
 - [x] `desktop.getState` as the primary UI state load path
-- [x] `compat_mode = "dual-stack"` from `BuildVnextStateResponse`
-- [ ] `TabRow` / `PaneRow` as runtime write-side truth carriers
+- [ ] `desktop.listTabs`
+- [ ] `desktop.reorderTabs`
+- [ ] `desktop.setActiveTab`
+- [ ] `desktop.reorderPaneZ`
+- [ ] `desktop.focusPane` once the shell consumes world objects instead of tab/pane surfaces
+- [ ] ad-hoc `plugin.*`, `agent.*`, and `collab.*` method families after they are replaced by envelope + capability surfaces
+- [ ] shell-owned `contract_version = "vnext-1"` shaping duplicated across handlers
 
-## Current runtime callers identified in scan
+## Store and DTO residue
 
-### UI callers in `apps/ui/src/App.tsx`
+- [ ] `TabRow` in `src/store/dtos.h`
+- [ ] `PaneRow` in `src/store/dtos.h`
+- [ ] legacy mapping exposure as a runtime-facing concept instead of migration-only plumbing
+- [ ] workspace-copy logic that still clones tab/pane rows instead of world graph objects
 
-- empty-workspace auto bootstrap
-- popup/open-child-pane flows
-- manual new-tab creation
-- external open-url flow
-- tab URL/title/resume-state updates
-- pane note/layout persistence
-- delete pane and delete tab flows
-- pane creation for existing tabs
+## Plugin and capability residue
 
-### Native legacy handlers in `src/app/cef/ipc_router.cc`
+- [ ] lightweight `plugin.json` schema without permissions/audit/storage/documentation/capabilities
+- [ ] plugin runtime structs limited to commands/panes/settings metadata
+- [ ] UI plugin metadata types that do not expose manifest-governed capabilities
+- [ ] private plugin settings/storage flows that are not tied to manifest and policy descriptors
 
-- `desktop.createTab`
-- `desktop.updateTab`
-- `desktop.deleteTab`
-- `desktop.createPane`
-- `desktop.updatePane`
-- `desktop.deletePane`
-- `desktop.getState`
+## UI shell residue
+
+- [ ] direct method-string `nativeCall(...)` sprawl in `apps/ui/src/App.tsx`
+- [ ] shell-local duplication of derived graph state that should be computed from canonical state inputs
+- [ ] old tab/pane naming used as if it were domain truth rather than shell projection
+
+## Docs to rewrite, cut off, or retire
+
+- [ ] `docs/PLUGIN_SYSTEM.md`
+- [ ] `docs/BLOCK_MODEL.md`
+- [ ] `docs/VIEW_MODEL.md`
+- [ ] `docs/SNAPSHOT_MODEL.md`
+- [ ] `docs/architecture/ipc_vnext.md`
+- [ ] old remediation text that assumes the R-series midpoint is the target architecture
+
+## CI and selfcheck residue
+
+- [ ] legacy gate expanded from symbol bans to contract bans
+- [ ] plugin manifest validation gate
+- [ ] capability registry selfcheck
+- [ ] audit trace completeness selfcheck
+- [ ] envelope schema gate
+- [ ] world-kernel contract smoke test
+- [ ] share/snapshot schema gate aligned to the new domain model
 
 ## Cutoff rules
 
-1. No new runtime code may call legacy desktop write APIs.
-2. Migration-only code may read or translate legacy identifiers once, but may not remain in the live runtime write path.
-3. No double-write behavior is allowed.
-4. No compatibility adapter may pretend to preserve legacy writes after cutoff.
-5. Documentation may mention historical APIs only in cutoff notes.
-
-## Exit criteria per layer
-
-### UI
-
-- [x] `App.tsx` and extracted modules use graph actions/events instead of tab/pane CRUD writes.
-- [x] UI bootstrapping derives from graph state and event streams rather than `desktop.getState` + graph hydration split.
-- [x] Delete/create/update flows are graph-first and event-reconciled.
-
-### Native
-
-- [x] Legacy desktop write handlers fail closed or are removed.
-- [ ] Capability handlers expose graph-oriented command/query/event surfaces.
-- [x] Native event stream produces real subscription events instead of stubs.
-- [x] `node.delete` defensively detaches live pane runtime state even if a caller skips an explicit `live.detach`.
-
-### Store
-
-- [ ] `DesktopNodeRow` / `DesktopEdgeRow` / `FolderItemRow` remain the only active topology write model.
-- [ ] Legacy mapping tables, if retained, are migration-only.
-
-### Runner / CI
-
-- [x] legacy symbol inventory gate exists
-- [x] legacy symbol hard-fail gate exists
-- [ ] vnext invariants suite replaces legacy-vnext consistency suite after dual stack removal
+1. No new runtime code may introduce shell-owned domain semantics.
+2. No new IPC family may bypass the shared envelope contract.
+3. Migration-only code may translate historical identifiers once, but may not remain on the live write/read path.
+4. No double-write, shadow-write, or parallel contract path is allowed.
+5. Historical documents may mention removed concepts only as cutoff notes.
 
 ## Allowed remnants after completion
 
-- migration code required for upgrade from older workspaces
-- historical cutoff notes in docs
-- versioned schema notes explaining removal timing
+- one-time migrations
+- versioned cutoff notes
+- historical design notes kept outside live runtime guidance
 
-Everything else should be deleted.
+Everything else should be deleted or rewritten.
