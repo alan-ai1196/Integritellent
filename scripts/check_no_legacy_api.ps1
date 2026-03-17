@@ -92,7 +92,13 @@ $gatePatterns = @(
   '"desktop\.reorderTabs"',
   '"desktop\.setActiveTab"',
   '"desktop\.reorderPaneZ"',
-  '"desktop\.focusPane"'
+  '"desktop\.focusPane"',
+  '"vnext\.getState"',
+  '"vnext\.applyAction"',
+  '"vnext\.subscribeEvents"',
+  '"agent\.getState"',
+  '"agent\.applyAction"',
+  '"agent\.subscribeEvents"'
 )
 
 $inventoryPatterns = @(

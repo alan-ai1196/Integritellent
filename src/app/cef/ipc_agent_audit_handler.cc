@@ -132,7 +132,7 @@ namespace aw
                              IpcAsyncDeps async_deps,
                              const AgentAuditHandlerDeps &deps)
   {
-    if (method == "agent.getState")
+    if (method == "agent.state.query")
     {
       auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
       if (!worker)
@@ -155,14 +155,14 @@ namespace aw
         try {
           payload = util::ParseJsonStrict(response.payload);
         } catch (...) {
-          return ErrorResponse(500, "agent.getState: invalid internal payload");
+          return ErrorResponse(500, "agent.state.query: invalid internal payload");
         }
         if (!payload.is_object() ||
             payload.value("message_type", std::string()) != "query" ||
             !payload.contains("payload") ||
             !payload.at("payload").is_object())
         {
-          return ErrorResponse(500, "agent.getState: invalid envelope payload");
+          return ErrorResponse(500, "agent.state.query: invalid envelope payload");
         }
         if (!payload.contains("meta") || !payload.at("meta").is_object())
         {
@@ -205,7 +205,7 @@ namespace aw
       return true;
     }
 
-    if (method == "agent.subscribeEvents")
+    if (method == "agent.events.poll")
     {
       static std::atomic<uint64_t> g_agent_sub_seq{0};
       const auto seq = ++g_agent_sub_seq;
@@ -236,7 +236,7 @@ namespace aw
         int64_t next_cursor = cursor;
         std::string err;
         if (!integrations::ReadAuditEvents(config, opts, &events, &next_cursor, &err)) {
-          return ErrorResponse(500, err.empty() ? "agent.subscribeEvents failed" : err);
+          return ErrorResponse(500, err.empty() ? "agent.events.poll failed" : err);
         }
 
         nlohmann::json resp;
@@ -261,7 +261,7 @@ namespace aw
       return true;
     }
 
-    if (method == "agent.applyAction")
+    if (method == "agent.action.apply")
     {
       auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
       if (!worker)
@@ -271,7 +271,7 @@ namespace aw
       }
       if (!params.contains("action") || !params.at("action").is_object())
       {
-        callback->Failure(400, "vnext.applyAction: missing action object");
+        callback->Failure(400, "agent.action.apply: missing action object");
         return true;
       }
       const auto action = params.at("action");
@@ -313,13 +313,13 @@ namespace aw
             BuildActionContext(action, response_payload),
             BuildActionTarget(action_type, action, response_payload),
             std::move(envelope_payload),
-            nlohmann::json{{"source_method", "agent.applyAction"}},
+            nlohmann::json{{"source_method", "agent.action.apply"}},
             correlation_id,
             std::nullopt,
             "evt");
         const auto action_envelope_json =
             aw::engine::contracts::EnvelopeToJson(action_envelope);
-        deps.append_vnext_audit("vnext.action", "agent_api", action_envelope_json);
+        deps.append_vnext_audit("world.action", "agent_api", action_envelope_json);
 
         const auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
         deps.append_agent_audit(settings, "agent.action", action_envelope_json);

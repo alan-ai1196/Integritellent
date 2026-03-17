@@ -2426,7 +2426,7 @@ export function App() {
     offlineArtifacts?: Record<string, any> | null;
     quickResumeEnabled?: boolean;
   }): Promise<{ tab: WorkbenchTab; pane: WorkbenchPane; node: DesktopNode }> {
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("vnext.applyAction", {
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("world.action.apply", {
       action: {
         type: "node.create",
         workspace_id: options.workspaceId,
@@ -2473,7 +2473,7 @@ export function App() {
     nodeId: string,
     patch: Record<string, any>
   ): Promise<DesktopNode> {
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("vnext.applyAction", {
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("world.action.apply", {
       action: {
         type: "node.update",
         node_id: nodeId,
@@ -2494,7 +2494,7 @@ export function App() {
   }
 
   async function deleteDesktopNode(nodeId: string) {
-    await nativeCall("vnext.applyAction", {
+    await nativeCall("world.action.apply", {
       action: {
         type: "node.delete",
         node_id: nodeId,
@@ -2612,7 +2612,7 @@ export function App() {
     setWorkbenchError("");
     try {
       const [graphResp, liveResp] = await Promise.all([
-        nativeCall<QueryEnvelopeResponse<VNextStateResponse>>("vnext.getState"),
+        nativeCall<QueryEnvelopeResponse<VNextStateResponse>>("world.state.query"),
         nativeCall<LiveStateResponse>("live.getState").catch(() => ({ ok: true, states: [] })),
       ]);
       const graphState = unwrapQueryPayload<VNextStateResponse>(graphResp);
@@ -3252,7 +3252,7 @@ export function App() {
     if (patch.weakened !== undefined) action.weakened = patch.weakened;
     if (patch.broken !== undefined) action.broken = patch.broken;
     try {
-      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("vnext.applyAction", {
+      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("world.action.apply", {
         action,
       });
       if (resp?.ok && resp.edge) {
@@ -3289,7 +3289,7 @@ export function App() {
 
     const label = (anchorText || sourceUrl).trim();
     try {
-      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("vnext.applyAction", {
+      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("world.action.apply", {
         action: {
           type: "edge.create",
           workspace_id: activeWorkspaceId,
@@ -3367,7 +3367,7 @@ export function App() {
       is_focused: pane.is_focused,
     };
     const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>(
-      "vnext.applyAction",
+      "world.action.apply",
       { action }
     );
     if (!resp?.ok || !resp.node) return null;
@@ -3383,7 +3383,7 @@ export function App() {
     const node = await ensureDesktopNodeForPane(pane, tab);
     if (!node) return;
     const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>(
-      "vnext.applyAction",
+      "world.action.apply",
       {
         action: {
           type: "node.update",
@@ -3407,7 +3407,7 @@ export function App() {
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
     const node = await ensureDesktopNodeForPane(pane, tab);
     if (!node) return;
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("vnext.applyAction", {
+    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("world.action.apply", {
       action: {
         type: "node.update",
         node_id: node.node_id,

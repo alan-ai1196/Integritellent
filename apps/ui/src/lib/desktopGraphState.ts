@@ -103,7 +103,7 @@ export function useDesktopGraphState<
             return { nodes: [], edges: [] };
         }
         try {
-            const resp = await nativeCall<QueryEnvelopeResponseLike<VNextStateResponseLike<TNode, TEdge>>>("vnext.getState", {
+            const resp = await nativeCall<QueryEnvelopeResponseLike<VNextStateResponseLike<TNode, TEdge>>>("world.state.query", {
                 workspace_id: workspaceId,
             });
             const state = unwrapQueryPayload<VNextStateResponseLike<TNode, TEdge>>(resp);

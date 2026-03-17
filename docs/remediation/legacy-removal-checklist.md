@@ -23,6 +23,12 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `plugin.list`
 - [x] `plugin.getSettings`
 - [x] `plugin.setSettings`
+- [x] `vnext.getState`
+- [x] `vnext.applyAction`
+- [x] `vnext.subscribeEvents`
+- [x] `agent.getState`
+- [x] `agent.applyAction`
+- [x] `agent.subscribeEvents`
 - [ ] shell-owned `contract_version = "vnext-1"` shaping duplicated across handlers
 
 ## Store and DTO residue

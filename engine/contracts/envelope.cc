@@ -223,10 +223,14 @@ namespace aw::engine::contracts
     out["message_type"] = envelope.message_type;
     out["name"] = envelope.name;
     out["message_id"] = envelope.message_id;
-    out["correlation_id"] = envelope.correlation_id ? nlohmann::json(*envelope.correlation_id)
-                                                    : nlohmann::json(nullptr);
-    out["causation_id"] = envelope.causation_id ? nlohmann::json(*envelope.causation_id)
-                                                : nlohmann::json(nullptr);
+    if (envelope.correlation_id)
+    {
+      out["correlation_id"] = *envelope.correlation_id;
+    }
+    if (envelope.causation_id)
+    {
+      out["causation_id"] = *envelope.causation_id;
+    }
     out["timestamp"] = envelope.timestamp;
     out["source"] = nlohmann::json{
         {"kind", envelope.source.kind},

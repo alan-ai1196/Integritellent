@@ -579,7 +579,7 @@ namespace aw
           std::string detach_err;
           if (!main_window->live_manager()->Detach(pane_id, &detach_err) &&
               !detach_err.empty()) {
-            spdlog::warn("vnext.node.delete detach fallback failed pane_id={} error={}",
+            spdlog::warn("world.node.delete detach fallback failed pane_id={} error={}",
                          pane_id,
                          detach_err);
           } });
@@ -2637,7 +2637,7 @@ namespace aw
                                                   : nlohmann::json(workspace_id)},
           },
           std::move(resp),
-          nlohmann::json{{"query_name", "vnext.getState"}},
+          nlohmann::json{{"query_name", "world.state.query"}},
           std::nullopt,
           std::nullopt,
           "qry");
@@ -2976,7 +2976,7 @@ namespace aw
       nlohmann::json entry = nlohmann::json::object();
       entry["ts"] = NowIsoUtc();
       entry["level"] = "audit";
-      entry["channel"] = "vnext";
+      entry["channel"] = "world";
       entry["kind"] = kind;
       entry["run_id"] = run_id;
       entry["origin"] = "";

@@ -239,7 +239,7 @@ namespace aw::integrations
       {
         include = true;
       }
-      if (!include && options.include_vnext && IsVnextEvent(parsed))
+      if (!include && options.include_world && IsWorldEvent(parsed))
       {
         include = true;
       }
@@ -275,9 +275,9 @@ namespace aw::integrations
     return IsEventByChannelOrKind(entry, "collab", "collab.");
   }
 
-  bool IsVnextEvent(const nlohmann::json &entry)
+  bool IsWorldEvent(const nlohmann::json &entry)
   {
-    return IsEventByChannelOrKind(entry, "vnext", "vnext.");
+    return IsEventByChannelOrKind(entry, "world", "world.");
   }
 
   void RewriteActionIdsForReplay(nlohmann::json *action, const ReplayIdMap &id_map)

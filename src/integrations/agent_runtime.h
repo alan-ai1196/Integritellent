@@ -33,7 +33,7 @@ namespace aw::integrations
     bool include_agent = true;
     bool include_user = false;
     bool include_collab = false;
-    bool include_vnext = false;
+    bool include_world = false;
   };
 
   struct AgentAuditEvent
@@ -65,7 +65,7 @@ namespace aw::integrations
   bool IsAgentEvent(const nlohmann::json &entry);
   bool IsUserEvent(const nlohmann::json &entry);
   bool IsCollabEvent(const nlohmann::json &entry);
-  bool IsVnextEvent(const nlohmann::json &entry);
+  bool IsWorldEvent(const nlohmann::json &entry);
 
   // Rewrites node/edge identifiers in an action payload by applying replay maps.
   void RewriteActionIdsForReplay(nlohmann::json *action, const ReplayIdMap &id_map);

@@ -137,7 +137,7 @@ namespace aw
                                IpcAsyncDeps async_deps,
                                const DesktopGraphHandlerDeps &deps)
   {
-    if (method == "vnext.getState")
+    if (method == "world.state.query")
     {
       auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
       if (!worker)
@@ -152,7 +152,7 @@ namespace aw
       return true;
     }
 
-    if (method == "vnext.subscribeEvents")
+    if (method == "world.events.poll")
     {
       static std::atomic<uint64_t> g_vnext_sub_seq{0};
       const auto seq = ++g_vnext_sub_seq;
@@ -170,12 +170,12 @@ namespace aw
         opts.include_agent = false;
         opts.include_user = false;
         opts.include_collab = false;
-        opts.include_vnext = true;
+        opts.include_world = true;
         std::vector<integrations::AgentAuditEvent> events;
         int64_t next_cursor = cursor;
         std::string err;
         if (!integrations::ReadAuditEvents(config, opts, &events, &next_cursor, &err)) {
-          return ErrorResponse(500, err.empty() ? "vnext.subscribeEvents failed" : err);
+          return ErrorResponse(500, err.empty() ? "world.events.poll failed" : err);
         }
 
         nlohmann::json resp;
@@ -198,7 +198,7 @@ namespace aw
       return true;
     }
 
-    if (method == "vnext.applyAction")
+    if (method == "world.action.apply")
     {
       auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
       if (!worker)
@@ -208,7 +208,7 @@ namespace aw
       }
       if (!params.contains("action") || !params.at("action").is_object())
       {
-        callback->Failure(400, "vnext.applyAction: missing action object");
+        callback->Failure(400, "world.action.apply: missing action object");
         return true;
       }
       const auto action = params.at("action");
@@ -247,11 +247,11 @@ namespace aw
             BuildActionContext(action, response_payload),
             BuildActionTarget(action_type, action, response_payload),
             std::move(envelope_payload),
-            nlohmann::json{{"source_method", "vnext.applyAction"}},
+            nlohmann::json{{"source_method", "world.action.apply"}},
             correlation_id,
             std::nullopt,
             "evt");
-        deps.append_vnext_audit("vnext.action", "vnext_api",
+        deps.append_vnext_audit("world.action", "world_api",
                                 aw::engine::contracts::EnvelopeToJson(envelope));
         return response; });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
