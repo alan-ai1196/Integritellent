@@ -29,6 +29,24 @@ export type VNextStateResponseLike<TNode extends DesktopNodeLike, TEdge extends 
     edges?: TEdge[];
 };
 
+type QueryEnvelopeResponseLike<TPayload> = {
+    message_type?: string;
+    payload?: TPayload;
+};
+
+function unwrapQueryPayload<TPayload>(response: QueryEnvelopeResponseLike<TPayload> | TPayload): TPayload {
+    if (
+        response &&
+        typeof response === "object" &&
+        "message_type" in (response as Record<string, unknown>) &&
+        (response as QueryEnvelopeResponseLike<TPayload>).message_type === "query" &&
+        "payload" in (response as Record<string, unknown>)
+    ) {
+        return ((response as QueryEnvelopeResponseLike<TPayload>).payload ?? {}) as TPayload;
+    }
+    return response as TPayload;
+}
+
 function buildPaneAutoLiveDisabled<TNode extends DesktopNodeLike>(nodes: TNode[]) {
     const disabled: Record<string, boolean> = {};
     for (const node of nodes) {
@@ -85,17 +103,18 @@ export function useDesktopGraphState<
             return { nodes: [], edges: [] };
         }
         try {
-            const resp = await nativeCall<VNextStateResponseLike<TNode, TEdge>>("vnext.getState", {
+            const resp = await nativeCall<QueryEnvelopeResponseLike<VNextStateResponseLike<TNode, TEdge>>>("vnext.getState", {
                 workspace_id: workspaceId,
             });
-            if (!resp.ok) {
+            const state = unwrapQueryPayload<VNextStateResponseLike<TNode, TEdge>>(resp);
+            if (!state.ok) {
                 setDesktopNodes([]);
                 setDesktopEdges([]);
                 setPaneAutoLiveDisabled({});
                 return { nodes: [], edges: [] };
             }
-            const nodes = (resp.nodes ?? []).filter((node) => node.workspace_id === workspaceId);
-            const edges = (resp.edges ?? []).filter((edge) => edge.workspace_id === workspaceId);
+            const nodes = (state.nodes ?? []).filter((node) => node.workspace_id === workspaceId);
+            const edges = (state.edges ?? []).filter((edge) => edge.workspace_id === workspaceId);
             setDesktopNodes(nodes);
             setDesktopEdges(edges);
             setPaneAutoLiveDisabled(buildPaneAutoLiveDisabled(nodes));

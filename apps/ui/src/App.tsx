@@ -320,6 +320,17 @@ type VNextStateResponse = {
   edges?: DesktopEdge[];
 };
 
+type QueryEnvelopeResponse<TPayload> = {
+  envelope_version?: string;
+  message_type?: string;
+  name?: string;
+  message_id?: string;
+  payload?: TPayload;
+  meta?: Record<string, any>;
+  context?: Record<string, any>;
+  target?: Record<string, any>;
+};
+
 type LivePaneState = {
   attached: boolean;
   pane_id: string | null;
@@ -527,6 +538,19 @@ function parseSchemaJson(raw?: string): SchemaJson | null {
   } catch {
     return null;
   }
+}
+
+function unwrapQueryPayload<TPayload>(response: QueryEnvelopeResponse<TPayload> | TPayload): TPayload {
+  if (
+    response &&
+    typeof response === "object" &&
+    "message_type" in (response as Record<string, unknown>) &&
+    (response as QueryEnvelopeResponse<TPayload>).message_type === "query" &&
+    "payload" in (response as Record<string, unknown>)
+  ) {
+    return ((response as QueryEnvelopeResponse<TPayload>).payload ?? {}) as TPayload;
+  }
+  return response as TPayload;
 }
 
 function columnLabel(key: string) {
@@ -2588,15 +2612,16 @@ export function App() {
     setWorkbenchError("");
     try {
       const [graphResp, liveResp] = await Promise.all([
-        nativeCall<VNextStateResponse>("vnext.getState"),
+        nativeCall<QueryEnvelopeResponse<VNextStateResponse>>("vnext.getState"),
         nativeCall<LiveStateResponse>("live.getState").catch(() => ({ ok: true, states: [] })),
       ]);
-      if (!graphResp.ok) throw new Error("Failed to load workbench state.");
+      const graphState = unwrapQueryPayload<VNextStateResponse>(graphResp);
+      if (!graphState.ok) throw new Error("Failed to load workbench state.");
 
-      const nextWorkspaceId = graphResp.workspace_id ?? "";
-      const nextWorkspaces = graphResp.workspaces ?? [];
-      const nextNodes = graphResp.nodes ?? [];
-      const nextEdges = graphResp.edges ?? [];
+      const nextWorkspaceId = graphState.workspace_id ?? "";
+      const nextWorkspaces = graphState.workspaces ?? [];
+      const nextNodes = graphState.nodes ?? [];
+      const nextEdges = graphState.edges ?? [];
       const projection = buildWorkbenchProjection(nextWorkspaceId, nextNodes, nextWorkspaces);
 
       setWorkspaces(nextWorkspaces);

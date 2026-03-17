@@ -37,6 +37,7 @@
 #include "audit/action_log.h"
 #include "bridge/devtools_client.h"
 #include "bridge/snapshot.h"
+#include "contracts/envelope.h"
 #include "include/cef_task.h"
 #include "include/cef_command_line.h"
 #include "integrations/log_indexer.h"
@@ -2618,7 +2619,29 @@ namespace aw
       {
         resp["legacy_mappings"].push_back(LegacyNodeMapRowToJson(mapping));
       }
-      return OkResponse(resp);
+
+      nlohmann::json context = nlohmann::json::object();
+      if (!workspace_id.empty())
+      {
+        context["workspace_id"] = workspace_id;
+      }
+      auto envelope = aw::engine::contracts::MakeEnvelope(
+          "query",
+          "world.state",
+          aw::engine::contracts::EnvelopeSource{"runtime", "world-runtime"},
+          aw::engine::contracts::EnvelopeActor{"system", "world-runtime"},
+          std::move(context),
+          nlohmann::json{
+              {"entity_type", workspace_id.empty() ? "world" : "workspace"},
+              {"entity_id", workspace_id.empty() ? nlohmann::json(nullptr)
+                                                  : nlohmann::json(workspace_id)},
+          },
+          std::move(resp),
+          nlohmann::json{{"query_name", "vnext.getState"}},
+          std::nullopt,
+          std::nullopt,
+          "qry");
+      return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope));
     }
 
     IpcResponse ApplyVnextAction(aw::store::StoreApi &api, const nlohmann::json &action)

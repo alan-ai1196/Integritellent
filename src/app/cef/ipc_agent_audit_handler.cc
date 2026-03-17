@@ -157,8 +157,20 @@ namespace aw
         } catch (...) {
           return ErrorResponse(500, "agent.getState: invalid internal payload");
         }
-        payload["agent_api_version"] = "v1";
-        payload["state_scope"] = "full";
+        if (!payload.is_object() ||
+            payload.value("message_type", std::string()) != "query" ||
+            !payload.contains("payload") ||
+            !payload.at("payload").is_object())
+        {
+          return ErrorResponse(500, "agent.getState: invalid envelope payload");
+        }
+        if (!payload.contains("meta") || !payload.at("meta").is_object())
+        {
+          payload["meta"] = nlohmann::json::object();
+        }
+        payload["meta"]["agent_api_version"] = "v1";
+        payload["meta"]["state_scope"] = "full";
+        auto &state_payload = payload["payload"];
 
         const auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
         const auto config = integrations::ParseAgentAuditConfig(settings);
@@ -168,15 +180,15 @@ namespace aw
         if (should_audit_read) {
           nlohmann::json audit_payload = nlohmann::json::object();
           audit_payload["workspace_id"] =
-              payload.contains("workspace_id") ? payload.at("workspace_id")
-                                               : nlohmann::json(nullptr);
+              state_payload.contains("workspace_id") ? state_payload.at("workspace_id")
+                                                     : nlohmann::json(nullptr);
           const auto node_count =
-              payload.contains("nodes") && payload.at("nodes").is_array()
-                  ? payload.at("nodes").size()
+              state_payload.contains("nodes") && state_payload.at("nodes").is_array()
+                  ? state_payload.at("nodes").size()
                   : static_cast<size_t>(0);
           const auto edge_count =
-              payload.contains("edges") && payload.at("edges").is_array()
-                  ? payload.at("edges").size()
+              state_payload.contains("edges") && state_payload.at("edges").is_array()
+                  ? state_payload.at("edges").size()
                   : static_cast<size_t>(0);
           audit_payload["node_count"] = node_count;
           audit_payload["edge_count"] = edge_count;

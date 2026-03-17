@@ -5992,6 +5992,22 @@ namespace aw::runner
         payload["state_scope"] = "full";
         return payload;
       };
+      auto query_state_payload = [&](const nlohmann::json &response) -> nlohmann::json
+      {
+        if (response.is_object() && response.contains("payload") && response.at("payload").is_object())
+        {
+          return response.at("payload");
+        }
+        return response;
+      };
+      auto query_meta = [&](const nlohmann::json &response) -> nlohmann::json
+      {
+        if (response.is_object() && response.contains("meta") && response.at("meta").is_object())
+        {
+          return response.at("meta");
+        }
+        return nlohmann::json::object();
+      };
       auto agent_payload = build_agent_payload(api, workspace.workspace_id, std::nullopt, &build_err);
       if (!build_err.empty())
       {
@@ -6027,16 +6043,17 @@ namespace aw::runner
         {
           return true;
         }
+        const auto state_payload = query_state_payload(payload);
         nlohmann::json audit_payload = nlohmann::json::object();
         audit_payload["workspace_id"] =
-            payload.contains("workspace_id") ? payload.at("workspace_id") : nlohmann::json(nullptr);
+            state_payload.contains("workspace_id") ? state_payload.at("workspace_id") : nlohmann::json(nullptr);
         const auto node_count =
-            payload.contains("nodes") && payload.at("nodes").is_array()
-                ? payload.at("nodes").size()
+            state_payload.contains("nodes") && state_payload.at("nodes").is_array()
+                ? state_payload.at("nodes").size()
                 : static_cast<size_t>(0);
         const auto edge_count =
-            payload.contains("edges") && payload.at("edges").is_array()
-                ? payload.at("edges").size()
+            state_payload.contains("edges") && state_payload.at("edges").is_array()
+                ? state_payload.at("edges").size()
                 : static_cast<size_t>(0);
         audit_payload["node_count"] = node_count;
         audit_payload["edge_count"] = edge_count;
