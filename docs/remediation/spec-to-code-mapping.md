@@ -57,9 +57,9 @@ This file translates the latest architecture/philosophy/contract docs into concr
 
 - `plugin.list`
 - `plugin.setSettings`
-- `desktop.createPaneSnapshot`
-- `desktop.listPaneSnapshots`
-- `desktop.restorePaneSnapshot`
+- replaced by `snapshot.pane.create`
+- replaced by `snapshot.pane.list`
+- replaced by `snapshot.pane.restore`
 - `desktop.focusPane`
 - `desktop.reorderTabs`
 - `desktop.setActiveTab`
@@ -86,9 +86,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
   - `plugin.getSettings`
   - `plugin.setSettings`
 - `src/app/cef/ipc_snapshot_handler.cc`
-  - `desktop.createPaneSnapshot`
-  - `desktop.listPaneSnapshots`
-  - `desktop.restorePaneSnapshot`
+  - legacy pane snapshot shell methods replaced by `snapshot.pane.*`
 
 ### CI / Runner
 

@@ -7193,7 +7193,7 @@ export function App() {
 
   async function createPaneSnapshot(pane: WorkbenchPane, note = "") {
     try {
-      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>("desktop.createPaneSnapshot", {
+      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>("snapshot.pane.create", {
         pane_id: pane.pane_id,
         note: note || undefined
       });
@@ -7220,7 +7220,7 @@ export function App() {
           created_at_ms?: number;
           updated_at_ms?: number;
         }>;
-      }>("desktop.listPaneSnapshots", {
+      }>("snapshot.pane.list", {
         pane_id: pane.pane_id
       });
       const rows = Array.isArray(listResp.rows) ? listResp.rows : [];
@@ -7238,7 +7238,7 @@ export function App() {
         setDockNotice("No valid pane snapshot id found.");
         return;
       }
-      await nativeCall("desktop.restorePaneSnapshot", {
+      await nativeCall("snapshot.pane.restore", {
         pane_id: pane.pane_id,
         snapshot_id: latestId
       });

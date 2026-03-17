@@ -22,7 +22,7 @@ namespace aw
       return true;
     }
 
-    if (method == "desktop.createPaneSnapshot")
+    if (method == "snapshot.pane.create")
     {
       if (deps.is_storage_degraded_mode && deps.is_storage_degraded_mode(settings))
       {
@@ -62,7 +62,7 @@ namespace aw
       return true;
     }
 
-    if (method == "desktop.listPaneSnapshots")
+    if (method == "snapshot.pane.list")
     {
       const auto pane_id = params.value("pane_id", "");
       if (pane_id.empty())
@@ -74,7 +74,7 @@ namespace aw
       return true;
     }
 
-    if (method == "desktop.restorePaneSnapshot")
+    if (method == "snapshot.pane.restore")
     {
       const auto snapshot_id = params.value("snapshot_id", "");
       if (snapshot_id.empty())

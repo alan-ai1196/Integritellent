@@ -10,9 +10,9 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `desktop.updatePane`
 - [x] `desktop.deleteTab`
 - [x] `desktop.deletePane`
-- [ ] `desktop.createPaneSnapshot`
-- [ ] `desktop.listPaneSnapshots`
-- [ ] `desktop.restorePaneSnapshot`
+- [x] `desktop.createPaneSnapshot`
+- [x] `desktop.listPaneSnapshots`
+- [x] `desktop.restorePaneSnapshot`
 - [x] `desktop.getState` as the primary UI state load path
 - [ ] `desktop.listTabs`
 - [ ] `desktop.reorderTabs`

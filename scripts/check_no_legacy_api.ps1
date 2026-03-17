@@ -81,7 +81,10 @@ function Invoke-PatternSearch {
 $gatePatterns = @(
   '"state\.getWorkbenchState"',
   '"tab\.[A-Za-z]+"',
-  '"pane\.[A-Za-z]+"'
+  '"pane\.[A-Za-z]+"',
+  '"desktop\.createPaneSnapshot"',
+  '"desktop\.listPaneSnapshots"',
+  '"desktop\.restorePaneSnapshot"'
 )
 
 $inventoryPatterns = @(
