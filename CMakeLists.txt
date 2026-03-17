@@ -137,6 +137,14 @@ endif()
 # Targets
 # =========================
 add_executable(Integritellent WIN32
+  engine/contracts/envelope.cc
+  engine/contracts/envelope.h
+  engine/contracts/capability_descriptor.cc
+  engine/contracts/capability_descriptor.h
+  engine/contracts/plugin_manifest.cc
+  engine/contracts/plugin_manifest.h
+  engine/runtime/capability_registry.cc
+  engine/runtime/capability_registry.h
   src/app/main.cc
   src/app/offline_cache_manager.cc
   src/app/offline_cache_manager.h
@@ -235,6 +243,14 @@ add_executable(Integritellent WIN32
 )
 
 add_executable(IntegritellentRunner
+  engine/contracts/envelope.cc
+  engine/contracts/envelope.h
+  engine/contracts/capability_descriptor.cc
+  engine/contracts/capability_descriptor.h
+  engine/contracts/plugin_manifest.cc
+  engine/contracts/plugin_manifest.h
+  engine/runtime/capability_registry.cc
+  engine/runtime/capability_registry.h
   src/runner/main.cc
   src/app/cef/scheme_handler.cc
   src/app/operation_manager.cc
@@ -306,11 +322,13 @@ add_executable(IntegritellentRunner
 # Your own code (fast to parse) -> PRIVATE
 target_include_directories(Integritellent PRIVATE
   "${AW_GENERATED_SRC_DIR}"
+  "${AW_ROOT_DIR}"
   "${AW_ROOT_DIR}/src"
 )
 
 target_include_directories(IntegritellentRunner PRIVATE
   "${AW_GENERATED_SRC_DIR}"
+  "${AW_ROOT_DIR}"
   "${AW_ROOT_DIR}/src"
 )
 
