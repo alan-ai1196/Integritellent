@@ -3276,7 +3276,7 @@ namespace aw
       const std::string requested_tab_id = GetStrParam("tab_id");
 
       if (method == "live.attach" || method == "live.detach" || method == "live.setBounds" ||
-          method == "live.navigate" || method == "desktop.focusPane")
+          method == "live.navigate" || method == "shell.panes.focus")
       {
         spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, requested_pane_id, requested_tab_id);
       }

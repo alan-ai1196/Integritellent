@@ -392,7 +392,7 @@ namespace aw
       return true;
     }
 
-    if (method == "desktop.listTabs")
+    if (method == "shell.tabs.list")
     {
       if (!worker)
       {
@@ -423,7 +423,7 @@ namespace aw
       return true;
     }
 
-    if (method == "desktop.reorderTabs")
+    if (method == "shell.tabs.reorder")
     {
       if (!worker)
       {
@@ -458,7 +458,7 @@ namespace aw
       return true;
     }
 
-    if (method == "desktop.setActiveTab")
+    if (method == "shell.tabs.setActive")
     {
       if (!worker)
       {
@@ -513,7 +513,7 @@ namespace aw
       return true;
     }
 
-    if (method == "desktop.reorderPaneZ")
+    if (method == "shell.panes.reorderZ")
     {
       if (!worker)
       {
@@ -548,7 +548,7 @@ namespace aw
       return true;
     }
 
-    if (method == "desktop.focusPane")
+    if (method == "shell.panes.focus")
     {
       if (!worker)
       {

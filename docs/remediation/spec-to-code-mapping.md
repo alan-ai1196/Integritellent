@@ -29,7 +29,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/app/cef/ipc_snapshot_handler.cc`
   - Still exposes `desktop.*` snapshot method names, preserving shell-era contracts.
 - `src/app/cef/ipc_workspace_handler.cc`
-  - Still exposes `desktop.listTabs`, `desktop.setActiveTab`, and `desktop.reorderPaneZ`, which makes tab/pane shell projection look like domain truth.
+  - Shell projection methods now use `shell.tabs.*` and `shell.panes.*`, which is better than `desktop.*` but still not a final world-kernel contract surface.
 
 ### Store / DB
 
@@ -60,9 +60,9 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - replaced by `snapshot.pane.create`
 - replaced by `snapshot.pane.list`
 - replaced by `snapshot.pane.restore`
-- `desktop.focusPane`
-- `desktop.reorderTabs`
-- `desktop.setActiveTab`
+- replaced by `shell.panes.focus`
+- replaced by `shell.tabs.reorder`
+- replaced by `shell.tabs.setActive`
 - workspace CRUD/query methods via direct strings instead of a typed envelope client
 - env/live/share/template/native shell methods via direct strings instead of typed envelope client
 
