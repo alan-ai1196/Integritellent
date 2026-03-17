@@ -57,7 +57,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [ ] `docs/BLOCK_MODEL.md`
 - [ ] `docs/VIEW_MODEL.md`
 - [ ] `docs/SNAPSHOT_MODEL.md`
-- [ ] `docs/architecture/ipc_vnext.md`
+- [x] `docs/architecture/ipc_vnext.md`
 - [ ] old remediation text that assumes the R-series midpoint is the target architecture
 
 ## CI and selfcheck residue
