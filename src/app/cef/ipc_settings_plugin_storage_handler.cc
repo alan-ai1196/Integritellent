@@ -339,7 +339,8 @@ namespace aw
       for (const auto &manifest : manifests)
       {
         auto row = integrations::PluginManifestToJson(manifest);
-        row["settings"] = deps.ensure_plugin_settings_values(&settings, manifest, &settings_changed);
+        row["settings_values"] =
+            deps.ensure_plugin_settings_values(&settings, manifest, &settings_changed);
         resp["plugins"].push_back(std::move(row));
       }
       if (settings_changed)
@@ -355,6 +356,28 @@ namespace aw
       if (!load_err.empty())
       {
         resp["warning"] = load_err;
+      }
+      callback->Success(resp.dump());
+      return true;
+    }
+
+    if (method == "registry.listCapabilities")
+    {
+      aw::engine::runtime::CapabilityRegistry registry;
+      std::string registry_err;
+      if (!integrations::LoadCapabilityRegistry(&registry, &registry_err))
+      {
+        callback->Failure(
+            500, registry_err.empty() ? "failed to build capability registry" : registry_err.c_str());
+        return true;
+      }
+      nlohmann::json resp;
+      resp["ok"] = true;
+      resp["capabilities"] = nlohmann::json::array();
+      for (const auto &descriptor : registry.List())
+      {
+        resp["capabilities"].push_back(
+            aw::engine::contracts::CapabilityDescriptorToJson(descriptor));
       }
       callback->Success(resp.dump());
       return true;
@@ -399,7 +422,7 @@ namespace aw
       nlohmann::json resp;
       resp["ok"] = true;
       resp["plugin_id"] = plugin->plugin_id;
-      resp["schema_version"] = plugin->settings_schema.version;
+      resp["schema_version"] = plugin->settings.schema_version;
       resp["values"] = values;
       callback->Success(resp.dump());
       return true;
@@ -438,8 +461,8 @@ namespace aw
       const auto &updates = params.at("values");
       for (auto it = updates.begin(); it != updates.end(); ++it)
       {
-        const auto schema_it = plugin->settings_schema.properties.find(it.key());
-        if (schema_it == plugin->settings_schema.properties.end())
+        const auto schema_it = plugin->settings.fields.find(it.key());
+        if (schema_it == plugin->settings.fields.end())
         {
           callback->Failure(400, ("plugin.setSettings: unknown key " + it.key()).c_str());
           return true;
@@ -455,7 +478,7 @@ namespace aw
       merged = integrations::NormalizePluginSettings(*plugin, merged);
 
       settings["plugin_settings"][plugin->plugin_id] = nlohmann::json{
-          {"schema_version", plugin->settings_schema.version},
+          {"schema_version", plugin->settings.schema_version},
           {"values", merged},
       };
       std::string write_err;
@@ -468,7 +491,7 @@ namespace aw
       nlohmann::json resp;
       resp["ok"] = true;
       resp["plugin_id"] = plugin->plugin_id;
-      resp["schema_version"] = plugin->settings_schema.version;
+      resp["schema_version"] = plugin->settings.schema_version;
       resp["values"] = merged;
       callback->Success(resp.dump());
       return true;

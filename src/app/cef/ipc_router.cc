@@ -347,13 +347,13 @@ namespace aw
       const auto normalized =
           integrations::NormalizePluginSettings(manifest, current_values);
       const int schema_version =
-          std::max(1, entry.value("schema_version", manifest.settings_schema.version));
-      if (schema_version != manifest.settings_schema.version ||
+          std::max(1, entry.value("schema_version", manifest.settings.schema_version));
+      if (schema_version != manifest.settings.schema_version ||
           current_values != normalized ||
           !entry.contains("values") ||
           !entry.at("values").is_object())
       {
-        entry["schema_version"] = manifest.settings_schema.version;
+        entry["schema_version"] = manifest.settings.schema_version;
         entry["values"] = normalized;
         if (changed)
         {

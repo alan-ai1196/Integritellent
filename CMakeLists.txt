@@ -322,13 +322,13 @@ add_executable(IntegritellentRunner
 # Your own code (fast to parse) -> PRIVATE
 target_include_directories(Integritellent PRIVATE
   "${AW_GENERATED_SRC_DIR}"
-  "${AW_ROOT_DIR}"
+  "${AW_ROOT_DIR}/engine"
   "${AW_ROOT_DIR}/src"
 )
 
 target_include_directories(IntegritellentRunner PRIVATE
   "${AW_GENERATED_SRC_DIR}"
-  "${AW_ROOT_DIR}"
+  "${AW_ROOT_DIR}/engine"
   "${AW_ROOT_DIR}/src"
 )
 

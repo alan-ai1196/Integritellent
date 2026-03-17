@@ -1,0 +1,160 @@
+{
+  "manifest_version": "1.0",
+  "plugin_id": "com.integritellent.sample",
+  "name": "sample-plugin",
+  "version": "1.0.0",
+  "display_name": "Sample Plugin",
+  "description": "Sample plugin used to validate manifest, capability, and settings contracts.",
+  "author": "Integritellent",
+  "license": "MIT",
+  "homepage": "https://integritellent.local/plugins/sample",
+  "repository": "https://integritellent.local/plugins/sample.git",
+  "entrypoints": {
+    "commands": true,
+    "panes": true,
+    "settings": true,
+    "capabilities": true,
+    "context_actions": true
+  },
+  "commands": [
+    {
+      "command_id": "sample.open",
+      "title": "Open Sample Plugin Pane",
+      "description": "Open the sample plugin pane.",
+      "category": "workspace_action",
+      "args_schema_ref": "schemas/open-command-args.json",
+      "result_schema_ref": "schemas/open-command-result.json",
+      "run_mode": "manual",
+      "required_permissions": ["read_workspace_state"],
+      "audit_level": "normal",
+      "visibility": "public",
+      "action": "open_plugin_pane",
+      "target_url": "plugin://com.integritellent.sample/home",
+      "match_text": "sample plugin pane"
+    }
+  ],
+  "panes": [
+    {
+      "route": "home",
+      "title": "Sample Home",
+      "description": "Sample plugin home pane.",
+      "ui_surface_type": "pane",
+      "required_permissions": ["read_workspace_state"],
+      "state_model_ref": "schemas/open-command-result.json",
+      "capability_refs": ["com.integritellent.sample.query"],
+      "supports_minimize": true,
+      "supports_snapshot": true,
+      "audit_visibility": "visible"
+    }
+  ],
+  "settings": {
+    "schema_id": "com.integritellent.sample.settings",
+    "schema_version": 1,
+    "defaults": {
+      "welcome_text": "Hello from sample plugin",
+      "show_in_toolbar": true
+    },
+    "migration_rules": ["initial"],
+    "scope_support": ["app", "workspace"],
+    "sensitive_fields": [],
+    "ui_hints": {
+      "section": "plugins"
+    },
+    "fields": {
+      "welcome_text": {
+        "type": "string",
+        "default": "Hello from sample plugin"
+      },
+      "show_in_toolbar": {
+        "type": "boolean",
+        "default": true
+      }
+    }
+  },
+  "context_actions": [
+    {
+      "action_id": "sample.toolbar.open",
+      "surface": "toolbar",
+      "title": "Sample Plugin",
+      "required_context": "pane",
+      "command_ref": "sample.open",
+      "required_permissions": ["read_workspace_state"],
+      "audit_level": "normal",
+      "action": "open_plugin_pane",
+      "target_url": "plugin://com.integritellent.sample/home"
+    },
+    {
+      "action_id": "sample.context.open",
+      "surface": "pane_context",
+      "title": "Open Sample Plugin",
+      "required_context": "pane",
+      "command_ref": "sample.open",
+      "required_permissions": ["read_workspace_state"],
+      "audit_level": "normal",
+      "action": "open_plugin_pane",
+      "target_url": "plugin://com.integritellent.sample/home"
+    }
+  ],
+  "capabilities": [
+    {
+      "capability_id": "com.integritellent.sample.query",
+      "provider_id": "com.integritellent.sample",
+      "provider_type": "plugin",
+      "name": "Sample Query Capability",
+      "description": "Demonstrates a plugin capability registered through the shared capability plane.",
+      "category": "analysis",
+      "version": "1.0",
+      "input_schema_ref": "schemas/sample-query-input.json",
+      "output_schema_ref": "schemas/sample-query-output.json",
+      "side_effect_profile": ["read_only"],
+      "execution_modes": ["manual", "assisted"],
+      "required_permissions": ["read_workspace_state"],
+      "env_requirements": [],
+      "audit_requirements": ["required"],
+      "policy_tags": ["plugin", "sample"],
+      "ui_hints": {
+        "icon": "sample"
+      },
+      "documentation_ref": "docs/capabilities/sample-query.md",
+      "examples_ref": "docs/agent-usage.md",
+      "deprecation_status": "active"
+    }
+  ],
+  "permissions": [
+    "read_workspace_state"
+  ],
+  "audit_profile": {
+    "required": true,
+    "level": "normal",
+    "required_events": ["plugin.command", "plugin.capability"],
+    "redact_fields": [],
+    "replay_friendly": true
+  },
+  "storage_profile": {
+    "storage_classes": ["plugin_storage"],
+    "creates_artifacts": false,
+    "uses_cache": true,
+    "gc_policy": "allowed"
+  },
+  "documentation": {
+    "overview": "docs/overview.md",
+    "agent_usage": "docs/agent-usage.md",
+    "capability_docs": ["docs/capabilities/sample-query.md"]
+  },
+  "compatibility": {
+    "min_world_kernel_version": "1.0",
+    "min_contract_version": "1.0",
+    "min_capability_plane_version": "1.0",
+    "supported_shells": ["cef-shell"]
+  },
+  "dependencies": {
+    "required_plugins": [],
+    "optional_plugins": [],
+    "required_capabilities": [],
+    "required_templates": []
+  },
+  "deprecation": {
+    "status": "active",
+    "note": ""
+  }
+}

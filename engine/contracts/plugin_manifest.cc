@@ -1,4 +1,4 @@
-#include "engine/contracts/plugin_manifest.h"
+#include "contracts/plugin_manifest.h"
 
 namespace aw::engine::contracts
 {

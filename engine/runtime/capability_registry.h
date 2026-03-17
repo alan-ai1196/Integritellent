@@ -5,8 +5,8 @@
 #include <unordered_map>
 #include <vector>
 
-#include "engine/contracts/capability_descriptor.h"
-#include "engine/contracts/plugin_manifest.h"
+#include "contracts/capability_descriptor.h"
+#include "contracts/plugin_manifest.h"
 
 namespace aw::engine::runtime
 {

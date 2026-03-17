@@ -195,6 +195,7 @@ namespace aw::runner
   X(livepane_selfcheck, L"--livepane-selfcheck", "--livepane-selfcheck")                         \
   X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")             \
   X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
+  X(capability_registry_selfcheck, L"--capability-registry-selfcheck", "--capability-registry-selfcheck") \
   X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
   X(vnext_state_selfcheck, L"--vnext-state-selfcheck", "--vnext-state-selfcheck")                \
   X(vnext_events_selfcheck, L"--vnext-events-selfcheck", "--vnext-events-selfcheck")             \
@@ -4483,18 +4484,31 @@ namespace aw::runner
       {
         fail("sample plugin panes missing");
       }
-      if (sample->context_menu.empty())
+      const auto toolbar_actions =
+          std::count_if(sample->context_actions.begin(), sample->context_actions.end(),
+                        [](const aw::integrations::PluginContextActionSpec &action)
+                        { return action.surface == "toolbar"; });
+      const auto pane_context_actions =
+          std::count_if(sample->context_actions.begin(), sample->context_actions.end(),
+                        [](const aw::integrations::PluginContextActionSpec &action)
+                        { return action.surface == "pane_context"; });
+      if (pane_context_actions == 0)
       {
-        fail("sample plugin context menu missing");
+        fail("sample plugin pane_context actions missing");
       }
-      if (sample->toolbar.empty())
+      if (toolbar_actions == 0)
       {
-        fail("sample plugin toolbar entries missing");
+        fail("sample plugin toolbar actions missing");
+      }
+      if (sample->capabilities.empty())
+      {
+        fail("sample plugin capabilities missing");
       }
       lines.push_back("sample_commands=" + std::to_string(sample->commands.size()));
       lines.push_back("sample_panes=" + std::to_string(sample->panes.size()));
-      lines.push_back("sample_context_menu=" + std::to_string(sample->context_menu.size()));
-      lines.push_back("sample_toolbar=" + std::to_string(sample->toolbar.size()));
+      lines.push_back("sample_context_actions=" + std::to_string(sample->context_actions.size()));
+      lines.push_back("sample_toolbar_actions=" + std::to_string(toolbar_actions));
+      lines.push_back("sample_capabilities=" + std::to_string(sample->capabilities.size()));
 
       const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
       if (!defaults.is_object())
@@ -4526,7 +4540,7 @@ namespace aw::runner
       const auto settings_path = aw::util::GetAppDataDir() / "ui_settings.json";
       nlohmann::json ui_settings = nlohmann::json::object();
       ui_settings["plugin_settings"][sample->plugin_id] = nlohmann::json{
-          {"schema_version", sample->settings_schema.version},
+          {"schema_version", sample->settings.schema_version},
           {"values", normalized},
       };
       std::string io_err;
@@ -4561,11 +4575,12 @@ namespace aw::runner
       }
 
       lines.push_back("settings_schema_version=" +
-                      std::to_string(sample->settings_schema.version));
+                      std::to_string(sample->settings.schema_version));
       lines.push_back("settings_normalized_welcome=" +
                       normalized.value("welcome_text", std::string()));
       lines.push_back(std::string("settings_normalized_show_in_toolbar=") +
                       (normalized.value("show_in_toolbar", false) ? "true" : "false"));
+      lines.push_back("sample_capability_id=" + sample->capabilities.front().capability_id);
 
       ok = true;
     }
@@ -4599,6 +4614,98 @@ namespace aw::runner
         aw::util::EnsureDir(*out_dir);
         std::string write_err;
         ShareWriteTextFile(*out_dir / "plugin_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunCapabilityRegistrySelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                      std::string *report,
+                                      std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &msg)
+    {
+      throw std::runtime_error(msg);
+    };
+
+    bool ok = false;
+    try
+    {
+      std::vector<aw::integrations::PluginManifest> manifests;
+      std::string manifest_err;
+      if (!aw::integrations::LoadPluginManifests(&manifests, &manifest_err))
+      {
+        fail(manifest_err.empty() ? "LoadPluginManifests failed" : manifest_err);
+      }
+
+      aw::engine::runtime::CapabilityRegistry registry;
+      std::string registry_err;
+      if (!aw::integrations::LoadCapabilityRegistry(&registry, &registry_err))
+      {
+        fail(registry_err.empty() ? "LoadCapabilityRegistry failed" : registry_err);
+      }
+
+      const auto builtin_count = aw::engine::runtime::BuiltinCapabilityDescriptors().size();
+      size_t plugin_capability_count = 0;
+      for (const auto &manifest : manifests)
+      {
+        plugin_capability_count += manifest.capabilities.size();
+      }
+      if (registry.size() != builtin_count + plugin_capability_count)
+      {
+        fail("capability registry size mismatch");
+      }
+
+      const auto builtin_query = registry.Find("builtin.workspace.query");
+      const auto builtin_snapshot = registry.Find("builtin.workspace.snapshot.create");
+      const auto sample_capability = registry.Find("com.integritellent.sample.query");
+      if (!builtin_query || !builtin_snapshot || !sample_capability)
+      {
+        fail("expected capability descriptors missing from registry");
+      }
+
+      lines.push_back("manifest_count=" + std::to_string(manifests.size()));
+      lines.push_back("builtin_capability_count=" + std::to_string(builtin_count));
+      lines.push_back("plugin_capability_count=" + std::to_string(plugin_capability_count));
+      lines.push_back("registry_size=" + std::to_string(registry.size()));
+      lines.push_back("sample_capability_id=" + sample_capability->capability_id);
+      lines.push_back("sample_capability_provider=" + sample_capability->provider_id);
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      if (error)
+      {
+        *error = e.what();
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("capability_registry_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && error && !error->empty())
+    {
+      report_text += "\nerror=" + *error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "capability_registry_selfcheck.txt", report_text, &write_err);
       }
       catch (...)
       {
@@ -15686,6 +15793,31 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("PLUGIN SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.capability_registry_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunCapabilityRegistrySelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("CAPABILITY REGISTRY SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("CAPABILITY REGISTRY SELFCHECK OK\n");
     return 0;
   }
   if (args.single_instance_selfcheck)

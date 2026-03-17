@@ -31,9 +31,9 @@ This checklist tracks all architecture residue that conflicts with the current a
 
 ## Plugin and capability residue
 
-- [ ] lightweight `plugin.json` schema without permissions/audit/storage/documentation/capabilities
-- [ ] plugin runtime structs limited to commands/panes/settings metadata
-- [ ] UI plugin metadata types that do not expose manifest-governed capabilities
+- [x] lightweight `plugin.json` schema without permissions/audit/storage/documentation/capabilities
+- [x] plugin runtime structs limited to commands/panes/settings metadata
+- [x] UI plugin metadata types that do not expose manifest-governed capabilities
 - [ ] private plugin settings/storage flows that are not tied to manifest and policy descriptors
 
 ## UI shell residue
@@ -54,8 +54,8 @@ This checklist tracks all architecture residue that conflicts with the current a
 ## CI and selfcheck residue
 
 - [ ] legacy gate expanded from symbol bans to contract bans
-- [ ] plugin manifest validation gate
-- [ ] capability registry selfcheck
+- [x] plugin manifest validation gate
+- [x] capability registry selfcheck
 - [ ] audit trace completeness selfcheck
 - [ ] envelope schema gate
 - [ ] world-kernel contract smoke test

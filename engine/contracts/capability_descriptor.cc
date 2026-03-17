@@ -1,4 +1,4 @@
-#include "engine/contracts/capability_descriptor.h"
+#include "contracts/capability_descriptor.h"
 
 namespace aw::engine::contracts
 {

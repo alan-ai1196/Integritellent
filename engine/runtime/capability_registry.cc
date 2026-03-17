@@ -1,4 +1,4 @@
-#include "engine/runtime/capability_registry.h"
+#include "runtime/capability_registry.h"
 
 namespace aw::engine::runtime
 {

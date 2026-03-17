@@ -16,8 +16,16 @@ type PluginPaneRegistration = {
 };
 
 export type PluginCommandMeta = {
-  id: string;
-  label: string;
+  command_id: string;
+  title: string;
+  description?: string;
+  category?: string;
+  args_schema_ref?: string;
+  result_schema_ref?: string;
+  run_mode?: string;
+  required_permissions?: string[];
+  audit_level?: string;
+  visibility?: string;
   match_text?: string;
   action?: string;
   target_url?: string;
@@ -26,11 +34,22 @@ export type PluginCommandMeta = {
 export type PluginPaneMeta = {
   route: string;
   title?: string;
+  description?: string;
+  ui_surface_type?: string;
+  required_permissions?: string[];
+  capability_refs?: string[];
 };
 
-export type PluginMenuItemMeta = {
-  id: string;
-  label: string;
+export type PluginContextActionMeta = {
+  action_id: string;
+  surface: string;
+  title: string;
+  when?: string;
+  required_context?: string;
+  command_ref?: string;
+  capability_ref?: string;
+  required_permissions?: string[];
+  audit_level?: string;
   action?: string;
   target_url?: string;
 };
@@ -38,21 +57,33 @@ export type PluginMenuItemMeta = {
 export type PluginSettingFieldMeta = {
   type: string;
   default?: any;
+  ui_hints?: Record<string, any>;
 };
 
 export type PluginManifestMeta = {
+  manifest_version?: string;
   plugin_id: string;
   name: string;
   version: string;
+  display_name?: string;
+  description?: string;
+  permissions?: string[];
   commands?: PluginCommandMeta[];
   panes?: PluginPaneMeta[];
-  context_menu?: PluginMenuItemMeta[];
-  toolbar?: PluginMenuItemMeta[];
-  settings_schema?: {
-    version?: number;
-    properties?: Record<string, PluginSettingFieldMeta>;
+  context_actions?: PluginContextActionMeta[];
+  capabilities?: Array<{
+    capability_id: string;
+    name: string;
+    description?: string;
+    category?: string;
+  }>;
+  settings?: {
+    schema_id?: string;
+    schema_version?: number;
+    fields?: Record<string, PluginSettingFieldMeta>;
+    defaults?: Record<string, any>;
   };
-  settings?: Record<string, any>;
+  settings_values?: Record<string, any>;
 };
 
 export type PluginRenderCatalog = Record<string, PluginManifestMeta>;
@@ -89,7 +120,7 @@ function resolvePaneTitle(
   const route = routePath.join("/") || "home";
   const pane = (manifest.panes ?? []).find((row) => row.route === route);
   if (pane?.title) return pane.title;
-  return manifest.name || manifest.plugin_id;
+  return manifest.display_name || manifest.name || manifest.plugin_id;
 }
 
 export function renderPluginPane(
@@ -102,7 +133,7 @@ export function renderPluginPane(
   if (!registration) {
     const manifest = catalog?.[context.route.pluginId];
     if (manifest) {
-      const settings = manifest.settings ?? {};
+      const settings = manifest.settings_values ?? {};
       const title = resolvePaneTitle(manifest, context.route.route);
       return (
         <div className="internal-pane">
@@ -112,7 +143,7 @@ export function renderPluginPane(
             <code>{context.route.normalized}</code>
             <div style={{ marginTop: 10 }}>
               <div className="muted">{t("plugin.pane.plugin_label", "Plugin")}</div>
-              <div>{manifest.name} ({manifest.version})</div>
+              <div>{manifest.display_name || manifest.name} ({manifest.version})</div>
             </div>
             <div style={{ marginTop: 10 }}>
               <div className="muted">{t("plugin.pane.settings_label", "Settings")}</div>

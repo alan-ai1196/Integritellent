@@ -35,7 +35,7 @@ import {
   buildPluginPaneUrl,
   renderPluginPane,
   type PluginManifestMeta,
-  type PluginMenuItemMeta,
+  type PluginContextActionMeta,
 } from "./routing/pluginRegistry";
 import {
   createTranslator,
@@ -1050,18 +1050,22 @@ export function App() {
     if (!plugin?.plugin_id) continue;
     pluginCatalog[plugin.plugin_id] = {
       ...plugin,
-      settings: pluginSettingsById[plugin.plugin_id] ?? plugin.settings ?? {}
+      settings_values: pluginSettingsById[plugin.plugin_id] ?? plugin.settings_values ?? {}
     };
   }
   const pluginToolbarItems = plugins.flatMap((plugin) =>
-    (plugin.toolbar ?? []).map((item) => ({
+    (plugin.context_actions ?? [])
+      .filter((item) => item.surface === "toolbar")
+      .map((item) => ({
       pluginId: plugin.plugin_id,
       pluginName: plugin.name,
       item
     }))
   );
   const pluginContextItems = plugins.flatMap((plugin) =>
-    (plugin.context_menu ?? []).map((item) => ({
+    (plugin.context_actions ?? [])
+      .filter((item) => item.surface === "pane_context")
+      .map((item) => ({
       pluginId: plugin.plugin_id,
       pluginName: plugin.name,
       item
@@ -1069,11 +1073,11 @@ export function App() {
   );
   const pluginDockCommands: DockCommand[] = plugins.flatMap((plugin) =>
     (plugin.commands ?? []).map((command) => ({
-      id: `plugin-command:${plugin.plugin_id}:${command.id}`,
-      label: command.label || command.id,
+      id: `plugin-command:${plugin.plugin_id}:${command.command_id}`,
+      label: command.title || command.command_id,
       matchText:
         command.match_text ||
-        `${plugin.name} ${command.label || command.id}`.toLowerCase(),
+        `${plugin.display_name || plugin.name} ${command.title || command.command_id}`.toLowerCase(),
       run: async () => {
         await executePluginMenuAction(plugin.plugin_id, command);
       },
@@ -1398,7 +1402,9 @@ export function App() {
       for (const plugin of rows) {
         if (!plugin?.plugin_id) continue;
         const values =
-          plugin.settings && typeof plugin.settings === "object" ? plugin.settings : {};
+          plugin.settings_values && typeof plugin.settings_values === "object"
+            ? plugin.settings_values
+            : {};
         nextSettings[plugin.plugin_id] = values;
       }
       setPluginSettingsById(nextSettings);
@@ -1444,7 +1450,7 @@ export function App() {
 
   async function executePluginMenuAction(
     pluginId: string,
-    item: { action?: string; target_url?: string; label?: string },
+    item: { action?: string; target_url?: string; title?: string },
     pane?: WorkbenchPane
   ) {
     const action = item.action ?? "open_plugin_pane";
@@ -4613,7 +4619,7 @@ export function App() {
                               <button
                                 className="pane-control-button"
                                 aria-label="Plugin toolbar action"
-                                title={pluginToolbarItems[0].item.label || "Plugin Action"}
+                                title={pluginToolbarItems[0].item.title || "Plugin Action"}
                                 onMouseDown={(event) => event.stopPropagation()}
                                 onClick={(event) => {
                                   event.stopPropagation();
@@ -4876,7 +4882,7 @@ export function App() {
                     </button>
                     {pluginContextItems.map(({ pluginId, item }) => (
                       <button
-                        key={`plugin-context-${pluginId}-${item.id}`}
+                        key={`plugin-context-${pluginId}-${item.action_id}`}
                         onClick={() => {
                           const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
                           if (target) {
@@ -4885,7 +4891,7 @@ export function App() {
                           setPaneIconMenu(null);
                         }}
                       >
-                        {item.label}
+                        {item.title}
                       </button>
                     ))}
                     <button
@@ -6297,14 +6303,15 @@ export function App() {
                     {plugins.length ? (
                       <div className="template-list" style={{ marginTop: 12 }}>
                         {plugins.map((plugin) => {
-                          const properties = plugin.settings_schema?.properties ?? {};
-                          const values = pluginSettingsById[plugin.plugin_id] ?? plugin.settings ?? {};
+                          const properties = plugin.settings?.fields ?? {};
+                          const values =
+                            pluginSettingsById[plugin.plugin_id] ?? plugin.settings_values ?? {};
                           return (
                             <div key={plugin.plugin_id} className="template-card">
-                              <div className="template-title">{plugin.name}</div>
+                              <div className="template-title">{plugin.display_name || plugin.name}</div>
                               <div className="muted">{plugin.plugin_id} · v{plugin.version}</div>
                               <div className="template-meta">
-                                Commands: {(plugin.commands ?? []).length} · Panes: {(plugin.panes ?? []).length}
+                                Commands: {(plugin.commands ?? []).length} · Panes: {(plugin.panes ?? []).length} · Capabilities: {(plugin.capabilities ?? []).length}
                               </div>
                               {Object.entries(properties).map(([key, field]) => {
                                 const value = values[key] ?? field.default ?? "";

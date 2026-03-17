@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "engine/contracts/capability_descriptor.h"
+#include "contracts/capability_descriptor.h"
 #include "nlohmann/json.hpp"
 
 namespace aw::engine::contracts
