@@ -5028,6 +5028,113 @@ namespace aw::runner
         }
       };
 
+      auto action_context = [](const nlohmann::json &action,
+                               const nlohmann::json &result) -> nlohmann::json
+      {
+        nlohmann::json context = nlohmann::json::object();
+        if (action.contains("workspace_id") && action.at("workspace_id").is_string())
+        {
+          context["workspace_id"] = action.at("workspace_id").get<std::string>();
+        }
+        else if (result.contains("node") && result.at("node").is_object() &&
+                 result.at("node").contains("workspace_id") &&
+                 result.at("node").at("workspace_id").is_string())
+        {
+          context["workspace_id"] = result.at("node").at("workspace_id").get<std::string>();
+        }
+        else if (result.contains("edge") && result.at("edge").is_object() &&
+                 result.at("edge").contains("workspace_id") &&
+                 result.at("edge").at("workspace_id").is_string())
+        {
+          context["workspace_id"] = result.at("edge").at("workspace_id").get<std::string>();
+        }
+        return context;
+      };
+
+      auto action_target = [](const std::string &action_type,
+                              const nlohmann::json &action,
+                              const nlohmann::json &result) -> nlohmann::json
+      {
+        nlohmann::json target = nlohmann::json::object();
+        if (action_type.rfind("node.", 0) == 0)
+        {
+          target["entity_type"] = "node";
+          if (action.contains("node_id") && action.at("node_id").is_string())
+          {
+            target["entity_id"] = action.at("node_id").get<std::string>();
+          }
+          else if (result.contains("node") && result.at("node").is_object() &&
+                   result.at("node").contains("node_id") &&
+                   result.at("node").at("node_id").is_string())
+          {
+            target["entity_id"] = result.at("node").at("node_id").get<std::string>();
+          }
+          else if (result.contains("deleted_node_id") && result.at("deleted_node_id").is_string())
+          {
+            target["entity_id"] = result.at("deleted_node_id").get<std::string>();
+          }
+        }
+        else if (action_type.rfind("edge.", 0) == 0)
+        {
+          target["entity_type"] = "edge";
+          if (action.contains("edge_id") && action.at("edge_id").is_string())
+          {
+            target["entity_id"] = action.at("edge_id").get<std::string>();
+          }
+          else if (result.contains("edge") && result.at("edge").is_object() &&
+                   result.at("edge").contains("edge_id") &&
+                   result.at("edge").at("edge_id").is_string())
+          {
+            target["entity_id"] = result.at("edge").at("edge_id").get<std::string>();
+          }
+        }
+        return target;
+      };
+
+      auto action_event_name = [](const std::string &action_type) -> std::string
+      {
+        const auto dot = action_type.rfind('.');
+        if (dot == std::string::npos)
+        {
+          return action_type;
+        }
+        const auto prefix = action_type.substr(0, dot);
+        const auto verb = action_type.substr(dot + 1);
+        if (verb == "create")
+          return prefix + ".created";
+        if (verb == "update")
+          return prefix + ".updated";
+        if (verb == "delete")
+          return prefix + ".deleted";
+        return action_type;
+      };
+
+      auto append_agent_action_event = [&](const std::string &agent_id,
+                                           const nlohmann::json &action,
+                                           const nlohmann::json &result,
+                                           std::optional<std::string> correlation_id)
+      {
+        const auto action_type = action.value("type", std::string("unknown"));
+        auto envelope = aw::engine::contracts::MakeEnvelope(
+            "event",
+            action_event_name(action_type),
+            aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
+            aw::engine::contracts::EnvelopeActor{"agent", agent_id},
+            action_context(action, result),
+            action_target(action_type, action, result),
+            nlohmann::json{
+                {"ok", true},
+                {"agent_id", agent_id},
+                {"action", action},
+                {"result", result},
+            },
+            nlohmann::json{{"source_method", "agent.applyAction"}},
+            correlation_id,
+            std::nullopt,
+            "evt");
+        append_audit_entry("agent.action", aw::engine::contracts::EnvelopeToJson(envelope));
+      };
+
       aw::store::StoreDb source_db(aw::store::StoreDbConfig{});
       const auto source_open = source_db.Open();
       if (!source_open.ok)
@@ -5059,13 +5166,8 @@ namespace aw::runner
       }
       const auto parent_node_id =
           parent_result.payload.at("node").at("node_id").get<std::string>();
-      append_audit_entry("agent.action", nlohmann::json{
-                                             {"agent_id", "selfcheck-agent"},
-                           {"correlation_id", action_parent.at("correlation_id")},
-                                             {"action", action_parent},
-                                             {"result", parent_result.payload},
-                                             {"ok", true},
-                                         });
+      append_agent_action_event("selfcheck-agent", action_parent, parent_result.payload,
+                                std::optional<std::string>("agent-parent-create"));
 
       nlohmann::json action_child = {
           {"type", "node.create"},
@@ -5083,13 +5185,8 @@ namespace aw::runner
       }
       const auto child_node_id =
           child_result.payload.at("node").at("node_id").get<std::string>();
-      append_audit_entry("agent.action", nlohmann::json{
-                                             {"agent_id", "selfcheck-agent"},
-                           {"correlation_id", action_child.at("correlation_id")},
-                                             {"action", action_child},
-                                             {"result", child_result.payload},
-                                             {"ok", true},
-                                         });
+      append_agent_action_event("selfcheck-agent", action_child, child_result.payload,
+                                std::optional<std::string>("agent-child-create"));
 
       nlohmann::json action_edge = {
           {"type", "edge.create"},
@@ -5103,12 +5200,8 @@ namespace aw::runner
       {
         fail(edge_result.error);
       }
-      append_audit_entry("agent.action", nlohmann::json{
-                                             {"agent_id", "selfcheck-agent"},
-                                             {"action", action_edge},
-                                             {"result", edge_result.payload},
-                                             {"ok", true},
-                                         });
+      append_agent_action_event("selfcheck-agent", action_edge, edge_result.payload,
+                                std::nullopt);
 
       nlohmann::json action_minimize = {
           {"type", "node.update"},
@@ -5121,13 +5214,8 @@ namespace aw::runner
       {
         fail(minimize_result.error);
       }
-      append_audit_entry("agent.action", nlohmann::json{
-                                             {"agent_id", "selfcheck-agent"},
-                           {"correlation_id", action_minimize.at("correlation_id")},
-                                             {"action", action_minimize},
-                                             {"result", minimize_result.payload},
-                                             {"ok", true},
-                                         });
+      append_agent_action_event("selfcheck-agent", action_minimize, minimize_result.payload,
+                                std::optional<std::string>("agent-child-minimize"));
 
         nlohmann::json action_delete_target_create = {
           {"type", "node.create"},
@@ -5144,13 +5232,10 @@ namespace aw::runner
         }
         const auto delete_target_node_id =
           delete_target_result.payload.at("node").at("node_id").get<std::string>();
-        append_audit_entry("agent.action", nlohmann::json{
-                           {"agent_id", "selfcheck-agent"},
-                           {"correlation_id", action_delete_target_create.at("correlation_id")},
-                           {"action", action_delete_target_create},
-                           {"result", delete_target_result.payload},
-                           {"ok", true},
-                         });
+        append_agent_action_event("selfcheck-agent",
+                                  action_delete_target_create,
+                                  delete_target_result.payload,
+                                  std::optional<std::string>("agent-delete-target-create"));
 
         nlohmann::json action_delete_target = {
           {"type", "node.delete"},
@@ -5162,13 +5247,10 @@ namespace aw::runner
         {
         fail(delete_result.error);
         }
-        append_audit_entry("agent.action", nlohmann::json{
-                           {"agent_id", "selfcheck-agent"},
-                           {"correlation_id", action_delete_target.at("correlation_id")},
-                           {"action", action_delete_target},
-                           {"result", delete_result.payload},
-                           {"ok", true},
-                         });
+        append_agent_action_event("selfcheck-agent",
+                                  action_delete_target,
+                                  delete_result.payload,
+                                  std::optional<std::string>("agent-delete-target-remove"));
 
       append_audit_entry("agent.action.share_export", nlohmann::json{
                                                           {"agent_id", "selfcheck-agent"},
@@ -5215,6 +5297,15 @@ namespace aw::runner
         fail("insufficient agent.action events recorded");
       }
 
+      auto action_payload = [&](const integrations::AgentAuditEvent &event) -> const nlohmann::json &
+      {
+        return event.entry.at("payload").at("payload").at("action");
+      };
+      auto result_payload = [&](const integrations::AgentAuditEvent &event) -> const nlohmann::json &
+      {
+        return event.entry.at("payload").at("payload").at("result");
+      };
+
       auto require_agent_correlation = [&](const std::string &expected_action_type,
                                            const std::string &expected_correlation,
                                            const std::string &expected_title,
@@ -5229,42 +5320,48 @@ namespace aw::runner
           }
           const auto payload = event.entry.value("payload", nlohmann::json::object());
           if (!payload.is_object() ||
-              !payload.contains("action") || !payload.at("action").is_object() ||
-              !payload.contains("result") || !payload.at("result").is_object())
+              !payload.contains("payload") || !payload.at("payload").is_object() ||
+              !payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object() ||
+              !payload.at("payload").contains("result") || !payload.at("payload").at("result").is_object())
           {
             continue;
           }
-          const auto &action_payload = payload.at("action");
-          const auto &result_payload = payload.at("result");
-          if (!payload.value("ok", false))
+          const auto &action_entry = payload.at("payload").at("action");
+          const auto &result_entry = payload.at("payload").at("result");
+          if (payload.value("message_type", std::string()) != "event" ||
+              payload.value("envelope_version", std::string()) != aw::engine::contracts::kEnvelopeVersion)
+          {
+            fail("agent.action envelope contract mismatch for " + expected_action_type);
+          }
+          if (!payload.at("payload").value("ok", false))
           {
             fail("agent.action ok flag mismatch for " + expected_action_type);
           }
-          if (result_payload.value("contract_version", std::string()) != "vnext-1")
+          if (result_entry.value("contract_version", std::string()) != "vnext-1")
           {
             fail("agent.action contract_version mismatch for " + expected_action_type);
           }
-          if (action_payload.value("type", std::string()) != expected_action_type)
+          if (action_entry.value("type", std::string()) != expected_action_type)
           {
             continue;
           }
           if (!expected_title.empty() &&
-              action_payload.value("title", std::string()) != expected_title)
+              action_entry.value("title", std::string()) != expected_title)
           {
             continue;
           }
           if (!expected_node_id.empty() &&
-              action_payload.value("node_id", std::string()) != expected_node_id)
+              action_entry.value("node_id", std::string()) != expected_node_id)
           {
             continue;
           }
-          if (result_payload.value("action_type", std::string()) != expected_action_type)
+          if (result_entry.value("action_type", std::string()) != expected_action_type)
           {
             fail("agent.action result.action_type mismatch for " + expected_action_type);
           }
           if (payload.value("correlation_id", std::string()) != expected_correlation ||
-              action_payload.value("correlation_id", std::string()) != expected_correlation ||
-              result_payload.value("correlation_id", std::string()) != expected_correlation)
+              action_entry.value("correlation_id", std::string()) != expected_correlation ||
+              result_entry.value("correlation_id", std::string()) != expected_correlation)
           {
             fail("agent.action correlation_id propagation mismatch for " + expected_action_type);
           }
@@ -5287,42 +5384,48 @@ namespace aw::runner
           }
           const auto payload = event.entry.value("payload", nlohmann::json::object());
           if (!payload.is_object() ||
-              !payload.contains("action") || !payload.at("action").is_object() ||
-              !payload.contains("result") || !payload.at("result").is_object())
+              !payload.contains("payload") || !payload.at("payload").is_object() ||
+              !payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object() ||
+              !payload.at("payload").contains("result") || !payload.at("payload").at("result").is_object())
           {
             continue;
           }
-          const auto &action_payload = payload.at("action");
-          const auto &result_payload = payload.at("result");
-          if (!payload.value("ok", false))
+          const auto &action_entry = payload.at("payload").at("action");
+          const auto &result_entry = payload.at("payload").at("result");
+          if (payload.value("message_type", std::string()) != "event" ||
+              payload.value("envelope_version", std::string()) != aw::engine::contracts::kEnvelopeVersion)
+          {
+            fail(expected_label + " envelope contract mismatch");
+          }
+          if (!payload.at("payload").value("ok", false))
           {
             fail(expected_label + " ok flag mismatch");
           }
-          if (result_payload.value("contract_version", std::string()) != "vnext-1")
+          if (result_entry.value("contract_version", std::string()) != "vnext-1")
           {
             fail(expected_label + " contract_version mismatch");
           }
-          if (action_payload.value("type", std::string()) != expected_action_type)
+          if (action_entry.value("type", std::string()) != expected_action_type)
           {
             continue;
           }
           if (!expected_title.empty() &&
-              action_payload.value("title", std::string()) != expected_title)
+              action_entry.value("title", std::string()) != expected_title)
           {
             continue;
           }
           if (!expected_node_id.empty() &&
-              action_payload.value("node_id", std::string()) != expected_node_id)
+              action_entry.value("node_id", std::string()) != expected_node_id)
           {
             continue;
           }
-          if (result_payload.value("action_type", std::string()) != expected_action_type)
+          if (result_entry.value("action_type", std::string()) != expected_action_type)
           {
             fail(expected_label + " result.action_type mismatch");
           }
           if (payload.contains("correlation_id") ||
-              action_payload.contains("correlation_id") ||
-              result_payload.contains("correlation_id"))
+              action_entry.contains("correlation_id") ||
+              result_entry.contains("correlation_id"))
           {
             fail(expected_label + " unexpectedly contained correlation_id");
           }
@@ -5363,11 +5466,12 @@ namespace aw::runner
           continue;
         }
         const auto payload = event.entry.value("payload", nlohmann::json::object());
-        if (!payload.is_object() || !payload.contains("action") || !payload.at("action").is_object())
+        if (!payload.is_object() || !payload.contains("payload") || !payload.at("payload").is_object() ||
+            !payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object())
         {
           continue;
         }
-        auto replay_action = payload.at("action");
+        auto replay_action = payload.at("payload").at("action");
         integrations::RewriteActionIdsForReplay(&replay_action, id_map);
         if (replay_action.contains("workspace_id") && replay_action.at("workspace_id").is_string())
         {
@@ -5381,7 +5485,7 @@ namespace aw::runner
         }
         replay_applied += 1;
 
-        const auto source_result = payload.value("result", nlohmann::json::object());
+        const auto source_result = payload.at("payload").value("result", nlohmann::json::object());
         const auto action_type = replay_action.value("type", "");
         if (action_type == "node.create" &&
             source_result.is_object() &&
