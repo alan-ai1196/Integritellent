@@ -322,7 +322,7 @@ namespace aw
       return true;
     }
 
-    if (method == "plugin.list")
+    if (method == "registry.listPlugins")
     {
       std::vector<integrations::PluginManifest> manifests;
       std::string load_err;
@@ -383,12 +383,12 @@ namespace aw
       return true;
     }
 
-    if (method == "plugin.getSettings")
+    if (method == "plugin.settings.get")
     {
       const auto plugin_id = params.value("plugin_id", "");
       if (plugin_id.empty())
       {
-        callback->Failure(400, "plugin.getSettings: missing plugin_id");
+        callback->Failure(400, "plugin.settings.get: missing plugin_id");
         return true;
       }
 
@@ -428,17 +428,17 @@ namespace aw
       return true;
     }
 
-    if (method == "plugin.setSettings")
+    if (method == "plugin.settings.set")
     {
       const auto plugin_id = params.value("plugin_id", "");
       if (plugin_id.empty())
       {
-        callback->Failure(400, "plugin.setSettings: missing plugin_id");
+        callback->Failure(400, "plugin.settings.set: missing plugin_id");
         return true;
       }
       if (!params.contains("values") || !params.at("values").is_object())
       {
-        callback->Failure(400, "plugin.setSettings: values must be object");
+        callback->Failure(400, "plugin.settings.set: values must be object");
         return true;
       }
 
@@ -464,13 +464,13 @@ namespace aw
         const auto schema_it = plugin->settings.fields.find(it.key());
         if (schema_it == plugin->settings.fields.end())
         {
-          callback->Failure(400, ("plugin.setSettings: unknown key " + it.key()).c_str());
+          callback->Failure(400, ("plugin.settings.set: unknown key " + it.key()).c_str());
           return true;
         }
         if (!integrations::ValidatePluginSettingValue(schema_it->second, it.value()))
         {
           callback->Failure(
-              400, ("plugin.setSettings: invalid value type for " + it.key()).c_str());
+              400, ("plugin.settings.set: invalid value type for " + it.key()).c_str());
           return true;
         }
         merged[it.key()] = it.value();

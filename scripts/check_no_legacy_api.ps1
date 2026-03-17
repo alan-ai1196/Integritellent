@@ -84,7 +84,10 @@ $gatePatterns = @(
   '"pane\.[A-Za-z]+"',
   '"desktop\.createPaneSnapshot"',
   '"desktop\.listPaneSnapshots"',
-  '"desktop\.restorePaneSnapshot"'
+  '"desktop\.restorePaneSnapshot"',
+  '"plugin\.list"',
+  '"plugin\.getSettings"',
+  '"plugin\.setSettings"'
 )
 
 $inventoryPatterns = @(

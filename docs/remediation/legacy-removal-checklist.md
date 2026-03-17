@@ -20,6 +20,9 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [ ] `desktop.reorderPaneZ`
 - [ ] `desktop.focusPane` once the shell consumes world objects instead of tab/pane surfaces
 - [ ] ad-hoc `plugin.*`, `agent.*`, and `collab.*` method families after they are replaced by envelope + capability surfaces
+- [x] `plugin.list`
+- [x] `plugin.getSettings`
+- [x] `plugin.setSettings`
 - [ ] shell-owned `contract_version = "vnext-1"` shaping duplicated across handlers
 
 ## Store and DTO residue

@@ -44,5 +44,5 @@ Source of truth for code: `engine/contracts/plugin_manifest.h`
 ## Current runtime behavior
 
 - `src/integrations/plugin_runtime.cc` loads and validates manifests.
-- `src/app/cef/ipc_settings_plugin_storage_handler.cc` exposes validated manifests through `plugin.list` and `registry.listCapabilities`.
+- `src/app/cef/ipc_settings_plugin_storage_handler.cc` exposes validated manifests through `registry.listPlugins` and `registry.listCapabilities`.
 - `src/runner/main.cc` validates manifest and registry behavior through plugin and capability selfchecks.

@@ -1419,7 +1419,7 @@ export function App() {
 
   async function loadPluginRegistry() {
     try {
-      const resp = await nativeCall<PluginListResponse>("plugin.list");
+      const resp = await nativeCall<PluginListResponse>("registry.listPlugins");
       const rows = Array.isArray(resp.plugins) ? resp.plugins : [];
       setPlugins(rows);
       const nextSettings: Record<string, Record<string, any>> = {};
@@ -1450,7 +1450,7 @@ export function App() {
       }
     }));
     try {
-      const resp = await nativeCall<PluginSettingsResponse>("plugin.setSettings", {
+      const resp = await nativeCall<PluginSettingsResponse>("plugin.settings.set", {
         plugin_id: pluginId,
         values: {
           [key]: value
