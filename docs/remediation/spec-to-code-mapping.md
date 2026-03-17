@@ -53,6 +53,19 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `apps/ui/src/lib/desktopGraphState.ts`
   - Correctly derives graph state from `vnext.getState`, but still treats node data as shell-local shape instead of consuming shared contract types.
 
+#### Direct method inventory still present in `apps/ui/src/App.tsx`
+
+- `plugin.list`
+- `plugin.setSettings`
+- `desktop.createPaneSnapshot`
+- `desktop.listPaneSnapshots`
+- `desktop.restorePaneSnapshot`
+- `desktop.focusPane`
+- `desktop.reorderTabs`
+- `desktop.setActiveTab`
+- workspace CRUD/query methods via direct strings instead of a typed envelope client
+- env/live/share/template/native shell methods via direct strings instead of typed envelope client
+
 ### Integrations
 
 - `src/integrations/plugin_runtime.{h,cc}`
@@ -61,6 +74,21 @@ This file translates the latest architecture/philosophy/contract docs into concr
   - Uses separate audit/event conventions and replay helpers outside a shared capability invocation model.
 - `src/integrations/collab_runtime.cc`
   - Models collab events locally and pushes them through separate `collab.*` routes rather than a shared event plane contract.
+
+#### Parallel subscription and contract families still active
+
+- `src/app/cef/ipc_desktop_graph_handler.cc`
+  - `vnext.subscribeEvents`
+- `src/app/cef/ipc_agent_audit_handler.cc`
+  - `agent.subscribeEvents`
+- `src/app/cef/ipc_settings_plugin_storage_handler.cc`
+  - `plugin.list`
+  - `plugin.getSettings`
+  - `plugin.setSettings`
+- `src/app/cef/ipc_snapshot_handler.cc`
+  - `desktop.createPaneSnapshot`
+  - `desktop.listPaneSnapshots`
+  - `desktop.restorePaneSnapshot`
 
 ### CI / Runner
 
