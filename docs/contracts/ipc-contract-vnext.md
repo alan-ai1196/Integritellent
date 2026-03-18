@@ -60,6 +60,23 @@ Returns a query envelope whose `payload` contains:
 
 `agent.events.poll` returns a query envelope whose `payload` exposes filtered polling over the shared audit/event stream for agent consumers.
 
+## Collab command/query surfaces
+
+- `collab.hostStart`
+- `collab.lanDiscover`
+- `collab.pair`
+- `collab.getState`
+- `collab.setSitePolicies`
+- `collab.requestEnvAccess`
+- `collab.pushEvent`
+
+These collab entry points now return either command envelopes or query envelopes instead of raw `collab_version` blobs.
+
+- `collab.hostStart`, `collab.pair`, `collab.setSitePolicies`, `collab.requestEnvAccess`, and `collab.pushEvent` return command envelopes.
+- `collab.lanDiscover` and `collab.getState` return query envelopes.
+
+Collab audit entries now store event envelopes under the `collab` channel so correlation/context/target metadata stays aligned with the rest of runtime.
+
 ## Shell surfaces retained
 
 Some shell-only interaction methods remain explicitly shell-scoped rather than world-scoped:

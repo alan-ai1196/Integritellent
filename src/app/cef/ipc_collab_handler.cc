@@ -1,10 +1,12 @@
 #include "app/cef/ipc_collab_handler.h"
 
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
+#include "contracts/envelope.h"
 #include "integrations/agent_runtime.h"
 #include "integrations/collab_runtime.h"
 #include "util/json_canon.h"
@@ -97,37 +99,120 @@ namespace aw
       return true;
     }
 
-    nlohmann::json CollabSessionToJson(const integrations::CollabSessionState &session)
+    nlohmann::json BuildCollabContext(const std::string &session_id = std::string(),
+                                      const std::string &pane_id = std::string(),
+                                      const std::string &env_id = std::string())
+    {
+      nlohmann::json context = nlohmann::json::object();
+      if (!session_id.empty())
+      {
+        context["session_id"] = session_id;
+      }
+      if (!pane_id.empty())
+      {
+        context["pane_id"] = pane_id;
+      }
+      if (!env_id.empty())
+      {
+        context["env_id"] = env_id;
+      }
+      return context;
+    }
+
+    nlohmann::json BuildCollabTarget(const std::string &entity_type,
+                                     const std::string &entity_id)
+    {
+      nlohmann::json target = nlohmann::json::object();
+      if (!entity_type.empty())
+      {
+        target["entity_type"] = entity_type;
+      }
+      if (!entity_id.empty())
+      {
+        target["entity_id"] = entity_id;
+      }
+      return target;
+    }
+
+    nlohmann::json CollabSessionPayload(const integrations::CollabSessionState &session)
     {
       nlohmann::json out = integrations::SerializeCollabSessionState(session);
       out["ok"] = true;
-      out["collab_version"] = "v1";
       out["transport"] = "lan-sim";
       return out;
     }
 
+    void SuccessEnvelope(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                         const std::string &message_type,
+                         const std::string &name,
+                         nlohmann::json payload,
+                         nlohmann::json context = nlohmann::json::object(),
+                         nlohmann::json target = nlohmann::json::object(),
+                         nlohmann::json meta = nlohmann::json::object(),
+                         aw::engine::contracts::EnvelopeSource source =
+                             aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+                         aw::engine::contracts::EnvelopeActor actor =
+                             aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+                         std::optional<std::string> correlation_id = std::nullopt,
+                         std::optional<std::string> causation_id = std::nullopt,
+                         const std::string &message_id_prefix = "msg")
+    {
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          message_type,
+          name,
+          std::move(source),
+          std::move(actor),
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::move(causation_id),
+          message_id_prefix);
+      callback->Success(aw::util::DumpCanonical(
+          aw::engine::contracts::EnvelopeToJson(envelope)));
+    }
+
     void AppendCollabAuditIfEnabled(const nlohmann::json &settings,
-                                    const std::string &kind,
-                                    const nlohmann::json &payload)
+                                    const std::string &name,
+                                    nlohmann::json payload,
+                                    nlohmann::json context = nlohmann::json::object(),
+                                    nlohmann::json target = nlohmann::json::object(),
+                                    aw::engine::contracts::EnvelopeSource source =
+                                        aw::engine::contracts::EnvelopeSource{"collab", "local-collab-runtime"},
+                                    aw::engine::contracts::EnvelopeActor actor =
+                                        aw::engine::contracts::EnvelopeActor{"system", "collab-runtime"},
+                                    std::optional<std::string> correlation_id = std::nullopt,
+                                    std::optional<std::string> causation_id = std::nullopt)
     {
       const auto config = integrations::ParseAgentAuditConfig(settings);
       if (!config.audit_collab_events)
       {
         return;
       }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "event",
+          name,
+          std::move(source),
+          std::move(actor),
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          nlohmann::json{{"audit_channel", "collab"}},
+          std::move(correlation_id),
+          std::move(causation_id),
+          "evt");
       nlohmann::json entry = nlohmann::json::object();
-      entry["ts"] = payload.value("_ts_iso", std::string());
+      entry["ts"] = envelope.timestamp;
       entry["level"] = "audit";
       entry["channel"] = "collab";
-      entry["kind"] = kind;
+      entry["kind"] = name;
       entry["run_id"] = "collab_api";
       entry["origin"] = "";
       entry["url"] = "";
       entry["adapter_id"] = "";
       entry["state_id"] = "";
-      auto audit_payload = payload;
-      audit_payload.erase("_ts_iso");
-      entry["payload"] = audit_payload;
+      entry["payload"] = aw::engine::contracts::EnvelopeToJson(envelope);
       std::string ignored;
       integrations::AppendAuditEntry(config, entry, &ignored);
     }
@@ -139,12 +224,6 @@ namespace aw
                          CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
                          const CollabHandlerDeps &deps)
   {
-    auto with_ts = [&](nlohmann::json payload)
-    {
-      payload["_ts_iso"] = deps.now_iso_utc ? deps.now_iso_utc() : std::string();
-      return payload;
-    };
-
     if (method == "collab.hostStart")
     {
       const auto host_name = params.value("host_name", std::string("Host"));
@@ -173,21 +252,35 @@ namespace aw
 
       AppendCollabAuditIfEnabled(
           deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object(),
-          "collab.host_start",
-          with_ts(nlohmann::json{{"session_id", session.session_id},
-                                 {"host_name", session.host_name}}));
+          "collab.host.started",
+          nlohmann::json{{"session_id", session.session_id},
+                         {"host_name", session.host_name}},
+          BuildCollabContext(session.session_id),
+          BuildCollabTarget("collab_session", session.session_id),
+          aw::engine::contracts::EnvelopeSource{"collab", "local-collab-runtime"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"});
 
-      auto resp = CollabSessionToJson(session);
+      auto resp = CollabSessionPayload(session);
       resp["role"] = "host";
-      callback->Success(resp.dump());
+      SuccessEnvelope(callback,
+                      "command",
+                      "collab.host.start",
+                      std::move(resp),
+                      BuildCollabContext(session.session_id),
+                      BuildCollabTarget("collab_session", session.session_id),
+                      nlohmann::json{{"source_method", "collab.hostStart"}},
+                      aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+                      aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+                      std::nullopt,
+                      std::nullopt,
+                      "cmd");
       return true;
     }
 
     if (method == "collab.lanDiscover")
     {
-      nlohmann::json resp;
+      nlohmann::json resp = nlohmann::json::object();
       resp["ok"] = true;
-      resp["collab_version"] = "v1";
       resp["mode"] = "lan_discovery";
       resp["peers"] = nlohmann::json::array();
       auto &registry = GlobalCollabRegistry();
@@ -203,7 +296,18 @@ namespace aw
             {"updated_at_ms", session.updated_at_ms},
         });
       }
-      callback->Success(resp.dump());
+      SuccessEnvelope(callback,
+                      "query",
+                      "collab.peer.discover",
+                      std::move(resp),
+                      nlohmann::json::object(),
+                      BuildCollabTarget("collab_peer_registry", "local-lan"),
+                      nlohmann::json{{"source_method", "collab.lanDiscover"}},
+                      aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+                      aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+                      std::nullopt,
+                      std::nullopt,
+                      "qry");
       return true;
     }
 
@@ -238,11 +342,26 @@ namespace aw
       it->second.updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
       AppendCollabAuditIfEnabled(
           deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object(),
-          "collab.paired",
-          with_ts(nlohmann::json{{"session_id", it->second.session_id}}));
-      auto resp = CollabSessionToJson(it->second);
+          "collab.session.paired",
+          nlohmann::json{{"session_id", it->second.session_id}},
+          BuildCollabContext(it->second.session_id),
+          BuildCollabTarget("collab_session", it->second.session_id),
+          aw::engine::contracts::EnvelopeSource{"collab", "local-collab-runtime"},
+          aw::engine::contracts::EnvelopeActor{"remote_user", "guest"});
+      auto resp = CollabSessionPayload(it->second);
       resp["role"] = "guest";
-      callback->Success(resp.dump());
+      SuccessEnvelope(callback,
+                      "command",
+                      "collab.session.pair",
+                      std::move(resp),
+                      BuildCollabContext(it->second.session_id),
+                      BuildCollabTarget("collab_session", it->second.session_id),
+                      nlohmann::json{{"source_method", "collab.pair"}},
+                      aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+                      aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+                      std::nullopt,
+                      std::nullopt,
+                      "cmd");
       return true;
     }
 
@@ -262,7 +381,18 @@ namespace aw
         callback->Failure(404, "collab.getState: session not found");
         return true;
       }
-      callback->Success(CollabSessionToJson(it->second).dump());
+      SuccessEnvelope(callback,
+                      "query",
+                      "collab.session.state",
+                      CollabSessionPayload(it->second),
+                      BuildCollabContext(it->second.session_id),
+                      BuildCollabTarget("collab_session", it->second.session_id),
+                      nlohmann::json{{"source_method", "collab.getState"}},
+                      aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+                      aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+                      std::nullopt,
+                      std::nullopt,
+                      "qry");
       return true;
     }
 
@@ -291,7 +421,18 @@ namespace aw
         it->second.site_denylist = JsonArrayToStrings(params.at("site_denylist"));
       }
       it->second.updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      callback->Success(CollabSessionToJson(it->second).dump());
+      SuccessEnvelope(callback,
+                      "command",
+                      "collab.session.policy.set",
+                      CollabSessionPayload(it->second),
+                      BuildCollabContext(it->second.session_id),
+                      BuildCollabTarget("collab_session", it->second.session_id),
+                      nlohmann::json{{"source_method", "collab.setSitePolicies"}},
+                      aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+                      aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+                      std::nullopt,
+                      std::nullopt,
+                      "cmd");
       return true;
     }
 
@@ -327,16 +468,26 @@ namespace aw
                                    decision,
                                    deps.now_unix_ms ? deps.now_unix_ms() : 0);
 
-      nlohmann::json resp;
+      nlohmann::json resp = nlohmann::json::object();
       resp["ok"] = true;
-      resp["collab_version"] = "v1";
       resp["session_id"] = session_id;
       resp["pane_id"] = pane_id;
       resp["env_id"] = env_id;
       resp["scope"] = decision.granted_scope;
       resp["mode"] = decision.granted_mode;
       resp["overlay_write"] = decision.overlay_write;
-      callback->Success(resp.dump());
+      SuccessEnvelope(callback,
+                      "command",
+                      "collab.env.access.request",
+                      std::move(resp),
+                      BuildCollabContext(session_id, pane_id, env_id),
+                      BuildCollabTarget("env_access_request", pane_id),
+                      nlohmann::json{{"source_method", "collab.requestEnvAccess"}},
+                      aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+                      aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+                      std::nullopt,
+                      std::nullopt,
+                      "cmd");
       return true;
     }
 
@@ -398,19 +549,37 @@ namespace aw
       it->second.updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
       AppendCollabAuditIfEnabled(
           deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object(),
-          "collab.event",
-          with_ts(nlohmann::json{{"session_id", session_id},
-                                 {"event", params.at("event")},
-                                 {"source_role", source_role},
-                                 {"overlay_applied", overlay_applied}}));
+          "collab.event.applied",
+          nlohmann::json{{"session_id", session_id},
+                         {"event", params.at("event")},
+                         {"source_role", source_role},
+                         {"overlay_applied", overlay_applied}},
+          BuildCollabContext(session_id, event.pane_id),
+          BuildCollabTarget("collab_pane", event.pane_id),
+          aw::engine::contracts::EnvelopeSource{"collab", "local-collab-runtime"},
+          aw::engine::contracts::EnvelopeActor{
+              source_role == "guest" ? "remote_user" : "user",
+              source_role == "guest" ? "guest" : "local-shell"});
 
-      nlohmann::json resp;
+      nlohmann::json resp = nlohmann::json::object();
       resp["ok"] = true;
-      resp["collab_version"] = "v1";
       resp["session_id"] = session_id;
       resp["overlay_applied"] = overlay_applied;
       resp["session"] = integrations::SerializeCollabSessionState(it->second);
-      callback->Success(resp.dump());
+      SuccessEnvelope(callback,
+                      "command",
+                      "collab.event.push",
+                      std::move(resp),
+                      BuildCollabContext(session_id, event.pane_id),
+                      BuildCollabTarget("collab_pane", event.pane_id),
+                      nlohmann::json{{"source_method", "collab.pushEvent"}},
+                      aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+                      aw::engine::contracts::EnvelopeActor{
+                          source_role == "guest" ? "remote_user" : "user",
+                          source_role == "guest" ? "guest" : "local-shell"},
+                      std::nullopt,
+                      std::nullopt,
+                      "cmd");
       return true;
     }
 

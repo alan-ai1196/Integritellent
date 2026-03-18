@@ -8824,6 +8824,58 @@ namespace aw::runner
     std::string run_error;
     try
     {
+      auto build_collab_context = [](const std::string &session_id,
+                                     const std::string &pane_id = std::string(),
+                                     const std::string &env_id = std::string())
+      {
+        nlohmann::json context = nlohmann::json::object();
+        if (!session_id.empty())
+        {
+          context["session_id"] = session_id;
+        }
+        if (!pane_id.empty())
+        {
+          context["pane_id"] = pane_id;
+        }
+        if (!env_id.empty())
+        {
+          context["env_id"] = env_id;
+        }
+        return context;
+      };
+
+      auto build_collab_target = [](const std::string &entity_type,
+                                    const std::string &entity_id)
+      {
+        nlohmann::json target = nlohmann::json::object();
+        target["entity_type"] = entity_type;
+        target["entity_id"] = entity_id;
+        return target;
+      };
+
+      auto make_collab_envelope = [&](const std::string &message_type,
+                                      const std::string &name,
+                                      nlohmann::json payload,
+                                      nlohmann::json context,
+                                      nlohmann::json target,
+                                      nlohmann::json meta,
+                                      aw::engine::contracts::EnvelopeSource source,
+                                      aw::engine::contracts::EnvelopeActor actor,
+                                      const std::string &message_id_prefix)
+      {
+        return aw::engine::contracts::MakeEnvelope(message_type,
+                                                   name,
+                                                   std::move(source),
+                                                   std::move(actor),
+                                                   std::move(context),
+                                                   std::move(target),
+                                                   std::move(payload),
+                                                   std::move(meta),
+                                                   std::nullopt,
+                                                   std::nullopt,
+                                                   message_id_prefix);
+      };
+
       integrations::CollabSessionState session;
       session.session_id = integrations::GenerateSessionId();
       session.host_id = "host-selfcheck";
@@ -8847,8 +8899,50 @@ namespace aw::runner
           {"host_id", session.host_id},
           {"host_authoritative", session.host_authoritative},
       };
+      auto host_start_payload = integrations::SerializeCollabSessionState(session);
+      host_start_payload["ok"] = true;
+      host_start_payload["transport"] = "lan-sim";
+      host_start_payload["role"] = "host";
+      const auto host_start_command = make_collab_envelope(
+          "command",
+          "collab.host.start",
+          host_start_payload,
+          build_collab_context(session.session_id),
+          build_collab_target("collab_session", session.session_id),
+          nlohmann::json{{"source_method", "collab.hostStart"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          "cmd");
+      if (host_start_command.message_type != "command" ||
+          host_start_command.name != "collab.host.start" ||
+          host_start_command.context.value("session_id", std::string()) != session.session_id ||
+          host_start_command.target.value("entity_type", std::string()) != "collab_session")
+      {
+        fail("collab host-start command envelope mismatch");
+      }
       lines.push_back("discovered_session_id=" +
                       discovered_peer.value("session_id", std::string()));
+      const auto discovery_query = make_collab_envelope(
+          "query",
+          "collab.peer.discover",
+          nlohmann::json{
+              {"ok", true},
+              {"mode", "lan_discovery"},
+              {"peers", nlohmann::json::array({discovered_peer})},
+          },
+          nlohmann::json::object(),
+          build_collab_target("collab_peer_registry", "local-lan"),
+          nlohmann::json{{"source_method", "collab.lanDiscover"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          "qry");
+      if (discovery_query.message_type != "query" ||
+          !discovery_query.payload.contains("peers") ||
+          !discovery_query.payload.at("peers").is_array() ||
+          discovery_query.payload.at("peers").size() != 1)
+      {
+        fail("collab discovery query envelope mismatch");
+      }
 
       // Pairing flow.
       const std::string wrong_code = "123456";
@@ -8861,6 +8955,24 @@ namespace aw::runner
         fail("pairing mismatch");
       }
       session.paired = true;
+      auto pair_payload = integrations::SerializeCollabSessionState(session);
+      pair_payload["ok"] = true;
+      pair_payload["transport"] = "lan-sim";
+      pair_payload["role"] = "guest";
+      const auto pair_command = make_collab_envelope(
+          "command",
+          "collab.session.pair",
+          pair_payload,
+          build_collab_context(session.session_id),
+          build_collab_target("collab_session", session.session_id),
+          nlohmann::json{{"source_method", "collab.pair"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          "cmd");
+      if (pair_command.payload.value("role", std::string()) != "guest")
+      {
+        fail("collab pair command envelope mismatch");
+      }
 
       integrations::CollabEvent nav_event;
       nav_event.type = "navigate";
@@ -8948,6 +9060,29 @@ namespace aw::runner
       {
         fail("persist env grant not recorded");
       }
+      const auto env_access_command = make_collab_envelope(
+          "command",
+          "collab.env.access.request",
+          nlohmann::json{
+              {"ok", true},
+              {"session_id", session.session_id},
+              {"pane_id", rw_request.pane_id},
+              {"env_id", rw_request.env_id},
+              {"scope", rw_decision.granted_scope},
+              {"mode", rw_decision.granted_mode},
+              {"overlay_write", rw_decision.overlay_write},
+          },
+          build_collab_context(session.session_id, rw_request.pane_id, rw_request.env_id),
+          build_collab_target("env_access_request", rw_request.pane_id),
+          nlohmann::json{{"source_method", "collab.requestEnvAccess"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          "cmd");
+      if (env_access_command.payload.value("mode", std::string()) != "rw" ||
+          env_access_command.context.value("env_id", std::string()) != rw_request.env_id)
+      {
+        fail("collab env access command envelope mismatch");
+      }
 
       integrations::CollabEvent host_sync_event;
       host_sync_event.type = "navigate";
@@ -8961,6 +9096,47 @@ namespace aw::runner
       if (session.panes.at("pane-1").url != "https://example.com/final")
       {
         fail("host authoritative sync failed");
+      }
+      const auto push_event_command = make_collab_envelope(
+          "command",
+          "collab.event.push",
+          nlohmann::json{
+              {"ok", true},
+              {"session_id", session.session_id},
+              {"overlay_applied", true},
+              {"session", integrations::SerializeCollabSessionState(session)},
+          },
+          build_collab_context(session.session_id, "pane-1"),
+          build_collab_target("collab_pane", "pane-1"),
+          nlohmann::json{{"source_method", "collab.pushEvent"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"remote_user", "guest"},
+          "cmd");
+      const auto push_event_audit = make_collab_envelope(
+          "event",
+          "collab.event.applied",
+          nlohmann::json{
+              {"session_id", session.session_id},
+              {"event", nlohmann::json{
+                            {"type", "navigate"},
+                            {"pane_id", "pane-1"},
+                            {"url", "https://example.com/guest-overlay"},
+                        }},
+              {"source_role", "guest"},
+              {"overlay_applied", true},
+          },
+          build_collab_context(session.session_id, "pane-1"),
+          build_collab_target("collab_pane", "pane-1"),
+          nlohmann::json{{"audit_channel", "collab"}},
+          aw::engine::contracts::EnvelopeSource{"collab", "local-collab-runtime"},
+          aw::engine::contracts::EnvelopeActor{"remote_user", "guest"},
+          "evt");
+      if (push_event_command.message_type != "command" ||
+          !push_event_command.payload.value("overlay_applied", false) ||
+          push_event_audit.message_type != "event" ||
+          push_event_audit.name != "collab.event.applied")
+      {
+        fail("collab push-event envelope mismatch");
       }
 
       lines.push_back("session_id=" + session.session_id);
