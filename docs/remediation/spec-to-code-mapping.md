@@ -31,6 +31,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/app/cef/ipc_workspace_handler.cc`
   - Shell projection methods now use `shell.tabs.*` and `shell.panes.*`, which is better than `desktop.*` but still not a final world-kernel contract surface.
   - `workspace.copy` now clones desktop nodes/edges/folder items instead of legacy tab/pane rows.
+  - Live shell tab/pane handlers now operate through desktop nodes and workspace prefs rather than `GetTab` / `ListTabs` / `ReorderPanes` / `FocusPane` runtime APIs.
 
 ### Store / DB
 

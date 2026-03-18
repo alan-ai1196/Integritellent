@@ -462,16 +462,36 @@ namespace aw
       }
       auto future = worker->Post([deps, workspace_id](aw::store::StoreApi &api)
                                  {
-        std::vector<aw::store::TabRow> rows;
+        std::vector<aw::store::DesktopNodeRow> nodes;
         std::string err;
-        if (!api.ListTabs(workspace_id, &rows, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListTabs failed" : err);
+        if (!api.ListDesktopNodes(workspace_id, &nodes, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
         }
         nlohmann::json resp;
         resp["ok"] = true;
         resp["rows"] = nlohmann::json::array();
-        for (const auto &row : rows) {
-          resp["rows"].push_back(deps.tab_row_to_json(row));
+        std::unordered_set<std::string> seen;
+        for (const auto &node : nodes) {
+          if (node.node_type != "pane") {
+            continue;
+          }
+          const auto tab_id = node.source_tab_id.value_or(node.node_id);
+          if (!seen.insert(tab_id).second) {
+            continue;
+          }
+          resp["rows"].push_back(nlohmann::json{
+              {"tab_id", tab_id},
+              {"workspace_id", node.workspace_id},
+              {"title_last", node.title ? nlohmann::json(*node.title) : nlohmann::json("")},
+              {"url_last", node.url ? nlohmann::json(*node.url) : nlohmann::json("")},
+              {"color", node.color ? nlohmann::json(*node.color) : nlohmann::json("")},
+              {"resume_state", node.resume_state ? nlohmann::json(*node.resume_state) : nlohmann::json("")},
+              {"last_scroll", node.last_scroll_json ? aw::util::ParseJsonStrict(*node.last_scroll_json)
+                                                     : nlohmann::json(nullptr)},
+              {"offline_artifacts", node.offline_artifacts_json ? aw::util::ParseJsonStrict(*node.offline_artifacts_json)
+                                                                 : nlohmann::json(nullptr)},
+              {"position", node.z_index},
+          });
         }
         return OkResponse(resp); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
@@ -505,8 +525,41 @@ namespace aw
       auto future = worker->Post([workspace_id, ordered_ids](aw::store::StoreApi &api)
                                  {
         std::string err;
-        if (!api.ReorderTabs(workspace_id, ordered_ids, &err)) {
-          return ErrorResponse(500, err.empty() ? "ReorderTabs failed" : err);
+        std::vector<aw::store::DesktopNodeRow> nodes;
+        if (!api.ListDesktopNodes(workspace_id, &nodes, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
+        }
+        std::unordered_set<std::string> seen_tabs;
+        std::vector<std::string> normalized_tabs;
+        for (const auto& tab_id : ordered_ids) {
+          if (!tab_id.empty() && seen_tabs.insert(tab_id).second) {
+            normalized_tabs.push_back(tab_id);
+          }
+        }
+        for (const auto& node : nodes) {
+          if (node.node_type != "pane") {
+            continue;
+          }
+          const auto tab_id = node.source_tab_id.value_or(node.node_id);
+          if (seen_tabs.insert(tab_id).second) {
+            normalized_tabs.push_back(tab_id);
+          }
+        }
+
+        std::vector<std::string> ordered_node_ids;
+        for (const auto& tab_id : normalized_tabs) {
+          for (const auto& node : nodes) {
+            if (node.node_type != "pane") {
+              continue;
+            }
+            const auto node_tab_id = node.source_tab_id.value_or(node.node_id);
+            if (node_tab_id == tab_id) {
+              ordered_node_ids.push_back(node.node_id);
+            }
+          }
+        }
+        if (!api.ReorderDesktopNodes(workspace_id, ordered_node_ids, &err)) {
+          return ErrorResponse(500, err.empty() ? "ReorderDesktopNodes failed" : err);
         }
         return OkResponse(nlohmann::json{{"ok", true}}); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
@@ -531,12 +584,17 @@ namespace aw
       auto future = worker->Post([workspace_id, tab_id, now](aw::store::StoreApi &api)
                                  {
         std::string err;
-        const auto tab = api.GetTab(tab_id, &err);
-        if (!tab) {
-          return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "tab not found" : err);
+        std::vector<aw::store::DesktopNodeRow> nodes;
+        if (!api.ListDesktopNodes(workspace_id, &nodes, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
         }
-        if (tab->workspace_id != workspace_id) {
-          return ErrorResponse(400, "tab does not belong to workspace");
+        const auto found = std::any_of(nodes.begin(), nodes.end(),
+                                       [&](const aw::store::DesktopNodeRow& node) {
+                                         return node.node_type == "pane" &&
+                                                node.source_tab_id.value_or(node.node_id) == tab_id;
+                                       });
+        if (!found) {
+          return ErrorResponse(404, "tab not found");
         }
         auto workspace = api.GetWorkspace(workspace_id, &err);
         if (!workspace) {
@@ -595,8 +653,8 @@ namespace aw
       auto future = worker->Post([workspace_id, ordered_ids](aw::store::StoreApi &api)
                                  {
         std::string err;
-        if (!api.ReorderPanes(workspace_id, ordered_ids, &err)) {
-          return ErrorResponse(500, err.empty() ? "ReorderPanes failed" : err);
+        if (!api.ReorderDesktopNodes(workspace_id, ordered_ids, &err)) {
+          return ErrorResponse(500, err.empty() ? "ReorderDesktopNodes failed" : err);
         }
         return OkResponse(nlohmann::json{{"ok", true}}); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
@@ -624,8 +682,8 @@ namespace aw
       auto future = worker->Post([workspace_id, pane_id](aw::store::StoreApi &api)
                                  {
         std::string err;
-        if (!api.FocusPane(workspace_id, pane_id, &err)) {
-          return ErrorResponse(500, err.empty() ? "FocusPane failed" : err);
+        if (!api.FocusDesktopNode(workspace_id, pane_id, &err)) {
+          return ErrorResponse(500, err.empty() ? "FocusDesktopNode failed" : err);
         }
         return OkResponse(nlohmann::json{{"ok", true}}); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
