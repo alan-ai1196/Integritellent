@@ -60,6 +60,25 @@ Returns a query envelope whose `payload` contains:
 
 `agent.events.poll` returns a query envelope whose `payload` exposes filtered polling over the shared audit/event stream for agent consumers.
 
+## Capability plane surfaces
+
+- `registry.listCapabilities`
+- `registry.getCapability`
+- `capability.invoke`
+
+`registry.getCapability` returns a query envelope for a single capability descriptor.
+
+`capability.invoke` returns a command envelope. The command payload contains:
+
+- `ok`
+- `capability_id`
+- `input`
+- `result`
+- `error_code` when invocation fails
+- `error` when invocation fails
+
+Current builtin invocation coverage includes `builtin.plugin.settings.update`. Successful invocations emit `capability.invoked` audit events through the shared envelope contract.
+
 ## Collab command/query surfaces
 
 - `collab.hostStart`

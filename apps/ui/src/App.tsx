@@ -24,6 +24,7 @@ import {
   type NativeLinkClickOpenUrlMessage,
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
+import { invokeCapability } from "./lib/capabilityContracts";
 import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
 import { useDesktopGraphState } from "./lib/desktopGraphState";
 import { useLivePaneState } from "./lib/livePaneState";
@@ -1427,12 +1428,15 @@ export function App() {
       }
     }));
     try {
-      const resp = await nativeCall<PluginSettingsResponse>("plugin.settings.set", {
-        plugin_id: pluginId,
-        values: {
-          [key]: value
+      const resp = await invokeCapability<PluginSettingsResponse>(
+        "builtin.plugin.settings.update",
+        {
+          plugin_id: pluginId,
+          values: {
+            [key]: value
+          }
         }
-      });
+      );
       if (resp.values && typeof resp.values === "object") {
         setPluginSettingsById((current) => ({
           ...current,

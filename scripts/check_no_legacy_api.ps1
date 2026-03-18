@@ -158,6 +158,8 @@ $gatePatterns = @(
   '"plugin\.list"',
   '"plugin\.getSettings"',
   '"plugin\.setSettings"',
+  '"plugin\.settings\.get"',
+  '"plugin\.settings\.set"',
   '"desktop\.listTabs"',
   '"desktop\.reorderTabs"',
   '"desktop\.setActiveTab"',

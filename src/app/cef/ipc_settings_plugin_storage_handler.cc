@@ -2,16 +2,206 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "audit/action_log.h"
+#include "contracts/envelope.h"
 #include "integrations/storage_governance.h"
 #include "integrations/ui_settings_schema.h"
 #include "util/fs.h"
+#include "util/json_canon.h"
 #include "util/runtime_paths.h"
 
 namespace aw
 {
+  namespace
+  {
+
+    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
+    {
+      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
+      {
+        return std::nullopt;
+      }
+      return input.at(key).get<std::string>();
+    }
+
+    void SuccessEnvelope(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                         const std::string &message_type,
+                         const std::string &name,
+                         nlohmann::json payload,
+                         nlohmann::json context = nlohmann::json::object(),
+                         nlohmann::json target = nlohmann::json::object(),
+                         nlohmann::json meta = nlohmann::json::object(),
+                         std::optional<std::string> correlation_id = std::nullopt,
+                         std::optional<std::string> causation_id = std::nullopt,
+                         const std::string &message_id_prefix = "msg")
+    {
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          message_type,
+          name,
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::move(causation_id),
+          message_id_prefix);
+      callback->Success(util::DumpCanonical(aw::engine::contracts::EnvelopeToJson(envelope)));
+    }
+
+    void AppendCapabilityInvocationAudit(const std::string &capability_id,
+                                         const nlohmann::json &input,
+                                         const nlohmann::json &result,
+                                         bool ok,
+                                         std::optional<int> error_code,
+                                         std::optional<std::string> error,
+                                         std::optional<std::string> correlation_id,
+                                         std::optional<std::string> causation_id)
+    {
+      nlohmann::json payload = nlohmann::json::object();
+      payload["ok"] = ok;
+      payload["capability_id"] = capability_id;
+      payload["input"] = input;
+      payload["result"] = result;
+      if (error_code)
+      {
+        payload["error_code"] = *error_code;
+      }
+      if (error && !error->empty())
+      {
+        payload["error"] = *error;
+      }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "event",
+          "capability.invoked",
+          aw::engine::contracts::EnvelopeSource{"runtime", "capability-plane"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          nlohmann::json{{"capability_id", capability_id}},
+          nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+          std::move(payload),
+          nlohmann::json{{"source_method", "capability.invoke"}},
+          std::move(correlation_id),
+          std::move(causation_id),
+          "evt");
+      audit::GlobalActionLog().Append(nlohmann::json{
+          {"ts", envelope.timestamp},
+          {"level", "audit"},
+          {"channel", "capability"},
+          {"kind", "capability.invoked"},
+          {"run_id", "capability_api"},
+          {"origin", ""},
+          {"url", ""},
+          {"adapter_id", ""},
+          {"state_id", ""},
+          {"payload", aw::engine::contracts::EnvelopeToJson(envelope)},
+      });
+    }
+
+    bool UpdatePluginSettingsCapability(const nlohmann::json &input,
+                                        const SettingsPluginStorageDeps &deps,
+                                        nlohmann::json *out,
+                                        std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "plugin settings result output is null";
+        }
+        return false;
+      }
+      const auto plugin_id = input.value("plugin_id", "");
+      if (plugin_id.empty())
+      {
+        if (error)
+        {
+          *error = "plugin_id is required";
+        }
+        return false;
+      }
+      if (!input.contains("values") || !input.at("values").is_object())
+      {
+        if (error)
+        {
+          *error = "values must be object";
+        }
+        return false;
+      }
+
+      std::vector<integrations::PluginManifest> manifests;
+      std::string load_err;
+      if (!integrations::LoadPluginManifests(&manifests, &load_err))
+      {
+        if (error)
+        {
+          *error = load_err.empty() ? "failed to load plugins" : load_err;
+        }
+        return false;
+      }
+      const auto plugin = deps.find_plugin_manifest(manifests, plugin_id);
+      if (!plugin)
+      {
+        if (error)
+        {
+          *error = "plugin not found";
+        }
+        return false;
+      }
+
+      auto settings = deps.load_ui_settings(nullptr);
+      auto merged = deps.ensure_plugin_settings_values(&settings, *plugin, nullptr);
+      const auto &updates = input.at("values");
+      for (auto it = updates.begin(); it != updates.end(); ++it)
+      {
+        const auto schema_it = plugin->settings.fields.find(it.key());
+        if (schema_it == plugin->settings.fields.end())
+        {
+          if (error)
+          {
+            *error = "unknown key " + it.key();
+          }
+          return false;
+        }
+        if (!integrations::ValidatePluginSettingValue(schema_it->second, it.value()))
+        {
+          if (error)
+          {
+            *error = "invalid value type for " + it.key();
+          }
+          return false;
+        }
+        merged[it.key()] = it.value();
+      }
+      merged = integrations::NormalizePluginSettings(*plugin, merged);
+
+      settings["plugin_settings"][plugin->plugin_id] = nlohmann::json{
+          {"schema_version", plugin->settings.schema_version},
+          {"values", merged},
+      };
+      std::string write_err;
+      if (!deps.write_ui_settings(settings, &write_err))
+      {
+        if (error)
+        {
+          *error = write_err.empty() ? "failed to persist plugin settings" : write_err;
+        }
+        return false;
+      }
+
+      *out = nlohmann::json{
+          {"plugin_id", plugin->plugin_id},
+          {"schema_version", plugin->settings.schema_version},
+          {"values", merged},
+      };
+      return true;
+    }
+
+  } // namespace
 
   bool HandleSettingsPluginStorageQuery(
       const std::string &method,
@@ -383,117 +573,142 @@ namespace aw
       return true;
     }
 
-    if (method == "plugin.settings.get")
+    if (method == "registry.getCapability")
     {
-      const auto plugin_id = params.value("plugin_id", "");
-      if (plugin_id.empty())
+      const auto capability_id = params.value("capability_id", "");
+      if (capability_id.empty())
       {
-        callback->Failure(400, "plugin.settings.get: missing plugin_id");
+        callback->Failure(400, "registry.getCapability: missing capability_id");
         return true;
       }
-
-      std::vector<integrations::PluginManifest> manifests;
-      std::string load_err;
-      if (!integrations::LoadPluginManifests(&manifests, &load_err))
+      aw::engine::runtime::CapabilityRegistry registry;
+      std::string registry_err;
+      if (!integrations::LoadCapabilityRegistry(&registry, &registry_err))
       {
-        callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
+        callback->Failure(
+            500, registry_err.empty() ? "failed to build capability registry" : registry_err.c_str());
         return true;
       }
-      const auto plugin = deps.find_plugin_manifest(manifests, plugin_id);
-      if (!plugin)
+      const auto descriptor = registry.Find(capability_id);
+      if (!descriptor)
       {
-        callback->Failure(404, "plugin not found");
+        callback->Failure(404, "capability not found");
         return true;
       }
-      auto settings = deps.load_ui_settings(nullptr);
-      bool settings_changed = false;
-      const auto values =
-          deps.ensure_plugin_settings_values(&settings, *plugin, &settings_changed);
-      if (settings_changed)
-      {
-        std::string write_err;
-        if (!deps.write_ui_settings(settings, &write_err))
-        {
-          callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
-                                                   : write_err.c_str());
-          return true;
-        }
-      }
-      nlohmann::json resp;
-      resp["ok"] = true;
-      resp["plugin_id"] = plugin->plugin_id;
-      resp["schema_version"] = plugin->settings.schema_version;
-      resp["values"] = values;
-      callback->Success(resp.dump());
+      SuccessEnvelope(callback,
+                      "query",
+                      "registry.capability.get",
+                      nlohmann::json{
+                          {"ok", true},
+                          {"capability", aw::engine::contracts::CapabilityDescriptorToJson(*descriptor)},
+                      },
+                      nlohmann::json{{"capability_id", capability_id}},
+                      nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+                      nlohmann::json{{"source_method", "registry.getCapability"}},
+                      std::nullopt,
+                      std::nullopt,
+                      "qry");
       return true;
     }
 
-    if (method == "plugin.settings.set")
+    if (method == "capability.invoke")
     {
-      const auto plugin_id = params.value("plugin_id", "");
-      if (plugin_id.empty())
+      const auto capability_id = params.value("capability_id", "");
+      if (capability_id.empty())
       {
-        callback->Failure(400, "plugin.settings.set: missing plugin_id");
+        callback->Failure(400, "capability.invoke: missing capability_id");
         return true;
       }
-      if (!params.contains("values") || !params.at("values").is_object())
+      if (params.contains("input") && !params.at("input").is_object())
       {
-        callback->Failure(400, "plugin.settings.set: values must be object");
+        callback->Failure(400, "capability.invoke: input must be object");
         return true;
       }
-
-      std::vector<integrations::PluginManifest> manifests;
-      std::string load_err;
-      if (!integrations::LoadPluginManifests(&manifests, &load_err))
+      aw::engine::runtime::CapabilityRegistry registry;
+      std::string registry_err;
+      if (!integrations::LoadCapabilityRegistry(&registry, &registry_err))
       {
-        callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
+        callback->Failure(
+            500, registry_err.empty() ? "failed to build capability registry" : registry_err.c_str());
         return true;
       }
-      const auto plugin = deps.find_plugin_manifest(manifests, plugin_id);
-      if (!plugin)
+      const auto descriptor = registry.Find(capability_id);
+      const auto input = params.value("input", nlohmann::json::object());
+      const auto correlation_id = OptionalString(params, "correlation_id");
+      if (!descriptor)
       {
-        callback->Failure(404, "plugin not found");
+        SuccessEnvelope(callback,
+                        "command",
+                        "capability.invoke",
+                        nlohmann::json{
+                            {"ok", false},
+                            {"capability_id", capability_id},
+                            {"input", input},
+                            {"error_code", 404},
+                            {"error", "capability not found"},
+                        },
+                        nlohmann::json{{"capability_id", capability_id}},
+                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+                        nlohmann::json{{"source_method", "capability.invoke"}},
+                        correlation_id,
+                        std::nullopt,
+                        "cmd");
         return true;
       }
-
-      auto settings = deps.load_ui_settings(nullptr);
-      auto merged = deps.ensure_plugin_settings_values(&settings, *plugin, nullptr);
-      const auto &updates = params.at("values");
-      for (auto it = updates.begin(); it != updates.end(); ++it)
+      bool ok = false;
+      nlohmann::json result = nlohmann::json::object();
+      std::optional<int> error_code = std::nullopt;
+      std::optional<std::string> invoke_error = std::nullopt;
+      if (capability_id == "builtin.plugin.settings.update")
       {
-        const auto schema_it = plugin->settings.fields.find(it.key());
-        if (schema_it == plugin->settings.fields.end())
+        std::string update_err;
+        ok = UpdatePluginSettingsCapability(input, deps, &result, &update_err);
+        if (!ok)
         {
-          callback->Failure(400, ("plugin.settings.set: unknown key " + it.key()).c_str());
-          return true;
+          error_code = 400;
+          invoke_error = update_err.empty() ? std::optional<std::string>("plugin settings update failed")
+                                            : std::optional<std::string>(update_err);
         }
-        if (!integrations::ValidatePluginSettingValue(schema_it->second, it.value()))
-        {
-          callback->Failure(
-              400, ("plugin.settings.set: invalid value type for " + it.key()).c_str());
-          return true;
-        }
-        merged[it.key()] = it.value();
       }
-      merged = integrations::NormalizePluginSettings(*plugin, merged);
+      else
+      {
+        error_code = 501;
+        invoke_error = "capability invocation not implemented";
+      }
 
-      settings["plugin_settings"][plugin->plugin_id] = nlohmann::json{
-          {"schema_version", plugin->settings.schema_version},
-          {"values", merged},
+      const auto payload = nlohmann::json{
+          {"ok", ok},
+          {"capability_id", capability_id},
+          {"input", input},
+          {"result", result},
+          {"error_code", error_code ? nlohmann::json(*error_code) : nlohmann::json(nullptr)},
+          {"error", invoke_error ? nlohmann::json(*invoke_error) : nlohmann::json(nullptr)},
       };
-      std::string write_err;
-      if (!deps.write_ui_settings(settings, &write_err))
-      {
-        callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
-                                                 : write_err.c_str());
-        return true;
-      }
-      nlohmann::json resp;
-      resp["ok"] = true;
-      resp["plugin_id"] = plugin->plugin_id;
-      resp["schema_version"] = plugin->settings.schema_version;
-      resp["values"] = merged;
-      callback->Success(resp.dump());
+      const auto command_envelope = aw::engine::contracts::MakeEnvelope(
+          "command",
+          "capability.invoke",
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          nlohmann::json{{"capability_id", capability_id}},
+          nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+          payload,
+          nlohmann::json{
+              {"source_method", "capability.invoke"},
+              {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(*descriptor)},
+          },
+          correlation_id,
+          std::nullopt,
+          "cmd");
+      AppendCapabilityInvocationAudit(capability_id,
+                                      input,
+                                      result,
+                                      ok,
+                                      error_code,
+                                      invoke_error,
+                                      correlation_id,
+                                      command_envelope.message_id);
+      callback->Success(
+          util::DumpCanonical(aw::engine::contracts::EnvelopeToJson(command_envelope)));
       return true;
     }
 

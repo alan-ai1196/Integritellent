@@ -63,7 +63,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 #### Direct method inventory still present in `apps/ui/src/App.tsx`
 
 - replaced by `registry.listPlugins`
-- replaced by `plugin.settings.set`
+- replaced by `capability.invoke` for plugin settings updates
 - replaced by `snapshot.pane.create`
 - replaced by `snapshot.pane.list`
 - replaced by `snapshot.pane.restore`
@@ -89,7 +89,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/app/cef/ipc_agent_audit_handler.cc`
   - `agent.events.poll`
 - `src/app/cef/ipc_settings_plugin_storage_handler.cc`
-  - legacy plugin settings/list names replaced by `registry.listPlugins`, `plugin.settings.get`, and `plugin.settings.set`
+  - plugin registry discovery remains in `registry.listPlugins`, while plugin settings writes now flow through `capability.invoke`
 - `src/app/cef/ipc_snapshot_handler.cc`
   - legacy pane snapshot shell methods replaced by `snapshot.pane.*`
 

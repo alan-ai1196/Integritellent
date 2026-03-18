@@ -23,6 +23,8 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `plugin.list`
 - [x] `plugin.getSettings`
 - [x] `plugin.setSettings`
+- [x] `plugin.settings.get`
+- [x] `plugin.settings.set`
 - [x] `vnext.getState`
 - [x] `vnext.applyAction`
 - [x] `vnext.subscribeEvents`
