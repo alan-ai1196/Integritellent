@@ -4,6 +4,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 
 ## Runtime symbol and contract removals
 
+- [x] `app.setUiSettings`
 - [x] `desktop.createTab`
 - [x] `desktop.createPane`
 - [x] `desktop.updateTab`

@@ -149,6 +149,7 @@ function Invoke-PatternSearchInPaths {
 }
 
 $gatePatterns = @(
+  '"app\.setUiSettings"',
   '"state\.getWorkbenchState"',
   '"tab\.[A-Za-z]+"',
   '"pane\.[A-Za-z]+"',

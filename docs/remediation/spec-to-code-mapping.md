@@ -55,6 +55,8 @@ This file translates the latest architecture/philosophy/contract docs into concr
   - Still exposes stringly-typed `nativeCall(method, params)` rather than envelope-oriented client helpers.
 - `apps/ui/src/lib/worldContracts.ts`
   - Now centralizes `world.state.query` and `world.action.apply`, and should be the only UI entry for those runtime surfaces.
+- `apps/ui/src/lib/capabilityContracts.ts`
+  - Now centralizes `capability.invoke` for plugin commands, plugin settings, and UI settings writes.
 - `apps/ui/src/routing/pluginRegistry.tsx`
   - Still models plugin metadata as UI-facing panes/commands/settings only, with no capability contract.
 - `apps/ui/src/lib/desktopGraphState.ts`
@@ -72,6 +74,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - replaced by `shell.tabs.setActive`
 - workspace CRUD/query methods via direct strings instead of a typed envelope client
 - env/live/share/template/native shell methods via direct strings instead of typed envelope client
+- UI settings writes replaced by `capability.invoke`
 
 ### Integrations
 

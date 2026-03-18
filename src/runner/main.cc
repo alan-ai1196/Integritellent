@@ -4792,12 +4792,13 @@ namespace aw::runner
       }
 
       const auto builtin_query = registry.Find("builtin.workspace.query");
+      const auto builtin_ui_settings = registry.Find("builtin.ui.settings.update");
       const auto builtin_plugin_command = registry.Find("builtin.plugin.command.invoke");
       const auto builtin_plugin_settings = registry.Find("builtin.plugin.settings.update");
       const auto builtin_snapshot = registry.Find("builtin.workspace.snapshot.create");
       const auto sample_capability = registry.Find("com.integritellent.sample.query");
-      if (!builtin_query || !builtin_plugin_command || !builtin_plugin_settings || !builtin_snapshot ||
-          !sample_capability)
+      if (!builtin_query || !builtin_ui_settings || !builtin_plugin_command ||
+          !builtin_plugin_settings || !builtin_snapshot || !sample_capability)
       {
         fail("expected capability descriptors missing from registry");
       }
@@ -4806,6 +4807,7 @@ namespace aw::runner
       lines.push_back("builtin_capability_count=" + std::to_string(builtin_count));
       lines.push_back("plugin_capability_count=" + std::to_string(plugin_capability_count));
       lines.push_back("registry_size=" + std::to_string(registry.size()));
+      lines.push_back("builtin_ui_settings_capability=" + builtin_ui_settings->capability_id);
       lines.push_back("builtin_plugin_command_capability=" + builtin_plugin_command->capability_id);
       lines.push_back("builtin_plugin_settings_capability=" + builtin_plugin_settings->capability_id);
       lines.push_back("sample_capability_id=" + sample_capability->capability_id);

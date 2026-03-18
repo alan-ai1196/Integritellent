@@ -77,7 +77,13 @@ Returns a query envelope whose `payload` contains:
 - `error_code` when invocation fails
 - `error` when invocation fails
 
-Current builtin invocation coverage includes `builtin.plugin.settings.update`. Successful invocations emit `capability.invoked` audit events through the shared envelope contract.
+Current builtin invocation coverage includes:
+
+- `builtin.ui.settings.update`
+- `builtin.plugin.command.invoke`
+- `builtin.plugin.settings.update`
+
+Successful invocations emit `capability.invoked` audit events through the shared envelope contract.
 
 ## Collab command/query surfaces
 

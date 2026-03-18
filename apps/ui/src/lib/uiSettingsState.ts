@@ -10,6 +10,7 @@ import {
     SUPPORTED_LOCALES,
     type AppLocale,
 } from "../i18n";
+import { invokeCapability } from "./capabilityContracts";
 import { nativeCall } from "./nativeBridge";
 
 export type RenderBackend = "auto" | "gl" | "d3d11" | "d3d11on12";
@@ -267,7 +268,9 @@ export function useUiSettingsState() {
         const prev = developerMode;
         setDeveloperMode(nextEnabled);
         try {
-            await nativeCall("app.setUiSettings", { developer_mode: nextEnabled });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                developer_mode: nextEnabled,
+            });
         } catch {
             setDeveloperMode(prev);
         }
@@ -281,7 +284,9 @@ export function useUiSettingsState() {
         setUiLocale(nextLocale);
         setLocaleRestartNeeded(true);
         try {
-            const resp = await nativeCall<UiSettingsResponse>("app.setUiSettings", { locale: nextLocale });
+            const resp = await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                locale: nextLocale,
+            });
             const normalized = normalizeLocale(typeof resp.locale === "string" ? resp.locale : nextLocale);
             setUiLocale(normalized);
             if (typeof resp.settings_schema_version === "number") {
@@ -299,7 +304,9 @@ export function useUiSettingsState() {
         const prev = searchEngineUrlTemplate;
         setSearchEngineUrlTemplate(sanitized);
         try {
-            await nativeCall("app.setUiSettings", { search_engine_url_template: sanitized });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                search_engine_url_template: sanitized,
+            });
         } catch {
             setSearchEngineUrlTemplate(prev);
         }
@@ -310,7 +317,9 @@ export function useUiSettingsState() {
         const sanitized = Math.max(64, Math.min(4096, Math.floor(nextCap)));
         setMaxQueryChars(sanitized);
         try {
-            await nativeCall("app.setUiSettings", { max_query_chars: sanitized });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                max_query_chars: sanitized,
+            });
         } catch {
             setMaxQueryChars(prev);
         }
@@ -321,7 +330,9 @@ export function useUiSettingsState() {
         const prev = linkOpenMode;
         setLinkOpenMode(mode);
         try {
-            await nativeCall("app.setUiSettings", { link_open_mode: mode });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                link_open_mode: mode,
+            });
         } catch {
             setLinkOpenMode(prev);
         }
@@ -331,7 +342,9 @@ export function useUiSettingsState() {
         const normalized = Array.from(new Set(next.filter((item) => item && item.trim().length > 0))).slice(0, 40);
         setDockMru(normalized);
         try {
-            await nativeCall("app.setUiSettings", { dock_mru: normalized });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                dock_mru: normalized,
+            });
         } catch {
         }
     }, []);
@@ -363,7 +376,9 @@ export function useUiSettingsState() {
                 global_limit_bytes: globalLimitMb * 1024 * 1024,
                 gc_interval_hours: gcIntervalHours,
             };
-            await nativeCall("app.setUiSettings", { storage_governance: next });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                storage_governance: next,
+            });
             await refreshStorageGovernance();
         } catch (e) {
             setStorageError((e as Error).message);
@@ -392,7 +407,7 @@ export function useUiSettingsState() {
         setOfflineCacheMaxMb(sanitized);
         setOfflineCacheMaxMbDraft(String(sanitized));
         try {
-            await nativeCall("app.setUiSettings", {
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
                 offline_cache_max_mhtml_mb: sanitized,
             });
         } catch {
@@ -406,7 +421,9 @@ export function useUiSettingsState() {
         setRenderBackend(next);
         setRenderRestartNeeded(true);
         try {
-            await nativeCall("app.setUiSettings", { render_backend: next });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                render_backend: next,
+            });
         } catch {
             setRenderBackend(prev);
             setRenderRestartNeeded(false);
@@ -418,7 +435,9 @@ export function useUiSettingsState() {
         setRenderAutoFallback(next);
         setRenderRestartNeeded(true);
         try {
-            await nativeCall("app.setUiSettings", { render_auto_fallback: next });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                render_auto_fallback: next,
+            });
         } catch {
             setRenderAutoFallback(prev);
             setRenderRestartNeeded(false);
@@ -432,7 +451,9 @@ export function useUiSettingsState() {
         setShareIncludeScreenshot(next.include_screenshot);
         setShareIncludeMhtml(next.include_mhtml);
         try {
-            await nativeCall("app.setUiSettings", { share_defaults: next });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                share_defaults: next,
+            });
         } catch {
             setShareIncludeUrls(prev.include_urls);
             setShareIncludeScroll(prev.include_scroll);
@@ -445,7 +466,9 @@ export function useUiSettingsState() {
         const prev = shareSensitivePromptAck;
         setShareSensitivePromptAck(next);
         try {
-            await nativeCall("app.setUiSettings", { share_sensitive_prompt_ack: next });
+            await invokeCapability<UiSettingsResponse>("builtin.ui.settings.update", {
+                share_sensitive_prompt_ack: next,
+            });
         } catch {
             setShareSensitivePromptAck(prev);
         }
