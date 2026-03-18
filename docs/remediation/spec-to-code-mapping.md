@@ -38,10 +38,10 @@ This file translates the latest architecture/philosophy/contract docs into concr
 ### Store / DB
 
 - `src/store/dtos.h`
-  - Still exports `TabRow` and `PaneRow` alongside graph rows.
+  - Legacy `TabRow` and `PaneRow` carriers have been deleted; remaining store cleanup is now about keeping legacy mapping explicitly migration-scoped.
 - `src/store/store_api.cc`
-  - Still contains tab/pane-specific helpers and copy flows.
-  - Keeps migration-era legacy mapping visible above a pure migration boundary.
+  - Legacy tab/pane CRUD helpers have been deleted.
+  - Still keeps migration-era legacy mapping visible above a pure migration boundary via explicit mapping helpers.
 - `src/store/migrations/012_drop_legacy_tab_pane_tables.sql`
   - Confirms the schema already cut over; runtime headers and APIs are behind the schema direction.
 
@@ -100,7 +100,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/runner/main.cc`
   - Selfchecks are strong, but the contract center is still `vnext-*` plus specialized plugin/agent/collab checks rather than world-kernel/envelope/capability checks.
 - `scripts/check_no_legacy_api.ps1`
-  - Now bans direct UI bypasses of `world.state.query` / `world.action.apply`, but still does not cover the broader ad-hoc IPC family inventory.
+  - Now bans direct UI bypasses of `world.state.query` / `world.action.apply` and bans reintroducing `TabRow` / `PaneRow` plus the removed tab/pane store API surface, but still does not cover the broader ad-hoc IPC family inventory.
 
 ## Mandatory Deletions or Replacements
 

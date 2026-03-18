@@ -168,7 +168,21 @@ $gatePatterns = @(
   '"vnext\.subscribeEvents"',
   '"agent\.getState"',
   '"agent\.applyAction"',
-  '"agent\.subscribeEvents"'
+  '"agent\.subscribeEvents"',
+  '\bTabRow\b',
+  '\bPaneRow\b',
+  '\bCreateTab\s*\(',
+  '\bCreatePane\s*\(',
+  '\bGetTab\s*\(',
+  '\bGetPane\s*\(',
+  '\bListTabs\s*\(',
+  '\bListPanes\s*\(',
+  '\bUpsertTabRow\s*\(',
+  '\bUpsertPaneRow\s*\(',
+  '\bDeleteTab\s*\(',
+  '\bDeletePane\s*\(',
+  '\bReorderTabs\s*\(',
+  '\bReorderPanes\s*\('
 )
 
 $inventoryPatterns = @(

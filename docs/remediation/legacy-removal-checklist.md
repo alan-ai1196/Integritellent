@@ -33,8 +33,8 @@ This checklist tracks all architecture residue that conflicts with the current a
 
 ## Store and DTO residue
 
-- [ ] `TabRow` in `src/store/dtos.h`
-- [ ] `PaneRow` in `src/store/dtos.h`
+- [x] `TabRow` in `src/store/dtos.h`
+- [x] `PaneRow` in `src/store/dtos.h`
 - [ ] legacy mapping exposure as a runtime-facing concept instead of migration-only plumbing
 - [ ] workspace-copy logic that still clones tab/pane rows instead of world graph objects
 
@@ -63,7 +63,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 
 ## CI and selfcheck residue
 
-- [ ] legacy gate expanded from symbol bans to contract bans
+- [x] legacy gate expanded to ban `TabRow` / `PaneRow` and removed tab/pane store API reintroduction in runtime targets
 - [x] plugin manifest validation gate
 - [x] capability registry selfcheck
 - [ ] audit trace completeness selfcheck
