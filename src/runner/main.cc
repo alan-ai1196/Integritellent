@@ -13583,42 +13583,56 @@ namespace aw::runner
           throw std::runtime_error(err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        aw::store::TabRow tab1;
-        if (!api.CreateTab(workspace.workspace_id, "Live Tab 1", file_url,
-                           "#0f766e", "unloaded", std::nullopt, std::nullopt,
-                           &tab1, &err))
+        SelfcheckPaneProjection pane1;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           workspace.workspace_id,
+                                           "livepane_primary",
+                                           "Live Tab 1",
+                                           file_url,
+                                           "#0f766e",
+                                           "unloaded",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           24,
+                                           24,
+                                           900,
+                                           620,
+                                           std::nullopt,
+                                           true,
+                                           &pane1,
+                                           &err))
         {
-          throw std::runtime_error(err.empty() ? "CreateTab 1 failed" : err);
+          throw std::runtime_error(err.empty() ? "CreateSelfcheckPaneProjection 1 failed" : err);
         }
 
-        aw::store::TabRow tab2;
-        if (!api.CreateTab(workspace.workspace_id, "Live Tab 2", file_url,
-                           "#1d4ed8", "unloaded", std::nullopt, std::nullopt,
-                           &tab2, &err))
+        SelfcheckPaneProjection pane2;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           workspace.workspace_id,
+                                           "livepane_secondary",
+                                           "Live Tab 2",
+                                           file_url,
+                                           "#1d4ed8",
+                                           "unloaded",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           48,
+                                           48,
+                                           900,
+                                           620,
+                                           std::nullopt,
+                                           false,
+                                           &pane2,
+                                           &err))
         {
-          throw std::runtime_error(err.empty() ? "CreateTab 2 failed" : err);
-        }
-
-        aw::store::PaneRow pane1;
-        if (!api.CreatePane(workspace.workspace_id, tab1.tab_id, 24, 24, 900, 620,
-                            std::nullopt, true, &pane1, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane 1 failed" : err);
-        }
-
-        aw::store::PaneRow pane2;
-        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 48, 900, 620,
-                            std::nullopt, false, &pane2, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
+          throw std::runtime_error(err.empty() ? "CreateSelfcheckPaneProjection 2 failed" : err);
         }
 
         LivePaneIds out;
         out.workspace_id = workspace.workspace_id;
-        out.tab_id = tab1.tab_id;
-        out.pane_id = pane1.pane_id;
-        out.tab2_id = tab2.tab_id;
-        out.pane2_id = pane2.pane_id;
+        out.tab_id = pane1.tab_id;
+        out.pane_id = pane1.pane.node_id;
+        out.tab2_id = pane2.tab_id;
+        out.pane2_id = pane2.pane.node_id;
         return out; });
       ids = future.get();
     }
@@ -14847,90 +14861,62 @@ namespace aw::runner
           throw std::runtime_error(err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        aw::store::TabRow tab1;
-        if (!api.CreateTab(workspace.workspace_id, "Quick Resume", file_url,
-                           "#0ea5e9", "unloaded", std::nullopt, std::nullopt,
-                           &tab1, &err))
+        SelfcheckPaneProjection pane1;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           workspace.workspace_id,
+                                           "quick_resume_primary",
+                                           "Quick Resume",
+                                           file_url,
+                                           "#0ea5e9",
+                                           "unloaded",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           24,
+                                           24,
+                                           900,
+                                           620,
+                                           std::nullopt,
+                                           true,
+                                           &pane1,
+                                           &err))
         {
-          throw std::runtime_error(err.empty() ? "CreateTab 1 failed" : err);
+          throw std::runtime_error(err.empty() ? "CreateSelfcheckPaneProjection 1 failed" : err);
         }
-
-        aw::store::TabRow tab2;
-        if (!api.CreateTab(workspace.workspace_id, "Quick Resume Large", large_url,
-                           "#f97316", "unloaded", std::nullopt, std::nullopt,
-                           &tab2, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreateTab 2 failed" : err);
-        }
-
-        aw::store::PaneRow pane1;
-        if (!api.CreatePane(workspace.workspace_id, tab1.tab_id, 24, 24, 900, 620,
-                            std::nullopt, true, &pane1, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane failed" : err);
-        }
-        aw::store::PaneRow pane2;
-        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 72, 860, 580,
-                            std::nullopt, false, &pane2, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
-        }
-
-        const int64_t now_ms = NowUnixMs();
-        aw::store::DesktopNodeRow node1;
-        node1.node_id = pane1.pane_id;
-        node1.workspace_id = workspace.workspace_id;
-        node1.node_type = "pane";
-        node1.state = "open";
-        node1.title = tab1.title_last;
-        node1.url = tab1.url_last;
-        node1.quick_resume_enabled = true;
-        node1.resume_state = tab1.resume_state;
-        node1.parent_node_id = std::nullopt;
-        node1.x = pane1.x;
-        node1.y = pane1.y;
-        node1.w = pane1.w;
-        node1.h = pane1.h;
-        node1.z_index = pane1.z_index;
-        node1.is_focused = pane1.is_focused;
-        node1.source_tab_id = tab1.tab_id;
-        node1.created_at_ms = now_ms;
-        node1.updated_at_ms = now_ms;
-        if (!api.UpsertDesktopNodeRow(node1, &err))
+        pane1.pane.quick_resume_enabled = true;
+        pane1.pane.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(pane1.pane, &err))
         {
           throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow pane1 failed" : err);
         }
 
-        aw::store::DesktopNodeRow node2;
-        node2.node_id = pane2.pane_id;
-        node2.workspace_id = workspace.workspace_id;
-        node2.node_type = "pane";
-        node2.state = "open";
-        node2.title = tab2.title_last;
-        node2.url = tab2.url_last;
-        node2.quick_resume_enabled = false;
-        node2.resume_state = tab2.resume_state;
-        node2.parent_node_id = std::nullopt;
-        node2.x = pane2.x;
-        node2.y = pane2.y;
-        node2.w = pane2.w;
-        node2.h = pane2.h;
-        node2.z_index = pane2.z_index;
-        node2.is_focused = pane2.is_focused;
-        node2.source_tab_id = tab2.tab_id;
-        node2.created_at_ms = now_ms;
-        node2.updated_at_ms = now_ms;
-        if (!api.UpsertDesktopNodeRow(node2, &err))
+        SelfcheckPaneProjection pane2;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           workspace.workspace_id,
+                                           "quick_resume_large",
+                                           "Quick Resume Large",
+                                           large_url,
+                                           "#f97316",
+                                           "unloaded",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           48,
+                                           72,
+                                           860,
+                                           580,
+                                           std::nullopt,
+                                           false,
+                                           &pane2,
+                                           &err))
         {
-          throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow pane2 failed" : err);
+          throw std::runtime_error(err.empty() ? "CreateSelfcheckPaneProjection 2 failed" : err);
         }
 
         QuickIds out;
         out.workspace_id = workspace.workspace_id;
-        out.tab_id = tab1.tab_id;
-        out.tab_large_id = tab2.tab_id;
-        out.pane_id = pane1.pane_id;
-        out.pane_large_id = pane2.pane_id;
+        out.tab_id = pane1.tab_id;
+        out.tab_large_id = pane2.tab_id;
+        out.pane_id = pane1.pane.node_id;
+        out.pane_large_id = pane2.pane.node_id;
         return out; });
       const auto status = future.wait_for(std::chrono::seconds(10));
       if (status != std::future_status::ready)
@@ -15172,38 +15158,25 @@ namespace aw::runner
       {
         auto future = worker->Post([&](aw::store::StoreApi &api) -> std::string {
           std::string err;
-          auto row = api.GetTab(ids.tab_id, &err);
-          if (!row)
-          {
-            throw std::runtime_error(err.empty() ? "tab not found" : err);
-          }
-          row->resume_state = "offline_ready";
-          row->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
-          row->last_scroll_json = aw::util::DumpCanonical(scroll_state);
-          if (!page_title.empty())
-          {
-            row->title_last = page_title;
-          }
-          if (!api.UpsertTabRow(*row, &err))
-          {
-            throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
-          }
           auto node = api.GetDesktopNode(ids.pane_id, &err);
           if (!node)
           {
             throw std::runtime_error(err.empty() ? "quick resume node not found" : err);
           }
           node->resume_state = "offline_ready";
-          node->last_scroll_json = row->last_scroll_json;
-          node->offline_artifacts_json = row->offline_artifacts_json;
-          node->title = row->title_last;
-          node->url = row->url_last;
+          node->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+          node->last_scroll_json = aw::util::DumpCanonical(scroll_state);
+          if (!page_title.empty())
+          {
+            node->title = page_title;
+          }
+          node->url = file_url;
           node->updated_at_ms = NowUnixMs();
           if (!api.UpsertDesktopNodeRow(*node, &err))
           {
             throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow failed" : err);
           }
-          return row->last_scroll_json.value_or(std::string()); });
+          return node->last_scroll_json.value_or(std::string()); });
         const auto status = future.wait_for(std::chrono::seconds(10));
         if (status != std::future_status::ready)
         {
@@ -15355,16 +15328,18 @@ namespace aw::runner
         auto future = worker->Post([&](aw::store::StoreApi &api)
                                    {
           std::string err;
-          auto row = api.GetTab(ids.tab_large_id, &err);
-          if (!row)
+          auto node = api.GetDesktopNode(ids.pane_large_id, &err);
+          if (!node)
           {
-            throw std::runtime_error(err.empty() ? "large tab not found" : err);
+            throw std::runtime_error(err.empty() ? "large quick resume node not found" : err);
           }
-          row->resume_state = mhtml_large_ok ? "offline_ready" : "offline_unavailable";
-          row->offline_artifacts_json = aw::util::DumpCanonical(artifacts_large);
-          if (!api.UpsertTabRow(*row, &err))
+          node->resume_state = mhtml_large_ok ? "offline_ready" : "offline_unavailable";
+          node->offline_artifacts_json = aw::util::DumpCanonical(artifacts_large);
+          node->url = large_url;
+          node->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*node, &err))
           {
-            throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
+            throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow failed" : err);
           }
           return true; });
         const auto status = future.wait_for(std::chrono::seconds(10));
