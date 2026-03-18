@@ -127,7 +127,6 @@ namespace aw
                           const std::string &kind,
                           const nlohmann::json &payload);
     nlohmann::json WorkspaceRowToJson(const aw::store::WorkspaceRow &row);
-    nlohmann::json TabRowToJson(const aw::store::TabRow &row);
     nlohmann::json BlockWithPropertiesToJson(const aw::store::BlockWithProperties &row);
     nlohmann::json LogEventRowToJson(const aw::store::LogEventIndexRow &row);
     nlohmann::json RunSummaryToJson(const aw::store::BlockWithProperties &row);
@@ -672,10 +671,6 @@ namespace aw
       deps.workspace_row_to_json = [](const aw::store::WorkspaceRow &row)
       {
         return WorkspaceRowToJson(row);
-      };
-      deps.tab_row_to_json = [](const aw::store::TabRow &row)
-      {
-        return TabRowToJson(row);
       };
       deps.block_with_props_to_json = [](const aw::store::BlockWithProperties &row)
       {
@@ -2351,37 +2346,6 @@ namespace aw
         out["layout_version"] = nullptr;
       }
       out["ui_prefs"] = ParseJsonOrNull(row.ui_prefs_json);
-      return out;
-    }
-
-    nlohmann::json TabRowToJson(const aw::store::TabRow &row)
-    {
-      nlohmann::json out;
-      out["tab_id"] = row.tab_id;
-      out["workspace_id"] = row.workspace_id;
-      out["title_last"] = row.title_last;
-      out["url_last"] = row.url_last;
-      out["color"] = row.color;
-      out["resume_state"] = row.resume_state;
-      out["last_scroll"] = ParseJsonOrNull(row.last_scroll_json);
-      out["offline_artifacts"] = ParseJsonOrNull(row.offline_artifacts_json);
-      out["position"] = row.position;
-      return out;
-    }
-
-    nlohmann::json PaneRowToJson(const aw::store::PaneRow &row)
-    {
-      nlohmann::json out;
-      out["pane_id"] = row.pane_id;
-      out["workspace_id"] = row.workspace_id;
-      out["tab_id"] = row.tab_id;
-      out["note"] = row.note;
-      out["x"] = row.x;
-      out["y"] = row.y;
-      out["w"] = row.w;
-      out["h"] = row.h;
-      out["z_index"] = row.z_index;
-      out["is_focused"] = row.is_focused;
       return out;
     }
 

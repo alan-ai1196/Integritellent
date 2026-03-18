@@ -23,7 +23,6 @@ namespace aw
     std::function<nlohmann::json()> build_workspace_layout_state;
 
     std::function<nlohmann::json(const store::WorkspaceRow &row)> workspace_row_to_json;
-    std::function<nlohmann::json(const store::TabRow &row)> tab_row_to_json;
     std::function<nlohmann::json(const store::BlockWithProperties &row)> block_with_props_to_json;
     std::function<nlohmann::json(const store::LogEventIndexRow &row)> log_event_row_to_json;
     std::function<nlohmann::json(const store::BlockWithProperties &row)> run_summary_to_json;
