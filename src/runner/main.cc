@@ -2232,7 +2232,8 @@ namespace aw::runner
                                      std::optional<int64_t> z_index,
                                      bool is_focused,
                                      SelfcheckPaneProjection *out,
-                                     std::string *error)
+                                     std::string *error,
+                                     const std::optional<std::string> &tab_id_override = std::nullopt)
   {
     if (!out)
     {
@@ -2244,7 +2245,7 @@ namespace aw::runner
     }
 
     SelfcheckPaneProjection projection;
-    projection.tab_id = NewSelfcheckTabId(workspace_id, seed);
+    projection.tab_id = tab_id_override.value_or(NewSelfcheckTabId(workspace_id, seed));
     projection.workspace_id = workspace_id;
     projection.title_last = title;
     projection.url_last = url;
@@ -4278,21 +4279,26 @@ namespace aw::runner
       record_check("import_workspace_exists", imported_ws.has_value(),
                    imported_ws ? "" : err);
 
-      std::vector<aw::store::TabRow> import_tabs;
-      if (!import_api.ListTabs(imported_workspace_id, &import_tabs, &err))
+      std::vector<aw::store::DesktopNodeRow> import_nodes;
+      if (!import_api.ListDesktopNodes(imported_workspace_id, &import_nodes, &err))
       {
-        fail(err.empty() ? "ListTabs failed" : err);
+        fail(err.empty() ? "ListDesktopNodes failed" : err);
       }
-      record_check("import_tab_count", import_tabs.size() == expected_tabs,
-                   "count=" + std::to_string(import_tabs.size()));
-
-      std::vector<aw::store::PaneRow> import_panes;
-      if (!import_api.ListPanes(imported_workspace_id, &import_panes, &err))
+      std::unordered_set<std::string> import_tab_ids;
+      size_t import_pane_count = 0;
+      for (const auto &node : import_nodes)
       {
-        fail(err.empty() ? "ListPanes failed" : err);
+        if (node.node_type != "pane")
+        {
+          continue;
+        }
+        import_pane_count += 1;
+        import_tab_ids.insert(node.source_tab_id.value_or(node.node_id));
       }
-      record_check("import_pane_count", import_panes.size() == expected_panes,
-                   "count=" + std::to_string(import_panes.size()));
+      record_check("import_tab_count", import_tab_ids.size() == expected_tabs,
+                   "count=" + std::to_string(import_tab_ids.size()));
+      record_check("import_pane_count", import_pane_count == expected_panes,
+                   "count=" + std::to_string(import_pane_count));
 
       std::vector<aw::store::RelationRow> imported_workspace_snapshot_rels;
       if (!import_api.ListRelationsFrom(aw::integrations::kWorkspaceRootBlockId,
@@ -4306,10 +4312,14 @@ namespace aw::runner
                    "count=" + std::to_string(imported_workspace_snapshot_rels.size()));
 
       size_t imported_pane_snapshot_rel_count = 0;
-      for (const auto &pane : import_panes)
+      for (const auto &pane : import_nodes)
       {
+        if (pane.node_type != "pane")
+        {
+          continue;
+        }
         std::vector<aw::store::RelationRow> pane_rels;
-        if (!import_api.ListRelationsFrom(pane.pane_id,
+        if (!import_api.ListRelationsFrom(pane.node_id,
                                           aw::integrations::kPaneSnapshotRelation,
                                           &pane_rels, &err))
         {
@@ -4359,9 +4369,13 @@ namespace aw::runner
 
       bool import_urls_ok = true;
       std::string import_bad_url;
-      for (const auto &tab : import_tabs)
+      for (const auto &node : import_nodes)
       {
-        if (!tab.url_last.empty() && ShareFindUrlWithQueryHash(tab.url_last, &import_bad_url))
+        if (node.node_type != "pane" || !node.url || node.url->empty())
+        {
+          continue;
+        }
+        if (ShareFindUrlWithQueryHash(*node.url, &import_bad_url))
         {
           import_urls_ok = false;
           break;
@@ -4374,16 +4388,16 @@ namespace aw::runner
       std::string offline_detail;
       const auto import_workspace_root =
           import_appdata_dir / "workspaces" / imported_workspace_id;
-      for (const auto &tab : import_tabs)
+      for (const auto &node : import_nodes)
       {
-        if (!tab.offline_artifacts_json)
+        if (node.node_type != "pane" || !node.offline_artifacts_json)
         {
           continue;
         }
         nlohmann::json parsed;
         try
         {
-          parsed = aw::util::ParseJsonStrict(*tab.offline_artifacts_json);
+          parsed = aw::util::ParseJsonStrict(*node.offline_artifacts_json);
         }
         catch (...)
         {
@@ -6026,38 +6040,42 @@ namespace aw::runner
         fail(err.empty() ? "CreateDesktopNode folder failed" : err);
       }
 
-      aw::store::TabRow legacy_tab;
-      if (!api.CreateTab(workspace.workspace_id,
-                         "Pane Node",
-                         "https://example.com/state",
-                         "#2563eb",
-                         "loaded",
-                         std::nullopt,
-                         std::nullopt,
-                         &legacy_tab,
-                         &err))
+      SelfcheckPaneProjection legacy_pane;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         workspace.workspace_id,
+                                         "world_state_pane",
+                                         "Pane Node",
+                                         "https://example.com/state",
+                                         "#2563eb",
+                                         "loaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         36.0,
+                                         48.0,
+                                         640.0,
+                                         420.0,
+                                         std::optional<int64_t>(2),
+                                         true,
+                                         &legacy_pane,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection failed" : err);
       }
-
-      aw::store::PaneRow legacy_pane;
-      if (!api.CreatePane(workspace.workspace_id,
-                          legacy_tab.tab_id,
-                          36.0,
-                          48.0,
-                          640.0,
-                          420.0,
-                          std::optional<int64_t>(2),
-                          true,
-                          &legacy_pane,
-                          &err))
+      if (!api.RecordLegacyNodeMapping(workspace.workspace_id,
+                                       "pane",
+                                       legacy_pane.pane.node_id,
+                                       legacy_pane.pane.node_id,
+                                       &err))
       {
-        fail(err.empty() ? "CreatePane failed" : err);
+        fail(err.empty() ? "RecordLegacyNodeMapping pane failed" : err);
       }
-      auto pane_node = api.GetDesktopNode(legacy_pane.pane_id, &err);
-      if (!pane_node)
+      if (!api.RecordLegacyNodeMapping(workspace.workspace_id,
+                                       "tab",
+                                       legacy_pane.tab_id,
+                                       legacy_pane.pane.node_id,
+                                       &err))
       {
-        fail(err.empty() ? "GetDesktopNode pane failed" : err);
+        fail(err.empty() ? "RecordLegacyNodeMapping tab failed" : err);
       }
 
       aw::store::FolderItemRow folder_item;
@@ -6075,7 +6093,7 @@ namespace aw::runner
       aw::store::DesktopEdgeRow edge;
       if (!api.CreateDesktopEdge(workspace.workspace_id,
                                  folder_node.node_id,
-                                 pane_node->node_id,
+                                 legacy_pane.pane.node_id,
                                  "contains",
                                  std::optional<std::string>("folder-contains-pane"),
                                  std::nullopt,
@@ -7242,14 +7260,14 @@ namespace aw::runner
         if (entry.is_object() &&
             entry.value("workspace_id", std::string()) == workspace.workspace_id &&
             entry.value("legacy_kind", std::string()) == "pane" &&
-            entry.value("legacy_id", std::string()) == legacy_pane.pane_id)
+            entry.value("legacy_id", std::string()) == legacy_pane.pane.node_id)
         {
           found_pane_mapping = true;
         }
         if (entry.is_object() &&
             entry.value("workspace_id", std::string()) == workspace.workspace_id &&
             entry.value("legacy_kind", std::string()) == "tab" &&
-            entry.value("legacy_id", std::string()) == legacy_tab.tab_id)
+            entry.value("legacy_id", std::string()) == legacy_pane.tab_id)
         {
           found_tab_mapping = true;
         }
@@ -11649,28 +11667,80 @@ namespace aw::runner
         fail(err.empty() ? "CreateWorkspace failed" : err);
       }
 
-      aw::store::TabRow tab_live;
-      if (!api.CreateTab(ws.workspace_id, "Live Tab", "https://example.com/live", "#0f766e",
-                         "loaded", std::nullopt, std::nullopt, &tab_live, &err)) {
-        fail(err.empty() ? "CreateTab live failed" : err);
+      const auto tab_live_id = NewSelfcheckTabId(ws.workspace_id, "node_migration_live");
+      SelfcheckPaneProjection pane1;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "node_migration_live_1",
+                                         "Live Tab",
+                                         "https://example.com/live",
+                                         "#0f766e",
+                                         "loaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         80.0,
+                                         120.0,
+                                         960.0,
+                                         640.0,
+                                         std::nullopt,
+                                         true,
+                                         &pane1,
+                                         &err,
+                                         std::optional<std::string>(tab_live_id))) {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection pane1 failed" : err);
+      }
+      SelfcheckPaneProjection pane2;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "node_migration_live_2",
+                                         "Live Tab",
+                                         "https://example.com/live",
+                                         "#0f766e",
+                                         "loaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         320.0,
+                                         180.0,
+                                         860.0,
+                                         560.0,
+                                         std::nullopt,
+                                         false,
+                                         &pane2,
+                                         &err,
+                                         std::optional<std::string>(tab_live_id))) {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection pane2 failed" : err);
+      }
+      if (!api.RecordLegacyNodeMapping(ws.workspace_id, "pane", pane1.pane.node_id, pane1.pane.node_id, &err) ||
+          !api.RecordLegacyNodeMapping(ws.workspace_id, "pane", pane2.pane.node_id, pane2.pane.node_id, &err) ||
+          !api.RecordLegacyNodeMapping(ws.workspace_id, "tab", tab_live_id, pane1.pane.node_id, &err)) {
+        fail(err.empty() ? "RecordLegacyNodeMapping live failed" : err);
       }
 
-      aw::store::TabRow tab_orphan;
-      if (!api.CreateTab(ws.workspace_id, "Orphan Tab", "https://example.com/orphan",
-                         "#334155", "unloaded", std::nullopt, std::nullopt, &tab_orphan,
-                         &err)) {
-        fail(err.empty() ? "CreateTab orphan failed" : err);
+      const auto tab_orphan_id = NewSelfcheckTabId(ws.workspace_id, "node_migration_orphan");
+      aw::store::DesktopNodeRow orphan_node;
+      if (!api.CreateDesktopNode(ws.workspace_id, "pane", "closed",
+                                 std::optional<std::string>("Orphan Tab"),
+                                 std::optional<std::string>("https://example.com/orphan"),
+                                 std::nullopt,
+                                 std::optional<std::string>("#334155"),
+                                 false,
+                                 std::optional<std::string>("unloaded"),
+                                 std::nullopt,
+                                 std::nullopt,
+                                 std::nullopt,
+                                 140.0,
+                                 160.0,
+                                 860.0,
+                                 560.0,
+                                 std::nullopt,
+                                 false,
+                                 std::optional<std::string>(tab_orphan_id),
+                                 &orphan_node,
+                                 &err)) {
+        fail(err.empty() ? "CreateDesktopNode orphan failed" : err);
       }
-
-      aw::store::PaneRow pane1;
-      if (!api.CreatePane(ws.workspace_id, tab_live.tab_id, 80.0, 120.0, 960.0, 640.0,
-                          std::nullopt, true, &pane1, &err)) {
-        fail(err.empty() ? "CreatePane pane1 failed" : err);
-      }
-      aw::store::PaneRow pane2;
-      if (!api.CreatePane(ws.workspace_id, tab_live.tab_id, 320.0, 180.0, 860.0, 560.0,
-                          std::nullopt, false, &pane2, &err)) {
-        fail(err.empty() ? "CreatePane pane2 failed" : err);
+      if (!api.RecordLegacyNodeMapping(ws.workspace_id, "tab", tab_orphan_id, orphan_node.node_id, &err)) {
+        fail(err.empty() ? "RecordLegacyNodeMapping orphan failed" : err);
       }
 
       std::vector<aw::store::DesktopNodeRow> nodes;
@@ -11690,21 +11760,21 @@ namespace aw::runner
         return nullptr;
       };
 
-      const auto* migrated_pane1 = find_node(pane1.pane_id);
-      const auto* migrated_pane2 = find_node(pane2.pane_id);
+      const auto* migrated_pane1 = find_node(pane1.pane.node_id);
+      const auto* migrated_pane2 = find_node(pane2.pane.node_id);
       if (!migrated_pane1 || !migrated_pane2) {
         fail("pane rows were not migrated into desktop_nodes");
       }
-      if (!migrated_pane1->source_tab_id || *migrated_pane1->source_tab_id != tab_live.tab_id) {
+      if (!migrated_pane1->source_tab_id || *migrated_pane1->source_tab_id != tab_live_id) {
         fail("migrated pane1 source_tab_id mismatch");
       }
-      if (!migrated_pane2->source_tab_id || *migrated_pane2->source_tab_id != tab_live.tab_id) {
+      if (!migrated_pane2->source_tab_id || *migrated_pane2->source_tab_id != tab_live_id) {
         fail("migrated pane2 source_tab_id mismatch");
       }
 
       bool found_orphan = false;
       for (const auto& node : nodes) {
-        if (node.source_tab_id && *node.source_tab_id == tab_orphan.tab_id) {
+        if (node.source_tab_id && *node.source_tab_id == tab_orphan_id) {
           found_orphan = true;
           if (node.state != "closed") {
             fail("orphan tab migration should create closed node");
@@ -11744,7 +11814,7 @@ namespace aw::runner
       }
 
       aw::store::DesktopEdgeRow edge;
-      if (!api.CreateDesktopEdge(ws.workspace_id, pane1.pane_id, pane2.pane_id, "reference",
+      if (!api.CreateDesktopEdge(ws.workspace_id, pane1.pane.node_id, pane2.pane.node_id, "reference",
                                  std::optional<std::string>("example-link"),
                                  std::optional<std::string>("https://example.com/live"),
                                  std::optional<std::string>("example-link"),
@@ -11766,10 +11836,10 @@ namespace aw::runner
       bool has_pane_map = false;
       bool has_tab_map = false;
       for (const auto& map : maps) {
-        if (map.legacy_kind == "pane" && map.legacy_id == pane1.pane_id) {
+        if (map.legacy_kind == "pane" && map.legacy_id == pane1.pane.node_id) {
           has_pane_map = true;
         }
-        if (map.legacy_kind == "tab" && map.legacy_id == tab_orphan.tab_id) {
+        if (map.legacy_kind == "tab" && map.legacy_id == tab_orphan_id) {
           has_tab_map = true;
         }
       }
@@ -11777,7 +11847,7 @@ namespace aw::runner
         fail("legacy node mappings are incomplete");
       }
 
-      auto node = api.GetDesktopNode(pane1.pane_id, &err);
+      auto node = api.GetDesktopNode(pane1.pane.node_id, &err);
       if (!node) {
         fail(err.empty() ? "GetDesktopNode pane1 failed" : err);
       }
@@ -11786,7 +11856,7 @@ namespace aw::runner
       if (!api.UpsertDesktopNodeRow(*node, &err)) {
         fail(err.empty() ? "UpsertDesktopNodeRow failed" : err);
       }
-      auto updated = api.GetDesktopNode(pane1.pane_id, &err);
+      auto updated = api.GetDesktopNode(pane1.pane.node_id, &err);
       if (!updated || updated->state != "minimized") {
         fail("desktop node update roundtrip failed");
       }
@@ -14011,14 +14081,16 @@ namespace aw::runner
         }
         for (const auto &ws : workspaces)
         {
-          std::vector<aw::store::TabRow> tabs;
-          if (!api.ListTabs(ws.workspace_id, &tabs, &err))
+          std::vector<aw::store::DesktopNodeRow> nodes;
+          if (!api.ListDesktopNodes(ws.workspace_id, &nodes, &err))
           {
             continue;
           }
-          for (const auto &tab : tabs)
+          for (const auto &node : nodes)
           {
-            if (tab.url_last == target_url)
+            if (node.node_type == "pane" &&
+                node.url &&
+                *node.url == target_url)
             {
               return true;
             }

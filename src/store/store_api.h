@@ -100,36 +100,6 @@ class StoreApi {
                                  int64_t last_opened_at_ms,
                                  std::string* error);
 
-  bool CreateTab(const std::string& workspace_id, const std::string& title_last,
-                 const std::string& url_last, const std::string& color,
-                 const std::string& resume_state,
-                 const std::optional<std::string>& last_scroll_json,
-                 const std::optional<std::string>& offline_artifacts_json,
-                 TabRow* out, std::string* error);
-  bool UpsertTabRow(const TabRow& row, std::string* error);
-  std::optional<TabRow> GetTab(const std::string& tab_id, std::string* error) const;
-  bool ListTabs(const std::string& workspace_id, std::vector<TabRow>* out,
-                std::string* error) const;
-  bool DeleteTab(const std::string& tab_id, std::string* error);
-  bool ReorderTabs(const std::string& workspace_id,
-                   const std::vector<std::string>& ordered_ids,
-                   std::string* error);
-
-  bool CreatePane(const std::string& workspace_id, const std::string& tab_id,
-                  double x, double y, double w, double h,
-                  std::optional<int64_t> z_index, bool is_focused, PaneRow* out,
-                  std::string* error);
-  bool UpsertPaneRow(const PaneRow& row, std::string* error);
-  std::optional<PaneRow> GetPane(const std::string& pane_id, std::string* error) const;
-  bool ListPanes(const std::string& workspace_id, std::vector<PaneRow>* out,
-                 std::string* error) const;
-  bool DeletePane(const std::string& pane_id, std::string* error);
-  bool ReorderPanes(const std::string& workspace_id,
-                    const std::vector<std::string>& ordered_ids,
-                    std::string* error);
-  bool FocusPane(const std::string& workspace_id, const std::string& pane_id,
-                 std::string* error);
-
   bool CreateDesktopNode(const std::string& workspace_id,
                          const std::string& node_type,
                          const std::string& state,
@@ -199,6 +169,11 @@ class StoreApi {
   bool ListLegacyNodeMappings(const std::string& workspace_id,
                               std::vector<LegacyNodeMapRow>* out,
                               std::string* error) const;
+  bool RecordLegacyNodeMapping(const std::string& workspace_id,
+                               const std::string& legacy_kind,
+                               const std::string& legacy_id,
+                               const std::string& node_id,
+                               std::string* error);
 
   bool CreateEnvironment(const std::string& name,
                          bool set_default,
