@@ -1,6 +1,7 @@
 #include "app/cef/ipc_settings_plugin_storage_handler.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -26,6 +27,27 @@ namespace aw
         return std::nullopt;
       }
       return input.at(key).get<std::string>();
+    }
+
+    std::string UrlEncodeComponent(const std::string &value)
+    {
+      static constexpr char kHex[] = "0123456789ABCDEF";
+      std::string out;
+      out.reserve(value.size());
+      for (unsigned char ch : value)
+      {
+        const bool is_alpha = std::isalnum(ch) != 0;
+        const bool is_unreserved = ch == '-' || ch == '_' || ch == '.' || ch == '~';
+        if (is_alpha || is_unreserved)
+        {
+          out.push_back(static_cast<char>(ch));
+          continue;
+        }
+        out.push_back('%');
+        out.push_back(kHex[(ch >> 4) & 0xF]);
+        out.push_back(kHex[ch & 0xF]);
+      }
+      return out;
     }
 
     void SuccessEnvelope(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
@@ -197,6 +219,100 @@ namespace aw
           {"plugin_id", plugin->plugin_id},
           {"schema_version", plugin->settings.schema_version},
           {"values", merged},
+      };
+      return true;
+    }
+
+    bool InvokePluginCommandCapability(const nlohmann::json &input,
+                                       nlohmann::json *out,
+                                       std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "plugin command result output is null";
+        }
+        return false;
+      }
+      const auto plugin_id = input.value("plugin_id", "");
+      const auto command_id = input.value("command_id", "");
+      if (plugin_id.empty() || command_id.empty())
+      {
+        if (error)
+        {
+          *error = "plugin_id and command_id are required";
+        }
+        return false;
+      }
+
+      std::vector<integrations::PluginManifest> manifests;
+      std::string load_err;
+      if (!integrations::LoadPluginManifests(&manifests, &load_err))
+      {
+        if (error)
+        {
+          *error = load_err.empty() ? "failed to load plugins" : load_err;
+        }
+        return false;
+      }
+
+      const auto plugin_it = std::find_if(
+          manifests.begin(), manifests.end(),
+          [&](const integrations::PluginManifest &manifest)
+          { return manifest.plugin_id == plugin_id; });
+      if (plugin_it == manifests.end())
+      {
+        if (error)
+        {
+          *error = "plugin not found";
+        }
+        return false;
+      }
+
+      const auto command_it = std::find_if(
+          plugin_it->commands.begin(), plugin_it->commands.end(),
+          [&](const integrations::PluginCommandSpec &command)
+          { return command.command_id == command_id; });
+      if (command_it == plugin_it->commands.end())
+      {
+        if (error)
+        {
+          *error = "plugin command not found";
+        }
+        return false;
+      }
+
+      auto target_url = command_it->target_url;
+      if (const auto pane_id = OptionalString(input, "pane_id"))
+      {
+        const auto encoded = UrlEncodeComponent(*pane_id);
+        size_t pos = 0;
+        while ((pos = target_url.find("{pane_id}", pos)) != std::string::npos)
+        {
+          target_url.replace(pos, std::string("{pane_id}").size(), encoded);
+          pos += encoded.size();
+        }
+      }
+      if (const auto tab_id = OptionalString(input, "tab_id"))
+      {
+        const auto encoded = UrlEncodeComponent(*tab_id);
+        size_t pos = 0;
+        while ((pos = target_url.find("{tab_id}", pos)) != std::string::npos)
+        {
+          target_url.replace(pos, std::string("{tab_id}").size(), encoded);
+          pos += encoded.size();
+        }
+      }
+
+      *out = nlohmann::json{
+          {"plugin_id", plugin_it->plugin_id},
+          {"command_id", command_it->command_id},
+          {"title", command_it->title},
+          {"action", command_it->action},
+          {"target_url", target_url},
+          {"required_permissions", command_it->required_permissions},
+          {"audit_level", command_it->audit_level},
       };
       return true;
     }
@@ -668,6 +784,17 @@ namespace aw
           error_code = 400;
           invoke_error = update_err.empty() ? std::optional<std::string>("plugin settings update failed")
                                             : std::optional<std::string>(update_err);
+        }
+      }
+      else if (capability_id == "builtin.plugin.command.invoke")
+      {
+        std::string invoke_cmd_err;
+        ok = InvokePluginCommandCapability(input, &result, &invoke_cmd_err);
+        if (!ok)
+        {
+          error_code = 400;
+          invoke_error = invoke_cmd_err.empty() ? std::optional<std::string>("plugin command invoke failed")
+                                                : std::optional<std::string>(invoke_cmd_err);
         }
       }
       else

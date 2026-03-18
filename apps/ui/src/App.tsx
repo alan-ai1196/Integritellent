@@ -1455,15 +1455,49 @@ export function App() {
 
   async function executePluginMenuAction(
     pluginId: string,
-    item: { action?: string; target_url?: string; title?: string },
+    item: {
+      command_id?: string;
+      command_ref?: string;
+      capability_ref?: string;
+      action?: string;
+      target_url?: string;
+      title?: string;
+    },
     pane?: WorkbenchPane
   ) {
-    const action = item.action ?? "open_plugin_pane";
+    let resolved: {
+      action?: string;
+      target_url?: string;
+      title?: string;
+    } = {
+      action: item.action ?? "open_plugin_pane",
+      target_url: item.target_url ?? "",
+      title: item.title ?? "",
+    };
+    const commandId = item.command_ref ?? item.command_id ?? "";
+    if (commandId) {
+      try {
+        resolved = await invokeCapability<{
+          action?: string;
+          target_url?: string;
+          title?: string;
+        }>("builtin.plugin.command.invoke", {
+          plugin_id: pluginId,
+          command_id: commandId,
+          pane_id: pane?.pane_id ?? null,
+          tab_id: pane?.tab_id ?? null,
+        });
+      } catch (e) {
+        setDockNotice((e as Error).message);
+        return;
+      }
+    }
+    const action = resolved.action ?? "open_plugin_pane";
     if (action !== "open_plugin_pane") {
       setDockNotice(`Unsupported plugin action: ${action}`);
       return;
     }
-    let targetUrl = (item.target_url ?? "").trim();
+    let targetUrl = (resolved.target_url ?? "").trim();
     if (!targetUrl) {
       targetUrl = buildPluginPaneUrl(pluginId, "home");
     }

@@ -29,6 +29,7 @@ export type PluginCommandMeta = {
   match_text?: string;
   action?: string;
   target_url?: string;
+  capability_ref?: string;
 };
 
 export type PluginPaneMeta = {
