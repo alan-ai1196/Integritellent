@@ -1,6 +1,8 @@
 param(
   [switch]$EnforceDesktopWritePaths,
+  [switch]$EnforceWorldEnvelopeClientPaths,
   [switch]$InventoryOnly,
+  [switch]$InventoryWorldEnvelopeClientPaths,
   [string]$ReportPath = ""
 )
 
@@ -78,6 +80,74 @@ function Invoke-PatternSearch {
   return @()
 }
 
+function Get-PathFiles {
+  param(
+    [string[]]$PathRoots,
+    [string[]]$ExcludeRegexes = @()
+  )
+
+  $files = @()
+  foreach ($root in $PathRoots) {
+    if (-not (Test-Path $root)) {
+      continue
+    }
+    $files += Get-ChildItem -Path $root -Recurse -File -ErrorAction SilentlyContinue |
+      Where-Object {
+        $path = $_.FullName.Replace('\', '/')
+        foreach ($exclude in $ExcludeRegexes) {
+          if ($path -match $exclude) {
+            return $false
+          }
+        }
+        return $true
+      }
+  }
+  return $files
+}
+
+function Invoke-PatternSearchInPaths {
+  param(
+    [string[]]$Patterns,
+    [string[]]$PathRoots,
+    [string[]]$ExcludeRegexes = @(),
+    [string[]]$ExtraRgGlobs = @()
+  )
+
+  $rg = Get-Command rg -ErrorAction SilentlyContinue
+  if (-not $rg) {
+    $regex = ($Patterns | ForEach-Object { "(?:$_)" }) -join "|"
+    $matches = @()
+    foreach ($file in Get-PathFiles -PathRoots $PathRoots -ExcludeRegexes $ExcludeRegexes) {
+      $fileMatches = Select-String -Path $file.FullName -Pattern $regex -AllMatches -CaseSensitive -ErrorAction SilentlyContinue
+      foreach ($match in $fileMatches) {
+        $matches += "{0}:{1}:{2}" -f $match.Path, $match.LineNumber, $match.Line.Trim()
+      }
+    }
+    return $matches
+  }
+
+  $rgArgs = @("-n", "-S")
+  foreach ($pattern in $Patterns) {
+    $rgArgs += @("-e", $pattern)
+  }
+  $rgArgs += $PathRoots
+  foreach ($glob in $ExtraRgGlobs) {
+    $rgArgs += @("--glob", $glob)
+  }
+
+  $matches = & $rg.Source @rgArgs
+  $exit = $LASTEXITCODE
+  if ($exit -gt 1) {
+    throw "rg execution failed with exit code $exit"
+  }
+
+  if ($exit -eq 0) {
+    return @($matches)
+  }
+
+  return @()
+}
+
 $gatePatterns = @(
   '"state\.getWorkbenchState"',
   '"tab\.[A-Za-z]+"',
@@ -109,6 +179,18 @@ $inventoryPatterns = @(
   '"desktop\.deleteTab"',
   '"desktop\.deletePane"',
   '"desktop\.delete[A-Za-z]+"'
+)
+
+$worldEnvelopeBypassPatterns = @(
+  '"world\.state\.query"',
+  '"world\.action\.apply"'
+)
+$worldEnvelopeBypassRoots = @("apps/ui/src")
+$worldEnvelopeBypassExcludeRegexes = @(
+  '/apps/ui/src/lib/worldContracts\.ts$'
+)
+$worldEnvelopeBypassExcludeGlobs = @(
+  "!apps/ui/src/lib/worldContracts.ts"
 )
 
 if ($InventoryOnly) {
@@ -152,6 +234,58 @@ if ($EnforceDesktopWritePaths) {
   }
 
   Write-Host "Legacy desktop write-path gate passed."
+  exit 0
+}
+
+if ($InventoryWorldEnvelopeClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $worldEnvelopeBypassPatterns `
+    -PathRoots $worldEnvelopeBypassRoots `
+    -ExcludeRegexes $worldEnvelopeBypassExcludeRegexes `
+    -ExtraRgGlobs $worldEnvelopeBypassExcludeGlobs
+  $reportLines = @()
+  $reportLines += "world_envelope_client_bypass_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Direct world envelope client bypasses still exist in apps/ui/src."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "World envelope client bypass inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceWorldEnvelopeClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $worldEnvelopeBypassPatterns `
+    -PathRoots $worldEnvelopeBypassRoots `
+    -ExcludeRegexes $worldEnvelopeBypassExcludeRegexes `
+    -ExtraRgGlobs $worldEnvelopeBypassExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Direct world envelope client bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "World envelope client-path gate failed. Route world.state.query/world.action.apply through apps/ui/src/lib/worldContracts.ts."
+  }
+
+  Write-Host "World envelope client-path gate passed."
   exit 0
 }
 

@@ -49,13 +49,16 @@ This file translates the latest architecture/philosophy/contract docs into concr
 
 - `apps/ui/src/App.tsx`
   - Still carries direct native method strings for workspaces, snapshots, plugins, env, live panes, shell file actions, and desktop snapshot methods.
+  - World graph query/action calls now route through `apps/ui/src/lib/worldContracts.ts`, but the rest of the shell still bypasses contract-specific helpers.
   - Still owns many derived shell projections that should be moved to dedicated hooks or derived from canonical graph/runtime inputs.
 - `apps/ui/src/lib/nativeBridge.ts`
   - Still exposes stringly-typed `nativeCall(method, params)` rather than envelope-oriented client helpers.
+- `apps/ui/src/lib/worldContracts.ts`
+  - Now centralizes `world.state.query` and `world.action.apply`, and should be the only UI entry for those runtime surfaces.
 - `apps/ui/src/routing/pluginRegistry.tsx`
   - Still models plugin metadata as UI-facing panes/commands/settings only, with no capability contract.
 - `apps/ui/src/lib/desktopGraphState.ts`
-  - Correctly derives graph state from `vnext.getState`, but still treats node data as shell-local shape instead of consuming shared contract types.
+  - Correctly derives graph state from `world.state.query`, but still treats node data as shell-local shape instead of consuming shared contract types.
 
 #### Direct method inventory still present in `apps/ui/src/App.tsx`
 
@@ -82,9 +85,9 @@ This file translates the latest architecture/philosophy/contract docs into concr
 #### Parallel subscription and contract families still active
 
 - `src/app/cef/ipc_desktop_graph_handler.cc`
-  - `vnext.subscribeEvents`
+  - `world.events.poll`
 - `src/app/cef/ipc_agent_audit_handler.cc`
-  - `agent.subscribeEvents`
+  - `agent.events.poll`
 - `src/app/cef/ipc_settings_plugin_storage_handler.cc`
   - legacy plugin settings/list names replaced by `registry.listPlugins`, `plugin.settings.get`, and `plugin.settings.set`
 - `src/app/cef/ipc_snapshot_handler.cc`
@@ -93,11 +96,11 @@ This file translates the latest architecture/philosophy/contract docs into concr
 ### CI / Runner
 
 - `.github/workflows/e2e.yml`
-  - Already has concurrency and many selfchecks, but still lacks the new envelope/manfiest/capability/world-kernel gates.
+  - Already has concurrency, UI world-contract tests, and a world-envelope bypass gate, but still lacks full envelope schema/capability/world-kernel gates.
 - `src/runner/main.cc`
   - Selfchecks are strong, but the contract center is still `vnext-*` plus specialized plugin/agent/collab checks rather than world-kernel/envelope/capability checks.
 - `scripts/check_no_legacy_api.ps1`
-  - Only bans old `desktop.*` writes and old `state.getWorkbenchState`/`tab.*`/`pane.*` symbols. It does not yet ban new ad-hoc IPC families.
+  - Now bans direct UI bypasses of `world.state.query` / `world.action.apply`, but still does not cover the broader ad-hoc IPC family inventory.
 
 ## Mandatory Deletions or Replacements
 

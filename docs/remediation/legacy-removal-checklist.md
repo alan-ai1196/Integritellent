@@ -48,6 +48,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 ## UI shell residue
 
 - [ ] direct method-string `nativeCall(...)` sprawl in `apps/ui/src/App.tsx`
+- [x] direct UI bypasses of `world.state.query` / `world.action.apply` outside `apps/ui/src/lib/worldContracts.ts`
 - [ ] shell-local duplication of derived graph state that should be computed from canonical state inputs
 - [ ] old tab/pane naming used as if it were domain truth rather than shell projection
 
