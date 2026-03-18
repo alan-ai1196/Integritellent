@@ -1846,10 +1846,11 @@ namespace aw
         auto future = worker->Post([pane_id, note](aw::store::StoreApi &api)
                                    {
           std::string err;
-          const auto pane = api.GetPane(pane_id, &err);
-          if (!pane) return ErrorResponse(404, err.empty() ? "pane not found" : err);
-          const auto tab = api.GetTab(pane->tab_id, &err);
-          if (!tab) return ErrorResponse(404, err.empty() ? "tab not found" : err);
+          const auto node = api.GetDesktopNode(pane_id, &err);
+          if (!node || node->node_type != "pane") {
+            return ErrorResponse(404, err.empty() ? "pane not found" : err);
+          }
+          const auto tab_id = node->source_tab_id.value_or(node->node_id);
           nlohmann::json payload = nlohmann::json::object();
           payload["snapshot_version"] = "0.2";
           payload["created_at_ms"] = NowUnixMs();
@@ -1857,23 +1858,23 @@ namespace aw
           payload["reason"] = "manual_freeze";
           payload["scope"] = "pane";
           payload["scope_id"] = pane_id;
-          payload["pane"] = nlohmann::json{{"pane_id", pane->pane_id},
-                                           {"workspace_id", pane->workspace_id},
-                                           {"tab_id", pane->tab_id},
-                                           {"note", pane->note},
-                                           {"x", pane->x},
-                                           {"y", pane->y},
-                                           {"w", pane->w},
-                                           {"h", pane->h},
-                                           {"z_index", pane->z_index},
-                                           {"is_focused", pane->is_focused}};
-          payload["tab"] = nlohmann::json{{"tab_id", tab->tab_id},
-                                          {"title_last", tab->title_last},
-                                          {"url_last", tab->url_last},
-                                          {"color", tab->color},
-                                          {"resume_state", tab->resume_state},
-                                          {"last_scroll", ParseJsonOrNull(tab->last_scroll_json)},
-                                          {"offline_artifacts", ParseJsonOrNull(tab->offline_artifacts_json)}};
+          payload["pane"] = nlohmann::json{{"pane_id", node->node_id},
+                                           {"workspace_id", node->workspace_id},
+                                           {"tab_id", tab_id},
+                                           {"note", node->note ? nlohmann::json(*node->note) : nlohmann::json("")},
+                                           {"x", node->x},
+                                           {"y", node->y},
+                                           {"w", node->w},
+                                           {"h", node->h},
+                                           {"z_index", node->z_index},
+                                           {"is_focused", node->is_focused}};
+          payload["tab"] = nlohmann::json{{"tab_id", tab_id},
+                                          {"title_last", node->title ? nlohmann::json(*node->title) : nlohmann::json("")},
+                                          {"url_last", node->url ? nlohmann::json(*node->url) : nlohmann::json("")},
+                                          {"color", node->color ? nlohmann::json(*node->color) : nlohmann::json("")},
+                                          {"resume_state", node->resume_state ? nlohmann::json(*node->resume_state) : nlohmann::json("")},
+                                          {"last_scroll", ParseJsonOrNull(node->last_scroll_json)},
+                                          {"offline_artifacts", ParseJsonOrNull(node->offline_artifacts_json)}};
           integrations::SnapshotCreateParams create_params;
           create_params.title = "Pane Snapshot";
           create_params.kind = "manual";
@@ -2007,30 +2008,19 @@ namespace aw
             }
           }
           if (pane_id.empty()) return ErrorResponse(400, "pane.restoreSnapshot: missing target pane");
-          const auto pane = api.GetPane(pane_id, &err);
-          if (!pane) return ErrorResponse(404, err.empty() ? "pane not found" : err);
-          auto tab = api.GetTab(pane->tab_id, &err);
-          if (!tab) return ErrorResponse(404, err.empty() ? "tab not found" : err);
+          auto node = api.GetDesktopNode(pane_id, &err);
+          if (!node || node->node_type != "pane") return ErrorResponse(404, err.empty() ? "pane not found" : err);
           const auto tab_payload = load.payload.value("tab", nlohmann::json::object());
           if (tab_payload.is_object()) {
-            if (tab_payload.contains("title_last") && tab_payload.at("title_last").is_string()) tab->title_last = tab_payload.at("title_last").get<std::string>();
-            if (tab_payload.contains("url_last") && tab_payload.at("url_last").is_string()) tab->url_last = tab_payload.at("url_last").get<std::string>();
-            if (tab_payload.contains("resume_state") && tab_payload.at("resume_state").is_string()) tab->resume_state = tab_payload.at("resume_state").get<std::string>();
-            if (tab_payload.contains("last_scroll") && tab_payload.at("last_scroll").is_object()) tab->last_scroll_json = aw::util::DumpCanonical(tab_payload.at("last_scroll"));
-            if (tab_payload.contains("offline_artifacts") && tab_payload.at("offline_artifacts").is_object()) tab->offline_artifacts_json = aw::util::DumpCanonical(tab_payload.at("offline_artifacts"));
+            if (tab_payload.contains("title_last") && tab_payload.at("title_last").is_string()) node->title = tab_payload.at("title_last").get<std::string>();
+            if (tab_payload.contains("url_last") && tab_payload.at("url_last").is_string()) node->url = tab_payload.at("url_last").get<std::string>();
+            if (tab_payload.contains("resume_state") && tab_payload.at("resume_state").is_string()) node->resume_state = tab_payload.at("resume_state").get<std::string>();
+            if (tab_payload.contains("last_scroll") && tab_payload.at("last_scroll").is_object()) node->last_scroll_json = aw::util::DumpCanonical(tab_payload.at("last_scroll"));
+            if (tab_payload.contains("offline_artifacts") && tab_payload.at("offline_artifacts").is_object()) node->offline_artifacts_json = aw::util::DumpCanonical(tab_payload.at("offline_artifacts"));
           }
-          if (!api.UpsertTabRow(*tab, &err)) return ErrorResponse(500, err.empty() ? "UpsertTabRow failed" : err);
-          auto node = api.GetDesktopNode(pane_id, &err);
-          if (node) {
-            node->title = tab->title_last;
-            node->url = tab->url_last;
-            node->resume_state = tab->resume_state;
-            node->last_scroll_json = tab->last_scroll_json;
-            node->offline_artifacts_json = tab->offline_artifacts_json;
-            node->state = "open";
-            node->updated_at_ms = NowUnixMs();
-            if (!api.UpsertDesktopNodeRow(*node, &err)) return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
-          }
+          node->state = "open";
+          node->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*node, &err)) return ErrorResponse(500, err.empty() ? "UpsertDesktopNodeRow failed" : err);
           return OkResponse(nlohmann::json{{"ok", true}, {"snapshot_id", snapshot_id}, {"pane_id", pane_id}}); });
         StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       };
