@@ -797,6 +797,30 @@ namespace aw
                                                 : std::optional<std::string>(invoke_cmd_err);
         }
       }
+      else if (descriptor->provider_type == "plugin")
+      {
+        std::vector<integrations::PluginManifest> manifests;
+        std::string load_err;
+        if (!integrations::LoadPluginManifests(&manifests, &load_err))
+        {
+          ok = false;
+          error_code = 500;
+          invoke_error = load_err.empty() ? std::optional<std::string>("failed to load plugins")
+                                          : std::optional<std::string>(load_err);
+        }
+        else
+        {
+          std::string resolve_err;
+          ok = integrations::ResolvePluginCapabilityInvocation(
+              manifests, capability_id, input, &result, &resolve_err);
+          if (!ok)
+          {
+            error_code = 400;
+            invoke_error = resolve_err.empty() ? std::optional<std::string>("plugin capability invoke failed")
+                                               : std::optional<std::string>(resolve_err);
+          }
+        }
+      }
       else
       {
         error_code = 501;

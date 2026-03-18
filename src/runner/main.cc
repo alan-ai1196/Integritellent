@@ -4810,6 +4810,25 @@ namespace aw::runner
       lines.push_back("builtin_plugin_settings_capability=" + builtin_plugin_settings->capability_id);
       lines.push_back("sample_capability_id=" + sample_capability->capability_id);
       lines.push_back("sample_capability_provider=" + sample_capability->provider_id);
+      nlohmann::json sample_invocation_result;
+      std::string invocation_err;
+      if (!aw::integrations::ResolvePluginCapabilityInvocation(
+              manifests,
+              "com.integritellent.sample.query",
+              nlohmann::json{{"pane_id", "pane_1"}, {"tab_id", "tab_1"}},
+              &sample_invocation_result,
+              &invocation_err))
+      {
+        fail(invocation_err.empty() ? "ResolvePluginCapabilityInvocation failed" : invocation_err);
+      }
+      if (sample_invocation_result.value("action", std::string()) != "open_plugin_pane" ||
+          sample_invocation_result.value("target_url", std::string()) !=
+              "plugin://com.integritellent.sample/home")
+      {
+        fail("sample capability invocation resolution mismatch");
+      }
+      lines.push_back("sample_capability_target=" +
+                      sample_invocation_result.value("target_url", std::string()));
       ok = true;
     }
     catch (const std::exception &e)

@@ -1164,4 +1164,87 @@ namespace aw::integrations
     return engine::runtime::BuildCapabilityRegistry(manifests, out, error);
   }
 
+  bool ResolvePluginCapabilityInvocation(const std::vector<PluginManifest> &manifests,
+                                         const std::string &capability_id,
+                                         const nlohmann::json &input,
+                                         nlohmann::json *out,
+                                         std::string *error)
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "plugin capability invocation output is null";
+      }
+      return false;
+    }
+    for (const auto &manifest : manifests)
+    {
+      const auto descriptor_it = std::find_if(
+          manifest.capabilities.begin(), manifest.capabilities.end(),
+          [&](const engine::contracts::CapabilityDescriptor &descriptor)
+          { return descriptor.capability_id == capability_id; });
+      if (descriptor_it == manifest.capabilities.end())
+      {
+        continue;
+      }
+
+      std::string route = "home";
+      std::string title = descriptor_it->name;
+      const auto pane_it = std::find_if(
+          manifest.panes.begin(), manifest.panes.end(),
+          [&](const PluginPaneSpec &pane)
+          {
+            return std::find(pane.capability_refs.begin(),
+                             pane.capability_refs.end(),
+                             capability_id) != pane.capability_refs.end();
+          });
+      if (pane_it != manifest.panes.end())
+      {
+        route = pane_it->route.empty() ? std::string("home") : pane_it->route;
+        if (!pane_it->title.empty())
+        {
+          title = pane_it->title;
+        }
+      }
+      std::string target_url = "plugin://" + manifest.plugin_id + "/" + route;
+      if (input.is_object() && input.contains("pane_id") && input.at("pane_id").is_string())
+      {
+        const auto encoded = input.at("pane_id").get<std::string>();
+        size_t pos = 0;
+        while ((pos = target_url.find("{pane_id}", pos)) != std::string::npos)
+        {
+          target_url.replace(pos, std::string("{pane_id}").size(), encoded);
+          pos += encoded.size();
+        }
+      }
+      if (input.is_object() && input.contains("tab_id") && input.at("tab_id").is_string())
+      {
+        const auto encoded = input.at("tab_id").get<std::string>();
+        size_t pos = 0;
+        while ((pos = target_url.find("{tab_id}", pos)) != std::string::npos)
+        {
+          target_url.replace(pos, std::string("{tab_id}").size(), encoded);
+          pos += encoded.size();
+        }
+      }
+
+      *out = nlohmann::json{
+          {"plugin_id", manifest.plugin_id},
+          {"capability_id", descriptor_it->capability_id},
+          {"title", title},
+          {"action", "open_plugin_pane"},
+          {"target_url", target_url},
+          {"provider_type", descriptor_it->provider_type},
+      };
+      return true;
+    }
+
+    if (error)
+    {
+      *error = "plugin capability not found";
+    }
+    return false;
+  }
+
 } // namespace aw::integrations

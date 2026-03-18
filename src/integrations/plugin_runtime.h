@@ -26,6 +26,11 @@ namespace aw::integrations
                            std::string *error);
   bool LoadCapabilityRegistry(engine::runtime::CapabilityRegistry *out,
                               std::string *error);
+  bool ResolvePluginCapabilityInvocation(const std::vector<PluginManifest> &manifests,
+                                         const std::string &capability_id,
+                                         const nlohmann::json &input,
+                                         nlohmann::json *out,
+                                         std::string *error);
 
   inline nlohmann::json PluginManifestToJson(const PluginManifest &manifest)
   {

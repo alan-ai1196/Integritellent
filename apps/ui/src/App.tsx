@@ -1491,6 +1491,20 @@ export function App() {
         setDockNotice((e as Error).message);
         return;
       }
+    } else if (item.capability_ref) {
+      try {
+        resolved = await invokeCapability<{
+          action?: string;
+          target_url?: string;
+          title?: string;
+        }>(item.capability_ref, {
+          pane_id: pane?.pane_id ?? null,
+          tab_id: pane?.tab_id ?? null,
+        });
+      } catch (e) {
+        setDockNotice((e as Error).message);
+        return;
+      }
     }
     const action = resolved.action ?? "open_plugin_pane";
     if (action !== "open_plugin_pane") {
