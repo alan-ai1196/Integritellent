@@ -2194,8 +2194,98 @@ namespace aw::runner
     return payload;
   }
 
-  nlohmann::json BuildPaneSelfcheckPayload(const aw::store::PaneRow &pane,
-                                           const aw::store::TabRow &tab)
+  struct SelfcheckPaneProjection
+  {
+    std::string tab_id;
+    std::string workspace_id;
+    std::string title_last;
+    std::string url_last;
+    std::string color;
+    std::string resume_state = "unloaded";
+    std::optional<std::string> last_scroll_json;
+    std::optional<std::string> offline_artifacts_json;
+    aw::store::DesktopNodeRow pane;
+  };
+
+  std::string NewSelfcheckTabId(const std::string &workspace_id,
+                                const std::string &seed)
+  {
+    static std::atomic<uint64_t> g_selfcheck_tab_seq{1};
+    return "tab_" + aw::util::StableHashHex(
+                        workspace_id + ":" + seed + ":" +
+                        std::to_string(g_selfcheck_tab_seq.fetch_add(1)));
+  }
+
+  bool CreateSelfcheckPaneProjection(aw::store::StoreApi &api,
+                                     const std::string &workspace_id,
+                                     const std::string &seed,
+                                     const std::string &title,
+                                     const std::string &url,
+                                     const std::string &color,
+                                     const std::string &resume_state,
+                                     const std::optional<std::string> &last_scroll_json,
+                                     const std::optional<std::string> &offline_artifacts_json,
+                                     double x,
+                                     double y,
+                                     double w,
+                                     double h,
+                                     std::optional<int64_t> z_index,
+                                     bool is_focused,
+                                     SelfcheckPaneProjection *out,
+                                     std::string *error)
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "selfcheck pane projection output is null";
+      }
+      return false;
+    }
+
+    SelfcheckPaneProjection projection;
+    projection.tab_id = NewSelfcheckTabId(workspace_id, seed);
+    projection.workspace_id = workspace_id;
+    projection.title_last = title;
+    projection.url_last = url;
+    projection.color = color;
+    projection.resume_state = resume_state.empty() ? "unloaded" : resume_state;
+    projection.last_scroll_json = last_scroll_json;
+    projection.offline_artifacts_json = offline_artifacts_json;
+
+    if (!api.CreateDesktopNode(workspace_id,
+                               "pane",
+                               "open",
+                               title.empty() ? std::nullopt
+                                             : std::optional<std::string>(title),
+                               url.empty() ? std::nullopt
+                                           : std::optional<std::string>(url),
+                               std::nullopt,
+                               color.empty() ? std::nullopt
+                                             : std::optional<std::string>(color),
+                               false,
+                               std::optional<std::string>(projection.resume_state),
+                               last_scroll_json,
+                               offline_artifacts_json,
+                               std::nullopt,
+                               x,
+                               y,
+                               w,
+                               h,
+                               z_index,
+                               is_focused,
+                               std::optional<std::string>(projection.tab_id),
+                               &projection.pane,
+                               error))
+    {
+      return false;
+    }
+
+    *out = std::move(projection);
+    return true;
+  }
+
+  nlohmann::json BuildPaneSelfcheckPayload(const SelfcheckPaneProjection &projection)
   {
     nlohmann::json payload;
     payload["snapshot_version"] = "0.2";
@@ -2203,27 +2293,28 @@ namespace aw::runner
     payload["kind"] = "manual";
     payload["reason"] = "manual_freeze";
     payload["scope"] = "pane";
-    payload["scope_id"] = pane.pane_id;
+    payload["scope_id"] = projection.pane.node_id;
     payload["pane"] = nlohmann::json{
-        {"pane_id", pane.pane_id},
-        {"workspace_id", pane.workspace_id},
-        {"tab_id", pane.tab_id},
-        {"x", pane.x},
-        {"y", pane.y},
-        {"w", pane.w},
-        {"h", pane.h},
-        {"z_index", pane.z_index},
-        {"is_focused", pane.is_focused}};
+        {"pane_id", projection.pane.node_id},
+        {"workspace_id", projection.workspace_id},
+        {"tab_id", projection.tab_id},
+        {"x", projection.pane.x},
+        {"y", projection.pane.y},
+        {"w", projection.pane.w},
+        {"h", projection.pane.h},
+        {"z_index", projection.pane.z_index},
+        {"is_focused", projection.pane.is_focused}};
     payload["tab"] = nlohmann::json{
-        {"tab_id", tab.tab_id},
-        {"title_last", tab.title_last},
-        {"url_last", tab.url_last},
-        {"color", tab.color},
-        {"resume_state", tab.resume_state},
-        {"last_scroll", tab.last_scroll_json ? aw::util::ParseJsonStrict(*tab.last_scroll_json)
-                                             : nlohmann::json::object()},
-        {"offline_artifacts", tab.offline_artifacts_json
-                                  ? aw::util::ParseJsonStrict(*tab.offline_artifacts_json)
+        {"tab_id", projection.tab_id},
+        {"title_last", projection.title_last},
+        {"url_last", projection.url_last},
+        {"color", projection.color},
+        {"resume_state", projection.resume_state},
+        {"last_scroll", projection.last_scroll_json
+                            ? aw::util::ParseJsonStrict(*projection.last_scroll_json)
+                            : nlohmann::json::object()},
+        {"offline_artifacts", projection.offline_artifacts_json
+                                  ? aw::util::ParseJsonStrict(*projection.offline_artifacts_json)
                                   : nlohmann::json::object()}};
     return payload;
   }
@@ -2930,16 +3021,25 @@ namespace aw::runner
                                &pane_workspace, &err)) {
         fail(err.empty() ? "CreateWorkspace pane selfcheck failed" : err);
       }
-      aw::store::TabRow pane_tab;
-      if (!api.CreateTab(pane_workspace.workspace_id, "Pane Snapshot Tab",
-                         "https://example.com/pane-snapshot", "#0ea5e9",
-                         "unloaded", std::nullopt, std::nullopt, &pane_tab, &err)) {
-        fail(err.empty() ? "CreateTab pane selfcheck failed" : err);
-      }
-      aw::store::PaneRow pane_row;
-      if (!api.CreatePane(pane_workspace.workspace_id, pane_tab.tab_id, 64.0, 88.0, 900.0, 620.0,
-                          std::nullopt, true, &pane_row, &err)) {
-        fail(err.empty() ? "CreatePane pane selfcheck failed" : err);
+      SelfcheckPaneProjection pane_projection;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         pane_workspace.workspace_id,
+                                         "pane_snapshot_selfcheck",
+                                         "Pane Snapshot Tab",
+                                         "https://example.com/pane-snapshot",
+                                         "#0ea5e9",
+                                         "unloaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         64.0,
+                                         88.0,
+                                         900.0,
+                                         620.0,
+                                         std::nullopt,
+                                         true,
+                                         &pane_projection,
+                                         &err)) {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection pane selfcheck failed" : err);
       }
 
       aw::integrations::SnapshotCreateParams pane_snapshot_params;
@@ -2948,8 +3048,8 @@ namespace aw::runner
       pane_snapshot_params.reason = "manual_freeze";
       pane_snapshot_params.note = "pane-selfcheck";
       pane_snapshot_params.scope = "pane";
-      pane_snapshot_params.scope_id = pane_row.pane_id;
-      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane_row, pane_tab);
+      pane_snapshot_params.scope_id = pane_projection.pane.node_id;
+      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane_projection);
       aw::integrations::SnapshotRecord pane_snapshot_record;
       if (!aw::integrations::CreateSnapshotBlock(api, pane_snapshot_params,
                                                  &pane_snapshot_record, &err)) {
@@ -2958,7 +3058,7 @@ namespace aw::runner
       selfcheck_pane_snapshot_id = pane_snapshot_record.snapshot_id;
 
       std::vector<aw::store::RelationRow> pane_rels;
-      if (!api.ListRelationsFrom(pane_row.pane_id,
+      if (!api.ListRelationsFrom(pane_projection.pane.node_id,
                                  aw::integrations::kPaneSnapshotRelation,
                                  &pane_rels, &err)) {
         fail(err.empty() ? "ListRelationsFrom pane snapshot failed" : err);
@@ -2985,7 +3085,7 @@ namespace aw::runner
       if (pane_scope != "pane") {
         fail("pane snapshot _scope mismatch");
       }
-      if (pane_scope_id != pane_row.pane_id) {
+      if (pane_scope_id != pane_projection.pane.node_id) {
         fail("pane snapshot _scope_id mismatch");
       }
 
@@ -3007,12 +3107,12 @@ namespace aw::runner
       if (pane_payload.value("scope", "") != "pane") {
         fail("pane snapshot payload scope mismatch");
       }
-      if (pane_payload.value("scope_id", "") != pane_row.pane_id) {
+      if (pane_payload.value("scope_id", "") != pane_projection.pane.node_id) {
         fail("pane snapshot payload scope_id mismatch");
       }
       const auto pane_payload_tab = pane_payload.value("tab", nlohmann::json::object());
       if (!pane_payload_tab.is_object() ||
-          pane_payload_tab.value("tab_id", "") != pane_tab.tab_id) {
+          pane_payload_tab.value("tab_id", "") != pane_projection.tab_id) {
         fail("pane snapshot payload tab mismatch");
       }
 
@@ -3831,34 +3931,47 @@ namespace aw::runner
       scroll["ts_utc"] = NowIsoUtcForLog();
       const std::string scroll_json = aw::util::DumpCanonical(scroll);
 
-      aw::store::TabRow tab1;
-      if (!api.CreateTab(workspace.workspace_id, "Selfcheck A",
-                         "https://example.com/path?query=1#hash",
-                         "#f97316", "offline_ready",
-                         scroll_json, std::nullopt, &tab1, &err))
+      SelfcheckPaneProjection pane1;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         workspace.workspace_id,
+                                         "share_selfcheck_a",
+                                         "Selfcheck A",
+                                         "https://example.com/path?query=1#hash",
+                                         "#f97316",
+                                         "offline_ready",
+                                         std::optional<std::string>(scroll_json),
+                                         std::nullopt,
+                                         40,
+                                         40,
+                                         420,
+                                         280,
+                                         1,
+                                         true,
+                                         &pane1,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab A failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection A failed" : err);
       }
-      aw::store::TabRow tab2;
-      if (!api.CreateTab(workspace.workspace_id, "Selfcheck B",
-                         "https://example.org/second?x=1#y",
-                         "#38bdf8", "unloaded",
-                         std::nullopt, std::nullopt, &tab2, &err))
+      SelfcheckPaneProjection pane2;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         workspace.workspace_id,
+                                         "share_selfcheck_b",
+                                         "Selfcheck B",
+                                         "https://example.org/second?x=1#y",
+                                         "#38bdf8",
+                                         "unloaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         520,
+                                         120,
+                                         420,
+                                         280,
+                                         2,
+                                         false,
+                                         &pane2,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab B failed" : err);
-      }
-
-      aw::store::PaneRow pane1;
-      if (!api.CreatePane(workspace.workspace_id, tab1.tab_id,
-                          40, 40, 420, 280, 1, true, &pane1, &err))
-      {
-        fail(err.empty() ? "CreatePane A failed" : err);
-      }
-      aw::store::PaneRow pane2;
-      if (!api.CreatePane(workspace.workspace_id, tab2.tab_id,
-                          520, 120, 420, 280, 2, false, &pane2, &err))
-      {
-        fail(err.empty() ? "CreatePane B failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection B failed" : err);
       }
 
       expected_tabs = 2;
@@ -3866,8 +3979,8 @@ namespace aw::runner
 
       const auto offline_dir = aw::util::GetWorkspaceOfflineDir(workspace.workspace_id);
       aw::util::EnsureDir(offline_dir);
-      const auto mhtml_path = offline_dir / (tab1.tab_id + ".mhtml");
-      const auto png_path = offline_dir / (tab1.tab_id + ".png");
+      const auto mhtml_path = offline_dir / (pane1.tab_id + ".mhtml");
+      const auto png_path = offline_dir / (pane1.tab_id + ".png");
       std::string write_err;
       if (!ShareWriteTextFile(mhtml_path, "<html><body>Selfcheck</body></html>", &write_err))
       {
@@ -3887,23 +4000,25 @@ namespace aw::runner
       const int64_t size_bytes = size_ec ? 0 : static_cast<int64_t>(mhtml_size);
 
       nlohmann::json artifacts = nlohmann::json::object();
-      artifacts["mhtml_relpath"] = std::string("offline/") + tab1.tab_id + ".mhtml";
-      artifacts["screenshot_relpath"] = std::string("offline/") + tab1.tab_id + ".png";
+      artifacts["mhtml_relpath"] = std::string("offline/") + pane1.tab_id + ".mhtml";
+      artifacts["screenshot_relpath"] = std::string("offline/") + pane1.tab_id + ".png";
       artifacts["artifact_ts_utc"] = NowIsoUtcForLog();
       artifacts["size_bytes"] = size_bytes;
       artifacts["digest"] = "";
 
-      auto tab1_row = api.GetTab(tab1.tab_id, &err);
-      if (!tab1_row)
+      auto pane1_node = api.GetDesktopNode(pane1.pane.node_id, &err);
+      if (!pane1_node)
       {
-        fail(err.empty() ? "GetTab failed" : err);
+        fail(err.empty() ? "GetDesktopNode failed" : err);
       }
-      tab1_row->resume_state = "offline_ready";
-      tab1_row->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
-      if (!api.UpsertTabRow(*tab1_row, &err))
+      pane1_node->resume_state = "offline_ready";
+      pane1_node->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+      if (!api.UpsertDesktopNodeRow(*pane1_node, &err))
       {
-        fail(err.empty() ? "UpsertTabRow failed" : err);
+        fail(err.empty() ? "UpsertDesktopNodeRow failed" : err);
       }
+      pane1.resume_state = "offline_ready";
+      pane1.offline_artifacts_json = pane1_node->offline_artifacts_json;
 
       aw::integrations::SnapshotCreateParams workspace_snapshot_params;
       workspace_snapshot_params.title = "Share Workspace Snapshot";
@@ -3925,8 +4040,8 @@ namespace aw::runner
       pane_snapshot_params.kind = "manual";
       pane_snapshot_params.reason = "manual_freeze";
       pane_snapshot_params.scope = "pane";
-      pane_snapshot_params.scope_id = pane1.pane_id;
-      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane1, tab1);
+      pane_snapshot_params.scope_id = pane1.pane.node_id;
+      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane1);
       aw::integrations::SnapshotRecord pane_snapshot_record;
       if (!aw::integrations::CreateSnapshotBlock(api, pane_snapshot_params,
                                                  &pane_snapshot_record, &err))
