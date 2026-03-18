@@ -11263,66 +11263,54 @@ namespace aw::runner
           fail(err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        aw::store::TabRow parent_tab;
-        if (!api.CreateTab(ws.workspace_id, "Parent", "https://example.com",
-                           "#34d399", "live_loading", std::nullopt, std::nullopt,
-                           &parent_tab, &err))
+        SelfcheckPaneProjection parent_projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "graph_link_parent",
+                                           "Parent",
+                                           "https://example.com",
+                                           "#34d399",
+                                           "live_loading",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           20,
+                                           20,
+                                           420,
+                                           280,
+                                           std::nullopt,
+                                           true,
+                                           &parent_projection,
+                                           &err))
         {
-          fail(err.empty() ? "CreateTab parent failed" : err);
-        }
-        aw::store::PaneRow parent_pane;
-        if (!api.CreatePane(ws.workspace_id, parent_tab.tab_id, 20, 20, 420, 280,
-                            std::nullopt, true, &parent_pane, &err))
-        {
-          fail(err.empty() ? "CreatePane parent failed" : err);
-        }
-
-        aw::store::TabRow child_tab;
-        if (!api.CreateTab(ws.workspace_id, "Child", "https://example.com/docs",
-                           "#60a5fa", "live_loading", std::nullopt, std::nullopt,
-                           &child_tab, &err))
-        {
-          fail(err.empty() ? "CreateTab child failed" : err);
-        }
-        aw::store::PaneRow child_pane;
-        if (!api.CreatePane(ws.workspace_id, child_tab.tab_id, 120, 90, 420, 280,
-                            std::nullopt, false, &child_pane, &err))
-        {
-          fail(err.empty() ? "CreatePane child failed" : err);
+          fail(err.empty() ? "CreateSelfcheckPaneProjection parent failed" : err);
         }
 
-        aw::store::DesktopNodeRow parent_node;
-        if (!api.CreateDesktopNode(ws.workspace_id, "pane", "open",
-                                   std::optional<std::string>("Parent"),
-                                   std::optional<std::string>(parent_tab.url_last),
-                                   std::nullopt, std::nullopt,
-                                   false,
-                                   std::nullopt, std::nullopt, std::nullopt, std::nullopt,
-                                   parent_pane.x, parent_pane.y, parent_pane.w, parent_pane.h,
-                                   std::nullopt, true,
-                                   std::optional<std::string>(parent_tab.tab_id),
-                                   &parent_node, &err))
+        SelfcheckPaneProjection child_projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "graph_link_child",
+                                           "Child",
+                                           "https://example.com/docs",
+                                           "#60a5fa",
+                                           "live_loading",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           120,
+                                           90,
+                                           420,
+                                           280,
+                                           std::nullopt,
+                                           false,
+                                           &child_projection,
+                                           &err))
         {
-          fail(err.empty() ? "CreateDesktopNode parent failed" : err);
-        }
-
-        aw::store::DesktopNodeRow child_node;
-        if (!api.CreateDesktopNode(ws.workspace_id, "pane", "open",
-                                   std::optional<std::string>("Child"),
-                                   std::optional<std::string>(child_tab.url_last),
-                                   std::nullopt, std::nullopt,
-                                   false,
-                                   std::nullopt, std::nullopt, std::nullopt, std::nullopt,
-                                   child_pane.x, child_pane.y, child_pane.w, child_pane.h,
-                                   std::nullopt, false,
-                                   std::optional<std::string>(child_tab.tab_id),
-                                   &child_node, &err))
-        {
-          fail(err.empty() ? "CreateDesktopNode child failed" : err);
+          fail(err.empty() ? "CreateSelfcheckPaneProjection child failed" : err);
         }
 
         aw::store::DesktopEdgeRow edge;
-        if (!api.CreateDesktopEdge(ws.workspace_id, parent_node.node_id, child_node.node_id,
+        if (!api.CreateDesktopEdge(ws.workspace_id,
+                                   parent_projection.pane.node_id,
+                                   child_projection.pane.node_id,
                                    "reference",
                                    std::optional<std::string>("Docs"),
                                    std::optional<std::string>("https://example.com/docs"),
@@ -11346,7 +11334,7 @@ namespace aw::runner
         }
         lines.push_back("edge_drift_weakened_ok=true");
 
-        if (!api.DeleteDesktopNode(child_node.node_id, &err))
+        if (!api.DeleteDesktopNode(child_projection.pane.node_id, &err))
         {
           fail(err.empty() ? "DeleteDesktopNode child failed" : err);
         }
@@ -11466,48 +11454,29 @@ namespace aw::runner
           fail(err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        aw::store::TabRow tab;
-        if (!api.CreateTab(ws.workspace_id, "Icon Tab", "https://example.com/icon",
-                           "#0f766e", "offline_ready", std::nullopt, std::nullopt,
-                           &tab, &err))
+        SelfcheckPaneProjection projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "icon_state",
+                                           "Icon Tab",
+                                           "https://example.com/icon",
+                                           "#0f766e",
+                                           "offline_ready",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           120.0,
+                                           80.0,
+                                           420.0,
+                                           280.0,
+                                           std::nullopt,
+                                           true,
+                                           &projection,
+                                           &err))
         {
-          fail(err.empty() ? "CreateTab failed" : err);
+          fail(err.empty() ? "CreateSelfcheckPaneProjection failed" : err);
         }
 
-        aw::store::PaneRow pane;
-        if (!api.CreatePane(ws.workspace_id, tab.tab_id, 120.0, 80.0, 420.0, 280.0,
-                            std::nullopt, true, &pane, &err))
-        {
-          fail(err.empty() ? "CreatePane failed" : err);
-        }
-
-        const auto now_ms = NowUnixMs();
-        aw::store::DesktopNodeRow node;
-        node.node_id = pane.pane_id;
-        node.workspace_id = ws.workspace_id;
-        node.node_type = "pane";
-        node.state = "open";
-        node.title = tab.title_last;
-        node.url = tab.url_last;
-        node.note = pane.note;
-        node.color = tab.color;
-        node.resume_state = tab.resume_state;
-        node.last_scroll_json = tab.last_scroll_json;
-        node.offline_artifacts_json = tab.offline_artifacts_json;
-        node.parent_node_id = std::nullopt;
-        node.x = pane.x;
-        node.y = pane.y;
-        node.w = pane.w;
-        node.h = pane.h;
-        node.z_index = pane.z_index;
-        node.is_focused = pane.is_focused;
-        node.source_tab_id = tab.tab_id;
-        node.created_at_ms = now_ms;
-        node.updated_at_ms = now_ms;
-        if (!api.UpsertDesktopNodeRow(node, &err))
-        {
-          fail(err.empty() ? "UpsertDesktopNodeRow(open) failed" : err);
-        }
+        auto node = projection.pane;
         lines.push_back("node_open=true");
 
         node.state = "minimized";
@@ -11534,11 +11503,6 @@ namespace aw::runner
         {
           fail("node did not persist closed state");
         }
-        auto pane_after_close = api.GetPane(pane.pane_id, &err);
-        if (!pane_after_close)
-        {
-          fail("pane row missing after closed state");
-        }
         lines.push_back("node_closed=true");
 
         node.state = "open";
@@ -11554,13 +11518,14 @@ namespace aw::runner
         }
         lines.push_back("node_reopen=true");
 
-        if (!api.DeletePane(pane.pane_id, &err))
-        {
-          fail(err.empty() ? "DeletePane failed" : err);
-        }
         if (!api.DeleteDesktopNode(node.node_id, &err))
         {
           fail(err.empty() ? "DeleteDesktopNode failed" : err);
+        }
+        auto deleted = api.GetDesktopNode(node.node_id, &err);
+        if (deleted)
+        {
+          fail("desktop node still exists after delete");
         }
         lines.push_back("permanent_delete=true");
 
@@ -12032,51 +11997,67 @@ namespace aw::runner
         fail(err.empty() ? "CreateWorkspace failed" : err);
       }
 
-      aw::store::TabRow tab_a;
-      if (!api.CreateTab(ws.workspace_id, "Env A Tab", "https://example.com/a",
-                         "#16a34a", "live_loading", std::nullopt, std::nullopt,
-                         &tab_a, &err))
+      SelfcheckPaneProjection pane_a;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "env_a",
+                                         "Env A Tab",
+                                         "https://example.com/a",
+                                         "#16a34a",
+                                         "live_loading",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         20,
+                                         20,
+                                         420,
+                                         280,
+                                         std::nullopt,
+                                         true,
+                                         &pane_a,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab A failed" : err);
-      }
-      aw::store::PaneRow pane_a;
-      if (!api.CreatePane(ws.workspace_id, tab_a.tab_id, 20, 20, 420, 280,
-                          std::nullopt, true, &pane_a, &err))
-      {
-        fail(err.empty() ? "CreatePane A failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection A failed" : err);
       }
 
-      aw::store::TabRow tab_b;
-      if (!api.CreateTab(ws.workspace_id, "Env B Tab", "https://example.com/b",
-                         "#2563eb", "live_loading", std::nullopt, std::nullopt,
-                         &tab_b, &err))
+      SelfcheckPaneProjection pane_b;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "env_b",
+                                         "Env B Tab",
+                                         "https://example.com/b",
+                                         "#2563eb",
+                                         "live_loading",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         80,
+                                         80,
+                                         420,
+                                         280,
+                                         std::nullopt,
+                                         false,
+                                         &pane_b,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab B failed" : err);
-      }
-      aw::store::PaneRow pane_b;
-      if (!api.CreatePane(ws.workspace_id, tab_b.tab_id, 80, 80, 420, 280,
-                          std::nullopt, false, &pane_b, &err))
-      {
-        fail(err.empty() ? "CreatePane B failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection B failed" : err);
       }
 
       aw::store::PaneEnvBindingRow binding_a;
-      if (!api.BindPaneToEnvironment(pane_a.pane_id, env_a.env_id, &binding_a, &err))
+      if (!api.BindPaneToEnvironment(pane_a.pane.node_id, env_a.env_id, &binding_a, &err))
       {
         fail(err.empty() ? "BindPaneToEnvironment A failed" : err);
       }
       aw::store::PaneEnvBindingRow binding_b;
-      if (!api.BindPaneToEnvironment(pane_b.pane_id, env_b.env_id, &binding_b, &err))
+      if (!api.BindPaneToEnvironment(pane_b.pane.node_id, env_b.env_id, &binding_b, &err))
       {
         fail(err.empty() ? "BindPaneToEnvironment B failed" : err);
       }
 
-      auto check_a = api.GetPaneEnvironmentBinding(pane_a.pane_id, &err);
+      auto check_a = api.GetPaneEnvironmentBinding(pane_a.pane.node_id, &err);
       if (!check_a || check_a->env_id != env_a.env_id)
       {
         fail(err.empty() ? "pane A binding not persisted" : err);
       }
-      auto check_b = api.GetPaneEnvironmentBinding(pane_b.pane_id, &err);
+      auto check_b = api.GetPaneEnvironmentBinding(pane_b.pane.node_id, &err);
       if (!check_b || check_b->env_id != env_b.env_id)
       {
         fail(err.empty() ? "pane B binding not persisted" : err);
