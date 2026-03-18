@@ -21,6 +21,8 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/app/cef/ipc_router.cc`
   - Still acts as top-level shell coordinator for a large method-string space.
   - Still carries duplicated contract logic for graph/action state payloads, but pane snapshot read/write now updates `DesktopNodeRow` directly instead of tab shadow rows.
+- `src/app/offline_cache_manager.cc`
+  - Quick-resume/offline-cache persistence now updates pane nodes directly instead of writing through `GetTab` / `UpsertTabRow`.
 - `src/app/cef/ipc_desktop_graph_handler.cc`
   - Still exposes `vnext.*` as shell-specific method names instead of a shared envelope surface.
   - Still serializes `contract_version` and `correlation_id` ad hoc.

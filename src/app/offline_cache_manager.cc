@@ -603,13 +603,11 @@ namespace aw::app
       const auto scroll_payload = scroll_state;
       const auto title = page_title;
       const auto url = params.url;
-      const auto tab_id = params.tab_id;
       const auto pane_id = params.pane_id;
       auto worker_copy = worker;
       auto weak = weak_from_this();
       std::thread([weak,
                    worker_copy,
-                   tab_id,
                    pane_id,
                    resume_state,
                    scroll_payload,
@@ -620,58 +618,39 @@ namespace aw::app
         bool ok = false;
         std::string err_msg;
         try {
-          auto resp = worker_copy->Post([tab_id,
-                                          pane_id,
+          auto resp = worker_copy->Post([pane_id,
                                           resume_state,
                                           scroll_payload,
                                           artifacts,
                                           title,
                                           url](store::StoreApi& api) {
             std::string inner_err;
-            auto row = api.GetTab(tab_id, &inner_err);
-            if (!row) {
+            if (pane_id.empty()) {
+              return std::make_pair(false, std::string("pane_id required"));
+            }
+            auto node = api.GetDesktopNode(pane_id, &inner_err);
+            if (!node || node->node_type != "pane") {
               if (inner_err.empty()) {
-                return std::make_pair(false, std::string("tab not found"));
+                inner_err = "pane node not found";
               }
               return std::make_pair(false, inner_err);
             }
-            row->resume_state = resume_state;
+            node->resume_state = resume_state;
             if (scroll_payload.has_value()) {
-              row->last_scroll_json = aw::util::DumpCanonical(scroll_payload.value());
+              node->last_scroll_json = aw::util::DumpCanonical(scroll_payload.value());
             }
-            row->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+            node->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
             if (!title.empty()) {
-              row->title_last = title;
+              node->title = title;
             }
             if (!url.empty()) {
-              row->url_last = url;
+              node->url = url;
             }
-            if (!api.UpsertTabRow(*row, &inner_err)) {
+            node->updated_at_ms = NowUnixMs();
+            if (!api.UpsertDesktopNodeRow(*node, &inner_err)) {
               return std::make_pair(false,
-                                    inner_err.empty() ? "UpsertTabRow failed" : inner_err);
-            }
-            if (!pane_id.empty()) {
-              auto node = api.GetDesktopNode(pane_id, &inner_err);
-              if (node) {
-                node->resume_state = resume_state;
-                if (scroll_payload.has_value()) {
-                  node->last_scroll_json = aw::util::DumpCanonical(scroll_payload.value());
-                }
-                node->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
-                if (!title.empty()) {
-                  node->title = title;
-                }
-                if (!url.empty()) {
-                  node->url = url;
-                }
-                node->updated_at_ms = NowUnixMs();
-                if (!api.UpsertDesktopNodeRow(*node, &inner_err)) {
-                  return std::make_pair(false,
-                                        inner_err.empty() ? "UpsertDesktopNodeRow failed"
-                                                          : inner_err);
-                }
-              }
-              inner_err.clear();
+                                    inner_err.empty() ? "UpsertDesktopNodeRow failed"
+                                                      : inner_err);
             }
             return std::make_pair(true, std::string());
           });
