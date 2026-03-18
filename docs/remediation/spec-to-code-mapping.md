@@ -30,6 +30,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
   - Still exposes `desktop.*` snapshot method names, preserving shell-era contracts.
 - `src/app/cef/ipc_workspace_handler.cc`
   - Shell projection methods now use `shell.tabs.*` and `shell.panes.*`, which is better than `desktop.*` but still not a final world-kernel contract surface.
+  - `workspace.copy` now clones desktop nodes/edges/folder items instead of legacy tab/pane rows.
 
 ### Store / DB
 

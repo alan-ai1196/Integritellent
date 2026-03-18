@@ -325,66 +325,121 @@ namespace aw
         if (!src_workspace) {
           return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "workspace not found" : err);
         }
-        std::vector<aw::store::TabRow> src_tabs;
-        if (!api.ListTabs(workspace_id, &src_tabs, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListTabs failed" : err);
+        std::vector<aw::store::DesktopNodeRow> src_nodes;
+        if (!api.ListDesktopNodes(workspace_id, &src_nodes, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
         }
-        std::vector<aw::store::PaneRow> src_panes;
-        if (!api.ListPanes(workspace_id, &src_panes, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListPanes failed" : err);
+        std::vector<aw::store::DesktopEdgeRow> src_edges;
+        if (!api.ListDesktopEdges(workspace_id, &src_edges, &err)) {
+          return ErrorResponse(500, err.empty() ? "ListDesktopEdges failed" : err);
         }
 
         const std::string new_name = name_override.empty() ? (src_workspace->name + " Copy") : name_override;
         aw::store::WorkspaceRow new_workspace;
-        if (!api.CreateWorkspace(new_name, src_workspace->layout_version, std::nullopt, false, &new_workspace, &err)) {
+        if (!api.CreateWorkspace(new_name, src_workspace->layout_version, src_workspace->ui_prefs_json, false, &new_workspace, &err)) {
           return ErrorResponse(500, err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        std::unordered_map<std::string, std::string> tab_id_map;
-        for (const auto &tab : src_tabs) {
-          aw::store::TabRow new_tab;
-          if (!api.CreateTab(new_workspace.workspace_id, tab.title_last, tab.url_last,
-                             tab.color, tab.resume_state, tab.last_scroll_json,
-                             tab.offline_artifacts_json, &new_tab, &err)) {
-            return ErrorResponse(500, err.empty() ? "CreateTab failed" : err);
-          }
-          new_tab.position = tab.position;
-          if (!api.UpsertTabRow(new_tab, &err)) {
-            return ErrorResponse(500, err.empty() ? "UpsertTab failed" : err);
-          }
-          tab_id_map.emplace(tab.tab_id, new_tab.tab_id);
-        }
-
-        if (src_workspace->ui_prefs_json) {
-          try {
-            auto prefs = util::ParseJsonStrict(*src_workspace->ui_prefs_json);
-            if (prefs.is_object()) {
-              if (prefs.contains("active_tab_id") && prefs.at("active_tab_id").is_string()) {
-                const auto old_id = prefs.at("active_tab_id").get<std::string>();
-                const auto it = tab_id_map.find(old_id);
-                if (it != tab_id_map.end()) {
-                  prefs["active_tab_id"] = it->second;
-                }
-              }
-              new_workspace.ui_prefs_json = aw::util::DumpCanonical(prefs);
-              new_workspace.updated_at_ms = now;
-              if (!api.UpsertWorkspaceRow(new_workspace, &err)) {
-                return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
-              }
+        std::unordered_map<std::string, std::string> node_id_map;
+        std::vector<bool> copied(src_nodes.size(), false);
+        size_t copied_count = 0;
+        while (copied_count < src_nodes.size()) {
+          bool made_progress = false;
+          for (size_t i = 0; i < src_nodes.size(); ++i) {
+            if (copied[i]) {
+              continue;
             }
-          } catch (...) {}
+            const auto &src_node = src_nodes[i];
+            std::optional<std::string> mapped_parent = std::nullopt;
+            if (src_node.parent_node_id && !src_node.parent_node_id->empty()) {
+              const auto it = node_id_map.find(*src_node.parent_node_id);
+              if (it == node_id_map.end()) {
+                continue;
+              }
+              mapped_parent = it->second;
+            }
+            aw::store::DesktopNodeRow copied_node;
+            if (!api.CreateDesktopNode(
+                    new_workspace.workspace_id,
+                    src_node.node_type,
+                    src_node.state,
+                    src_node.title,
+                    src_node.url,
+                    src_node.note,
+                    src_node.color,
+                    src_node.quick_resume_enabled,
+                    src_node.resume_state,
+                    src_node.last_scroll_json,
+                    src_node.offline_artifacts_json,
+                    mapped_parent,
+                    src_node.x,
+                    src_node.y,
+                    src_node.w,
+                    src_node.h,
+                    std::optional<int64_t>(src_node.z_index),
+                    src_node.is_focused,
+                    src_node.source_tab_id,
+                    &copied_node,
+                    &err)) {
+              return ErrorResponse(500, err.empty() ? "CreateDesktopNode copy failed" : err);
+            }
+            node_id_map.emplace(src_node.node_id, copied_node.node_id);
+            copied[i] = true;
+            copied_count += 1;
+            made_progress = true;
+          }
+          if (!made_progress) {
+            return ErrorResponse(500, "workspace.copy: failed to resolve parent node order");
+          }
         }
 
-        for (const auto &pane : src_panes) {
-          const auto it = tab_id_map.find(pane.tab_id);
-          if (it == tab_id_map.end()) {
+        for (const auto &src_edge : src_edges) {
+          const auto from_it = node_id_map.find(src_edge.from_node_id);
+          const auto to_it = node_id_map.find(src_edge.to_node_id);
+          if (from_it == node_id_map.end() || to_it == node_id_map.end()) {
+            return ErrorResponse(500, "workspace.copy: edge node mapping missing");
+          }
+          aw::store::DesktopEdgeRow copied_edge;
+          if (!api.CreateDesktopEdge(
+                  new_workspace.workspace_id,
+                  from_it->second,
+                  to_it->second,
+                  src_edge.relation_type,
+                  src_edge.label,
+                  src_edge.source_url,
+                  src_edge.source_anchor_text,
+                  src_edge.weakened,
+                  src_edge.broken,
+                  &copied_edge,
+                  &err)) {
+            return ErrorResponse(500, err.empty() ? "CreateDesktopEdge copy failed" : err);
+          }
+        }
+
+        for (const auto &src_node : src_nodes) {
+          if (src_node.node_type != "folder") {
             continue;
           }
-          aw::store::PaneRow new_pane;
-          if (!api.CreatePane(new_workspace.workspace_id, it->second, pane.x, pane.y,
-                              pane.w, pane.h, pane.z_index, pane.is_focused, &new_pane, &err)) {
-            return ErrorResponse(500, err.empty() ? "CreatePane failed" : err);
+          const auto mapped_folder = node_id_map.find(src_node.node_id);
+          if (mapped_folder == node_id_map.end()) {
+            return ErrorResponse(500, "workspace.copy: folder mapping missing");
           }
+          std::vector<aw::store::FolderItemRow> src_items;
+          if (!api.ListFolderItems(src_node.node_id, &src_items, &err)) {
+            return ErrorResponse(500, err.empty() ? "ListFolderItems failed" : err);
+          }
+          for (const auto &src_item : src_items) {
+            aw::store::FolderItemRow copied_item = src_item;
+            copied_item.folder_id = mapped_folder->second;
+            if (!api.UpsertFolderItemRow(copied_item, &err)) {
+              return ErrorResponse(500, err.empty() ? "UpsertFolderItemRow copy failed" : err);
+            }
+          }
+        }
+
+        new_workspace.updated_at_ms = now;
+        if (!api.UpsertWorkspaceRow(new_workspace, &err)) {
+          return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
         }
 
         return OkResponse(nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(new_workspace)}}); });
