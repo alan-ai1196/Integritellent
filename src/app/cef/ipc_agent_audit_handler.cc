@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "contracts/envelope.h"
+#include "contracts/action_envelope.h"
 #include "integrations/agent_runtime.h"
 #include "store/store_worker.h"
 #include "util/app_paths.h"
@@ -31,97 +31,6 @@ namespace aw
         out.push_back(static_cast<char>(c));
       }
       return out;
-    }
-
-    std::optional<std::string> OptString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
-
-    std::string ActionTypeToEventName(const std::string &action_type)
-    {
-      const auto dot = action_type.rfind('.');
-      if (dot == std::string::npos)
-      {
-        return action_type;
-      }
-      const auto prefix = action_type.substr(0, dot);
-      const auto verb = action_type.substr(dot + 1);
-      if (verb == "create")
-        return prefix + ".created";
-      if (verb == "update")
-        return prefix + ".updated";
-      if (verb == "delete")
-        return prefix + ".deleted";
-      return action_type;
-    }
-
-    nlohmann::json BuildActionContext(const nlohmann::json &action, const nlohmann::json &result)
-    {
-      nlohmann::json context = nlohmann::json::object();
-      if (const auto workspace_id = OptString(action, "workspace_id"))
-      {
-        context["workspace_id"] = *workspace_id;
-      }
-      else if (result.contains("node") && result.at("node").is_object() &&
-               result.at("node").contains("workspace_id") &&
-               result.at("node").at("workspace_id").is_string())
-      {
-        context["workspace_id"] = result.at("node").at("workspace_id").get<std::string>();
-      }
-      else if (result.contains("edge") && result.at("edge").is_object() &&
-               result.at("edge").contains("workspace_id") &&
-               result.at("edge").at("workspace_id").is_string())
-      {
-        context["workspace_id"] = result.at("edge").at("workspace_id").get<std::string>();
-      }
-      return context;
-    }
-
-    nlohmann::json BuildActionTarget(const std::string &action_type,
-                                     const nlohmann::json &action,
-                                     const nlohmann::json &result)
-    {
-      nlohmann::json target = nlohmann::json::object();
-      if (action_type.rfind("node.", 0) == 0)
-      {
-        target["entity_type"] = "node";
-        if (const auto node_id = OptString(action, "node_id"))
-        {
-          target["entity_id"] = *node_id;
-        }
-        else if (result.contains("node") && result.at("node").is_object() &&
-                 result.at("node").contains("node_id") && result.at("node").at("node_id").is_string())
-        {
-          target["entity_id"] = result.at("node").at("node_id").get<std::string>();
-        }
-        else if (result.contains("deleted_node_id") && result.at("deleted_node_id").is_string())
-        {
-          target["entity_id"] = result.at("deleted_node_id").get<std::string>();
-        }
-      }
-      else if (action_type.rfind("edge.", 0) == 0)
-      {
-        target["entity_type"] = "edge";
-        if (const auto edge_id = OptString(action, "edge_id"))
-        {
-          target["entity_id"] = *edge_id;
-        }
-        else if (result.contains("edge") && result.at("edge").is_object() &&
-                 result.at("edge").contains("edge_id") && result.at("edge").at("edge_id").is_string())
-        {
-          target["entity_id"] = result.at("edge").at("edge_id").get<std::string>();
-        }
-        else if (result.contains("deleted_edge_id") && result.at("deleted_edge_id").is_string())
-        {
-          target["entity_id"] = result.at("deleted_edge_id").get<std::string>();
-        }
-      }
-      return target;
     }
 
   } // namespace
@@ -239,9 +148,8 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "agent.events.poll failed" : err);
         }
 
-        nlohmann::json resp;
+        nlohmann::json resp = nlohmann::json::object();
         resp["ok"] = true;
-        resp["envelope_version"] = aw::engine::contracts::kEnvelopeVersion;
         resp["agent_api_version"] = "v1";
         resp["subscription_id"] = "agent_sub_" + std::to_string(seq);
         resp["mode"] = "poll_jsonl_cursor";
@@ -256,7 +164,22 @@ namespace aw
         }
         resp["audit_log_path"] = PathToUtf8(config.log_path);
         resp["audit_log_user_managed"] = config.user_managed_path;
-        return OkResponse(resp); });
+        const auto envelope = aw::engine::contracts::MakeEnvelope(
+            "query",
+            "agent.events",
+            aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
+            aw::engine::contracts::EnvelopeActor{"agent", "default-agent"},
+            nlohmann::json::object(),
+            nlohmann::json{
+                {"entity_type", "event_stream"},
+                {"entity_id", "agent"},
+            },
+            std::move(resp),
+            nlohmann::json{{"query_name", "agent.events.poll"}},
+            std::nullopt,
+            std::nullopt,
+            "qry");
+        return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope)); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -280,45 +203,40 @@ namespace aw
                                  {
         auto response = deps.apply_world_action(api, action);
         nlohmann::json response_payload = nlohmann::json::object();
-        if (response.ok) {
+        if (!response.payload.empty()) {
           try {
             response_payload = util::ParseJsonStrict(response.payload);
           } catch (...) {
             response_payload = nlohmann::json::object();
           }
         }
-        std::optional<std::string> correlation_id = OptString(action, "correlation_id");
-        if (!correlation_id && response_payload.contains("correlation_id") &&
-            response_payload.at("correlation_id").is_string())
-        {
-          correlation_id = response_payload.at("correlation_id").get<std::string>();
-        }
-
-        const auto action_type = action.value("type", std::string("unknown"));
-        nlohmann::json envelope_payload = nlohmann::json::object();
-        envelope_payload["ok"] = response.ok;
-        envelope_payload["agent_id"] = agent_id;
-        envelope_payload["action"] = action;
-        envelope_payload["result"] = response_payload;
-        if (!response.ok)
-        {
-          envelope_payload["error_code"] = response.error_code;
-          envelope_payload["error"] = response.error;
-        }
-        const auto action_envelope = aw::engine::contracts::MakeEnvelope(
-            "event",
-            ActionTypeToEventName(action_type),
+        const auto correlation_id =
+            aw::engine::contracts::ResolveActionCorrelationId(action, response_payload);
+        const auto command_envelope = aw::engine::contracts::MakeActionCommandEnvelope(
+            action,
+            response_payload,
+            response.ok,
             aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
             aw::engine::contracts::EnvelopeActor{"agent", agent_id},
-            BuildActionContext(action, response_payload),
-            BuildActionTarget(action_type, action, response_payload),
-            std::move(envelope_payload),
             nlohmann::json{{"source_method", "agent.action.apply"}},
+            response.ok ? std::nullopt : std::optional<int>(response.error_code),
+            response.ok ? std::nullopt : std::optional<std::string>(response.error),
             correlation_id,
             std::nullopt,
-            "evt");
-        const auto action_envelope_json =
-            aw::engine::contracts::EnvelopeToJson(action_envelope);
+            agent_id);
+        const auto action_envelope = aw::engine::contracts::MakeActionEventEnvelope(
+            action,
+            response_payload,
+            response.ok,
+            aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
+            aw::engine::contracts::EnvelopeActor{"agent", agent_id},
+            nlohmann::json{{"source_method", "agent.action.apply"}},
+            response.ok ? std::nullopt : std::optional<int>(response.error_code),
+            response.ok ? std::nullopt : std::optional<std::string>(response.error),
+            correlation_id,
+            command_envelope.message_id,
+            agent_id);
+        const auto action_envelope_json = aw::engine::contracts::EnvelopeToJson(action_envelope);
         deps.append_world_audit("world.action", "agent_api", action_envelope_json);
 
         const auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
@@ -336,7 +254,7 @@ namespace aw
             deps.detach_deleted_pane(deleted_node_id);
           }
         }
-        return response; });
+        return OkResponse(aw::engine::contracts::EnvelopeToJson(command_envelope)); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }

@@ -24,6 +24,7 @@ import {
   type NativeLinkClickOpenUrlMessage,
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
+import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
 import { useDesktopGraphState } from "./lib/desktopGraphState";
 import { useLivePaneState } from "./lib/livePaneState";
 import { useNativeUiMessages } from "./lib/nativeUiMessages";
@@ -320,17 +321,6 @@ type VNextStateResponse = {
   edges?: DesktopEdge[];
 };
 
-type QueryEnvelopeResponse<TPayload> = {
-  envelope_version?: string;
-  message_type?: string;
-  name?: string;
-  message_id?: string;
-  payload?: TPayload;
-  meta?: Record<string, any>;
-  context?: Record<string, any>;
-  target?: Record<string, any>;
-};
-
 type LivePaneState = {
   attached: boolean;
   pane_id: string | null;
@@ -538,19 +528,6 @@ function parseSchemaJson(raw?: string): SchemaJson | null {
   } catch {
     return null;
   }
-}
-
-function unwrapQueryPayload<TPayload>(response: QueryEnvelopeResponse<TPayload> | TPayload): TPayload {
-  if (
-    response &&
-    typeof response === "object" &&
-    "message_type" in (response as Record<string, unknown>) &&
-    (response as QueryEnvelopeResponse<TPayload>).message_type === "query" &&
-    "payload" in (response as Record<string, unknown>)
-  ) {
-    return ((response as QueryEnvelopeResponse<TPayload>).payload ?? {}) as TPayload;
-  }
-  return response as TPayload;
 }
 
 function columnLabel(key: string) {
@@ -2426,38 +2403,36 @@ export function App() {
     offlineArtifacts?: Record<string, any> | null;
     quickResumeEnabled?: boolean;
   }): Promise<{ tab: WorkbenchTab; pane: WorkbenchPane; node: DesktopNode }> {
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("world.action.apply", {
-      action: {
-        type: "node.create",
-        workspace_id: options.workspaceId,
-        node_type: "pane",
-        state: "open",
-        title: options.title || null,
-        url: options.url || null,
-        note: options.note ?? null,
-        color: options.color || null,
-        quick_resume_enabled: Boolean(options.quickResumeEnabled),
-        resume_state: options.resumeState || "unloaded",
-        last_scroll: options.lastScroll ?? null,
-        offline_artifacts: options.offlineArtifacts ?? null,
-        parent_node_id: null,
-        x: options.x,
-        y: options.y,
-        w: options.w,
-        h: options.h,
-        z_index: nextPaneZIndex(),
-        is_focused: options.isFocused,
-        source_tab_id: options.tabId,
-      },
+    const result = await callWorldAction<{ node?: DesktopNode }>({
+      type: "node.create",
+      workspace_id: options.workspaceId,
+      node_type: "pane",
+      state: "open",
+      title: options.title || null,
+      url: options.url || null,
+      note: options.note ?? null,
+      color: options.color || null,
+      quick_resume_enabled: Boolean(options.quickResumeEnabled),
+      resume_state: options.resumeState || "unloaded",
+      last_scroll: options.lastScroll ?? null,
+      offline_artifacts: options.offlineArtifacts ?? null,
+      parent_node_id: null,
+      x: options.x,
+      y: options.y,
+      w: options.w,
+      h: options.h,
+      z_index: nextPaneZIndex(),
+      is_focused: options.isFocused,
+      source_tab_id: options.tabId,
     });
-    if (!resp?.ok || !resp.node) {
+    if (!result.node) {
       throw new Error("Failed to create desktop node.");
     }
-    mergeDesktopNode(resp.node);
+    mergeDesktopNode(result.node);
     return {
-      tab: workbenchTabFromDesktopNode(resp.node, options.position),
-      pane: workbenchPaneFromDesktopNode(resp.node),
-      node: resp.node,
+      tab: workbenchTabFromDesktopNode(result.node, options.position),
+      pane: workbenchPaneFromDesktopNode(result.node),
+      node: result.node,
     };
   }
 
@@ -2473,18 +2448,16 @@ export function App() {
     nodeId: string,
     patch: Record<string, any>
   ): Promise<DesktopNode> {
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("world.action.apply", {
-      action: {
-        type: "node.update",
-        node_id: nodeId,
-        ...patch,
-      },
+    const result = await callWorldAction<{ node?: DesktopNode }>({
+      type: "node.update",
+      node_id: nodeId,
+      ...patch,
     });
-    if (!resp?.ok || !resp.node) {
+    if (!result.node) {
       throw new Error(`Failed to update desktop node ${nodeId}.`);
     }
-    mergeDesktopNode(resp.node);
-    return resp.node;
+    mergeDesktopNode(result.node);
+    return result.node;
   }
 
   async function updateDesktopNodesForTab(tabId: string, patch: Record<string, any>) {
@@ -2494,11 +2467,9 @@ export function App() {
   }
 
   async function deleteDesktopNode(nodeId: string) {
-    await nativeCall("world.action.apply", {
-      action: {
-        type: "node.delete",
-        node_id: nodeId,
-      },
+    await callWorldAction<Record<string, unknown>>({
+      type: "node.delete",
+      node_id: nodeId,
     });
   }
 
@@ -2612,10 +2583,10 @@ export function App() {
     setWorkbenchError("");
     try {
       const [graphResp, liveResp] = await Promise.all([
-        nativeCall<QueryEnvelopeResponse<VNextStateResponse>>("world.state.query"),
+        callWorldStateQuery<VNextStateResponse>(),
         nativeCall<LiveStateResponse>("live.getState").catch(() => ({ ok: true, states: [] })),
       ]);
-      const graphState = unwrapQueryPayload<VNextStateResponse>(graphResp);
+      const graphState = graphResp;
       if (!graphState.ok) throw new Error("Failed to load workbench state.");
 
       const nextWorkspaceId = graphState.workspace_id ?? "";
@@ -3252,11 +3223,9 @@ export function App() {
     if (patch.weakened !== undefined) action.weakened = patch.weakened;
     if (patch.broken !== undefined) action.broken = patch.broken;
     try {
-      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("world.action.apply", {
-        action,
-      });
-      if (resp?.ok && resp.edge) {
-        mergeDesktopEdge(resp.edge);
+      const result = await callWorldAction<{ edge?: DesktopEdge }>(action);
+      if (result.edge) {
+        mergeDesktopEdge(result.edge);
       } else {
         mergeDesktopEdge({
           ...existing,
@@ -3289,22 +3258,20 @@ export function App() {
 
     const label = (anchorText || sourceUrl).trim();
     try {
-      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("world.action.apply", {
-        action: {
-          type: "edge.create",
-          workspace_id: activeWorkspaceId,
-          from_node_id: fromNode.node_id,
-          to_node_id: toNode.node_id,
-          relation_type: "reference",
-          label,
-          source_url: sourceUrl,
-          source_anchor_text: anchorText || null,
-          weakened: false,
-          broken: false,
-        },
+      const result = await callWorldAction<{ edge?: DesktopEdge }>({
+        type: "edge.create",
+        workspace_id: activeWorkspaceId,
+        from_node_id: fromNode.node_id,
+        to_node_id: toNode.node_id,
+        relation_type: "reference",
+        label,
+        source_url: sourceUrl,
+        source_anchor_text: anchorText || null,
+        weakened: false,
+        broken: false,
       });
-      if (resp?.ok && resp.edge) {
-        mergeDesktopEdge(resp.edge);
+      if (result.edge) {
+        mergeDesktopEdge(result.edge);
       }
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3366,13 +3333,10 @@ export function App() {
       z_index: pane.z_index,
       is_focused: pane.is_focused,
     };
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>(
-      "world.action.apply",
-      { action }
-    );
-    if (!resp?.ok || !resp.node) return null;
-    mergeDesktopNode(resp.node);
-    return resp.node;
+    const result = await callWorldAction<{ node?: DesktopNode }>(action);
+    if (!result.node) return null;
+    mergeDesktopNode(result.node);
+    return result.node;
   }
 
   async function setPaneLifecycleState(
@@ -3382,24 +3346,19 @@ export function App() {
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
     const node = await ensureDesktopNodeForPane(pane, tab);
     if (!node) return;
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>(
-      "world.action.apply",
-      {
-        action: {
-          type: "node.update",
-          node_id: node.node_id,
-          state: nextState,
-          x: pane.x,
-          y: pane.y,
-          w: pane.w,
-          h: pane.h,
-          z_index: pane.z_index,
-          is_focused: pane.is_focused,
-        },
-      }
-    );
-    if (resp?.ok && resp.node) {
-      mergeDesktopNode(resp.node);
+    const result = await callWorldAction<{ node?: DesktopNode }>({
+      type: "node.update",
+      node_id: node.node_id,
+      state: nextState,
+      x: pane.x,
+      y: pane.y,
+      w: pane.w,
+      h: pane.h,
+      z_index: pane.z_index,
+      is_focused: pane.is_focused,
+    });
+    if (result.node) {
+      mergeDesktopNode(result.node);
     }
   }
 
@@ -3407,15 +3366,13 @@ export function App() {
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
     const node = await ensureDesktopNodeForPane(pane, tab);
     if (!node) return;
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("world.action.apply", {
-      action: {
-        type: "node.update",
-        node_id: node.node_id,
-        quick_resume_enabled: enabled,
-      },
+    const result = await callWorldAction<{ node?: DesktopNode }>({
+      type: "node.update",
+      node_id: node.node_id,
+      quick_resume_enabled: enabled,
     });
-    if (resp?.ok && resp.node) {
-      mergeDesktopNode(resp.node);
+    if (result.node) {
+      mergeDesktopNode(result.node);
     } else {
       mergeDesktopNode({ ...node, quick_resume_enabled: enabled, updated_at_ms: Date.now() });
     }

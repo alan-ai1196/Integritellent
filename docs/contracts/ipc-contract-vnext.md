@@ -23,16 +23,25 @@ Returns a query envelope whose `payload` contains:
 
 - `world.action.apply`
 
-Accepts an `action` object carrying the graph mutation request. Successful writes emit `world.action` audit/event entries through the shared envelope contract.
+Accepts an `action` object carrying the graph mutation request and returns a command envelope.
+
+The command envelope `payload` contains:
+
+- `ok`
+- `action`
+- `result`
+- `error_code` when the command fails
+- `error` when the command fails
+
+Successful writes emit `world.action` audit/event entries through the shared envelope contract, and the emitted event `causation_id` points back to the command envelope `message_id`.
 
 ## World event polling
 
 - `world.events.poll`
 
-Returns event polling state with:
+Returns a query envelope whose `payload` contains:
 
 - `ok`
-- `envelope_version`
 - `subscription_id`
 - `mode`
 - `cursor`
@@ -47,9 +56,9 @@ Returns event polling state with:
 
 `agent.state.query` reuses the same world-state payload shape inside the query envelope and adds agent metadata via envelope `meta`.
 
-`agent.action.apply` reuses the same action shape as `world.action.apply`, but attributes actor/source to the agent runtime and emits `agent.action` audit entries plus `world.action` world events.
+`agent.action.apply` reuses the same action shape as `world.action.apply`, returns the same command-envelope payload shape, attributes actor/source to the agent runtime, and emits `agent.action` audit entries plus `world.action` world events.
 
-`agent.events.poll` exposes filtered polling over the shared audit/event stream for agent consumers.
+`agent.events.poll` returns a query envelope whose `payload` exposes filtered polling over the shared audit/event stream for agent consumers.
 
 ## Shell surfaces retained
 

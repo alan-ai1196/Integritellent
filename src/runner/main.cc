@@ -30,6 +30,7 @@
 #include "app/cef/native_bridge_injection.h"
 #include "app/cef/message_names.h"
 #include "app/cef/scheme_handler.h"
+#include "contracts/action_envelope.h"
 #include "contracts/envelope.h"
 #include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
@@ -8183,110 +8184,34 @@ namespace aw::runner
         }
       };
 
-      auto action_context = [](const nlohmann::json &action,
-                               const nlohmann::json &result) -> nlohmann::json
-      {
-        nlohmann::json context = nlohmann::json::object();
-        if (action.contains("workspace_id") && action.at("workspace_id").is_string())
-        {
-          context["workspace_id"] = action.at("workspace_id").get<std::string>();
-        }
-        else if (result.contains("node") && result.at("node").is_object() &&
-                 result.at("node").contains("workspace_id") &&
-                 result.at("node").at("workspace_id").is_string())
-        {
-          context["workspace_id"] = result.at("node").at("workspace_id").get<std::string>();
-        }
-        else if (result.contains("edge") && result.at("edge").is_object() &&
-                 result.at("edge").contains("workspace_id") &&
-                 result.at("edge").at("workspace_id").is_string())
-        {
-          context["workspace_id"] = result.at("edge").at("workspace_id").get<std::string>();
-        }
-        return context;
-      };
-
-      auto action_target = [](const std::string &action_type,
-                              const nlohmann::json &action,
-                              const nlohmann::json &result) -> nlohmann::json
-      {
-        nlohmann::json target = nlohmann::json::object();
-        if (action_type.rfind("node.", 0) == 0)
-        {
-          target["entity_type"] = "node";
-          if (action.contains("node_id") && action.at("node_id").is_string())
-          {
-            target["entity_id"] = action.at("node_id").get<std::string>();
-          }
-          else if (result.contains("node") && result.at("node").is_object() &&
-                   result.at("node").contains("node_id") &&
-                   result.at("node").at("node_id").is_string())
-          {
-            target["entity_id"] = result.at("node").at("node_id").get<std::string>();
-          }
-          else if (result.contains("deleted_node_id") && result.at("deleted_node_id").is_string())
-          {
-            target["entity_id"] = result.at("deleted_node_id").get<std::string>();
-          }
-        }
-        else if (action_type.rfind("edge.", 0) == 0)
-        {
-          target["entity_type"] = "edge";
-          if (action.contains("edge_id") && action.at("edge_id").is_string())
-          {
-            target["entity_id"] = action.at("edge_id").get<std::string>();
-          }
-          else if (result.contains("edge") && result.at("edge").is_object() &&
-                   result.at("edge").contains("edge_id") &&
-                   result.at("edge").at("edge_id").is_string())
-          {
-            target["entity_id"] = result.at("edge").at("edge_id").get<std::string>();
-          }
-          else if (result.contains("deleted_edge_id") && result.at("deleted_edge_id").is_string())
-          {
-            target["entity_id"] = result.at("deleted_edge_id").get<std::string>();
-          }
-        }
-        return target;
-      };
-
-      auto action_event_name = [](const std::string &action_type) -> std::string
-      {
-        const auto dot = action_type.rfind('.');
-        if (dot == std::string::npos)
-        {
-          return action_type;
-        }
-        const auto prefix = action_type.substr(0, dot);
-        const auto verb = action_type.substr(dot + 1);
-        if (verb == "create")
-          return prefix + ".created";
-        if (verb == "update")
-          return prefix + ".updated";
-        if (verb == "delete")
-          return prefix + ".deleted";
-        return action_type;
-      };
-
-      auto append_vnext_action_event = [&](const nlohmann::json &action,
+      auto append_world_action_event = [&](const nlohmann::json &action,
                                            const nlohmann::json &result,
-                                           std::optional<std::string> correlation_id)
+                                           std::optional<std::string> correlation_id) -> std::string
       {
-        const auto action_type = action.value("type", std::string("unknown"));
-        auto envelope = aw::engine::contracts::MakeEnvelope(
-            "event",
-            action_event_name(action_type),
+        const auto command_envelope = aw::engine::contracts::MakeActionCommandEnvelope(
+            action,
+            result,
+            true,
+            aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+            aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+            nlohmann::json{{"source_method", "world.action.apply"}},
+            std::nullopt,
+            std::nullopt,
+            correlation_id);
+        const auto event_envelope = aw::engine::contracts::MakeActionEventEnvelope(
+            action,
+            result,
+            true,
             aw::engine::contracts::EnvelopeSource{"runtime", "world-runtime"},
             aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
-            action_context(action, result),
-            action_target(action_type, action, result),
-            nlohmann::json{{"ok", true}, {"action", action}, {"result", result}},
             nlohmann::json{{"source_method", "world.action.apply"}},
-            correlation_id,
             std::nullopt,
-            "evt");
+            std::nullopt,
+            correlation_id,
+            command_envelope.message_id);
         append_entry("world", "world.action",
-                     aw::engine::contracts::EnvelopeToJson(envelope));
+                     aw::engine::contracts::EnvelopeToJson(event_envelope));
+        return command_envelope.message_id;
       };
 
       aw::store::StoreDb db(aw::store::StoreDbConfig{base / "workspace" / "integritellent.db"});
@@ -8320,7 +8245,7 @@ namespace aw::runner
       {
         fail(err.empty() ? "CreateDesktopNode first failed" : err);
       }
-      append_vnext_action_event(
+      const auto alpha_command_id = append_world_action_event(
           nlohmann::json{
               {"type", "node.create"},
               {"correlation_id", alpha_correlation_id},
@@ -8355,7 +8280,7 @@ namespace aw::runner
       {
         fail(err.empty() ? "CreateDesktopNode second failed" : err);
       }
-      append_vnext_action_event(
+      const auto beta_command_id = append_world_action_event(
           nlohmann::json{
               {"type", "node.create"},
               {"workspace_id", workspace.workspace_id},
@@ -8388,7 +8313,7 @@ namespace aw::runner
       {
         fail(err.empty() ? "CreateDesktopNode delete target failed" : err);
       }
-      append_vnext_action_event(
+      const auto gamma_command_id = append_world_action_event(
           nlohmann::json{
               {"type", "node.create"},
               {"workspace_id", workspace.workspace_id},
@@ -8424,7 +8349,7 @@ namespace aw::runner
       {
         fail(err.empty() ? "CreateDesktopEdge failed" : err);
       }
-      append_vnext_action_event(
+      const auto edge_command_id = append_world_action_event(
           nlohmann::json{
               {"type", "edge.create"},
               {"workspace_id", workspace.workspace_id},
@@ -8456,7 +8381,7 @@ namespace aw::runner
       {
         fail(err.empty() ? "UpsertDesktopNodeRow update failed" : err);
       }
-      append_vnext_action_event(
+      const auto update_command_id = append_world_action_event(
           nlohmann::json{
               {"type", "node.update"},
               {"correlation_id", update_correlation_id},
@@ -8482,7 +8407,7 @@ namespace aw::runner
       {
         fail(err.empty() ? "DeleteDesktopNode selfcheck failed" : err);
       }
-      append_vnext_action_event(
+      const auto delete_command_id = append_world_action_event(
           nlohmann::json{
               {"type", "node.delete"},
               {"correlation_id", delete_correlation_id},
@@ -8726,6 +8651,24 @@ namespace aw::runner
         }
       };
 
+      auto require_causation = [&](const integrations::AgentAuditEvent *event,
+                                   const std::string &expected,
+                                   const std::string &label)
+      {
+        if (!event ||
+            !event->entry.is_object() ||
+            !event->entry.contains("payload") ||
+            !event->entry.at("payload").is_object())
+        {
+          fail(label + " event payload missing");
+        }
+        const auto &payload = event->entry.at("payload");
+        if (payload.value("causation_id", std::string()) != expected)
+        {
+          fail(label + " event causation_id mismatch");
+        }
+      };
+
       auto require_no_correlation = [&](const integrations::AgentAuditEvent *event,
                                         const std::string &label)
       {
@@ -8762,18 +8705,23 @@ namespace aw::runner
 
       const auto *alpha_event = find_event("node.create", "Alpha Pane", "");
       require_correlation(alpha_event, alpha_correlation_id, "alpha create");
+      require_causation(alpha_event, alpha_command_id, "alpha create");
 
       const auto *beta_event = find_event("node.create", "Beta Pane", "");
       require_no_correlation(beta_event, "beta create");
+      require_causation(beta_event, beta_command_id, "beta create");
 
       const auto *gamma_event = find_event("node.create", "Gamma Pane", "");
       require_no_correlation(gamma_event, "gamma create");
+      require_causation(gamma_event, gamma_command_id, "gamma create");
 
       const auto *edge_event = find_event("edge.create", "", "");
       require_no_correlation(edge_event, "edge.create");
+      require_causation(edge_event, edge_command_id, "edge.create");
 
       const auto *update_event = find_event("node.update", "", updated_second->node_id);
       require_correlation(update_event, update_correlation_id, "node.update");
+      require_causation(update_event, update_command_id, "node.update");
 
       const integrations::AgentAuditEvent *delete_event = nullptr;
       for (const auto &event : second_batch)
@@ -8796,6 +8744,7 @@ namespace aw::runner
         fail("node.delete vnext event was not observed");
       }
       require_correlation(delete_event, delete_correlation_id, "node.delete");
+      require_causation(delete_event, delete_command_id, "node.delete");
       const auto &delete_result = delete_event->entry.at("payload").at("payload").at("result");
       if (delete_result.value("deleted_node_id", std::string()) != deleted_node_id)
       {

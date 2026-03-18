@@ -1,5 +1,5 @@
 import React from "react";
-import { nativeCall } from "./nativeBridge";
+import { callWorldStateQuery } from "./worldContracts";
 
 export type DesktopNodeLike = {
     node_id: string;
@@ -28,24 +28,6 @@ export type VNextStateResponseLike<TNode extends DesktopNodeLike, TEdge extends 
     nodes?: TNode[];
     edges?: TEdge[];
 };
-
-type QueryEnvelopeResponseLike<TPayload> = {
-    message_type?: string;
-    payload?: TPayload;
-};
-
-function unwrapQueryPayload<TPayload>(response: QueryEnvelopeResponseLike<TPayload> | TPayload): TPayload {
-    if (
-        response &&
-        typeof response === "object" &&
-        "message_type" in (response as Record<string, unknown>) &&
-        (response as QueryEnvelopeResponseLike<TPayload>).message_type === "query" &&
-        "payload" in (response as Record<string, unknown>)
-    ) {
-        return ((response as QueryEnvelopeResponseLike<TPayload>).payload ?? {}) as TPayload;
-    }
-    return response as TPayload;
-}
 
 function buildPaneAutoLiveDisabled<TNode extends DesktopNodeLike>(nodes: TNode[]) {
     const disabled: Record<string, boolean> = {};
@@ -103,10 +85,9 @@ export function useDesktopGraphState<
             return { nodes: [], edges: [] };
         }
         try {
-            const resp = await nativeCall<QueryEnvelopeResponseLike<VNextStateResponseLike<TNode, TEdge>>>("world.state.query", {
+            const state = await callWorldStateQuery<VNextStateResponseLike<TNode, TEdge>>({
                 workspace_id: workspaceId,
             });
-            const state = unwrapQueryPayload<VNextStateResponseLike<TNode, TEdge>>(resp);
             if (!state.ok) {
                 setDesktopNodes([]);
                 setDesktopEdges([]);
