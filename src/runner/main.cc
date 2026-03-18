@@ -198,8 +198,8 @@ namespace aw::runner
   X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
   X(capability_registry_selfcheck, L"--capability-registry-selfcheck", "--capability-registry-selfcheck") \
   X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
-  X(vnext_state_selfcheck, L"--vnext-state-selfcheck", "--vnext-state-selfcheck")                \
-  X(vnext_events_selfcheck, L"--vnext-events-selfcheck", "--vnext-events-selfcheck")             \
+  X(world_state_selfcheck, L"--world-state-selfcheck", "--world-state-selfcheck")                \
+  X(world_events_selfcheck, L"--world-events-selfcheck", "--world-events-selfcheck")             \
   X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                               \
   X(single_instance_selfcheck, L"--single-instance-selfcheck", "--single-instance-selfcheck")
 
@@ -5648,7 +5648,7 @@ namespace aw::runner
     };
 
     const auto run_id =
-        "vnext_state_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        "world_state_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
         std::to_string(NowUnixMs());
     const auto base = std::filesystem::temp_directory_path() / run_id;
 
@@ -5662,7 +5662,7 @@ namespace aw::runner
       const auto open = db.Open();
       if (!open.ok)
       {
-        fail(open.error.empty() ? "failed to open vnext state selfcheck db" : open.error);
+        fail(open.error.empty() ? "failed to open world state selfcheck db" : open.error);
       }
       aw::store::StoreApi api(&db);
 
@@ -6063,7 +6063,7 @@ namespace aw::runner
         entry["level"] = "audit";
         entry["channel"] = "agent";
         entry["kind"] = "agent.state_read";
-        entry["run_id"] = "vnext_state_selfcheck";
+        entry["run_id"] = "world_state_selfcheck";
         entry["origin"] = "";
         entry["url"] = "";
         entry["adapter_id"] = "";
@@ -6095,7 +6095,7 @@ namespace aw::runner
       const auto empty_open = empty_db.Open();
       if (!empty_open.ok)
       {
-        fail(empty_open.error.empty() ? "failed to open empty vnext state selfcheck db" : empty_open.error);
+        fail(empty_open.error.empty() ? "failed to open empty world state selfcheck db" : empty_open.error);
       }
       aw::store::StoreApi empty_api(&empty_db);
       std::string empty_build_err;
@@ -8108,7 +8108,7 @@ namespace aw::runner
     }
 
     std::string report_text;
-    report_text += std::string("vnext_state_selfcheck=") + (ok ? "PASS" : "FAIL");
+    report_text += std::string("world_state_selfcheck=") + (ok ? "PASS" : "FAIL");
     for (const auto &line : lines)
     {
       report_text += "\n" + line;
@@ -8127,7 +8127,7 @@ namespace aw::runner
       {
         aw::util::EnsureDir(*out_dir);
         std::string write_err;
-        ShareWriteTextFile(*out_dir / "vnext_state_selfcheck.txt", report_text, &write_err);
+        ShareWriteTextFile(*out_dir / "world_state_selfcheck.txt", report_text, &write_err);
       }
       catch (...)
       {
@@ -8147,7 +8147,7 @@ namespace aw::runner
     };
 
     const auto run_id =
-        "vnext_events_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        "world_events_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
         std::to_string(NowUnixMs());
     const auto base = std::filesystem::temp_directory_path() / run_id;
 
@@ -8170,7 +8170,7 @@ namespace aw::runner
         entry["level"] = "audit";
         entry["channel"] = channel;
         entry["kind"] = kind;
-        entry["run_id"] = "vnext_selfcheck";
+        entry["run_id"] = "world_selfcheck";
         entry["origin"] = "";
         entry["url"] = "";
         entry["adapter_id"] = "";
@@ -8293,7 +8293,7 @@ namespace aw::runner
       const auto open = db.Open();
       if (!open.ok)
       {
-        fail(open.error.empty() ? "failed to open vnext selfcheck db" : open.error);
+        fail(open.error.empty() ? "failed to open world selfcheck db" : open.error);
       }
       aw::store::StoreApi api(&db);
 
@@ -8833,7 +8833,7 @@ namespace aw::runner
     }
 
     std::string report_text;
-    report_text += std::string("vnext_events_selfcheck=") + (ok ? "PASS" : "FAIL");
+    report_text += std::string("world_events_selfcheck=") + (ok ? "PASS" : "FAIL");
     for (const auto &line : lines)
     {
       report_text += "\n" + line;
@@ -8852,7 +8852,7 @@ namespace aw::runner
       {
         aw::util::EnsureDir(*out_dir);
         std::string write_err;
-        ShareWriteTextFile(*out_dir / "vnext_events_selfcheck.txt", report_text, &write_err);
+        ShareWriteTextFile(*out_dir / "world_events_selfcheck.txt", report_text, &write_err);
       }
       catch (...)
       {
@@ -15441,7 +15441,7 @@ int wmain(int argc, wchar_t *argv[])
     printf("AGENT AUDIT SELFCHECK OK\n");
     return 0;
   }
-  if (args.vnext_state_selfcheck)
+  if (args.world_state_selfcheck)
   {
     if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
@@ -15456,17 +15456,17 @@ int wmain(int argc, wchar_t *argv[])
       {
         printf("%s\n", report.c_str());
       }
-      printf("VNEXT STATE SELFCHECK FAIL: %s\n", err.c_str());
+      printf("WORLD STATE SELFCHECK FAIL: %s\n", err.c_str());
       return 1;
     }
     if (!report.empty())
     {
       printf("%s\n", report.c_str());
     }
-    printf("VNEXT STATE SELFCHECK OK\n");
+    printf("WORLD STATE SELFCHECK OK\n");
     return 0;
   }
-  if (args.vnext_events_selfcheck)
+  if (args.world_events_selfcheck)
   {
     if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
@@ -15481,14 +15481,14 @@ int wmain(int argc, wchar_t *argv[])
       {
         printf("%s\n", report.c_str());
       }
-      printf("VNEXT EVENTS SELFCHECK FAIL: %s\n", err.c_str());
+      printf("WORLD EVENTS SELFCHECK FAIL: %s\n", err.c_str());
       return 1;
     }
     if (!report.empty())
     {
       printf("%s\n", report.c_str());
     }
-    printf("VNEXT EVENTS SELFCHECK OK\n");
+    printf("WORLD EVENTS SELFCHECK OK\n");
     return 0;
   }
   if (args.collab_selfcheck)

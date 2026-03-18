@@ -28,8 +28,8 @@ env:
   INTEGRITELLENT_PLUGIN_ROOT: ''
   INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT: ''
   INTEGRITELLENT_AGENT_AUDIT_ROOT: ''
-  INTEGRITELLENT_VNEXT_STATE_ROOT: ''
-  INTEGRITELLENT_VNEXT_EVENTS_ROOT: ''
+  INTEGRITELLENT_WORLD_STATE_ROOT: ''
+  INTEGRITELLENT_WORLD_EVENTS_ROOT: ''
   INTEGRITELLENT_COLLAB_ROOT: ''
   INTEGRITELLENT_SINGLE_INSTANCE_ROOT: ''
   PACKAGE_ZIP: ''
@@ -495,38 +495,38 @@ jobs:
             throw "agent audit selfcheck failed"
           }
 
-      - name: Run vnext state selfcheck
+      - name: Run world state selfcheck
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           if (-not $env:INTEGRITELLENT_RUN_ROOT) {
             throw "INTEGRITELLENT_RUN_ROOT not set"
           }
-          $vnextStateRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "vnext_state_selfcheck"
-          New-Item -ItemType Directory -Force -Path $vnextStateRoot | Out-Null
-          $stdoutPath = Join-Path $vnextStateRoot "vnext_state_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --vnext-state-selfcheck --out-dir="$vnextStateRoot" 2>&1 |
+          $worldStateRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "world_state_selfcheck"
+          New-Item -ItemType Directory -Force -Path $worldStateRoot | Out-Null
+          $stdoutPath = Join-Path $worldStateRoot "world_state_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --world-state-selfcheck --out-dir="$worldStateRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_VNEXT_STATE_ROOT=$vnextStateRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "INTEGRITELLENT_WORLD_STATE_ROOT=$worldStateRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
-            throw "vnext state selfcheck failed"
+            throw "world state selfcheck failed"
           }
 
-      - name: Run vnext events selfcheck
+      - name: Run world events selfcheck
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           if (-not $env:INTEGRITELLENT_RUN_ROOT) {
             throw "INTEGRITELLENT_RUN_ROOT not set"
           }
-          $vnextRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "vnext_events_selfcheck"
-          New-Item -ItemType Directory -Force -Path $vnextRoot | Out-Null
-          $stdoutPath = Join-Path $vnextRoot "vnext_events_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --vnext-events-selfcheck --out-dir="$vnextRoot" 2>&1 |
+          $worldRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "world_events_selfcheck"
+          New-Item -ItemType Directory -Force -Path $worldRoot | Out-Null
+          $stdoutPath = Join-Path $worldRoot "world_events_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --world-events-selfcheck --out-dir="$worldRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_VNEXT_EVENTS_ROOT=$vnextRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "INTEGRITELLENT_WORLD_EVENTS_ROOT=$worldRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
-            throw "vnext events selfcheck failed"
+            throw "world events selfcheck failed"
           }
 
       - name: Run collab selfcheck
@@ -791,23 +791,23 @@ jobs:
           path: |
             ${{ env.INTEGRITELLENT_AGENT_AUDIT_ROOT }}
 
-      - name: Upload vnext state selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_VNEXT_STATE_ROOT != ''
+      - name: Upload world state selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_WORLD_STATE_ROOT != ''
         uses: actions/upload-artifact@v4
         with:
-          name: integritellent-vnext-state-selfcheck
+          name: integritellent-world-state-selfcheck
           if-no-files-found: warn
           path: |
-            ${{ env.INTEGRITELLENT_VNEXT_STATE_ROOT }}
+            ${{ env.INTEGRITELLENT_WORLD_STATE_ROOT }}
 
-      - name: Upload vnext events selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_VNEXT_EVENTS_ROOT != ''
+      - name: Upload world events selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_WORLD_EVENTS_ROOT != ''
         uses: actions/upload-artifact@v4
         with:
-          name: integritellent-vnext-events-selfcheck
+          name: integritellent-world-events-selfcheck
           if-no-files-found: warn
           path: |
-            ${{ env.INTEGRITELLENT_VNEXT_EVENTS_ROOT }}
+            ${{ env.INTEGRITELLENT_WORLD_EVENTS_ROOT }}
 
       - name: Upload collab selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_COLLAB_ROOT != ''
