@@ -6,6 +6,7 @@
 
 #include "contracts/envelope.h"
 #include "integrations/agent_runtime.h"
+#include "integrations/collab_command_service.h"
 #include "integrations/collab_runtime.h"
 #include "integrations/collab_session_registry.h"
 #include "util/json_canon.h"
@@ -215,24 +216,19 @@ namespace aw
     {
       const auto host_name = params.value("host_name", std::string("Host"));
       integrations::CollabSessionState session;
-      session.session_id = integrations::GenerateSessionId();
-      session.host_id = "host_local";
-      session.host_name = host_name.empty() ? "Host" : host_name;
-      session.pairing_code = integrations::GeneratePairingCode();
-      session.paired = false;
-      session.host_authoritative = true;
-      session.updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      if (params.contains("site_allowlist"))
+      std::string command_err;
+      if (!integrations::StartCollabSession(
+              host_name,
+              params.contains("site_allowlist") ? JsonArrayToStrings(params.at("site_allowlist"))
+                                                : std::vector<std::string>{},
+              params.contains("site_denylist") ? JsonArrayToStrings(params.at("site_denylist"))
+                                               : std::vector<std::string>{},
+              deps.now_unix_ms ? deps.now_unix_ms() : 0,
+              &session,
+              &command_err))
       {
-        session.site_allowlist = JsonArrayToStrings(params.at("site_allowlist"));
-      }
-      if (params.contains("site_denylist"))
-      {
-        session.site_denylist = JsonArrayToStrings(params.at("site_denylist"));
-      }
-
-      {
-        integrations::GlobalCollabSessionRegistry().Upsert(session);
+        callback->Failure(400, command_err.empty() ? "collab.hostStart failed" : command_err.c_str());
+        return true;
       }
 
       AppendCollabAuditIfEnabled(
@@ -298,46 +294,36 @@ namespace aw
     {
       const auto session_id = params.value("session_id", "");
       const auto pairing_code = params.value("pairing_code", "");
-      if (session_id.empty() || pairing_code.empty())
+      integrations::CollabSessionState session;
+      std::string command_err;
+      if (!integrations::PairCollabSession(session_id,
+                                           pairing_code,
+                                           deps.now_unix_ms ? deps.now_unix_ms() : 0,
+                                           &session,
+                                           &command_err))
       {
-        callback->Failure(400, "collab.pair: session_id and pairing_code required");
+        const bool not_found = command_err == "session not found";
+        const bool forbidden = command_err == "pairing code mismatch";
+        callback->Failure(not_found ? 404 : (forbidden ? 403 : 400),
+                          command_err.empty() ? "collab.pair failed" : command_err.c_str());
         return true;
       }
-      if (!integrations::IsValidPairingCode(pairing_code))
-      {
-        callback->Failure(400, "collab.pair: pairing code must be 6 digits");
-        return true;
-      }
-      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
-      if (!session)
-      {
-        callback->Failure(404, "collab.pair: session not found");
-        return true;
-      }
-      if (session->pairing_code != pairing_code)
-      {
-        callback->Failure(403, "collab.pair: pairing code mismatch");
-        return true;
-      }
-      session->paired = true;
-      session->updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      integrations::GlobalCollabSessionRegistry().Upsert(*session);
       AppendCollabAuditIfEnabled(
           deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object(),
           "collab.session.paired",
-          nlohmann::json{{"session_id", session->session_id}},
-          BuildCollabContext(session->session_id),
-          BuildCollabTarget("collab_session", session->session_id),
+          nlohmann::json{{"session_id", session.session_id}},
+          BuildCollabContext(session.session_id),
+          BuildCollabTarget("collab_session", session.session_id),
           aw::engine::contracts::EnvelopeSource{"collab", "local-collab-runtime"},
           aw::engine::contracts::EnvelopeActor{"remote_user", "guest"});
-      auto resp = CollabSessionPayload(*session);
+      auto resp = CollabSessionPayload(session);
       resp["role"] = "guest";
       SuccessEnvelope(callback,
                       "command",
                       "collab.session.pair",
                       std::move(resp),
-                      BuildCollabContext(session->session_id),
-                      BuildCollabTarget("collab_session", session->session_id),
+                      BuildCollabContext(session.session_id),
+                      BuildCollabTarget("collab_session", session.session_id),
                       nlohmann::json{{"source_method", "collab.pair"}},
                       aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
                       aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
@@ -379,33 +365,33 @@ namespace aw
     if (method == "collab.setSitePolicies")
     {
       const auto session_id = params.value("session_id", "");
-      if (session_id.empty())
+      integrations::CollabSessionState session;
+      std::string command_err;
+      const std::optional<std::vector<std::string>> site_allowlist =
+          params.contains("site_allowlist")
+              ? std::optional<std::vector<std::string>>(JsonArrayToStrings(params.at("site_allowlist")))
+              : std::nullopt;
+      const std::optional<std::vector<std::string>> site_denylist =
+          params.contains("site_denylist")
+              ? std::optional<std::vector<std::string>>(JsonArrayToStrings(params.at("site_denylist")))
+              : std::nullopt;
+      if (!integrations::SetCollabSitePolicies(session_id,
+                                               site_allowlist,
+                                               site_denylist,
+                                               deps.now_unix_ms ? deps.now_unix_ms() : 0,
+                                               &session,
+                                               &command_err))
       {
-        callback->Failure(400, "collab.setSitePolicies: session_id required");
+        callback->Failure(command_err == "session not found" ? 404 : 400,
+                          command_err.empty() ? "collab.setSitePolicies failed" : command_err.c_str());
         return true;
       }
-      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
-      if (!session)
-      {
-        callback->Failure(404, "collab.setSitePolicies: session not found");
-        return true;
-      }
-      if (params.contains("site_allowlist"))
-      {
-        session->site_allowlist = JsonArrayToStrings(params.at("site_allowlist"));
-      }
-      if (params.contains("site_denylist"))
-      {
-        session->site_denylist = JsonArrayToStrings(params.at("site_denylist"));
-      }
-      session->updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      integrations::GlobalCollabSessionRegistry().Upsert(*session);
       SuccessEnvelope(callback,
                       "command",
                       "collab.session.policy.set",
-                      CollabSessionPayload(*session),
-                      BuildCollabContext(session->session_id),
-                      BuildCollabTarget("collab_session", session->session_id),
+                      CollabSessionPayload(session),
+                      BuildCollabContext(session.session_id),
+                      BuildCollabTarget("collab_session", session.session_id),
                       nlohmann::json{{"source_method", "collab.setSitePolicies"}},
                       aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
                       aw::engine::contracts::EnvelopeActor{"user", "local-shell"},

@@ -533,6 +533,10 @@ namespace aw
       {
         return BuildStorageGovernanceJson(settings);
       };
+      deps.now_unix_ms = []()
+      {
+        return NowUnixMs();
+      };
       return deps;
     }
 

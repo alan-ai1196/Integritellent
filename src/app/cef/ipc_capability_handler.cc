@@ -8,6 +8,8 @@
 
 #include "audit/action_log.h"
 #include "contracts/envelope.h"
+#include "integrations/collab_command_service.h"
+#include "integrations/collab_session_registry.h"
 #include "integrations/storage_governance.h"
 #include "integrations/ui_settings_schema.h"
 #include "util/json_canon.h"
@@ -550,6 +552,35 @@ namespace aw
       return true;
     }
 
+    std::vector<std::string> JsonArrayToStrings(const nlohmann::json &value)
+    {
+      std::vector<std::string> out;
+      if (!value.is_array())
+      {
+        return out;
+      }
+      for (const auto &item : value)
+      {
+        if (item.is_string())
+        {
+          out.push_back(item.get<std::string>());
+        }
+      }
+      return out;
+    }
+
+    nlohmann::json CollabSessionCommandResult(const integrations::CollabSessionState &session,
+                                             const std::string &role = std::string())
+    {
+      nlohmann::json result = integrations::SerializeCollabSessionState(session);
+      result["transport"] = "lan-sim";
+      if (!role.empty())
+      {
+        result["role"] = role;
+      }
+      return result;
+    }
+
     bool ResolveCapabilityDescriptor(const std::string &capability_id,
                                      aw::engine::runtime::CapabilityRegistry *registry,
                                      aw::engine::contracts::CapabilityDescriptor *descriptor,
@@ -637,6 +668,81 @@ namespace aw
           error_code = 400;
           invoke_error = invoke_cmd_err.empty() ? std::optional<std::string>("plugin command invoke failed")
                                                 : std::optional<std::string>(invoke_cmd_err);
+        }
+      }
+      else if (capability_id == "builtin.collab.session.host.start")
+      {
+        integrations::CollabSessionState session;
+        std::string collab_err;
+        ok = integrations::StartCollabSession(
+            input.value("host_name", std::string("Host")),
+            input.contains("site_allowlist") ? JsonArrayToStrings(input.at("site_allowlist"))
+                                             : std::vector<std::string>{},
+            input.contains("site_denylist") ? JsonArrayToStrings(input.at("site_denylist"))
+                                            : std::vector<std::string>{},
+            deps.now_unix_ms ? deps.now_unix_ms() : 0,
+            &session,
+            &collab_err);
+        if (ok)
+        {
+          result = CollabSessionCommandResult(session, "host");
+        }
+        else
+        {
+          error_code = 400;
+          invoke_error = collab_err.empty() ? std::optional<std::string>("collab host start failed")
+                                            : std::optional<std::string>(collab_err);
+        }
+      }
+      else if (capability_id == "builtin.collab.session.pair")
+      {
+        integrations::CollabSessionState session;
+        std::string collab_err;
+        ok = integrations::PairCollabSession(
+            input.value("session_id", std::string()),
+            input.value("pairing_code", std::string()),
+            deps.now_unix_ms ? deps.now_unix_ms() : 0,
+            &session,
+            &collab_err);
+        if (ok)
+        {
+          result = CollabSessionCommandResult(session, "guest");
+        }
+        else
+        {
+          error_code = collab_err == "session not found" ? 404 : 400;
+          invoke_error = collab_err.empty() ? std::optional<std::string>("collab pair failed")
+                                            : std::optional<std::string>(collab_err);
+        }
+      }
+      else if (capability_id == "builtin.collab.session.policy.set")
+      {
+        integrations::CollabSessionState session;
+        std::string collab_err;
+        const std::optional<std::vector<std::string>> allowlist =
+            input.contains("site_allowlist")
+                ? std::optional<std::vector<std::string>>(JsonArrayToStrings(input.at("site_allowlist")))
+                : std::nullopt;
+        const std::optional<std::vector<std::string>> denylist =
+            input.contains("site_denylist")
+                ? std::optional<std::vector<std::string>>(JsonArrayToStrings(input.at("site_denylist")))
+                : std::nullopt;
+        ok = integrations::SetCollabSitePolicies(
+            input.value("session_id", std::string()),
+            allowlist,
+            denylist,
+            deps.now_unix_ms ? deps.now_unix_ms() : 0,
+            &session,
+            &collab_err);
+        if (ok)
+        {
+          result = CollabSessionCommandResult(session);
+        }
+        else
+        {
+          error_code = collab_err == "session not found" ? 404 : 400;
+          invoke_error = collab_err.empty() ? std::optional<std::string>("collab policy update failed")
+                                            : std::optional<std::string>(collab_err);
         }
       }
       else if (descriptor.provider_type == "plugin")

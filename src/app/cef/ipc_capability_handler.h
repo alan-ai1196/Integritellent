@@ -25,6 +25,7 @@ namespace aw
     std::function<std::string(std::string)> normalize_render_backend;
     std::function<bool(const std::string &value)> is_valid_render_backend;
     std::function<nlohmann::json(const nlohmann::json &settings)> build_storage_governance_json;
+    std::function<int64_t()> now_unix_ms;
   };
 
   bool HandleCapabilityQuery(const std::string &method,
