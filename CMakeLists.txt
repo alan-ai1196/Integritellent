@@ -269,6 +269,8 @@ add_executable(IntegritellentRunner
   src/app/live_browser_manager.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
+  src/app/cef/ipc_handler_support.cc
+  src/app/cef/ipc_handler_support.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
   src/bridge/devtools_client.cc

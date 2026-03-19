@@ -1,14 +1,21 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <string>
 
+#include "app/cef/ipc_handler_support.h"
 #include "include/wrapper/cef_message_router.h"
 #include "integrations/plugin_runtime.h"
 #include "nlohmann/json.hpp"
 
 namespace aw
 {
+  namespace store
+  {
+    class StoreApi;
+    class StoreWorker;
+  }
 
   struct CapabilityHandlerDeps
   {
@@ -26,11 +33,24 @@ namespace aw
     std::function<bool(const std::string &value)> is_valid_render_backend;
     std::function<nlohmann::json(const nlohmann::json &settings)> build_storage_governance_json;
     std::function<int64_t()> now_unix_ms;
+    std::function<std::shared_ptr<store::StoreWorker>()> get_store_worker;
+    std::function<IpcResponse(store::StoreApi &api, const nlohmann::json &action)>
+        apply_world_action;
+    std::function<void(const std::string &kind,
+                       const std::string &run_id,
+                       const nlohmann::json &payload)>
+        append_world_audit;
+    std::function<void(const nlohmann::json &settings,
+                       const std::string &kind,
+                       const nlohmann::json &payload)>
+        append_agent_audit;
+    std::function<void(const std::string &pane_id)> detach_deleted_pane;
   };
 
   bool HandleCapabilityQuery(const std::string &method,
                              const nlohmann::json &params,
                              CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                             IpcAsyncDeps async_deps,
                              const CapabilityHandlerDeps &deps);
 
 } // namespace aw

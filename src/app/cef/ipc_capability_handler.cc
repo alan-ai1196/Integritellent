@@ -7,11 +7,14 @@
 #include <vector>
 
 #include "audit/action_log.h"
+#include "contracts/action_envelope.h"
 #include "contracts/envelope.h"
 #include "integrations/collab_command_service.h"
 #include "integrations/collab_session_registry.h"
 #include "integrations/storage_governance.h"
 #include "integrations/ui_settings_schema.h"
+#include "store/store_worker.h"
+#include "util/json.h"
 #include "util/json_canon.h"
 
 namespace aw
@@ -961,6 +964,7 @@ namespace aw
   bool HandleCapabilityQuery(const std::string &method,
                              const nlohmann::json &params,
                              CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                             IpcAsyncDeps async_deps,
                              const CapabilityHandlerDeps &deps)
   {
     if (method == "registry.listCapabilities")
@@ -1028,6 +1032,125 @@ namespace aw
       if (params.contains("input") && !params.at("input").is_object())
       {
         callback->Failure(400, "capability.invoke: input must be object");
+        return true;
+      }
+      if (capability_id == "builtin.agent.action.apply")
+      {
+        auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto input = params.value("input", nlohmann::json::object());
+        if (!input.contains("action") || !input.at("action").is_object())
+        {
+          callback->Failure(400, "capability.invoke: agent action input.action must be object");
+          return true;
+        }
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return true;
+        }
+        const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
+        const auto action = input.at("action");
+        const auto agent_id = input.value("agent_id", std::string("default-agent"));
+        const auto correlation_id = OptionalString(params, "correlation_id");
+        auto future = worker->Post([deps, input, action, agent_id, correlation_id, descriptor_json](aw::store::StoreApi &api)
+                                   {
+          auto response = deps.apply_world_action(api, action);
+          nlohmann::json response_payload = nlohmann::json::object();
+          if (!response.payload.empty()) {
+            try {
+              response_payload = util::ParseJsonStrict(response.payload);
+            } catch (...) {
+              response_payload = nlohmann::json::object();
+            }
+          }
+          const auto effective_correlation_id =
+              correlation_id ? correlation_id
+                             : aw::engine::contracts::ResolveActionCorrelationId(action, response_payload);
+          const auto action_command_envelope = aw::engine::contracts::MakeActionCommandEnvelope(
+              action,
+              response_payload,
+              response.ok,
+              aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
+              aw::engine::contracts::EnvelopeActor{"agent", agent_id},
+              nlohmann::json{{"source_method", "agent.action.apply"}},
+              response.ok ? std::nullopt : std::optional<int>(response.error_code),
+              response.ok ? std::nullopt : std::optional<std::string>(response.error),
+              effective_correlation_id,
+              std::nullopt,
+              agent_id);
+          const auto action_event_envelope = aw::engine::contracts::MakeActionEventEnvelope(
+              action,
+              response_payload,
+              response.ok,
+              aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
+              aw::engine::contracts::EnvelopeActor{"agent", agent_id},
+              nlohmann::json{{"source_method", "agent.action.apply"}},
+              response.ok ? std::nullopt : std::optional<int>(response.error_code),
+              response.ok ? std::nullopt : std::optional<std::string>(response.error),
+              effective_correlation_id,
+              action_command_envelope.message_id,
+              agent_id);
+          const auto action_event_envelope_json =
+              aw::engine::contracts::EnvelopeToJson(action_event_envelope);
+          deps.append_world_audit("world.action", "agent_api", action_event_envelope_json);
+          const auto settings = deps.load_ui_settings ? deps.load_ui_settings(nullptr)
+                                                      : nlohmann::json::object();
+          deps.append_agent_audit(settings, "agent.action", action_event_envelope_json);
+
+          if (response.ok &&
+              action.value("type", std::string()) == "node.delete" &&
+              response_payload.is_object() &&
+              response_payload.contains("deleted_node") &&
+              response_payload.at("deleted_node").is_object()) {
+            const auto &deleted_node = response_payload.at("deleted_node");
+            const auto node_type = deleted_node.value("node_type", std::string());
+            const auto deleted_node_id = deleted_node.value("node_id", std::string());
+            if (node_type == "pane" && !deleted_node_id.empty()) {
+              deps.detach_deleted_pane(deleted_node_id);
+            }
+          }
+
+          const auto capability_payload = nlohmann::json{
+              {"ok", response.ok},
+              {"capability_id", std::string("builtin.agent.action.apply")},
+              {"input", input},
+              {"result", response_payload},
+              {"error_code", response.ok ? nlohmann::json(nullptr) : nlohmann::json(response.error_code)},
+              {"error", response.ok ? nlohmann::json(nullptr) : nlohmann::json(response.error)},
+          };
+          const auto capability_command_envelope = aw::engine::contracts::MakeEnvelope(
+              "command",
+              "capability.invoke",
+              aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+              aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+              nlohmann::json{{"capability_id", "builtin.agent.action.apply"}},
+              nlohmann::json{{"entity_type", "capability"}, {"entity_id", "builtin.agent.action.apply"}},
+              capability_payload,
+              nlohmann::json{
+                  {"source_method", "capability.invoke"},
+                  {"descriptor", descriptor_json},
+              },
+              effective_correlation_id,
+              std::nullopt,
+              "cmd");
+          AppendCapabilityInvocationAudit("builtin.agent.action.apply",
+                                          input,
+                                          response_payload,
+                                          response.ok,
+                                          response.ok ? std::nullopt : std::optional<int>(response.error_code),
+                                          response.ok ? std::nullopt : std::optional<std::string>(response.error),
+                                          effective_correlation_id,
+                                          capability_command_envelope.message_id);
+          return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_command_envelope)); });
+        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
         return true;
       }
       HandleCapabilityInvoke(capability_id, params, callback, deps);

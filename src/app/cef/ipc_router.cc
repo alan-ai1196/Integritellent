@@ -498,7 +498,7 @@ namespace aw
       return deps;
     }
 
-    CapabilityHandlerDeps MakeCapabilityHandlerDeps()
+    CapabilityHandlerDeps MakeCapabilityHandlerDeps(MainWindow *main_window)
     {
       CapabilityHandlerDeps deps;
       deps.load_ui_settings = [](bool *normalized_changed)
@@ -536,6 +536,41 @@ namespace aw
       deps.now_unix_ms = []()
       {
         return NowUnixMs();
+      };
+      deps.get_store_worker = [main_window]()
+      {
+        return main_window ? main_window->store_worker() : std::shared_ptr<store::StoreWorker>();
+      };
+      deps.apply_world_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
+      {
+        return ApplyWorldAction(api, action);
+      };
+      deps.append_world_audit = [](const std::string &kind,
+                                   const std::string &run_id,
+                                   const nlohmann::json &payload)
+      {
+        AppendWorldAudit(kind, run_id, payload);
+      };
+      deps.append_agent_audit = [](const nlohmann::json &settings,
+                                   const std::string &kind,
+                                   const nlohmann::json &payload)
+      {
+        AppendAgentAudit(settings, kind, payload);
+      };
+      deps.detach_deleted_pane = [main_window](const std::string &pane_id)
+      {
+        PostToUi([main_window, pane_id]()
+                 {
+          if (!main_window || !main_window->live_manager()) {
+            return;
+          }
+          std::string detach_err;
+          if (!main_window->live_manager()->Detach(pane_id, &detach_err) &&
+              !detach_err.empty()) {
+            spdlog::warn("capability agent.node.delete detach fallback failed pane_id={} error={}",
+                         pane_id,
+                         detach_err);
+          } });
       };
       return deps;
     }
@@ -3359,7 +3394,11 @@ namespace aw
       }
 
       if (HandleCapabilityQuery(
-              method, params, callback, MakeCapabilityHandlerDeps()))
+              method,
+              params,
+              callback,
+              IpcAsyncDeps{is_query_canceled, forget_query_cancellation},
+              MakeCapabilityHandlerDeps(main_window_)))
       {
         return true;
       }
