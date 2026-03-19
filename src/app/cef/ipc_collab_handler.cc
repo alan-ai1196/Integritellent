@@ -1,32 +1,19 @@
 #include "app/cef/ipc_collab_handler.h"
 
-#include <mutex>
 #include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 #include "contracts/envelope.h"
 #include "integrations/agent_runtime.h"
 #include "integrations/collab_runtime.h"
+#include "integrations/collab_session_registry.h"
 #include "util/json_canon.h"
 
 namespace aw
 {
   namespace
   {
-
-    struct CollabRegistry
-    {
-      std::mutex mu;
-      std::unordered_map<std::string, integrations::CollabSessionState> sessions;
-    };
-
-    CollabRegistry &GlobalCollabRegistry()
-    {
-      static CollabRegistry registry;
-      return registry;
-    }
 
     std::vector<std::string> JsonArrayToStrings(const nlohmann::json &value)
     {
@@ -245,9 +232,7 @@ namespace aw
       }
 
       {
-        auto &registry = GlobalCollabRegistry();
-        std::scoped_lock lock(registry.mu);
-        registry.sessions[session.session_id] = session;
+        integrations::GlobalCollabSessionRegistry().Upsert(session);
       }
 
       AppendCollabAuditIfEnabled(
@@ -283,12 +268,10 @@ namespace aw
       resp["ok"] = true;
       resp["mode"] = "lan_discovery";
       resp["peers"] = nlohmann::json::array();
-      auto &registry = GlobalCollabRegistry();
-      std::scoped_lock lock(registry.mu);
-      for (const auto &[session_id, session] : registry.sessions)
+      for (const auto &session : integrations::GlobalCollabSessionRegistry().List())
       {
         resp["peers"].push_back(nlohmann::json{
-            {"session_id", session_id},
+            {"session_id", session.session_id},
             {"host_name", session.host_name},
             {"host_id", session.host_id},
             {"pairing_required", true},
@@ -325,37 +308,36 @@ namespace aw
         callback->Failure(400, "collab.pair: pairing code must be 6 digits");
         return true;
       }
-      auto &registry = GlobalCollabRegistry();
-      std::scoped_lock lock(registry.mu);
-      const auto it = registry.sessions.find(session_id);
-      if (it == registry.sessions.end())
+      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
+      if (!session)
       {
         callback->Failure(404, "collab.pair: session not found");
         return true;
       }
-      if (it->second.pairing_code != pairing_code)
+      if (session->pairing_code != pairing_code)
       {
         callback->Failure(403, "collab.pair: pairing code mismatch");
         return true;
       }
-      it->second.paired = true;
-      it->second.updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
+      session->paired = true;
+      session->updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
+      integrations::GlobalCollabSessionRegistry().Upsert(*session);
       AppendCollabAuditIfEnabled(
           deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object(),
           "collab.session.paired",
-          nlohmann::json{{"session_id", it->second.session_id}},
-          BuildCollabContext(it->second.session_id),
-          BuildCollabTarget("collab_session", it->second.session_id),
+          nlohmann::json{{"session_id", session->session_id}},
+          BuildCollabContext(session->session_id),
+          BuildCollabTarget("collab_session", session->session_id),
           aw::engine::contracts::EnvelopeSource{"collab", "local-collab-runtime"},
           aw::engine::contracts::EnvelopeActor{"remote_user", "guest"});
-      auto resp = CollabSessionPayload(it->second);
+      auto resp = CollabSessionPayload(*session);
       resp["role"] = "guest";
       SuccessEnvelope(callback,
                       "command",
                       "collab.session.pair",
                       std::move(resp),
-                      BuildCollabContext(it->second.session_id),
-                      BuildCollabTarget("collab_session", it->second.session_id),
+                      BuildCollabContext(session->session_id),
+                      BuildCollabTarget("collab_session", session->session_id),
                       nlohmann::json{{"source_method", "collab.pair"}},
                       aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
                       aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
@@ -373,10 +355,8 @@ namespace aw
         callback->Failure(400, "collab.getState: session_id required");
         return true;
       }
-      auto &registry = GlobalCollabRegistry();
-      std::scoped_lock lock(registry.mu);
-      const auto it = registry.sessions.find(session_id);
-      if (it == registry.sessions.end())
+      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
+      if (!session)
       {
         callback->Failure(404, "collab.getState: session not found");
         return true;
@@ -384,9 +364,9 @@ namespace aw
       SuccessEnvelope(callback,
                       "query",
                       "collab.session.state",
-                      CollabSessionPayload(it->second),
-                      BuildCollabContext(it->second.session_id),
-                      BuildCollabTarget("collab_session", it->second.session_id),
+                      CollabSessionPayload(*session),
+                      BuildCollabContext(session->session_id),
+                      BuildCollabTarget("collab_session", session->session_id),
                       nlohmann::json{{"source_method", "collab.getState"}},
                       aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
                       aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
@@ -404,29 +384,28 @@ namespace aw
         callback->Failure(400, "collab.setSitePolicies: session_id required");
         return true;
       }
-      auto &registry = GlobalCollabRegistry();
-      std::scoped_lock lock(registry.mu);
-      auto it = registry.sessions.find(session_id);
-      if (it == registry.sessions.end())
+      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
+      if (!session)
       {
         callback->Failure(404, "collab.setSitePolicies: session not found");
         return true;
       }
       if (params.contains("site_allowlist"))
       {
-        it->second.site_allowlist = JsonArrayToStrings(params.at("site_allowlist"));
+        session->site_allowlist = JsonArrayToStrings(params.at("site_allowlist"));
       }
       if (params.contains("site_denylist"))
       {
-        it->second.site_denylist = JsonArrayToStrings(params.at("site_denylist"));
+        session->site_denylist = JsonArrayToStrings(params.at("site_denylist"));
       }
-      it->second.updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
+      session->updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
+      integrations::GlobalCollabSessionRegistry().Upsert(*session);
       SuccessEnvelope(callback,
                       "command",
                       "collab.session.policy.set",
-                      CollabSessionPayload(it->second),
-                      BuildCollabContext(it->second.session_id),
-                      BuildCollabTarget("collab_session", it->second.session_id),
+                      CollabSessionPayload(*session),
+                      BuildCollabContext(session->session_id),
+                      BuildCollabTarget("collab_session", session->session_id),
                       nlohmann::json{{"source_method", "collab.setSitePolicies"}},
                       aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
                       aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
@@ -453,20 +432,19 @@ namespace aw
       request.requested_mode = params.value("mode", std::string("ro"));
       request.host_confirmed_upgrade = params.value("host_confirmed_upgrade", false);
 
-      auto &registry = GlobalCollabRegistry();
-      std::scoped_lock lock(registry.mu);
-      auto it = registry.sessions.find(session_id);
-      if (it == registry.sessions.end())
+      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
+      if (!session)
       {
         callback->Failure(404, "collab.requestEnvAccess: session not found");
         return true;
       }
-      const auto decision = integrations::ResolveEnvAccess(it->second, request);
-      integrations::UpsertEnvGrant(&it->second,
+      const auto decision = integrations::ResolveEnvAccess(*session, request);
+      integrations::UpsertEnvGrant(&*session,
                                    pane_id,
                                    env_id,
                                    decision,
                                    deps.now_unix_ms ? deps.now_unix_ms() : 0);
+      integrations::GlobalCollabSessionRegistry().Upsert(*session);
 
       nlohmann::json resp = nlohmann::json::object();
       resp["ok"] = true;
@@ -513,40 +491,39 @@ namespace aw
       }
       const auto source_role = params.value("source_role", std::string("guest"));
 
-      auto &registry = GlobalCollabRegistry();
-      std::scoped_lock lock(registry.mu);
-      auto it = registry.sessions.find(session_id);
-      if (it == registry.sessions.end())
+      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
+      if (!session)
       {
         callback->Failure(404, "collab.pushEvent: session not found");
         return true;
       }
-      if (!it->second.paired)
+      if (!session->paired)
       {
         callback->Failure(409, "collab.pushEvent: session not paired");
         return true;
       }
 
       bool overlay_applied = false;
-      const auto grant_it = it->second.pane_env_grants.find(event.pane_id);
+      const auto grant_it = session->pane_env_grants.find(event.pane_id);
       const bool pane_read_only =
-          grant_it != it->second.pane_env_grants.end() && grant_it->second.mode == "ro";
+          grant_it != session->pane_env_grants.end() && grant_it->second.mode == "ro";
       if (source_role == "guest" && pane_read_only &&
           (event.type == "navigate" || event.type == "link_click"))
       {
-        it->second.guest_overlay_urls[event.pane_id] = event.url;
+        session->guest_overlay_urls[event.pane_id] = event.url;
         overlay_applied = true;
       }
       else
       {
         std::string err;
-        if (!integrations::ApplyHostAuthoritativeEvent(&it->second, event, &err))
+        if (!integrations::ApplyHostAuthoritativeEvent(&*session, event, &err))
         {
           callback->Failure(403, err.empty() ? "collab.pushEvent rejected" : err.c_str());
           return true;
         }
       }
-      it->second.updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
+      session->updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
+      integrations::GlobalCollabSessionRegistry().Upsert(*session);
       AppendCollabAuditIfEnabled(
           deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object(),
           "collab.event.applied",
@@ -565,7 +542,7 @@ namespace aw
       resp["ok"] = true;
       resp["session_id"] = session_id;
       resp["overlay_applied"] = overlay_applied;
-      resp["session"] = integrations::SerializeCollabSessionState(it->second);
+      resp["session"] = integrations::SerializeCollabSessionState(*session);
       SuccessEnvelope(callback,
                       "command",
                       "collab.event.push",
