@@ -581,6 +581,60 @@ namespace aw
       return result;
     }
 
+    bool ParseCollabEvent(const nlohmann::json &value,
+                          integrations::CollabEvent *out,
+                          std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "event output is null";
+        }
+        return false;
+      }
+      if (!value.is_object())
+      {
+        if (error)
+        {
+          *error = "event must be object";
+        }
+        return false;
+      }
+      const auto type = value.value("type", "");
+      const auto pane_id = value.value("pane_id", "");
+      if (type.empty() || pane_id.empty())
+      {
+        if (error)
+        {
+          *error = "event requires type and pane_id";
+        }
+        return false;
+      }
+      if (type != "navigate" && type != "scroll" && type != "link_click")
+      {
+        if (error)
+        {
+          *error = "event type must be navigate|scroll|link_click";
+        }
+        return false;
+      }
+      out->type = type;
+      out->pane_id = pane_id;
+      out->url = value.value("url", "");
+      out->scroll_y = value.value("scroll_y", 0.0);
+      out->ts_ms = value.value("ts_ms", 0ll);
+      if ((type == "navigate" || type == "link_click") && out->url.empty())
+      {
+        if (error)
+        {
+          *error = "navigate/link_click event requires url";
+        }
+        return false;
+      }
+      return true;
+    }
+
     bool ResolveCapabilityDescriptor(const std::string &capability_id,
                                      aw::engine::runtime::CapabilityRegistry *registry,
                                      aw::engine::contracts::CapabilityDescriptor *descriptor,
@@ -743,6 +797,98 @@ namespace aw
           error_code = collab_err == "session not found" ? 404 : 400;
           invoke_error = collab_err.empty() ? std::optional<std::string>("collab policy update failed")
                                             : std::optional<std::string>(collab_err);
+        }
+      }
+      else if (capability_id == "builtin.collab.env.access.request")
+      {
+        integrations::EnvAccessRequest request;
+        request.pane_id = input.value("pane_id", std::string());
+        request.env_id = input.value("env_id", std::string());
+        request.requested_scope = input.value("scope", std::string("once"));
+        request.requested_mode = input.value("mode", std::string("ro"));
+        request.host_confirmed_upgrade = input.value("host_confirmed_upgrade", false);
+        integrations::EnvAccessDecision decision;
+        integrations::CollabSessionState session;
+        std::string collab_err;
+        ok = integrations::RequestCollabEnvAccess(
+            input.value("session_id", std::string()),
+            request,
+            deps.now_unix_ms ? deps.now_unix_ms() : 0,
+            &decision,
+            &session,
+            &collab_err);
+        if (ok)
+        {
+          result = nlohmann::json{
+              {"session_id", session.session_id},
+              {"pane_id", request.pane_id},
+              {"env_id", request.env_id},
+              {"scope", decision.granted_scope},
+              {"mode", decision.granted_mode},
+              {"overlay_write", decision.overlay_write},
+          };
+        }
+        else
+        {
+          error_code = collab_err == "session not found" ? 404 : 400;
+          invoke_error = collab_err.empty() ? std::optional<std::string>("collab env access failed")
+                                            : std::optional<std::string>(collab_err);
+        }
+      }
+      else if (capability_id == "builtin.collab.event.push")
+      {
+        integrations::CollabEvent event;
+        std::string parse_err;
+        if (!input.contains("event") || !ParseCollabEvent(input.at("event"), &event, &parse_err))
+        {
+          ok = false;
+          error_code = 400;
+          invoke_error = parse_err.empty() ? std::optional<std::string>("collab event invalid")
+                                           : std::optional<std::string>(parse_err);
+        }
+        else
+        {
+          bool overlay_applied = false;
+          integrations::CollabSessionState session;
+          std::string collab_err;
+          ok = integrations::PushCollabEvent(
+              input.value("session_id", std::string()),
+              event,
+              input.value("source_role", std::string("guest")),
+              deps.now_unix_ms ? deps.now_unix_ms() : 0,
+              &overlay_applied,
+              &session,
+              &collab_err);
+          if (ok)
+          {
+            result = nlohmann::json{
+                {"session_id", session.session_id},
+                {"overlay_applied", overlay_applied},
+                {"session", integrations::SerializeCollabSessionState(session)},
+            };
+          }
+          else
+          {
+            if (collab_err == "session not found")
+            {
+              error_code = 404;
+            }
+            else if (collab_err == "session not paired")
+            {
+              error_code = 409;
+            }
+            else if (collab_err == "site blocked by collab policy" ||
+                     collab_err == "collab event rejected")
+            {
+              error_code = 403;
+            }
+            else
+            {
+              error_code = 400;
+            }
+            invoke_error = collab_err.empty() ? std::optional<std::string>("collab event push failed")
+                                              : std::optional<std::string>(collab_err);
+          }
         }
       }
       else if (descriptor.provider_type == "plugin")

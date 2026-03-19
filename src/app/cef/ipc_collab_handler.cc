@@ -417,20 +417,20 @@ namespace aw
       request.requested_scope = params.value("scope", std::string("once"));
       request.requested_mode = params.value("mode", std::string("ro"));
       request.host_confirmed_upgrade = params.value("host_confirmed_upgrade", false);
-
-      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
-      if (!session)
+      integrations::EnvAccessDecision decision;
+      integrations::CollabSessionState session;
+      std::string command_err;
+      if (!integrations::RequestCollabEnvAccess(session_id,
+                                                request,
+                                                deps.now_unix_ms ? deps.now_unix_ms() : 0,
+                                                &decision,
+                                                &session,
+                                                &command_err))
       {
-        callback->Failure(404, "collab.requestEnvAccess: session not found");
+        callback->Failure(command_err == "session not found" ? 404 : 400,
+                          command_err.empty() ? "collab.requestEnvAccess failed" : command_err.c_str());
         return true;
       }
-      const auto decision = integrations::ResolveEnvAccess(*session, request);
-      integrations::UpsertEnvGrant(&*session,
-                                   pane_id,
-                                   env_id,
-                                   decision,
-                                   deps.now_unix_ms ? deps.now_unix_ms() : 0);
-      integrations::GlobalCollabSessionRegistry().Upsert(*session);
 
       nlohmann::json resp = nlohmann::json::object();
       resp["ok"] = true;
@@ -477,39 +477,35 @@ namespace aw
       }
       const auto source_role = params.value("source_role", std::string("guest"));
 
-      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
-      if (!session)
-      {
-        callback->Failure(404, "collab.pushEvent: session not found");
-        return true;
-      }
-      if (!session->paired)
-      {
-        callback->Failure(409, "collab.pushEvent: session not paired");
-        return true;
-      }
-
       bool overlay_applied = false;
-      const auto grant_it = session->pane_env_grants.find(event.pane_id);
-      const bool pane_read_only =
-          grant_it != session->pane_env_grants.end() && grant_it->second.mode == "ro";
-      if (source_role == "guest" && pane_read_only &&
-          (event.type == "navigate" || event.type == "link_click"))
+      integrations::CollabSessionState session;
+      std::string command_err;
+      if (!integrations::PushCollabEvent(session_id,
+                                         event,
+                                         source_role,
+                                         deps.now_unix_ms ? deps.now_unix_ms() : 0,
+                                         &overlay_applied,
+                                         &session,
+                                         &command_err))
       {
-        session->guest_overlay_urls[event.pane_id] = event.url;
-        overlay_applied = true;
-      }
-      else
-      {
-        std::string err;
-        if (!integrations::ApplyHostAuthoritativeEvent(&*session, event, &err))
+        int code = 400;
+        if (command_err == "session not found")
         {
-          callback->Failure(403, err.empty() ? "collab.pushEvent rejected" : err.c_str());
-          return true;
+          code = 404;
         }
+        else if (command_err == "session not paired")
+        {
+          code = 409;
+        }
+        else if (command_err == "site blocked by collab policy" ||
+                 command_err == "collab event rejected")
+        {
+          code = 403;
+        }
+        callback->Failure(code,
+                          command_err.empty() ? "collab.pushEvent failed" : command_err.c_str());
+        return true;
       }
-      session->updated_at_ms = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      integrations::GlobalCollabSessionRegistry().Upsert(*session);
       AppendCollabAuditIfEnabled(
           deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object(),
           "collab.event.applied",
@@ -528,7 +524,7 @@ namespace aw
       resp["ok"] = true;
       resp["session_id"] = session_id;
       resp["overlay_applied"] = overlay_applied;
-      resp["session"] = integrations::SerializeCollabSessionState(*session);
+      resp["session"] = integrations::SerializeCollabSessionState(session);
       SuccessEnvelope(callback,
                       "command",
                       "collab.event.push",

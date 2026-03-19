@@ -29,4 +29,19 @@ namespace aw::integrations
                              CollabSessionState *out,
                              std::string *error);
 
+  bool RequestCollabEnvAccess(const std::string &session_id,
+                              const EnvAccessRequest &request,
+                              int64_t now_ms,
+                              EnvAccessDecision *decision,
+                              CollabSessionState *session,
+                              std::string *error);
+
+  bool PushCollabEvent(const std::string &session_id,
+                       const CollabEvent &event,
+                       const std::string &source_role,
+                       int64_t now_ms,
+                       bool *overlay_applied,
+                       CollabSessionState *session,
+                       std::string *error);
+
 } // namespace aw::integrations

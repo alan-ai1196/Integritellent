@@ -139,4 +139,115 @@ namespace aw::integrations
     return true;
   }
 
+  bool RequestCollabEnvAccess(const std::string &session_id,
+                              const EnvAccessRequest &request,
+                              int64_t now_ms,
+                              EnvAccessDecision *decision,
+                              CollabSessionState *session,
+                              std::string *error)
+  {
+    if (!decision || !session)
+    {
+      if (error)
+      {
+        *error = "collab env access outputs are null";
+      }
+      return false;
+    }
+    if (session_id.empty() || request.pane_id.empty() || request.env_id.empty())
+    {
+      if (error)
+      {
+        *error = "session_id, pane_id, and env_id are required";
+      }
+      return false;
+    }
+
+    auto current = GlobalCollabSessionRegistry().Find(session_id);
+    if (!current)
+    {
+      if (error)
+      {
+        *error = "session not found";
+      }
+      return false;
+    }
+    *decision = ResolveEnvAccess(*current, request);
+    UpsertEnvGrant(&*current, request.pane_id, request.env_id, *decision, now_ms);
+    GlobalCollabSessionRegistry().Upsert(*current);
+    *session = std::move(*current);
+    return true;
+  }
+
+  bool PushCollabEvent(const std::string &session_id,
+                       const CollabEvent &event,
+                       const std::string &source_role,
+                       int64_t now_ms,
+                       bool *overlay_applied,
+                       CollabSessionState *session,
+                       std::string *error)
+  {
+    if (!overlay_applied || !session)
+    {
+      if (error)
+      {
+        *error = "collab event outputs are null";
+      }
+      return false;
+    }
+    if (session_id.empty())
+    {
+      if (error)
+      {
+        *error = "session_id is required";
+      }
+      return false;
+    }
+
+    auto current = GlobalCollabSessionRegistry().Find(session_id);
+    if (!current)
+    {
+      if (error)
+      {
+        *error = "session not found";
+      }
+      return false;
+    }
+    if (!current->paired)
+    {
+      if (error)
+      {
+        *error = "session not paired";
+      }
+      return false;
+    }
+
+    *overlay_applied = false;
+    const auto grant_it = current->pane_env_grants.find(event.pane_id);
+    const bool pane_read_only =
+        grant_it != current->pane_env_grants.end() && grant_it->second.mode == "ro";
+    if (source_role == "guest" && pane_read_only &&
+        (event.type == "navigate" || event.type == "link_click"))
+    {
+      current->guest_overlay_urls[event.pane_id] = event.url;
+      *overlay_applied = true;
+    }
+    else
+    {
+      std::string apply_err;
+      if (!ApplyHostAuthoritativeEvent(&*current, event, &apply_err))
+      {
+        if (error)
+        {
+          *error = apply_err.empty() ? "collab event rejected" : apply_err;
+        }
+        return false;
+      }
+    }
+    current->updated_at_ms = now_ms;
+    GlobalCollabSessionRegistry().Upsert(*current);
+    *session = std::move(*current);
+    return true;
+  }
+
 } // namespace aw::integrations
