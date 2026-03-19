@@ -7,6 +7,7 @@
 #include "app/cef/ipc_snapshot_handler.h"
 #include "app/cef/ipc_workspace_handler.h"
 #include "app/cef/ipc_agent_audit_handler.h"
+#include "app/cef/ipc_capability_handler.h"
 #include "app/cef/ipc_handler_support.h"
 #include "app/cef/ipc_settings_plugin_storage_handler.h"
 
@@ -493,6 +494,44 @@ namespace aw
       deps.get_recommended_render_backend = []()
       {
         return GetRecommendedRenderBackend();
+      };
+      return deps;
+    }
+
+    CapabilityHandlerDeps MakeCapabilityHandlerDeps()
+    {
+      CapabilityHandlerDeps deps;
+      deps.load_ui_settings = [](bool *normalized_changed)
+      {
+        return LoadUiSettings(normalized_changed);
+      };
+      deps.write_ui_settings = [](const nlohmann::json &settings, std::string *error)
+      {
+        return WriteUiSettings(settings, error);
+      };
+      deps.ensure_plugin_settings_values = [](nlohmann::json *settings,
+                                             const integrations::PluginManifest &manifest,
+                                             bool *changed)
+      {
+        return EnsurePluginSettingsValues(settings, manifest, changed);
+      };
+      deps.find_plugin_manifest = [](
+                                        const std::vector<integrations::PluginManifest> &manifests,
+                                        const std::string &plugin_id)
+      {
+        return FindPluginManifest(manifests, plugin_id);
+      };
+      deps.normalize_render_backend = [](std::string value)
+      {
+        return NormalizeRenderBackend(std::move(value));
+      };
+      deps.is_valid_render_backend = [](const std::string &value)
+      {
+        return IsValidRenderBackend(value);
+      };
+      deps.build_storage_governance_json = [](const nlohmann::json &settings)
+      {
+        return BuildStorageGovernanceJson(settings);
       };
       return deps;
     }
@@ -3311,6 +3350,12 @@ namespace aw
 
       if (HandleSettingsPluginStorageQuery(
               method, params, callback, MakeSettingsPluginStorageDeps()))
+      {
+        return true;
+      }
+
+      if (HandleCapabilityQuery(
+              method, params, callback, MakeCapabilityHandlerDeps()))
       {
         return true;
       }
