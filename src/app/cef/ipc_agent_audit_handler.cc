@@ -1,5 +1,6 @@
 #include "app/cef/ipc_agent_audit_handler.h"
 
+#include "app/cef/agent_action_command.h"
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
@@ -201,59 +202,35 @@ namespace aw
       const auto agent_id = params.value("agent_id", std::string("default-agent"));
       auto future = worker->Post([deps, action, agent_id](aw::store::StoreApi &api)
                                  {
-        auto response = deps.apply_world_action(api, action);
-        nlohmann::json response_payload = nlohmann::json::object();
-        if (!response.payload.empty()) {
-          try {
-            response_payload = util::ParseJsonStrict(response.payload);
-          } catch (...) {
-            response_payload = nlohmann::json::object();
-          }
+        AgentActionCommandResult execution;
+        std::string exec_err;
+        AgentActionCommandDeps command_deps;
+        command_deps.apply_world_action = deps.apply_world_action;
+        command_deps.load_ui_settings = deps.load_ui_settings;
+        command_deps.append_world_audit = deps.append_world_audit;
+        command_deps.append_agent_audit = deps.append_agent_audit;
+        command_deps.detach_deleted_pane = deps.detach_deleted_pane;
+        if (!ExecuteAgentActionCommand(api,
+                                       action,
+                                       agent_id,
+                                       command_deps,
+                                       &execution,
+                                       &exec_err))
+        {
+          return ErrorResponse(500, exec_err.empty() ? "agent action execution failed" : exec_err);
         }
-        const auto correlation_id =
-            aw::engine::contracts::ResolveActionCorrelationId(action, response_payload);
         const auto command_envelope = aw::engine::contracts::MakeActionCommandEnvelope(
             action,
-            response_payload,
-            response.ok,
+            execution.response_payload,
+            execution.ok,
             aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
             aw::engine::contracts::EnvelopeActor{"agent", agent_id},
             nlohmann::json{{"source_method", "agent.action.apply"}},
-            response.ok ? std::nullopt : std::optional<int>(response.error_code),
-            response.ok ? std::nullopt : std::optional<std::string>(response.error),
-            correlation_id,
+            execution.error_code,
+            execution.error,
+            execution.correlation_id,
             std::nullopt,
             agent_id);
-        const auto action_envelope = aw::engine::contracts::MakeActionEventEnvelope(
-            action,
-            response_payload,
-            response.ok,
-            aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
-            aw::engine::contracts::EnvelopeActor{"agent", agent_id},
-            nlohmann::json{{"source_method", "agent.action.apply"}},
-            response.ok ? std::nullopt : std::optional<int>(response.error_code),
-            response.ok ? std::nullopt : std::optional<std::string>(response.error),
-            correlation_id,
-            command_envelope.message_id,
-            agent_id);
-        const auto action_envelope_json = aw::engine::contracts::EnvelopeToJson(action_envelope);
-        deps.append_world_audit("world.action", "agent_api", action_envelope_json);
-
-        const auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
-        deps.append_agent_audit(settings, "agent.action", action_envelope_json);
-
-        if (response.ok &&
-            action.value("type", std::string()) == "node.delete" &&
-            response_payload.is_object() &&
-            response_payload.contains("deleted_node") &&
-            response_payload.at("deleted_node").is_object()) {
-          const auto &deleted_node = response_payload.at("deleted_node");
-          const auto node_type = deleted_node.value("node_type", std::string());
-          const auto deleted_node_id = deleted_node.value("node_id", std::string());
-          if (node_type == "pane" && !deleted_node_id.empty()) {
-            deps.detach_deleted_pane(deleted_node_id);
-          }
-        }
         return OkResponse(aw::engine::contracts::EnvelopeToJson(command_envelope)); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;

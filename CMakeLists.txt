@@ -173,6 +173,8 @@ add_executable(Integritellent WIN32
   src/app/cef/ipc_workspace_handler.h
   src/app/cef/ipc_agent_audit_handler.cc
   src/app/cef/ipc_agent_audit_handler.h
+  src/app/cef/agent_action_command.cc
+  src/app/cef/agent_action_command.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_collab_handler.cc
@@ -267,6 +269,8 @@ add_executable(IntegritellentRunner
   src/app/operation_manager.h
   src/app/live_browser_manager.cc
   src/app/live_browser_manager.h
+  src/app/cef/agent_action_command.cc
+  src/app/cef/agent_action_command.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_handler_support.cc
