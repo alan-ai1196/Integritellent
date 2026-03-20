@@ -92,7 +92,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/app/cef/ipc_desktop_graph_handler.cc`
   - `world.events.poll`
 - `src/app/cef/ipc_agent_audit_handler.cc`
-  - `agent.events.poll`
+  - replay/configure surfaces still live, but direct agent query/action/event outer methods have been removed from the active runtime contract
 - `src/app/cef/ipc_settings_plugin_storage_handler.cc`
   - plugin registry discovery remains in `registry.listPlugins`, while plugin settings writes now flow through `capability.invoke`
 - `src/app/cef/ipc_snapshot_handler.cc`

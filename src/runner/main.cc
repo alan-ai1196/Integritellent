@@ -4794,6 +4794,7 @@ namespace aw::runner
       const auto builtin_query = registry.Find("builtin.workspace.query");
       const auto builtin_ui_settings = registry.Find("builtin.ui.settings.update");
       const auto builtin_agent_state = registry.Find("builtin.agent.state.query");
+      const auto builtin_agent_events = registry.Find("builtin.agent.events.query");
       const auto builtin_agent_action = registry.Find("builtin.agent.action.apply");
       const auto builtin_collab_host = registry.Find("builtin.collab.session.host.start");
       const auto builtin_collab_discover = registry.Find("builtin.collab.peer.discover.query");
@@ -4806,7 +4807,8 @@ namespace aw::runner
       const auto builtin_plugin_settings = registry.Find("builtin.plugin.settings.update");
       const auto builtin_snapshot = registry.Find("builtin.workspace.snapshot.create");
       const auto sample_capability = registry.Find("com.integritellent.sample.query");
-      if (!builtin_query || !builtin_ui_settings || !builtin_agent_state || !builtin_agent_action ||
+      if (!builtin_query || !builtin_ui_settings || !builtin_agent_state || !builtin_agent_events ||
+          !builtin_agent_action ||
           !builtin_collab_discover || !builtin_collab_state || !builtin_collab_host || !builtin_collab_pair ||
           !builtin_collab_policy || !builtin_collab_env_access || !builtin_collab_event_push ||
           !builtin_plugin_command || !builtin_plugin_settings ||
@@ -4821,6 +4823,7 @@ namespace aw::runner
       lines.push_back("registry_size=" + std::to_string(registry.size()));
       lines.push_back("builtin_ui_settings_capability=" + builtin_ui_settings->capability_id);
       lines.push_back("builtin_agent_state_capability=" + builtin_agent_state->capability_id);
+      lines.push_back("builtin_agent_events_capability=" + builtin_agent_events->capability_id);
       lines.push_back("builtin_agent_action_capability=" + builtin_agent_action->capability_id);
       lines.push_back("builtin_collab_discover_capability=" + builtin_collab_discover->capability_id);
       lines.push_back("builtin_collab_state_capability=" + builtin_collab_state->capability_id);

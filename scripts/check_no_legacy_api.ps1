@@ -174,6 +174,7 @@ $gatePatterns = @(
   '"agent\.subscribeEvents"',
   '"agent\.state\.query"',
   '"agent\.action\.apply"',
+  '"agent\.events\.poll"',
   '"collab\.hostStart"',
   '"collab\.lanDiscover"',
   '"collab\.pair"',

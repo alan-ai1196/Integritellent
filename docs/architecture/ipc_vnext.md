@@ -20,8 +20,8 @@ Replacement runtime entry names:
 - `world.state.query`
 - `world.action.apply`
 - `world.events.poll`
-- `agent.events.poll`
 - `capability.query` with `builtin.agent.state.query`
+- `capability.query` with `builtin.agent.events.query`
 - `capability.invoke` with `builtin.agent.action.apply`
 - `capability.query` with `builtin.collab.peer.discover.query`
 - `capability.query` with `builtin.collab.session.state.query`

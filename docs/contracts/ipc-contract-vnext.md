@@ -50,13 +50,10 @@ Returns a query envelope whose `payload` contains:
 
 ## Agent surfaces retained
 
-- `agent.events.poll`
 - `agent.replayActions`
 - `agent.configureAudit`
 
-Active agent command/query execution now flows through capability-plane surfaces instead of direct `agent.state.query` / `agent.action.apply` entrypoints.
-
-`agent.events.poll` remains the current filtered query envelope over the shared audit/event stream for agent consumers.
+Active agent command/query execution now flows through capability-plane surfaces instead of direct `agent.state.query`, `agent.action.apply`, or `agent.events.poll` entrypoints.
 
 ## Capability plane surfaces
 

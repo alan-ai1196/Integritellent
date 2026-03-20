@@ -1,6 +1,7 @@
 #include "app/cef/ipc_agent_audit_handler.h"
 
 #include "app/cef/agent_action_command.h"
+#include "app/cef/agent_event_query.h"
 #include "app/cef/agent_state_query.h"
 #include <algorithm>
 #include <atomic>
@@ -43,76 +44,6 @@ namespace aw
                              IpcAsyncDeps async_deps,
                              const AgentAuditHandlerDeps &deps)
   {
-    if (method == "agent.events.poll")
-    {
-      static std::atomic<uint64_t> g_agent_sub_seq{0};
-      const auto seq = ++g_agent_sub_seq;
-      const int64_t cursor = std::max<int64_t>(0, params.value("cursor", 0ll));
-      const int limit = params.value("limit", 100);
-      const bool has_include_user = params.contains("include_user_events");
-      const bool has_include_collab = params.contains("include_collab_events");
-      const bool include_user_override = params.value("include_user_events", false);
-      const bool include_collab_override = params.value("include_collab_events", false);
-
-      auto future = std::async(std::launch::async, [deps, seq, cursor, limit,
-                                                    has_include_user, has_include_collab,
-                                                    include_user_override,
-                                                    include_collab_override]()
-                               {
-        const auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
-        const auto config = integrations::ParseAgentAuditConfig(settings);
-
-        integrations::AgentEventReadOptions opts;
-        opts.cursor = cursor;
-        opts.limit = limit;
-        opts.include_agent = true;
-        opts.include_user = has_include_user ? include_user_override : config.audit_user_events;
-        opts.include_collab = has_include_collab ? include_collab_override
-                                                 : config.audit_collab_events;
-
-        std::vector<integrations::AgentAuditEvent> events;
-        int64_t next_cursor = cursor;
-        std::string err;
-        if (!integrations::ReadAuditEvents(config, opts, &events, &next_cursor, &err)) {
-          return ErrorResponse(500, err.empty() ? "agent.events.poll failed" : err);
-        }
-
-        nlohmann::json resp = nlohmann::json::object();
-        resp["ok"] = true;
-        resp["agent_api_version"] = "v1";
-        resp["subscription_id"] = "agent_sub_" + std::to_string(seq);
-        resp["mode"] = "poll_jsonl_cursor";
-        resp["cursor"] = cursor;
-        resp["next_cursor"] = next_cursor;
-        resp["events"] = nlohmann::json::array();
-        for (const auto &event : events) {
-          resp["events"].push_back(nlohmann::json{
-              {"seq", event.seq},
-              {"entry", event.entry},
-          });
-        }
-        resp["audit_log_path"] = PathToUtf8(config.log_path);
-        resp["audit_log_user_managed"] = config.user_managed_path;
-        const auto envelope = aw::engine::contracts::MakeEnvelope(
-            "query",
-            "agent.events",
-            aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
-            aw::engine::contracts::EnvelopeActor{"agent", "default-agent"},
-            nlohmann::json::object(),
-            nlohmann::json{
-                {"entity_type", "event_stream"},
-                {"entity_id", "agent"},
-            },
-            std::move(resp),
-            nlohmann::json{{"query_name", "agent.events.poll"}},
-            std::nullopt,
-            std::nullopt,
-            "qry");
-        return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope)); });
-      StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      return true;
-    }
-
     if (method == "agent.replayActions")
     {
       auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
