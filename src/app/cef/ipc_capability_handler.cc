@@ -586,6 +586,25 @@ namespace aw
       return result;
     }
 
+    nlohmann::json CollabPeerDiscoveryResult()
+    {
+      nlohmann::json resp = nlohmann::json::object();
+      resp["mode"] = "lan_discovery";
+      resp["peers"] = nlohmann::json::array();
+      for (const auto &session : integrations::GlobalCollabSessionRegistry().List())
+      {
+        resp["peers"].push_back(nlohmann::json{
+            {"session_id", session.session_id},
+            {"host_name", session.host_name},
+            {"host_id", session.host_id},
+            {"pairing_required", true},
+            {"host_authoritative", session.host_authoritative},
+            {"updated_at_ms", session.updated_at_ms},
+        });
+      }
+      return resp;
+    }
+
     bool ParseCollabEvent(const nlohmann::json &value,
                           integrations::CollabEvent *out,
                           std::string *error)
@@ -1050,6 +1069,81 @@ namespace aw
               "qry");
           return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_query_envelope)); });
         StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+        return;
+      }
+
+      if (capability_id == "builtin.collab.peer.discover.query")
+      {
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        SuccessEnvelope(callback,
+                        "query",
+                        "capability.query",
+                        nlohmann::json{
+                            {"ok", true},
+                            {"capability_id", capability_id},
+                            {"input", params.value("input", nlohmann::json::object())},
+                            {"result", CollabPeerDiscoveryResult()},
+                        },
+                        nlohmann::json{{"capability_id", capability_id}},
+                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+                        nlohmann::json{
+                            {"source_method", "capability.query"},
+                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+                        },
+                        std::nullopt,
+                        std::nullopt,
+                        "qry");
+        return;
+      }
+
+      if (capability_id == "builtin.collab.session.state.query")
+      {
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        const auto input = params.value("input", nlohmann::json::object());
+        const auto session_id = input.value("session_id", std::string());
+        if (session_id.empty())
+        {
+          callback->Failure(400, "capability.query: collab session query requires session_id");
+          return;
+        }
+        const auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
+        if (!session)
+        {
+          callback->Failure(404, "capability.query: collab session not found");
+          return;
+        }
+        SuccessEnvelope(callback,
+                        "query",
+                        "capability.query",
+                        nlohmann::json{
+                            {"ok", true},
+                            {"capability_id", capability_id},
+                            {"input", input},
+                            {"result", CollabSessionCommandResult(*session)},
+                        },
+                        nlohmann::json{{"capability_id", capability_id}, {"session_id", session_id}},
+                        nlohmann::json{{"entity_type", "collab_session"}, {"entity_id", session_id}},
+                        nlohmann::json{
+                            {"source_method", "capability.query"},
+                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+                        },
+                        std::nullopt,
+                        std::nullopt,
+                        "qry");
         return;
       }
 
