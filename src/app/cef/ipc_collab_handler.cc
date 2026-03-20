@@ -7,6 +7,7 @@
 #include "contracts/envelope.h"
 #include "integrations/agent_runtime.h"
 #include "integrations/collab_command_service.h"
+#include "integrations/collab_query_service.h"
 #include "integrations/collab_runtime.h"
 #include "integrations/collab_session_registry.h"
 #include "util/json_canon.h"
@@ -260,21 +261,8 @@ namespace aw
 
     if (method == "collab.lanDiscover")
     {
-      nlohmann::json resp = nlohmann::json::object();
+      auto resp = integrations::BuildCollabPeerDiscoveryPayload();
       resp["ok"] = true;
-      resp["mode"] = "lan_discovery";
-      resp["peers"] = nlohmann::json::array();
-      for (const auto &session : integrations::GlobalCollabSessionRegistry().List())
-      {
-        resp["peers"].push_back(nlohmann::json{
-            {"session_id", session.session_id},
-            {"host_name", session.host_name},
-            {"host_id", session.host_id},
-            {"pairing_required", true},
-            {"host_authoritative", session.host_authoritative},
-            {"updated_at_ms", session.updated_at_ms},
-        });
-      }
       SuccessEnvelope(callback,
                       "query",
                       "collab.peer.discover",
@@ -336,23 +324,20 @@ namespace aw
     if (method == "collab.getState")
     {
       const auto session_id = params.value("session_id", "");
-      if (session_id.empty())
+      nlohmann::json state_payload;
+      std::string query_err;
+      if (!integrations::BuildCollabSessionStatePayload(session_id, &state_payload, &query_err))
       {
-        callback->Failure(400, "collab.getState: session_id required");
-        return true;
-      }
-      auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
-      if (!session)
-      {
-        callback->Failure(404, "collab.getState: session not found");
+        callback->Failure(query_err == "session not found" ? 404 : 400,
+                          query_err.empty() ? "collab.getState failed" : query_err.c_str());
         return true;
       }
       SuccessEnvelope(callback,
                       "query",
                       "collab.session.state",
-                      CollabSessionPayload(*session),
-                      BuildCollabContext(session->session_id),
-                      BuildCollabTarget("collab_session", session->session_id),
+                      std::move(state_payload),
+                      BuildCollabContext(session_id),
+                      BuildCollabTarget("collab_session", session_id),
                       nlohmann::json{{"source_method", "collab.getState"}},
                       aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
                       aw::engine::contracts::EnvelopeActor{"user", "local-shell"},

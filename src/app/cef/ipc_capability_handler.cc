@@ -12,6 +12,7 @@
 #include "contracts/action_envelope.h"
 #include "contracts/envelope.h"
 #include "integrations/collab_command_service.h"
+#include "integrations/collab_query_service.h"
 #include "integrations/collab_session_registry.h"
 #include "integrations/storage_governance.h"
 #include "integrations/ui_settings_schema.h"
@@ -586,25 +587,6 @@ namespace aw
       return result;
     }
 
-    nlohmann::json CollabPeerDiscoveryResult()
-    {
-      nlohmann::json resp = nlohmann::json::object();
-      resp["mode"] = "lan_discovery";
-      resp["peers"] = nlohmann::json::array();
-      for (const auto &session : integrations::GlobalCollabSessionRegistry().List())
-      {
-        resp["peers"].push_back(nlohmann::json{
-            {"session_id", session.session_id},
-            {"host_name", session.host_name},
-            {"host_id", session.host_id},
-            {"pairing_required", true},
-            {"host_authoritative", session.host_authoritative},
-            {"updated_at_ms", session.updated_at_ms},
-        });
-      }
-      return resp;
-    }
-
     bool ParseCollabEvent(const nlohmann::json &value,
                           integrations::CollabEvent *out,
                           std::string *error)
@@ -1089,7 +1071,7 @@ namespace aw
                             {"ok", true},
                             {"capability_id", capability_id},
                             {"input", params.value("input", nlohmann::json::object())},
-                            {"result", CollabPeerDiscoveryResult()},
+                            {"result", integrations::BuildCollabPeerDiscoveryPayload()},
                         },
                         nlohmann::json{{"capability_id", capability_id}},
                         nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
@@ -1115,15 +1097,13 @@ namespace aw
         }
         const auto input = params.value("input", nlohmann::json::object());
         const auto session_id = input.value("session_id", std::string());
-        if (session_id.empty())
+        nlohmann::json state_payload;
+        std::string query_err;
+        if (!integrations::BuildCollabSessionStatePayload(session_id, &state_payload, &query_err))
         {
-          callback->Failure(400, "capability.query: collab session query requires session_id");
-          return;
-        }
-        const auto session = integrations::GlobalCollabSessionRegistry().Find(session_id);
-        if (!session)
-        {
-          callback->Failure(404, "capability.query: collab session not found");
+          callback->Failure(query_err == "session not found" ? 404 : 400,
+                            query_err.empty() ? "capability.query: collab session query failed"
+                                              : query_err.c_str());
           return;
         }
         SuccessEnvelope(callback,
@@ -1133,7 +1113,7 @@ namespace aw
                             {"ok", true},
                             {"capability_id", capability_id},
                             {"input", input},
-                            {"result", CollabSessionCommandResult(*session)},
+                            {"result", state_payload},
                         },
                         nlohmann::json{{"capability_id", capability_id}, {"session_id", session_id}},
                         nlohmann::json{{"entity_type", "collab_session"}, {"entity_id", session_id}},
