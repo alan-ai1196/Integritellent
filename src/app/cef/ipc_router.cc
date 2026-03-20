@@ -5,7 +5,6 @@
 #include "app/cef/ipc_share_template_handler.h"
 #include "app/cef/ipc_snapshot_handler.h"
 #include "app/cef/ipc_workspace_handler.h"
-#include "app/cef/ipc_agent_audit_handler.h"
 #include "app/cef/ipc_capability_handler.h"
 #include "app/cef/ipc_handler_support.h"
 #include "app/cef/ipc_settings_plugin_storage_handler.h"
@@ -588,55 +587,6 @@ namespace aw
       deps.pane_env_binding_to_json = [](const aw::store::PaneEnvBindingRow &row)
       {
         return PaneEnvBindingRowToJson(row);
-      };
-      return deps;
-    }
-
-    AgentAuditHandlerDeps MakeAgentAuditHandlerDeps(MainWindow *main_window)
-    {
-      AgentAuditHandlerDeps deps;
-      deps.get_store_worker = [main_window]()
-      {
-        return main_window ? main_window->store_worker() : std::shared_ptr<store::StoreWorker>();
-      };
-      deps.load_ui_settings = []()
-      {
-        return LoadUiSettings();
-      };
-      deps.write_ui_settings = [](const nlohmann::json &settings, std::string *error)
-      {
-        return WriteUiSettings(settings, error);
-      };
-      deps.apply_world_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
-      {
-        return ApplyWorldAction(api, action);
-      };
-      deps.append_world_audit = [](const std::string &kind,
-                                   const std::string &run_id,
-                                   const nlohmann::json &payload)
-      {
-        AppendWorldAudit(kind, run_id, payload);
-      };
-      deps.append_agent_audit = [](const nlohmann::json &settings,
-                                   const std::string &kind,
-                                   const nlohmann::json &payload)
-      {
-        AppendAgentAudit(settings, kind, payload);
-      };
-      deps.detach_deleted_pane = [main_window](const std::string &pane_id)
-      {
-        PostToUi([main_window, pane_id]()
-                 {
-          if (!main_window || !main_window->live_manager()) {
-            return;
-          }
-          std::string detach_err;
-          if (!main_window->live_manager()->Detach(pane_id, &detach_err) &&
-              !detach_err.empty()) {
-            spdlog::warn("world.node.delete detach fallback failed pane_id={} error={}",
-                         pane_id,
-                         detach_err);
-          } });
       };
       return deps;
     }
@@ -3386,16 +3336,6 @@ namespace aw
               callback,
               EnvAsyncDeps{is_query_canceled, forget_query_cancellation},
               MakeEnvHandlerDeps(main_window_)))
-      {
-        return true;
-      }
-
-      if (HandleAgentAuditQuery(
-              method,
-              params,
-              callback,
-              IpcAsyncDeps{is_query_canceled, forget_query_cancellation},
-              MakeAgentAuditHandlerDeps(main_window_)))
       {
         return true;
       }

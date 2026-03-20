@@ -1,7 +1,9 @@
 #include "app/cef/ipc_capability_handler.h"
 
 #include "app/cef/agent_action_command.h"
+#include "app/cef/agent_audit_config_command.h"
 #include "app/cef/agent_event_query.h"
+#include "app/cef/agent_replay_command.h"
 #include "app/cef/agent_state_query.h"
 #include <algorithm>
 #include <cctype>
@@ -1370,6 +1372,61 @@ namespace aw
                                           capability_command_envelope.message_id);
           return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_command_envelope)); });
         StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+        return true;
+      }
+      if (capability_id == "builtin.agent.actions.replay")
+      {
+        auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return true;
+        }
+        const auto input = params.value("input", nlohmann::json::object());
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return true;
+        }
+        const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
+        AgentReplayCommandDeps replay_deps;
+        replay_deps.load_ui_settings = [deps]()
+        { return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object(); };
+        replay_deps.apply_world_action = deps.apply_world_action;
+        auto future = worker->Post([input, descriptor_json, replay_deps](aw::store::StoreApi &api)
+                                   {
+          return BuildAgentReplayCommandResponse(api, input, descriptor_json, replay_deps); });
+        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+        return true;
+      }
+      if (capability_id == "builtin.agent.audit.configure")
+      {
+        const auto input = params.value("input", nlohmann::json::object());
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return true;
+        }
+        AgentAuditConfigureCommandDeps command_deps;
+        command_deps.load_ui_settings = [deps]()
+        { return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object(); };
+        command_deps.write_ui_settings = deps.write_ui_settings;
+        const auto response = BuildAgentAuditConfigureCommandResponse(
+            input,
+            aw::engine::contracts::CapabilityDescriptorToJson(descriptor),
+            command_deps);
+        if (!response.ok)
+        {
+          callback->Failure(response.error_code, response.error.c_str());
+          return true;
+        }
+        callback->Success(response.payload);
         return true;
       }
       HandleCapabilityInvoke(capability_id, params, callback, deps);
