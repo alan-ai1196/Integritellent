@@ -24,7 +24,7 @@ import {
   type NativeLinkClickOpenUrlMessage,
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
-import { invokeCapability } from "./lib/capabilityContracts";
+import { invokeCapability, queryCapability } from "./lib/capabilityContracts";
 import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
 import { useDesktopGraphState } from "./lib/desktopGraphState";
 import { useLivePaneState } from "./lib/livePaneState";
@@ -1397,7 +1397,7 @@ export function App() {
 
   async function loadPluginRegistry() {
     try {
-      const resp = await nativeCall<PluginListResponse>("registry.listPlugins");
+      const resp = await queryCapability<PluginListResponse>("builtin.plugin.registry.query");
       const rows = Array.isArray(resp.plugins) ? resp.plugins : [];
       setPlugins(rows);
       const nextSettings: Record<string, Record<string, any>> = {};

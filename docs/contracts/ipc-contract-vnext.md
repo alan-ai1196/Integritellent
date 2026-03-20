@@ -70,6 +70,7 @@ Current builtin invocation coverage includes:
 
 - `builtin.event.stream.query`
 - `builtin.agent.state.query`
+- `builtin.plugin.registry.query`
 - `builtin.agent.actions.replay`
 - `builtin.agent.audit.configure`
 - `builtin.collab.peer.discover.query`

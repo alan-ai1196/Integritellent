@@ -5,6 +5,7 @@
 #include "app/cef/agent_replay_command.h"
 #include "app/cef/agent_state_query.h"
 #include "app/cef/event_stream_query.h"
+#include "app/cef/plugin_registry_query.h"
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -1114,6 +1115,57 @@ namespace aw
               "qry");
           return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_query_envelope)); });
         StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+        return;
+      }
+
+      if (capability_id == "builtin.plugin.registry.query")
+      {
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        PluginRegistryQueryDeps query_deps;
+        query_deps.load_ui_settings = deps.load_ui_settings;
+        query_deps.write_ui_settings = deps.write_ui_settings;
+        query_deps.ensure_plugin_settings_values = deps.ensure_plugin_settings_values;
+        const auto response = BuildPluginRegistryQueryResponse(query_deps);
+        if (!response.ok)
+        {
+          callback->Failure(response.error_code, response.error.c_str());
+          return;
+        }
+        nlohmann::json result_payload;
+        try
+        {
+          result_payload = util::ParseJsonOrThrow(response.payload);
+        }
+        catch (...)
+        {
+          callback->Failure(500, "capability.query: invalid plugin registry response");
+          return;
+        }
+        SuccessEnvelope(callback,
+                        "query",
+                        "capability.query",
+                        nlohmann::json{
+                            {"ok", true},
+                            {"capability_id", capability_id},
+                            {"input", params.value("input", nlohmann::json::object())},
+                            {"result", result_payload},
+                        },
+                        nlohmann::json{{"capability_id", capability_id}},
+                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+                        nlohmann::json{
+                            {"source_method", "capability.query"},
+                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+                        },
+                        std::nullopt,
+                        std::nullopt,
+                        "qry");
         return;
       }
 

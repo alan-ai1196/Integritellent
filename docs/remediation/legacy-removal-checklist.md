@@ -20,8 +20,9 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `desktop.setActiveTab`
 - [x] `desktop.reorderPaneZ`
 - [x] `desktop.focusPane`
-- [ ] ad-hoc `plugin.*`, `agent.*`, and `collab.*` method families after they are replaced by envelope + capability surfaces
+- [x] ad-hoc `plugin.*`, `agent.*`, and `collab.*` method families after they are replaced by envelope + capability surfaces
 - [x] `plugin.list`
+- [x] `registry.listPlugins`
 - [x] `plugin.getSettings`
 - [x] `plugin.setSettings`
 - [x] `plugin.settings.get`

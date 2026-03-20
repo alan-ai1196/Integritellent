@@ -640,45 +640,6 @@ namespace aw
       return true;
     }
 
-    if (method == "registry.listPlugins")
-    {
-      std::vector<integrations::PluginManifest> manifests;
-      std::string load_err;
-      if (!integrations::LoadPluginManifests(&manifests, &load_err))
-      {
-        callback->Failure(500, load_err.empty() ? "failed to load plugins" : load_err.c_str());
-        return true;
-      }
-      auto settings = deps.load_ui_settings(nullptr);
-      bool settings_changed = false;
-      nlohmann::json resp;
-      resp["ok"] = true;
-      resp["plugins"] = nlohmann::json::array();
-      for (const auto &manifest : manifests)
-      {
-        auto row = integrations::PluginManifestToJson(manifest);
-        row["settings_values"] =
-            deps.ensure_plugin_settings_values(&settings, manifest, &settings_changed);
-        resp["plugins"].push_back(std::move(row));
-      }
-      if (settings_changed)
-      {
-        std::string write_err;
-        if (!deps.write_ui_settings(settings, &write_err))
-        {
-          callback->Failure(500, write_err.empty() ? "failed to persist plugin settings"
-                                                   : write_err.c_str());
-          return true;
-        }
-      }
-      if (!load_err.empty())
-      {
-        resp["warning"] = load_err;
-      }
-      callback->Success(resp.dump());
-      return true;
-    }
-
     if (method == "storage.getGovernance")
     {
       const auto settings = deps.load_ui_settings(nullptr);

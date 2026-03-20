@@ -64,7 +64,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 
 #### Direct method inventory still present in `apps/ui/src/App.tsx`
 
-- replaced by `registry.listPlugins`
+- replaced by `capability.query("builtin.plugin.registry.query")`
 - replaced by `capability.invoke` for plugin settings updates
 - replaced by `snapshot.pane.create`
 - replaced by `snapshot.pane.list`
@@ -91,8 +91,8 @@ This file translates the latest architecture/philosophy/contract docs into concr
 
 - `src/app/cef/ipc_capability_handler.cc`
   - Owns the remaining world/agent/collab capability entrypoints, with one unified runtime event subscription surface.
-- `src/app/cef/ipc_settings_plugin_storage_handler.cc`
-  - plugin registry discovery remains in `registry.listPlugins`, while plugin settings writes now flow through `capability.invoke`
+- `src/app/cef/ipc_capability_handler.cc`
+  - plugin registry discovery and plugin settings writes now both flow through capability-plane contracts, but `App.tsx` still mixes those helpers with broader shell orchestration.
 - `src/app/cef/ipc_snapshot_handler.cc`
   - legacy pane snapshot shell methods replaced by `snapshot.pane.*`
 
