@@ -65,6 +65,7 @@ Returns a query envelope whose `payload` contains:
 - `registry.listCapabilities`
 - `registry.getCapability`
 - `capability.invoke`
+- `capability.query`
 
 `registry.getCapability` returns a query envelope for a single capability descriptor.
 
@@ -77,9 +78,25 @@ Returns a query envelope whose `payload` contains:
 - `error_code` when invocation fails
 - `error` when invocation fails
 
+`capability.query` returns a query envelope. The query payload contains:
+
+- `ok`
+- `capability_id`
+- `input`
+- `result`
+
 Current builtin invocation coverage includes:
 
+- `builtin.agent.state.query`
+- `builtin.collab.peer.discover.query`
+- `builtin.collab.session.state.query`
 - `builtin.ui.settings.update`
+- `builtin.agent.action.apply`
+- `builtin.collab.session.host.start`
+- `builtin.collab.session.pair`
+- `builtin.collab.session.policy.set`
+- `builtin.collab.env.access.request`
+- `builtin.collab.event.push`
 - `builtin.plugin.command.invoke`
 - `builtin.plugin.settings.update`
 
