@@ -10,7 +10,7 @@ import {
     SUPPORTED_LOCALES,
     type AppLocale,
 } from "../i18n";
-import { invokeCapability } from "./capabilityContracts";
+import { invokeCapability, queryCapability } from "./capabilityContracts";
 import { nativeCall } from "./nativeBridge";
 
 export type RenderBackend = "auto" | "gl" | "d3d11" | "d3d11on12";
@@ -144,7 +144,7 @@ export function useUiSettingsState() {
 
     const loadUiSettings = React.useCallback(async () => {
         try {
-            const resp = await nativeCall<UiSettingsResponse>("app.getUiSettings");
+            const resp = await queryCapability<UiSettingsResponse>("builtin.ui.settings.query");
             const forced = Boolean(resp.dev_ui_forced);
             setDeveloperMode(Boolean(resp.developer_mode) || forced);
             setDeveloperModeForced(forced);
@@ -351,7 +351,7 @@ export function useUiSettingsState() {
 
     const refreshStorageGovernance = React.useCallback(async () => {
         try {
-            const resp = await nativeCall<StorageGovernanceResponse>("storage.getGovernance");
+            const resp = await queryCapability<StorageGovernanceResponse>("builtin.storage.governance.query");
             if (resp.storage_governance) {
                 setStorageGovernance(resp.storage_governance);
             }
@@ -391,7 +391,7 @@ export function useUiSettingsState() {
         setStorageBusy(true);
         setStorageError("");
         try {
-            await nativeCall<StorageGovernanceResponse>("storage.runGc", { approve, ignore });
+            await invokeCapability<StorageGovernanceResponse>("builtin.storage.gc.run", { approve, ignore });
             await refreshStorageGovernance();
             await loadUiSettings();
         } catch (e) {

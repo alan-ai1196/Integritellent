@@ -531,6 +531,22 @@ namespace aw
       {
         return BuildStorageGovernanceJson(settings);
       };
+      deps.build_storage_usage_json = [](const std::filesystem::path &appdata_dir)
+      {
+        return BuildStorageUsageJson(appdata_dir);
+      };
+      deps.get_effective_render_backend_from_command_line = []()
+      {
+        return GetEffectiveRenderBackendFromCommandLine();
+      };
+      deps.dx12_runtime_present = []()
+      {
+        return Dx12RuntimePresent();
+      };
+      deps.get_recommended_render_backend = []()
+      {
+        return GetRecommendedRenderBackend();
+      };
       deps.now_unix_ms = []()
       {
         return NowUnixMs();

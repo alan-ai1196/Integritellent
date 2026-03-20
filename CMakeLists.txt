@@ -183,6 +183,12 @@ add_executable(Integritellent WIN32
   src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc
   src/app/cef/plugin_registry_query.h
+  src/app/cef/ui_settings_query.cc
+  src/app/cef/ui_settings_query.h
+  src/app/cef/storage_governance_query.cc
+  src/app/cef/storage_governance_query.h
+  src/app/cef/storage_gc_command.cc
+  src/app/cef/storage_gc_command.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_env_handler.cc
@@ -289,6 +295,12 @@ add_executable(IntegritellentRunner
   src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc
   src/app/cef/plugin_registry_query.h
+  src/app/cef/ui_settings_query.cc
+  src/app/cef/ui_settings_query.h
+  src/app/cef/storage_governance_query.cc
+  src/app/cef/storage_governance_query.h
+  src/app/cef/storage_gc_command.cc
+  src/app/cef/storage_gc_command.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_handler_support.cc

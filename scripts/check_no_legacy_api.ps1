@@ -152,6 +152,7 @@ function Invoke-PatternSearchInPaths {
 
 $gatePatterns = @(
   '"app\.setUiSettings"',
+  '"app\.getUiSettings"',
   '"state\.getWorkbenchState"',
   '"tab\.[A-Za-z]+"',
   '"pane\.[A-Za-z]+"',
@@ -164,6 +165,8 @@ $gatePatterns = @(
   '"plugin\.settings\.get"',
   '"plugin\.settings\.set"',
   '"registry\.listPlugins"',
+  '"storage\.getGovernance"',
+  '"storage\.runGc"',
   '"desktop\.listTabs"',
   '"desktop\.reorderTabs"',
   '"desktop\.setActiveTab"',

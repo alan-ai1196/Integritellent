@@ -4875,6 +4875,9 @@ namespace aw::runner
 
       const auto builtin_query = registry.Find("builtin.workspace.query");
       const auto builtin_event_stream = registry.Find("builtin.event.stream.query");
+      const auto builtin_ui_settings_query = registry.Find("builtin.ui.settings.query");
+      const auto builtin_storage_governance_query = registry.Find("builtin.storage.governance.query");
+      const auto builtin_storage_gc_run = registry.Find("builtin.storage.gc.run");
       const auto builtin_ui_settings = registry.Find("builtin.ui.settings.update");
       const auto builtin_agent_state = registry.Find("builtin.agent.state.query");
       const auto builtin_agent_action = registry.Find("builtin.agent.action.apply");
@@ -4892,8 +4895,10 @@ namespace aw::runner
       const auto builtin_plugin_settings = registry.Find("builtin.plugin.settings.update");
       const auto builtin_snapshot = registry.Find("builtin.workspace.snapshot.create");
       const auto sample_capability = registry.Find("com.integritellent.sample.query");
-      if (!builtin_query || !builtin_event_stream || !builtin_ui_settings || !builtin_agent_state ||
-            !builtin_agent_action || !builtin_agent_replay || !builtin_agent_audit_config ||
+      if (!builtin_query || !builtin_event_stream || !builtin_ui_settings_query || !builtin_storage_governance_query ||
+            !builtin_storage_gc_run ||
+            !builtin_ui_settings || !builtin_agent_state ||
+              !builtin_agent_action || !builtin_agent_replay || !builtin_agent_audit_config ||
             !builtin_collab_discover || !builtin_collab_state || !builtin_collab_host || !builtin_collab_pair ||
             !builtin_collab_policy || !builtin_collab_env_access || !builtin_collab_event_push ||
             !builtin_plugin_registry || !builtin_plugin_command || !builtin_plugin_settings ||
@@ -4914,6 +4919,9 @@ namespace aw::runner
       lines.push_back("builtin_documentation_refs=ok");
       lines.push_back("builtin_examples_refs=ok");
       lines.push_back("builtin_event_stream_capability=" + builtin_event_stream->capability_id);
+      lines.push_back("builtin_ui_settings_query_capability=" + builtin_ui_settings_query->capability_id);
+      lines.push_back("builtin_storage_governance_query_capability=" + builtin_storage_governance_query->capability_id);
+      lines.push_back("builtin_storage_gc_run_capability=" + builtin_storage_gc_run->capability_id);
       lines.push_back("builtin_ui_settings_capability=" + builtin_ui_settings->capability_id);
       lines.push_back("builtin_agent_state_capability=" + builtin_agent_state->capability_id);
       lines.push_back("builtin_agent_action_capability=" + builtin_agent_action->capability_id);

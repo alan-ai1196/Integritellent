@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -32,6 +33,10 @@ namespace aw
     std::function<std::string(std::string)> normalize_render_backend;
     std::function<bool(const std::string &value)> is_valid_render_backend;
     std::function<nlohmann::json(const nlohmann::json &settings)> build_storage_governance_json;
+    std::function<nlohmann::json(const std::filesystem::path &appdata_dir)> build_storage_usage_json;
+    std::function<std::string()> get_effective_render_backend_from_command_line;
+    std::function<bool()> dx12_runtime_present;
+    std::function<std::string()> get_recommended_render_backend;
     std::function<int64_t()> now_unix_ms;
     std::function<std::shared_ptr<store::StoreWorker>()> get_store_worker;
     std::function<IpcResponse(store::StoreApi &api, const std::string &requested_workspace_id)>

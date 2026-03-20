@@ -6,6 +6,9 @@
 #include "app/cef/agent_state_query.h"
 #include "app/cef/event_stream_query.h"
 #include "app/cef/plugin_registry_query.h"
+#include "app/cef/storage_gc_command.h"
+#include "app/cef/storage_governance_query.h"
+#include "app/cef/ui_settings_query.h"
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -1118,6 +1121,112 @@ namespace aw
         return;
       }
 
+      if (capability_id == "builtin.ui.settings.query")
+      {
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        UiSettingsQueryDeps query_deps;
+        query_deps.load_ui_settings = deps.load_ui_settings;
+        query_deps.write_ui_settings = deps.write_ui_settings;
+        query_deps.normalize_render_backend = deps.normalize_render_backend;
+        query_deps.is_valid_render_backend = deps.is_valid_render_backend;
+        query_deps.build_storage_governance_json = deps.build_storage_governance_json;
+        query_deps.get_effective_render_backend_from_command_line = deps.get_effective_render_backend_from_command_line;
+        query_deps.dx12_runtime_present = deps.dx12_runtime_present;
+        query_deps.get_recommended_render_backend = deps.get_recommended_render_backend;
+        const auto response = BuildUiSettingsQueryResponse(query_deps);
+        if (!response.ok)
+        {
+          callback->Failure(response.error_code, response.error.c_str());
+          return;
+        }
+        nlohmann::json result_payload;
+        try
+        {
+          result_payload = util::ParseJsonOrThrow(response.payload);
+        }
+        catch (...)
+        {
+          callback->Failure(500, "capability.query: invalid ui settings response");
+          return;
+        }
+        SuccessEnvelope(callback,
+                        "query",
+                        "capability.query",
+                        nlohmann::json{
+                            {"ok", true},
+                            {"capability_id", capability_id},
+                            {"input", params.value("input", nlohmann::json::object())},
+                            {"result", result_payload},
+                        },
+                        nlohmann::json{{"capability_id", capability_id}},
+                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+                        nlohmann::json{
+                            {"source_method", "capability.query"},
+                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+                        },
+                        std::nullopt,
+                        std::nullopt,
+                        "qry");
+        return;
+      }
+
+      if (capability_id == "builtin.storage.governance.query")
+      {
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        StorageGovernanceQueryDeps query_deps;
+        query_deps.load_ui_settings = deps.load_ui_settings;
+        query_deps.build_storage_usage_json = deps.build_storage_usage_json;
+        const auto response = BuildStorageGovernanceQueryResponse(query_deps);
+        if (!response.ok)
+        {
+          callback->Failure(response.error_code, response.error.c_str());
+          return;
+        }
+        nlohmann::json result_payload;
+        try
+        {
+          result_payload = util::ParseJsonOrThrow(response.payload);
+        }
+        catch (...)
+        {
+          callback->Failure(500, "capability.query: invalid storage governance response");
+          return;
+        }
+        SuccessEnvelope(callback,
+                        "query",
+                        "capability.query",
+                        nlohmann::json{
+                            {"ok", true},
+                            {"capability_id", capability_id},
+                            {"input", params.value("input", nlohmann::json::object())},
+                            {"result", result_payload},
+                        },
+                        nlohmann::json{{"capability_id", capability_id}},
+                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+                        nlohmann::json{
+                            {"source_method", "capability.query"},
+                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+                        },
+                        std::nullopt,
+                        std::nullopt,
+                        "qry");
+        return;
+      }
+
       if (capability_id == "builtin.plugin.registry.query")
       {
         aw::engine::runtime::CapabilityRegistry registry;
@@ -1459,6 +1568,60 @@ namespace aw
           return true;
         }
         callback->Success(response.payload);
+        return true;
+      }
+      if (capability_id == "builtin.storage.gc.run")
+      {
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return true;
+        }
+        StorageGcCommandDeps command_deps;
+        command_deps.load_ui_settings = deps.load_ui_settings;
+        command_deps.write_ui_settings = deps.write_ui_settings;
+        command_deps.build_storage_usage_json = deps.build_storage_usage_json;
+        const auto input = params.value("input", nlohmann::json::object());
+        const auto response = BuildStorageGcCommandResponse(input, command_deps);
+        if (!response.ok)
+        {
+          callback->Failure(response.error_code, response.error.c_str());
+          return true;
+        }
+        nlohmann::json result_payload;
+        try
+        {
+          result_payload = util::ParseJsonOrThrow(response.payload);
+        }
+        catch (...)
+        {
+          callback->Failure(500, "capability.invoke: invalid storage gc response");
+          return true;
+        }
+        const auto command_envelope = aw::engine::contracts::MakeEnvelope(
+            "command",
+            "capability.invoke",
+            aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+            aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+            nlohmann::json{{"capability_id", capability_id}},
+            nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+            nlohmann::json{
+                {"ok", true},
+                {"capability_id", capability_id},
+                {"input", input},
+                {"result", result_payload},
+            },
+            nlohmann::json{
+                {"source_method", "capability.invoke"},
+                {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+            },
+            std::nullopt,
+            std::nullopt,
+            "cmd");
+        callback->Success(util::DumpCanonical(aw::engine::contracts::EnvelopeToJson(command_envelope)));
         return true;
       }
       HandleCapabilityInvoke(capability_id, params, callback, deps);
