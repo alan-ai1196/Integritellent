@@ -173,16 +173,14 @@ add_executable(Integritellent WIN32
   src/app/cef/ipc_workspace_handler.h
   src/app/cef/agent_state_query.cc
   src/app/cef/agent_state_query.h
-  src/app/cef/agent_event_query.cc
-  src/app/cef/agent_event_query.h
   src/app/cef/agent_action_command.cc
   src/app/cef/agent_action_command.h
   src/app/cef/agent_replay_command.cc
   src/app/cef/agent_replay_command.h
   src/app/cef/agent_audit_config_command.cc
   src/app/cef/agent_audit_config_command.h
-  src/app/cef/world_event_query.cc
-  src/app/cef/world_event_query.h
+  src/app/cef/event_stream_query.cc
+  src/app/cef/event_stream_query.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_env_handler.cc
@@ -279,16 +277,14 @@ add_executable(IntegritellentRunner
   src/app/live_browser_manager.h
   src/app/cef/agent_state_query.cc
   src/app/cef/agent_state_query.h
-  src/app/cef/agent_event_query.cc
-  src/app/cef/agent_event_query.h
   src/app/cef/agent_action_command.cc
   src/app/cef/agent_action_command.h
   src/app/cef/agent_replay_command.cc
   src/app/cef/agent_replay_command.h
   src/app/cef/agent_audit_config_command.cc
   src/app/cef/agent_audit_config_command.h
-  src/app/cef/world_event_query.cc
-  src/app/cef/world_event_query.h
+  src/app/cef/event_stream_query.cc
+  src/app/cef/event_stream_query.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_handler_support.cc

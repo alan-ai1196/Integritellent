@@ -22,9 +22,8 @@ Replacement runtime entry names:
 
 - `world.state.query`
 - `world.action.apply`
-- `capability.query` with `builtin.world.events.query`
+- `capability.query` with `builtin.event.stream.query`
 - `capability.query` with `builtin.agent.state.query`
-- `capability.query` with `builtin.agent.events.query`
 - `capability.invoke` with `builtin.agent.action.apply`
 - `capability.invoke` with `builtin.agent.actions.replay`
 - `capability.invoke` with `builtin.agent.audit.configure`

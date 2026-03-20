@@ -26,10 +26,8 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/app/cef/ipc_desktop_graph_handler.cc`
   - Still exposes `vnext.*` as shell-specific method names instead of a shared envelope surface.
   - Still serializes `contract_version` and `correlation_id` ad hoc.
-- `src/app/cef/agent_event_query.cc`
-  - Still emits a specialized `agent.events` query envelope instead of a single capability-plane subscription/event surface.
-- `src/app/cef/world_event_query.cc`
-  - Now carries world event polling through a capability-backed query path, but the runtime still keeps a separate world-vs-agent event stream split instead of one unified subscription surface.
+- `src/app/cef/event_stream_query.cc`
+  - Now centralizes the unified runtime event stream query path; remaining work is about richer filters/policy, not separate world-vs-agent subscription families.
 - `src/app/cef/ipc_snapshot_handler.cc`
   - Still exposes `desktop.*` snapshot method names, preserving shell-era contracts.
 - `src/app/cef/ipc_workspace_handler.cc`
@@ -92,7 +90,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 #### Parallel subscription and contract families still active
 
 - `src/app/cef/ipc_capability_handler.cc`
-  - Owns the remaining world/agent/collab capability entrypoints, but the runtime still has specialized world-vs-agent polling families instead of a single event subscription surface
+  - Owns the remaining world/agent/collab capability entrypoints, with one unified runtime event subscription surface.
 - `src/app/cef/ipc_settings_plugin_storage_handler.cc`
   - plugin registry discovery remains in `registry.listPlugins`, while plugin settings writes now flow through `capability.invoke`
 - `src/app/cef/ipc_snapshot_handler.cc`

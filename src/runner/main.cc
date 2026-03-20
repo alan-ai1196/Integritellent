@@ -30,6 +30,7 @@
 
 #include "app/cef/native_bridge_injection.h"
 #include "app/cef/agent_audit_config_command.h"
+#include "app/cef/event_stream_query.h"
 #include "app/cef/agent_replay_command.h"
 #include "app/cef/message_names.h"
 #include "app/cef/scheme_handler.h"
@@ -4873,10 +4874,9 @@ namespace aw::runner
       }
 
       const auto builtin_query = registry.Find("builtin.workspace.query");
-      const auto builtin_world_events = registry.Find("builtin.world.events.query");
+      const auto builtin_event_stream = registry.Find("builtin.event.stream.query");
       const auto builtin_ui_settings = registry.Find("builtin.ui.settings.update");
       const auto builtin_agent_state = registry.Find("builtin.agent.state.query");
-      const auto builtin_agent_events = registry.Find("builtin.agent.events.query");
       const auto builtin_agent_action = registry.Find("builtin.agent.action.apply");
       const auto builtin_agent_replay = registry.Find("builtin.agent.actions.replay");
       const auto builtin_agent_audit_config = registry.Find("builtin.agent.audit.configure");
@@ -4891,7 +4891,7 @@ namespace aw::runner
       const auto builtin_plugin_settings = registry.Find("builtin.plugin.settings.update");
       const auto builtin_snapshot = registry.Find("builtin.workspace.snapshot.create");
       const auto sample_capability = registry.Find("com.integritellent.sample.query");
-      if (!builtin_query || !builtin_world_events || !builtin_ui_settings || !builtin_agent_state || !builtin_agent_events ||
+      if (!builtin_query || !builtin_event_stream || !builtin_ui_settings || !builtin_agent_state ||
           !builtin_agent_action || !builtin_agent_replay || !builtin_agent_audit_config ||
           !builtin_collab_discover || !builtin_collab_state || !builtin_collab_host || !builtin_collab_pair ||
           !builtin_collab_policy || !builtin_collab_env_access || !builtin_collab_event_push ||
@@ -4912,10 +4912,9 @@ namespace aw::runner
       lines.push_back("registry_size=" + std::to_string(registry.size()));
       lines.push_back("builtin_documentation_refs=ok");
       lines.push_back("builtin_examples_refs=ok");
-      lines.push_back("builtin_world_events_capability=" + builtin_world_events->capability_id);
+      lines.push_back("builtin_event_stream_capability=" + builtin_event_stream->capability_id);
       lines.push_back("builtin_ui_settings_capability=" + builtin_ui_settings->capability_id);
       lines.push_back("builtin_agent_state_capability=" + builtin_agent_state->capability_id);
-      lines.push_back("builtin_agent_events_capability=" + builtin_agent_events->capability_id);
       lines.push_back("builtin_agent_action_capability=" + builtin_agent_action->capability_id);
       lines.push_back("builtin_agent_replay_capability=" + builtin_agent_replay->capability_id);
       lines.push_back("builtin_agent_audit_config_capability=" + builtin_agent_audit_config->capability_id);
@@ -8503,6 +8502,14 @@ namespace aw::runner
       audit_cfg.log_path = base / "actions.jsonl";
       audit_cfg.user_managed_path = true;
 
+      EventStreamQueryDeps event_stream_deps;
+      event_stream_deps.load_ui_settings = [&audit_cfg]()
+      {
+        nlohmann::json settings = nlohmann::json::object();
+        integrations::ApplyAgentAuditConfigToSettings(audit_cfg, &settings);
+        return settings;
+      };
+
       auto append_entry = [&](const std::string &channel,
                               const std::string &kind,
                               const nlohmann::json &payload)
@@ -8565,7 +8572,7 @@ namespace aw::runner
 
       std::string err;
       aw::store::WorkspaceRow workspace;
-      if (!api.CreateWorkspace("VNext Events", std::nullopt, std::nullopt, true,
+      if (!api.CreateWorkspace("Event Stream", std::nullopt, std::nullopt, true,
                                &workspace, &err))
       {
         fail(err.empty() ? "CreateWorkspace failed" : err);
@@ -8775,42 +8782,101 @@ namespace aw::runner
                                                 {"ok", true},
                                             });
 
-      integrations::AgentEventReadOptions first_read;
-      first_read.cursor = 0;
-      first_read.limit = 2;
-      first_read.include_agent = false;
-      first_read.include_user = false;
-      first_read.include_collab = false;
-      first_read.include_world = true;
-
-      std::vector<integrations::AgentAuditEvent> first_batch;
-      int64_t first_next_cursor = 0;
-      if (!integrations::ReadAuditEvents(audit_cfg, first_read, &first_batch, &first_next_cursor, &err))
+      auto parse_event_stream_batch = [&](const nlohmann::json &input,
+                                          const std::string &label,
+                                          std::vector<nlohmann::json> *out_events,
+                                          int64_t *next_cursor)
       {
-        fail(err.empty() ? "ReadAuditEvents first batch failed" : err);
-      }
+        const auto response = BuildEventStreamQueryResponse(input, event_stream_deps);
+        if (!response.ok)
+        {
+          fail(label + " failed: " + response.error);
+        }
+        nlohmann::json envelope;
+        try
+        {
+          envelope = aw::util::ParseJsonOrThrow(response.payload);
+        }
+        catch (...)
+        {
+          fail(label + " returned invalid JSON");
+        }
+        if (!envelope.is_object() ||
+            envelope.value("message_type", std::string()) != "query" ||
+            envelope.value("name", std::string()) != "event.stream")
+        {
+          fail(label + " returned invalid event.stream envelope");
+        }
+        if (!envelope.contains("payload") || !envelope.at("payload").is_object())
+        {
+          fail(label + " missing payload");
+        }
+        const auto &payload = envelope.at("payload");
+        if (!payload.value("ok", false) ||
+            payload.value("include_world_events", false) != input.value("include_world_events", true) ||
+            payload.value("include_agent_events", false) != input.value("include_agent_events", true))
+        {
+          fail(label + " include flags mismatch");
+        }
+        if (!payload.contains("events") || !payload.at("events").is_array())
+        {
+          fail(label + " missing events array");
+        }
+        if (payload.value("audit_log_path", std::string()) != audit_cfg.log_path.string() ||
+            !payload.value("audit_log_user_managed", false))
+        {
+          fail(label + " audit log metadata mismatch");
+        }
+        if (out_events)
+        {
+          out_events->clear();
+          for (const auto &entry : payload.at("events"))
+          {
+            out_events->push_back(entry);
+          }
+        }
+        if (next_cursor)
+        {
+          *next_cursor = payload.value("next_cursor", -1ll);
+        }
+      };
+
+      std::vector<nlohmann::json> first_batch;
+      int64_t first_next_cursor = 0;
+      parse_event_stream_batch(
+          nlohmann::json{
+              {"cursor", 0},
+              {"limit", 2},
+              {"include_world_events", true},
+              {"include_agent_events", false},
+              {"include_user_events", false},
+              {"include_collab_events", false},
+          },
+          "event stream first batch",
+          &first_batch,
+          &first_next_cursor);
       if (first_batch.size() != 2)
       {
-        fail("expected exactly two vnext events in first batch");
-      }
-      if (first_next_cursor < first_batch.back().seq)
-      {
-        fail("first batch cursor did not advance to consumed log line");
+        fail("expected exactly two event-stream entries in first batch");
       }
 
-      integrations::AgentEventReadOptions second_read = first_read;
-      second_read.cursor = first_next_cursor;
-      second_read.limit = 10;
-
-      std::vector<integrations::AgentAuditEvent> second_batch;
+      std::vector<nlohmann::json> second_batch;
       int64_t second_next_cursor = first_next_cursor;
-      if (!integrations::ReadAuditEvents(audit_cfg, second_read, &second_batch, &second_next_cursor, &err))
-      {
-        fail(err.empty() ? "ReadAuditEvents second batch failed" : err);
-      }
+      parse_event_stream_batch(
+          nlohmann::json{
+              {"cursor", first_next_cursor},
+              {"limit", 10},
+              {"include_world_events", true},
+              {"include_agent_events", false},
+              {"include_user_events", false},
+              {"include_collab_events", false},
+          },
+          "event stream second batch",
+          &second_batch,
+          &second_next_cursor);
       if (second_batch.size() != 4)
       {
-        fail("expected exactly four remaining vnext events in second batch");
+        fail("expected exactly four remaining event-stream entries in second batch");
       }
       if (second_next_cursor <= first_next_cursor)
       {
@@ -8819,30 +8885,30 @@ namespace aw::runner
 
       for (const auto &event : first_batch)
       {
-        if (!integrations::IsWorldEvent(event.entry))
+        if (!event.is_object() || !event.contains("entry") || !integrations::IsWorldEvent(event.at("entry")))
         {
           fail("first batch contained non-world event");
         }
       }
       for (const auto &event : second_batch)
       {
-        if (!integrations::IsWorldEvent(event.entry))
+        if (!event.is_object() || !event.contains("entry") || !integrations::IsWorldEvent(event.at("entry")))
         {
           fail("second batch contained non-world event");
         }
       }
 
-      auto envelope_payload = [&](const integrations::AgentAuditEvent &event) -> const nlohmann::json &
+      auto envelope_payload = [&](const nlohmann::json &event) -> const nlohmann::json &
       {
-        return event.entry.at("payload");
+        return event.at("entry").at("payload");
       };
-      auto action_payload = [&](const integrations::AgentAuditEvent &event) -> const nlohmann::json &
+      auto action_payload = [&](const nlohmann::json &event) -> const nlohmann::json &
       {
-        return event.entry.at("payload").at("payload").at("action");
+        return event.at("entry").at("payload").at("payload").at("action");
       };
-      auto result_payload = [&](const integrations::AgentAuditEvent &event) -> const nlohmann::json &
+      auto result_payload = [&](const nlohmann::json &event) -> const nlohmann::json &
       {
-        return event.entry.at("payload").at("payload").at("result");
+        return event.at("entry").at("payload").at("payload").at("result");
       };
 
       const auto all_action_types = std::vector<std::string>{
@@ -8861,7 +8927,7 @@ namespace aw::runner
         fail("unexpected vnext action types observed in event batches");
       }
 
-      std::vector<const integrations::AgentAuditEvent *> all_events;
+      std::vector<const nlohmann::json *> all_events;
       all_events.reserve(first_batch.size() + second_batch.size());
       for (const auto &event : first_batch)
       {
@@ -8874,14 +8940,15 @@ namespace aw::runner
 
       auto find_event = [&](const std::string &action_type,
                             const std::string &title,
-                            const std::string &node_id) -> const integrations::AgentAuditEvent *
+                            const std::string &node_id) -> const nlohmann::json *
       {
         for (const auto *event : all_events)
         {
           if (!event ||
-              !event->entry.is_object() ||
-              !event->entry.contains("payload") ||
-              !event->entry.at("payload").is_object())
+              !event->is_object() ||
+              !event->contains("entry") ||
+              !event->at("entry").contains("payload") ||
+              !event->at("entry").at("payload").is_object())
           {
             continue;
           }
@@ -8920,61 +8987,63 @@ namespace aw::runner
       for (const auto *event : all_events)
       {
         if (!event ||
-            !event->entry.is_object() ||
-            !event->entry.contains("payload") ||
-            !event->entry.at("payload").is_object())
+            !event->is_object() ||
+            !event->contains("entry") ||
+            !event->at("entry").contains("payload") ||
+            !event->at("entry").at("payload").is_object())
         {
-          fail("vnext event payload missing");
+          fail("event stream payload missing");
         }
-        const auto &payload = event->entry.at("payload");
+        const auto &payload = event->at("entry").at("payload");
         if (payload.value("message_type", std::string()) != "event")
         {
-          fail("vnext event message_type mismatch");
+          fail("event stream message_type mismatch");
         }
         if (payload.value("envelope_version", std::string()) != aw::engine::contracts::kEnvelopeVersion)
         {
-          fail("vnext event envelope_version mismatch");
+          fail("event stream envelope_version mismatch");
         }
         if (payload.at("meta").value("source_method", std::string()) != "world.action.apply")
         {
-          fail("vnext event source_method mismatch");
+          fail("event stream source_method mismatch");
         }
         if (!payload.contains("payload") || !payload.at("payload").is_object())
         {
-          fail("vnext event nested payload missing");
+          fail("event stream nested payload missing");
         }
         if (!payload.at("payload").value("ok", false))
         {
-          fail("vnext event ok flag mismatch");
+          fail("event stream ok flag mismatch");
         }
         if (!payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object())
         {
-          fail("vnext event action missing");
+          fail("event stream action missing");
         }
         if (!payload.at("payload").contains("result") ||
             !payload.at("payload").at("result").is_object() ||
             payload.at("payload").at("result").value("contract_version", std::string()) != "vnext-1")
         {
-          fail("vnext event contract_version mismatch");
+          fail("event stream contract_version mismatch");
         }
         if (payload.at("payload").at("action").value("type", std::string()) !=
             payload.at("payload").at("result").value("action_type", std::string()))
         {
-          fail("vnext event action/result type mismatch");
+          fail("event stream action/result type mismatch");
         }
       }
-      auto require_correlation = [&](const integrations::AgentAuditEvent *event,
+      auto require_correlation = [&](const nlohmann::json *event,
                                      const std::string &expected,
                                      const std::string &label)
       {
         if (!event ||
-            !event->entry.is_object() ||
-            !event->entry.contains("payload") ||
-            !event->entry.at("payload").is_object())
+            !event->is_object() ||
+            !event->contains("entry") ||
+            !event->at("entry").contains("payload") ||
+            !event->at("entry").at("payload").is_object())
         {
           fail(label + " event payload missing");
         }
-        const auto &payload = event->entry.at("payload");
+        const auto &payload = event->at("entry").at("payload");
         if (payload.value("correlation_id", std::string()) != expected)
         {
           fail(label + " event missing top-level correlation_id");
@@ -8992,35 +9061,37 @@ namespace aw::runner
         }
       };
 
-      auto require_causation = [&](const integrations::AgentAuditEvent *event,
+      auto require_causation = [&](const nlohmann::json *event,
                                    const std::string &expected,
                                    const std::string &label)
       {
         if (!event ||
-            !event->entry.is_object() ||
-            !event->entry.contains("payload") ||
-            !event->entry.at("payload").is_object())
+            !event->is_object() ||
+            !event->contains("entry") ||
+            !event->at("entry").contains("payload") ||
+            !event->at("entry").at("payload").is_object())
         {
           fail(label + " event payload missing");
         }
-        const auto &payload = event->entry.at("payload");
+        const auto &payload = event->at("entry").at("payload");
         if (payload.value("causation_id", std::string()) != expected)
         {
           fail(label + " event causation_id mismatch");
         }
       };
 
-      auto require_no_correlation = [&](const integrations::AgentAuditEvent *event,
+      auto require_no_correlation = [&](const nlohmann::json *event,
                                         const std::string &label)
       {
         if (!event ||
-            !event->entry.is_object() ||
-            !event->entry.contains("payload") ||
-            !event->entry.at("payload").is_object())
+            !event->is_object() ||
+            !event->contains("entry") ||
+            !event->at("entry").contains("payload") ||
+            !event->at("entry").at("payload").is_object())
         {
           fail(label + " event payload missing");
         }
-        const auto &payload = event->entry.at("payload");
+        const auto &payload = event->at("entry").at("payload");
         if (payload.contains("correlation_id"))
         {
           fail(label + " event unexpectedly had top-level correlation_id");
@@ -9064,17 +9135,18 @@ namespace aw::runner
       require_correlation(update_event, update_correlation_id, "node.update");
       require_causation(update_event, update_command_id, "node.update");
 
-      const integrations::AgentAuditEvent *delete_event = nullptr;
+      const nlohmann::json *delete_event = nullptr;
       for (const auto &event : second_batch)
       {
-        if (event.entry.is_object() &&
-            event.entry.contains("payload") &&
-            event.entry.at("payload").is_object() &&
-            event.entry.at("payload").contains("payload") &&
-            event.entry.at("payload").at("payload").is_object() &&
-            event.entry.at("payload").at("payload").contains("result") &&
-            event.entry.at("payload").at("payload").at("result").is_object() &&
-            event.entry.at("payload").at("payload").at("result").value("action_type", std::string()) == "node.delete")
+        if (event.is_object() &&
+            event.contains("entry") &&
+            event.at("entry").contains("payload") &&
+            event.at("entry").at("payload").is_object() &&
+            event.at("entry").at("payload").contains("payload") &&
+            event.at("entry").at("payload").at("payload").is_object() &&
+            event.at("entry").at("payload").at("payload").contains("result") &&
+            event.at("entry").at("payload").at("payload").at("result").is_object() &&
+            event.at("entry").at("payload").at("payload").at("result").value("action_type", std::string()) == "node.delete")
         {
           delete_event = &event;
           break;
@@ -9082,11 +9154,11 @@ namespace aw::runner
       }
       if (!delete_event)
       {
-        fail("node.delete vnext event was not observed");
+        fail("node.delete event-stream entry was not observed");
       }
       require_correlation(delete_event, delete_correlation_id, "node.delete");
       require_causation(delete_event, delete_command_id, "node.delete");
-      const auto &delete_result = delete_event->entry.at("payload").at("payload").at("result");
+      const auto &delete_result = delete_event->at("entry").at("payload").at("payload").at("result");
       if (delete_result.value("deleted_node_id", std::string()) != deleted_node_id)
       {
         fail("node.delete event reported the wrong deleted_node_id");

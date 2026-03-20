@@ -2,10 +2,9 @@
 
 #include "app/cef/agent_action_command.h"
 #include "app/cef/agent_audit_config_command.h"
-#include "app/cef/agent_event_query.h"
 #include "app/cef/agent_replay_command.h"
 #include "app/cef/agent_state_query.h"
-#include "app/cef/world_event_query.h"
+#include "app/cef/event_stream_query.h"
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -972,7 +971,7 @@ namespace aw
                                      IpcAsyncDeps async_deps,
                                      const CapabilityHandlerDeps &deps)
     {
-      if (capability_id == "builtin.world.events.query")
+      if (capability_id == "builtin.event.stream.query")
       {
         aw::engine::runtime::CapabilityRegistry registry;
         aw::engine::contracts::CapabilityDescriptor descriptor;
@@ -984,11 +983,13 @@ namespace aw
         }
         const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
         const auto input = params.value("input", nlohmann::json::object());
-        const int64_t cursor = std::max<int64_t>(0, input.value("cursor", 0ll));
-        const int limit = input.value("limit", 100);
-        auto future = std::async(std::launch::async, [cursor, limit, input, descriptor_json]()
+        auto future = std::async(std::launch::async, [deps, input, descriptor_json]()
                                  {
-          const auto response = BuildWorldEventsQueryResponse(cursor, limit);
+          EventStreamQueryDeps query_deps;
+          query_deps.load_ui_settings = [deps]() {
+            return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object();
+          };
+          const auto response = BuildEventStreamQueryResponse(input, query_deps);
           if (!response.ok)
           {
             return response;
@@ -1010,11 +1011,11 @@ namespace aw
               "capability.query",
               aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
               aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
-              nlohmann::json{{"capability_id", "builtin.world.events.query"}},
-              nlohmann::json{{"entity_type", "capability"}, {"entity_id", "builtin.world.events.query"}},
+              nlohmann::json{{"capability_id", "builtin.event.stream.query"}},
+              nlohmann::json{{"entity_type", "capability"}, {"entity_id", "builtin.event.stream.query"}},
               nlohmann::json{
                   {"ok", true},
-                  {"capability_id", "builtin.world.events.query"},
+                  {"capability_id", "builtin.event.stream.query"},
                   {"input", input},
                   {"result", result_payload},
               },
@@ -1103,86 +1104,6 @@ namespace aw
                   {"input", input},
                   {"result", result_payload},
                   {"result_meta", result_meta},
-              },
-              nlohmann::json{
-                  {"source_method", "capability.query"},
-                  {"descriptor", descriptor_json},
-              },
-              std::nullopt,
-              std::nullopt,
-              "qry");
-          return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_query_envelope)); });
-        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-        return;
-      }
-
-      if (capability_id == "builtin.agent.events.query")
-      {
-        aw::engine::runtime::CapabilityRegistry registry;
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
-        {
-          callback->Failure(404, resolve_err.c_str());
-          return;
-        }
-        const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
-        const auto input = params.value("input", nlohmann::json::object());
-        const int64_t cursor = std::max<int64_t>(0, input.value("cursor", 0ll));
-        const int limit = input.value("limit", 100);
-        const bool has_include_user = input.contains("include_user_events");
-        const bool has_include_collab = input.contains("include_collab_events");
-        const bool include_user_override = input.value("include_user_events", false);
-        const bool include_collab_override = input.value("include_collab_events", false);
-        auto future = std::async(std::launch::async, [deps,
-                                                      input,
-                                                      descriptor_json,
-                                                      cursor,
-                                                      limit,
-                                                      has_include_user,
-                                                      has_include_collab,
-                                                      include_user_override,
-                                                      include_collab_override]()
-                                 {
-          AgentEventQueryDeps query_deps;
-          query_deps.load_ui_settings = [deps]() {
-            return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object();
-          };
-          auto response = BuildAgentEventsQueryResponse(cursor,
-                                                        limit,
-                                                        has_include_user,
-                                                        has_include_collab,
-                                                        include_user_override,
-                                                        include_collab_override,
-                                                        query_deps);
-          if (!response.ok)
-          {
-            return response;
-          }
-          nlohmann::json envelope_json;
-          try
-          {
-            envelope_json = util::ParseJsonOrThrow(response.payload);
-          }
-          catch (...)
-          {
-            return ErrorResponse(500, "capability.query: invalid agent events envelope");
-          }
-          const auto result_payload = envelope_json.contains("payload") && envelope_json.at("payload").is_object()
-                                          ? envelope_json.at("payload")
-                                          : nlohmann::json::object();
-          const auto capability_query_envelope = aw::engine::contracts::MakeEnvelope(
-              "query",
-              "capability.query",
-              aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
-              aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
-              nlohmann::json{{"capability_id", "builtin.agent.events.query"}},
-              nlohmann::json{{"entity_type", "capability"}, {"entity_id", "builtin.agent.events.query"}},
-              nlohmann::json{
-                  {"ok", true},
-                  {"capability_id", "builtin.agent.events.query"},
-                  {"input", input},
-                  {"result", result_payload},
               },
               nlohmann::json{
                   {"source_method", "capability.query"},

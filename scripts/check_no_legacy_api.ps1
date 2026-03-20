@@ -180,6 +180,8 @@ $gatePatterns = @(
   '"agent\.events\.poll"',
   '"agent\.replayActions"',
   '"agent\.configureAudit"',
+  '"builtin\.agent\.events\.query"',
+  '"builtin\.world\.events\.query"',
   '"collab\.hostStart"',
   '"collab\.lanDiscover"',
   '"collab\.pair"',

@@ -104,7 +104,7 @@ test("queryCapability unwraps query envelope result", async () => {
           message_type: "query",
           payload: {
             ok: true,
-            capability_id: "builtin.agent.events.query",
+            capability_id: "builtin.event.stream.query",
             result: {
               next_cursor: 42,
               events: [],
@@ -117,19 +117,23 @@ test("queryCapability unwraps query envelope result", async () => {
     clearTimeout: globalThis.clearTimeout,
   });
 
-  const result = await queryCapability("builtin.agent.events.query", {
+  const result = await queryCapability("builtin.event.stream.query", {
     cursor: 12,
     limit: 50,
+    include_world_events: false,
+    include_agent_events: true,
   });
 
   assert.deepEqual(invocations, [
     {
       method: "capability.query",
       params: {
-        capability_id: "builtin.agent.events.query",
+        capability_id: "builtin.event.stream.query",
         input: {
           cursor: 12,
           limit: 50,
+          include_world_events: false,
+          include_agent_events: true,
         },
       },
     },
@@ -151,7 +155,7 @@ test("listCapabilities returns registry descriptors", async () => {
           ok: true,
           capabilities: [
             { capability_id: "builtin.agent.state.query" },
-            { capability_id: "builtin.agent.events.query" },
+            { capability_id: "builtin.event.stream.query" },
           ],
         };
       },
@@ -170,7 +174,7 @@ test("listCapabilities returns registry descriptors", async () => {
   ]);
   assert.deepEqual(result, [
     { capability_id: "builtin.agent.state.query" },
-    { capability_id: "builtin.agent.events.query" },
+    { capability_id: "builtin.event.stream.query" },
   ]);
 });
 

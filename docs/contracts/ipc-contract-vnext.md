@@ -68,9 +68,8 @@ Active agent command/query execution now flows through capability-plane surfaces
 
 Current builtin invocation coverage includes:
 
-- `builtin.world.events.query`
+- `builtin.event.stream.query`
 - `builtin.agent.state.query`
-- `builtin.agent.events.query`
 - `builtin.agent.actions.replay`
 - `builtin.agent.audit.configure`
 - `builtin.collab.peer.discover.query`

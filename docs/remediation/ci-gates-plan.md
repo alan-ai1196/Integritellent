@@ -59,7 +59,7 @@ Status: partial.
 
 Current baseline:
 - `vnext.subscribeEvents` is no longer a poll stub and is backed by `actions.jsonl` cursor polling
-- runner now has a dedicated `--vnext-events-selfcheck` to verify vnext event filtering, cursor progression, envelope coherence (`ok`, `source_method`, action/result type match), `contract_version`, optional `correlation_id` behavior, and `node.delete` payload shape
+- runner now has a dedicated `--world-events-selfcheck` to verify unified event-stream filtering, cursor progression, envelope coherence (`ok`, `source_method`, action/result type match), `contract_version`, optional `correlation_id` behavior, and `node.delete` payload shape
 - runner now has a dedicated `--vnext-state-selfcheck` to verify migrated `vnext.getState` / `agent.getState` envelopes, including `contract_version`, graph payload counts, folder-item projection, legacy mapping presence, full empty-workspace shape, shared workspace selection precedence (including explicit missing requests, no-default first-workspace fallback, and persisted `last_workspace_id` even without a default workspace), empty/non-string/malformed/dangling `ui_settings.json` fallback behavior, `agent.state_read` audit override semantics (including stable empty-state audit payloads), and agent-only query metadata
 - that shared workspace-selection coverage now also includes a populated-workspace explicit missing `ui_settings.json` path, asserting both endpoints still fall back to the default workspace when one exists
 - that populated workspace-selection coverage now also includes the missing-request-over-missing-settings-path branch, asserting both endpoints still fall back to the default workspace when both the explicit request and settings path fail to resolve a selection
@@ -141,7 +141,7 @@ Current baseline:
 - empty `agent.state_read` audit coverage now also exercises the missing-request-over-malformed path, asserting the same stable null/zero payload is logged when both the explicit request and malformed settings fail to resolve in an empty database
 - empty `agent.state_read` audit coverage also now verifies explicit `audit_read=false` still suppresses emission for empty reads even when empty-read auditing is enabled by default
 - empty `agent.state_read` audit coverage also now verifies explicit `audit_read=true` still opt-ins empty reads to the same stable null/zero payload when empty-read auditing is disabled by default
-- CI runs the vnext events selfcheck and uploads its artifacts on failure
+- CI runs the world events selfcheck and uploads its artifacts on failure
 
 Plan:
 - validate allowed method families and envelope shape
