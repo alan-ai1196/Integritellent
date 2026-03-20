@@ -34,6 +34,8 @@ namespace aw
     std::function<nlohmann::json(const nlohmann::json &settings)> build_storage_governance_json;
     std::function<int64_t()> now_unix_ms;
     std::function<std::shared_ptr<store::StoreWorker>()> get_store_worker;
+    std::function<IpcResponse(store::StoreApi &api, const std::string &requested_workspace_id)>
+        build_world_state_response;
     std::function<IpcResponse(store::StoreApi &api, const nlohmann::json &action)>
         apply_world_action;
     std::function<void(const std::string &kind,

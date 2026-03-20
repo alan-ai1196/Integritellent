@@ -1,6 +1,7 @@
 #include "app/cef/ipc_capability_handler.h"
 
 #include "app/cef/agent_action_command.h"
+#include "app/cef/agent_state_query.h"
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -960,6 +961,101 @@ namespace aw
           util::DumpCanonical(aw::engine::contracts::EnvelopeToJson(command_envelope)));
     }
 
+    void HandleCapabilityQueryInvoke(const std::string &capability_id,
+                                     const nlohmann::json &params,
+                                     CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                                     IpcAsyncDeps async_deps,
+                                     const CapabilityHandlerDeps &deps)
+    {
+      if (capability_id == "builtin.agent.state.query")
+      {
+        auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
+        if (!worker)
+        {
+          callback->Failure(409, "store worker not ready");
+          return;
+        }
+        aw::engine::runtime::CapabilityRegistry registry;
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        std::string resolve_err;
+        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        {
+          callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
+        const auto input = params.value("input", nlohmann::json::object());
+        const auto requested_workspace_id = input.value("workspace_id", std::string());
+        const bool requested_audit_read = input.value("audit_read", false);
+        const bool has_requested_audit_read = input.contains("audit_read");
+        auto future = worker->Post([deps,
+                                    input,
+                                    descriptor_json,
+                                    requested_workspace_id,
+                                    requested_audit_read,
+                                    has_requested_audit_read](aw::store::StoreApi &api)
+                                   {
+          AgentStateQueryDeps query_deps;
+          query_deps.build_world_state_response = deps.build_world_state_response;
+          query_deps.load_ui_settings = [deps]() {
+            return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object();
+          };
+          query_deps.append_agent_audit = deps.append_agent_audit;
+          auto response = BuildAgentStateQueryResponse(api,
+                                                       requested_workspace_id,
+                                                       has_requested_audit_read,
+                                                       requested_audit_read,
+                                                       query_deps);
+          if (!response.ok)
+          {
+            return response;
+          }
+
+          nlohmann::json envelope_json;
+          try
+          {
+            envelope_json = util::ParseJsonOrThrow(response.payload);
+          }
+          catch (...)
+          {
+            return ErrorResponse(500, "capability.query: invalid agent state envelope");
+          }
+
+          const auto result_payload = envelope_json.contains("payload") && envelope_json.at("payload").is_object()
+                                          ? envelope_json.at("payload")
+                                          : nlohmann::json::object();
+          const auto result_meta = envelope_json.contains("meta") && envelope_json.at("meta").is_object()
+                                       ? envelope_json.at("meta")
+                                       : nlohmann::json::object();
+          const auto capability_query_envelope = aw::engine::contracts::MakeEnvelope(
+              "query",
+              "capability.query",
+              aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+              aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+              nlohmann::json{{"capability_id", "builtin.agent.state.query"}},
+              nlohmann::json{{"entity_type", "capability"}, {"entity_id", "builtin.agent.state.query"}},
+              nlohmann::json{
+                  {"ok", true},
+                  {"capability_id", "builtin.agent.state.query"},
+                  {"input", input},
+                  {"result", result_payload},
+                  {"result_meta", result_meta},
+              },
+              nlohmann::json{
+                  {"source_method", "capability.query"},
+                  {"descriptor", descriptor_json},
+              },
+              std::nullopt,
+              std::nullopt,
+              "qry");
+          return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_query_envelope)); });
+        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
+        return;
+      }
+
+      callback->Failure(501, "capability.query not implemented for capability");
+    }
+
   } // namespace
 
   bool HandleCapabilityQuery(const std::string &method,
@@ -1122,6 +1218,23 @@ namespace aw
         return true;
       }
       HandleCapabilityInvoke(capability_id, params, callback, deps);
+      return true;
+    }
+
+    if (method == "capability.query")
+    {
+      const auto capability_id = params.value("capability_id", "");
+      if (capability_id.empty())
+      {
+        callback->Failure(400, "capability.query: missing capability_id");
+        return true;
+      }
+      if (params.contains("input") && !params.at("input").is_object())
+      {
+        callback->Failure(400, "capability.query: input must be object");
+        return true;
+      }
+      HandleCapabilityQueryInvoke(capability_id, params, callback, std::move(async_deps), deps);
       return true;
     }
 
