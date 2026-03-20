@@ -35,19 +35,6 @@ The command envelope `payload` contains:
 
 Successful writes emit `world.action` audit/event entries through the shared envelope contract, and the emitted event `causation_id` points back to the command envelope `message_id`.
 
-## World event polling
-
-- `world.events.poll`
-
-Returns a query envelope whose `payload` contains:
-
-- `ok`
-- `subscription_id`
-- `mode`
-- `cursor`
-- `next_cursor`
-- `events`
-
 ## Agent surfaces retained
 
 No direct `agent.*` execution entrypoints remain in the active runtime contract summary.
@@ -81,6 +68,7 @@ Active agent command/query execution now flows through capability-plane surfaces
 
 Current builtin invocation coverage includes:
 
+- `builtin.world.events.query`
 - `builtin.agent.state.query`
 - `builtin.agent.events.query`
 - `builtin.agent.actions.replay`

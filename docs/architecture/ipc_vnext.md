@@ -11,6 +11,7 @@ Removed runtime entry names:
 - `vnext.getState`
 - `vnext.applyAction`
 - `vnext.subscribeEvents`
+- `world.events.poll`
 - `agent.getState`
 - `agent.applyAction`
 - `agent.subscribeEvents`
@@ -21,7 +22,7 @@ Replacement runtime entry names:
 
 - `world.state.query`
 - `world.action.apply`
-- `world.events.poll`
+- `capability.query` with `builtin.world.events.query`
 - `capability.query` with `builtin.agent.state.query`
 - `capability.query` with `builtin.agent.events.query`
 - `capability.invoke` with `builtin.agent.action.apply`

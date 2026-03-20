@@ -174,6 +174,7 @@ $gatePatterns = @(
   '"agent\.getState"',
   '"agent\.applyAction"',
   '"agent\.subscribeEvents"',
+  '"world\.events\.poll"',
   '"agent\.state\.query"',
   '"agent\.action\.apply"',
   '"agent\.events\.poll"',

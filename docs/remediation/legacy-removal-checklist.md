@@ -35,6 +35,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `agent.state.query`
 - [x] `agent.action.apply`
 - [x] `agent.events.poll`
+- [x] `world.events.poll`
 - [x] `collab.hostStart`
 - [x] `collab.lanDiscover`
 - [x] `collab.pair`
