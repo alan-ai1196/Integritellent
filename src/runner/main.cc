@@ -28,6 +28,8 @@
 #include <vector>
 
 #include "app/cef/native_bridge_injection.h"
+#include "app/cef/agent_audit_config_command.h"
+#include "app/cef/agent_replay_command.h"
 #include "app/cef/message_names.h"
 #include "app/cef/scheme_handler.h"
 #include "contracts/action_envelope.h"
@@ -4942,6 +4944,94 @@ namespace aw::runner
     {
       const auto appdata_dir = aw::util::GetAppDataDir();
       aw::util::EnsureDir(appdata_dir);
+      const auto ui_settings_path = appdata_dir / "ui_settings.json";
+
+      auto load_ui_settings_from_disk = [&]() -> nlohmann::json
+      {
+        const auto bytes = aw::util::ReadFileBytes(ui_settings_path);
+        if (!bytes)
+        {
+          return nlohmann::json::object();
+        }
+        std::string text(bytes->begin(), bytes->end());
+        try
+        {
+          auto parsed = aw::util::ParseJsonOrThrow(text);
+          return parsed.is_object() ? parsed : nlohmann::json::object();
+        }
+        catch (...)
+        {
+          return nlohmann::json::object();
+        }
+      };
+
+      auto write_ui_settings_to_disk = [&](const nlohmann::json &settings, std::string *write_error) -> bool
+      {
+        std::string io_err;
+        if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(settings), &io_err))
+        {
+          if (write_error)
+          {
+            *write_error = io_err.empty() ? "failed to write ui_settings.json" : io_err;
+          }
+          return false;
+        }
+        return true;
+      };
+
+      aw::engine::runtime::CapabilityRegistry capability_registry;
+      std::string registry_err;
+      if (!aw::integrations::LoadCapabilityRegistry(&capability_registry, &registry_err))
+      {
+        fail(registry_err.empty() ? "LoadCapabilityRegistry failed for agent selfcheck" : registry_err);
+      }
+      auto descriptor_json_for = [&](const std::string &capability_id) -> nlohmann::json
+      {
+        const auto descriptor = capability_registry.Find(capability_id);
+        if (!descriptor)
+        {
+          fail("missing capability descriptor in agent selfcheck: " + capability_id);
+        }
+        return aw::engine::contracts::CapabilityDescriptorToJson(*descriptor);
+      };
+
+      auto parse_capability_command_envelope =
+          [&](const aw::IpcResponse &response,
+              const std::string &expected_capability_id,
+              const std::string &label) -> nlohmann::json
+      {
+        if (!response.ok)
+        {
+          fail(label + " failed: " + (response.error.empty() ? "unknown error" : response.error));
+        }
+        nlohmann::json envelope;
+        try
+        {
+          envelope = aw::util::ParseJsonOrThrow(response.payload);
+        }
+        catch (...)
+        {
+          fail(label + " returned invalid JSON");
+        }
+        if (!envelope.is_object() ||
+            envelope.value("message_type", std::string()) != "command" ||
+            envelope.value("name", std::string()) != "capability.invoke")
+        {
+          fail(label + " returned invalid command envelope");
+        }
+        if (!envelope.contains("payload") || !envelope.at("payload").is_object() ||
+            envelope.at("payload").value("capability_id", std::string()) != expected_capability_id)
+        {
+          fail(label + " payload capability_id mismatch");
+        }
+        if (!envelope.contains("meta") || !envelope.at("meta").is_object() ||
+            !envelope.at("meta").contains("descriptor") || !envelope.at("meta").at("descriptor").is_object() ||
+            envelope.at("meta").at("descriptor").value("capability_id", std::string()) != expected_capability_id)
+        {
+          fail(label + " descriptor metadata mismatch");
+        }
+        return envelope;
+      };
 
       integrations::AgentAuditConfig audit_cfg;
       audit_cfg.log_path = appdata_dir / "agent_audit" / "actions.agent.jsonl";
@@ -4950,17 +5040,46 @@ namespace aw::runner
       audit_cfg.audit_user_events = false;
       audit_cfg.audit_collab_events = false;
 
-      nlohmann::json ui_settings = nlohmann::json::object();
-      integrations::ApplyAgentAuditConfigToSettings(audit_cfg, &ui_settings);
-      const auto ui_settings_path = appdata_dir / "ui_settings.json";
-      std::string io_err;
-      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(ui_settings), &io_err))
+      const auto audit_config_descriptor_json =
+          descriptor_json_for("builtin.agent.audit.configure");
+      AgentAuditConfigureCommandDeps audit_config_deps;
+      audit_config_deps.load_ui_settings = load_ui_settings_from_disk;
+      audit_config_deps.write_ui_settings = write_ui_settings_to_disk;
+      const auto audit_config_response = BuildAgentAuditConfigureCommandResponse(
+          nlohmann::json{
+              {"log_path", audit_cfg.log_path.string()},
+              {"audit_state_reads", audit_cfg.audit_state_reads},
+              {"audit_user_events", audit_cfg.audit_user_events},
+              {"audit_collab_events", audit_cfg.audit_collab_events},
+          },
+          audit_config_descriptor_json,
+          audit_config_deps);
+      const auto audit_config_envelope = parse_capability_command_envelope(
+          audit_config_response,
+          "builtin.agent.audit.configure",
+          "agent audit capability.configure");
+      const auto &audit_config_result = audit_config_envelope.at("payload").at("result");
+      if (audit_config_result.value("audit_log_path", std::string()) != audit_cfg.log_path.string() ||
+          !audit_config_result.value("audit_log_user_managed", false) ||
+          !audit_config_result.value("audit_state_reads", false) ||
+          audit_config_result.value("audit_user_events", true) ||
+          audit_config_result.value("audit_collab_events", true))
       {
-        fail(io_err.empty() ? "failed to write ui_settings.json" : io_err);
+        fail("agent audit capability.configure result payload mismatch");
+      }
+      audit_cfg = integrations::ParseAgentAuditConfig(load_ui_settings_from_disk());
+      if (audit_cfg.log_path != appdata_dir / "agent_audit" / "actions.agent.jsonl" ||
+          !audit_cfg.user_managed_path ||
+          !audit_cfg.audit_state_reads ||
+          audit_cfg.audit_user_events ||
+          audit_cfg.audit_collab_events)
+      {
+        fail("agent audit capability.configure did not persist ui settings");
       }
 
       lines.push_back("audit_log_path=" + audit_cfg.log_path.string());
       lines.push_back("audit_log_user_managed=true");
+      lines.push_back("capability_audit_configured=true");
 
       auto opt_string = [](const nlohmann::json &obj, const char *key)
           -> std::optional<std::string>
@@ -5319,6 +5438,17 @@ namespace aw::runner
         append_audit_entry("agent.action", aw::engine::contracts::EnvelopeToJson(envelope));
       };
 
+      auto apply_world_action_response = [&](aw::store::StoreApi &api,
+                                             const nlohmann::json &action) -> aw::IpcResponse
+      {
+        const auto result = apply_action(api, action);
+        if (!result.ok)
+        {
+          return aw::ErrorResponse(result.error_code, result.error);
+        }
+        return aw::OkResponse(result.payload);
+      };
+
       aw::store::StoreDb source_db(aw::store::StoreDbConfig{});
       const auto source_open = source_db.Open();
       if (!source_open.ok)
@@ -5639,93 +5769,31 @@ namespace aw::runner
         fail(err.empty() ? "CreateWorkspace replay failed" : err);
       }
 
-      integrations::ReplayIdMap id_map;
-      int replay_applied = 0;
-      int replay_failed = 0;
-      for (const auto &event : events)
+      const auto replay_descriptor_json =
+          descriptor_json_for("builtin.agent.actions.replay");
+      AgentReplayCommandDeps replay_deps;
+      replay_deps.load_ui_settings = load_ui_settings_from_disk;
+      replay_deps.apply_world_action = apply_world_action_response;
+      const auto replay_response = BuildAgentReplayCommandResponse(
+          replay_api,
+          nlohmann::json{
+              {"from_cursor", 0},
+              {"limit", 200},
+              {"target_workspace_id", replay_workspace.workspace_id},
+          },
+          replay_descriptor_json,
+          replay_deps);
+      const auto replay_envelope = parse_capability_command_envelope(
+          replay_response,
+          "builtin.agent.actions.replay",
+          "agent capability.actions.replay");
+      const auto &replay_result_payload = replay_envelope.at("payload").at("result");
+      const int replay_applied = replay_result_payload.value("applied_count", -1);
+      const int replay_failed = replay_result_payload.value("failed_count", -1);
+      if (replay_applied != action_event_count || replay_failed != 0 ||
+          replay_result_payload.value("target_workspace_id", std::string()) != replay_workspace.workspace_id)
       {
-        if (!event.entry.is_object() ||
-            event.entry.value("kind", std::string()) != "agent.action")
-        {
-          continue;
-        }
-        const auto payload = event.entry.value("payload", nlohmann::json::object());
-        if (!payload.is_object() || !payload.contains("payload") || !payload.at("payload").is_object() ||
-            !payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object())
-        {
-          continue;
-        }
-        auto replay_action = payload.at("payload").at("action");
-        integrations::RewriteActionIdsForReplay(&replay_action, id_map);
-        if (replay_action.contains("workspace_id") && replay_action.at("workspace_id").is_string())
-        {
-          replay_action["workspace_id"] = replay_workspace.workspace_id;
-        }
-        auto replay_result = apply_action(replay_api, replay_action);
-        if (!replay_result.ok)
-        {
-          replay_failed += 1;
-          continue;
-        }
-        replay_applied += 1;
-
-        const auto source_result = payload.at("payload").value("result", nlohmann::json::object());
-        const auto action_type = replay_action.value("type", "");
-        if (action_type == "node.create" &&
-            source_result.is_object() &&
-            source_result.contains("node") &&
-            source_result.at("node").is_object() &&
-            source_result.at("node").contains("node_id") &&
-            source_result.at("node").at("node_id").is_string() &&
-            replay_result.payload.contains("node") &&
-            replay_result.payload.at("node").is_object() &&
-            replay_result.payload.at("node").contains("node_id") &&
-            replay_result.payload.at("node").at("node_id").is_string())
-        {
-          id_map.node_ids[source_result.at("node").at("node_id").get<std::string>()] =
-              replay_result.payload.at("node").at("node_id").get<std::string>();
-        }
-        if (action_type == "edge.create" &&
-            source_result.is_object() &&
-            source_result.contains("edge") &&
-            source_result.at("edge").is_object() &&
-            source_result.at("edge").contains("edge_id") &&
-            source_result.at("edge").at("edge_id").is_string() &&
-            replay_result.payload.contains("edge") &&
-            replay_result.payload.at("edge").is_object() &&
-            replay_result.payload.at("edge").contains("edge_id") &&
-            replay_result.payload.at("edge").at("edge_id").is_string())
-        {
-          id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
-              replay_result.payload.at("edge").at("edge_id").get<std::string>();
-        }
-        const auto source_correlation = payload.value("correlation_id", std::string());
-        const auto replay_correlation = replay_action.value("correlation_id", std::string());
-        const auto result_correlation = replay_result.payload.value("correlation_id", std::string());
-        if (replay_result.payload.value("contract_version", std::string()) != "vnext-1")
-        {
-          replay_failed += 1;
-          continue;
-        }
-        if (source_correlation != replay_correlation ||
-            result_correlation != replay_correlation)
-        {
-          replay_failed += 1;
-          continue;
-        }
-        if (source_correlation.empty() &&
-            (payload.contains("correlation_id") ||
-             replay_action.contains("correlation_id") ||
-             replay_result.payload.contains("correlation_id")))
-        {
-          replay_failed += 1;
-          continue;
-        }
-      }
-
-      if (replay_failed > 0)
-      {
-        fail("replay failed for one or more agent actions");
+        fail("agent capability.actions.replay result payload mismatch");
       }
 
       std::vector<aw::store::DesktopNodeRow> replay_nodes;
@@ -5746,13 +5814,11 @@ namespace aw::runner
           source_nodes.begin(), source_nodes.end(),
           [&](const aw::store::DesktopNodeRow &row)
           { return row.node_id == delete_target_node_id; });
-      const auto replay_deleted_node_id_it = id_map.node_ids.find(delete_target_node_id);
       const auto deleted_replay_count = std::count_if(
           replay_nodes.begin(), replay_nodes.end(),
           [&](const aw::store::DesktopNodeRow &row)
           {
-            return replay_deleted_node_id_it != id_map.node_ids.end() &&
-                   row.node_id == replay_deleted_node_id_it->second;
+            return row.title.has_value() && row.title.value() == "Delete Target";
           });
 
       if (source_nodes.size() != replay_nodes.size() ||
