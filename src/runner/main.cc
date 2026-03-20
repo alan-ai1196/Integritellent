@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -4783,6 +4784,84 @@ namespace aw::runner
       }
 
       const auto builtin_count = aw::engine::runtime::BuiltinCapabilityDescriptors().size();
+      auto markdown_anchor = [](std::string heading)
+      {
+        std::string slug;
+        bool last_was_dash = false;
+        for (unsigned char ch : heading)
+        {
+          if (std::isalnum(ch) != 0)
+          {
+            slug.push_back(static_cast<char>(std::tolower(ch)));
+            last_was_dash = false;
+            continue;
+          }
+          if (std::isspace(ch) != 0 || ch == '-')
+          {
+            if (!slug.empty() && !last_was_dash)
+            {
+              slug.push_back('-');
+              last_was_dash = true;
+            }
+          }
+        }
+        while (!slug.empty() && slug.back() == '-')
+        {
+          slug.pop_back();
+        }
+        return slug;
+      };
+      auto validate_markdown_ref = [&](const std::string &ref,
+                                       const std::string &field_name,
+                                       const std::string &capability_id)
+      {
+        if (ref.empty())
+        {
+          fail(capability_id + " missing " + field_name);
+        }
+        const auto hash = ref.find('#');
+        const auto file_part = ref.substr(0, hash);
+        const auto anchor_part = hash == std::string::npos ? std::string() : ref.substr(hash + 1);
+        if (file_part.empty())
+        {
+          fail(capability_id + " has empty " + field_name + " file ref");
+        }
+        const auto file_path = std::filesystem::current_path() / aw::util::Utf8ToPath(file_part);
+        if (!std::filesystem::exists(file_path))
+        {
+          fail(capability_id + " has missing " + field_name + " file: " + file_part);
+        }
+        if (anchor_part.empty())
+        {
+          return;
+        }
+        const auto bytes = aw::util::ReadFileBytes(file_path);
+        if (!bytes)
+        {
+          fail(capability_id + " failed to read " + field_name + " file: " + file_part);
+        }
+        std::string text(bytes->begin(), bytes->end());
+        std::istringstream stream(text);
+        std::string line;
+        while (std::getline(stream, line))
+        {
+          size_t i = 0;
+          while (i < line.size() && line[i] == '#')
+          {
+            ++i;
+          }
+          if (i == 0 || i >= line.size() || line[i] != ' ')
+          {
+            continue;
+          }
+          const auto heading = line.substr(i + 1);
+          if (markdown_anchor(heading) == anchor_part)
+          {
+            return;
+          }
+        }
+        fail(capability_id + " has unresolved " + field_name + " anchor: " + ref);
+      };
       size_t plugin_capability_count = 0;
       for (const auto &manifest : manifests)
       {
@@ -4820,11 +4899,18 @@ namespace aw::runner
       {
         fail("expected capability descriptors missing from registry");
       }
+      for (const auto &descriptor : aw::engine::runtime::BuiltinCapabilityDescriptors())
+      {
+        validate_markdown_ref(descriptor.documentation_ref, "documentation_ref", descriptor.capability_id);
+        validate_markdown_ref(descriptor.examples_ref, "examples_ref", descriptor.capability_id);
+      }
 
       lines.push_back("manifest_count=" + std::to_string(manifests.size()));
       lines.push_back("builtin_capability_count=" + std::to_string(builtin_count));
       lines.push_back("plugin_capability_count=" + std::to_string(plugin_capability_count));
       lines.push_back("registry_size=" + std::to_string(registry.size()));
+      lines.push_back("builtin_documentation_refs=ok");
+      lines.push_back("builtin_examples_refs=ok");
       lines.push_back("builtin_ui_settings_capability=" + builtin_ui_settings->capability_id);
       lines.push_back("builtin_agent_state_capability=" + builtin_agent_state->capability_id);
       lines.push_back("builtin_agent_events_capability=" + builtin_agent_events->capability_id);
