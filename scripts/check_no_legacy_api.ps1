@@ -1,8 +1,10 @@
 param(
   [switch]$EnforceDesktopWritePaths,
   [switch]$EnforceWorldEnvelopeClientPaths,
+  [switch]$EnforceCapabilityClientPaths,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
+  [switch]$InventoryCapabilityClientPaths,
   [string]$ReportPath = ""
 )
 
@@ -222,6 +224,20 @@ $worldEnvelopeBypassExcludeGlobs = @(
   "!apps/ui/src/lib/worldContracts.ts"
 )
 
+$capabilityClientBypassPatterns = @(
+  '"capability\.invoke"',
+  '"capability\.query"',
+  '"registry\.listCapabilities"',
+  '"registry\.getCapability"'
+)
+$capabilityClientBypassRoots = @("apps/ui/src")
+$capabilityClientBypassExcludeRegexes = @(
+  '/apps/ui/src/lib/capabilityContracts\.ts$'
+)
+$capabilityClientBypassExcludeGlobs = @(
+  "!apps/ui/src/lib/capabilityContracts.ts"
+)
+
 if ($InventoryOnly) {
   $inventoryMatches = Invoke-PatternSearch -Patterns $inventoryPatterns
   $reportLines = @()
@@ -315,6 +331,58 @@ if ($EnforceWorldEnvelopeClientPaths) {
   }
 
   Write-Host "World envelope client-path gate passed."
+  exit 0
+}
+
+if ($InventoryCapabilityClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $capabilityClientBypassPatterns `
+    -PathRoots $capabilityClientBypassRoots `
+    -ExcludeRegexes $capabilityClientBypassExcludeRegexes `
+    -ExtraRgGlobs $capabilityClientBypassExcludeGlobs
+  $reportLines = @()
+  $reportLines += "capability_client_bypass_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Direct capability/registry client bypasses still exist in apps/ui/src."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Capability client bypass inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceCapabilityClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $capabilityClientBypassPatterns `
+    -PathRoots $capabilityClientBypassRoots `
+    -ExcludeRegexes $capabilityClientBypassExcludeRegexes `
+    -ExtraRgGlobs $capabilityClientBypassExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Direct capability/registry client bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Capability client-path gate failed. Route capability.invoke/capability.query/registry.* through apps/ui/src/lib/capabilityContracts.ts."
+  }
+
+  Write-Host "Capability client-path gate passed."
   exit 0
 }
 

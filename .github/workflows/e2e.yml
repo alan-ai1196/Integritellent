@@ -110,6 +110,16 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1 -EnforceWorldEnvelopeClientPaths
 
+      - name: Inventory direct capability client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryCapabilityClientPaths -ReportPath out/capability_client_bypass_inventory.txt
+
+      - name: Enforce capability client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceCapabilityClientPaths
+
       - name: Measure remediation gate baselines
         shell: pwsh
         run: |
@@ -618,6 +628,15 @@ jobs:
           if-no-files-found: error
           path: |
             out/world_envelope_client_bypass_inventory.txt
+
+      - name: Upload capability client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-capability-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/capability_client_bypass_inventory.txt
 
       - name: Upload packaging smoke log (on failure)
         if: failure() && env.PACKAGE_SMOKE_LOG != ''

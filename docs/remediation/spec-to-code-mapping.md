@@ -11,7 +11,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 | `docs/architecture/workflow-graph-domain-model.md` | Node / Interface / Edge / Capability / Policy / Run / Artifact / AuditRecord are the domain core | `src/store/dtos.h`, `src/store/store_api.cc`, `apps/ui/src/App.tsx`, `src/app/cef/ipc_workspace_handler.cc` | Remove `TabRow` / `PaneRow` from runtime-facing DTO surfaces, align handler names and projections to world objects, and treat tab/pane as shell projection only |
 | `docs/contracts/capability-plane.md` | Unified capability descriptors, registry, invocation, policy checks, and audit hooks | `src/integrations/plugin_runtime.h`, `src/integrations/plugin_runtime.cc`, `src/integrations/agent_runtime.cc`, `src/integrations/collab_runtime.cc`, `apps/ui/src/routing/pluginRegistry.tsx` | Add capability descriptor/registry contract, register builtin and plugin capabilities, and stop allowing direct private mutation paths |
 | `docs/architecture/world-service-evolution.md` | Service-ready boundaries for event plane, registry, policy, and audit without turning local runtime into a fake backend | `src/app/cef/ipc_router.cc`, `src/integrations/log_indexer_service.cc`, `src/integrations/collab_runtime.cc`, `src/integrations/agent_runtime.cc` | Define shared envelope/event/registry boundaries that can later back a world service while keeping local browser/env ownership local |
-| `docs/contracts/command-query-event-envelope.md` | One envelope for commands, queries, and events with correlation/causation/source/actor/context/target/meta fields | `src/app/cef/ipc_desktop_graph_handler.cc`, `src/app/cef/ipc_agent_audit_handler.cc`, `src/app/cef/ipc_collab_handler.cc`, `src/app/cef/ipc_settings_plugin_storage_handler.cc`, `apps/ui/src/lib/nativeBridge.ts` | Add shared envelope types/helpers, replace duplicated `contract_version` payload shaping, and migrate method-string paths to named envelope messages |
+| `docs/contracts/command-query-event-envelope.md` | One envelope for commands, queries, and events with correlation/causation/source/actor/context/target/meta fields | `src/app/cef/ipc_desktop_graph_handler.cc`, `src/app/cef/ipc_capability_handler.cc`, `src/app/cef/ipc_settings_plugin_storage_handler.cc`, `apps/ui/src/lib/nativeBridge.ts` | Add shared envelope types/helpers, replace duplicated `contract_version` payload shaping, and migrate method-string paths to named envelope messages |
 | `docs/architecture/plugin-runtime-and-manifest.md` | Manifest is the plugin contract and must include permissions, audit, storage, docs, commands, panes, settings, and capabilities | `src/integrations/plugin_runtime.h`, `src/integrations/plugin_runtime.cc`, `plugins/official/sample-plugin/manifest.json`, `apps/ui/src/routing/pluginRegistry.tsx` | Replace current plugin schema and runtime structs with manifest-governed descriptors, validate them in runtime and CI, and expose capabilities to registry discovery |
 
 ## Current Conflict Inventory By Area
@@ -26,8 +26,8 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/app/cef/ipc_desktop_graph_handler.cc`
   - Still exposes `vnext.*` as shell-specific method names instead of a shared envelope surface.
   - Still serializes `contract_version` and `correlation_id` ad hoc.
-- `src/app/cef/ipc_agent_audit_handler.cc`
-  - Keeps a separate `agent.subscribeEvents` family instead of consuming the same event plane as the rest of runtime.
+- `src/app/cef/agent_event_query.cc`
+  - Still emits a specialized `agent.events` query envelope instead of a single capability-plane subscription/event surface.
 - `src/app/cef/ipc_snapshot_handler.cc`
   - Still exposes `desktop.*` snapshot method names, preserving shell-era contracts.
 - `src/app/cef/ipc_workspace_handler.cc`
@@ -56,7 +56,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `apps/ui/src/lib/worldContracts.ts`
   - Now centralizes `world.state.query` and `world.action.apply`, and should be the only UI entry for those runtime surfaces.
 - `apps/ui/src/lib/capabilityContracts.ts`
-  - Now centralizes `capability.invoke` for plugin commands, plugin settings, and UI settings writes.
+  - Now centralizes `capability.invoke`, `capability.query`, and `registry.*`, and should be the only UI entry for those runtime surfaces.
 - `apps/ui/src/routing/pluginRegistry.tsx`
   - Still models plugin metadata as UI-facing panes/commands/settings only, with no capability contract.
 - `apps/ui/src/lib/desktopGraphState.ts`
@@ -91,8 +91,8 @@ This file translates the latest architecture/philosophy/contract docs into concr
 
 - `src/app/cef/ipc_desktop_graph_handler.cc`
   - `world.events.poll`
-- `src/app/cef/ipc_agent_audit_handler.cc`
-  - replay/configure surfaces still live, but direct agent query/action/event outer methods have been removed from the active runtime contract
+- `src/app/cef/ipc_capability_handler.cc`
+  - Owns the remaining agent replay/audit configuration capability entrypoints, but the runtime still has specialized world/agent polling families instead of a single event subscription surface
 - `src/app/cef/ipc_settings_plugin_storage_handler.cc`
   - plugin registry discovery remains in `registry.listPlugins`, while plugin settings writes now flow through `capability.invoke`
 - `src/app/cef/ipc_snapshot_handler.cc`
@@ -103,7 +103,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `.github/workflows/e2e.yml`
   - Already has concurrency, UI world-contract tests, and a world-envelope bypass gate, but still lacks full envelope schema/capability/world-kernel gates.
 - `src/runner/main.cc`
-  - Selfchecks are strong, but the contract center is still `vnext-*` plus specialized plugin/agent/collab checks rather than world-kernel/envelope/capability checks.
+  - Selfchecks are strong, but capability-plane coverage still leans on specialized plugin/agent/collab checks rather than one generated contract matrix from the active registry.
 - `scripts/check_no_legacy_api.ps1`
   - Now bans direct UI bypasses of `world.state.query` / `world.action.apply` and bans reintroducing `TabRow` / `PaneRow` plus the removed tab/pane store API surface, but still does not cover the broader ad-hoc IPC family inventory.
 

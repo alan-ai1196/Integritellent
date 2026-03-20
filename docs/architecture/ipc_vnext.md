@@ -14,6 +14,8 @@ Removed runtime entry names:
 - `agent.getState`
 - `agent.applyAction`
 - `agent.subscribeEvents`
+- `agent.replayActions`
+- `agent.configureAudit`
 
 Replacement runtime entry names:
 
@@ -23,6 +25,8 @@ Replacement runtime entry names:
 - `capability.query` with `builtin.agent.state.query`
 - `capability.query` with `builtin.agent.events.query`
 - `capability.invoke` with `builtin.agent.action.apply`
+- `capability.invoke` with `builtin.agent.actions.replay`
+- `capability.invoke` with `builtin.agent.audit.configure`
 - `capability.query` with `builtin.collab.peer.discover.query`
 - `capability.query` with `builtin.collab.session.state.query`
 - `capability.invoke` with `builtin.collab.session.host.start`

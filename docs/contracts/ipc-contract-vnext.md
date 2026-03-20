@@ -50,10 +50,9 @@ Returns a query envelope whose `payload` contains:
 
 ## Agent surfaces retained
 
-- `agent.replayActions`
-- `agent.configureAudit`
+No direct `agent.*` execution entrypoints remain in the active runtime contract summary.
 
-Active agent command/query execution now flows through capability-plane surfaces instead of direct `agent.state.query`, `agent.action.apply`, or `agent.events.poll` entrypoints.
+Active agent command/query execution now flows through capability-plane surfaces instead of direct `agent.state.query`, `agent.action.apply`, `agent.events.poll`, `agent.replayActions`, or `agent.configureAudit` entrypoints.
 
 ## Capability plane surfaces
 
@@ -83,6 +82,9 @@ Active agent command/query execution now flows through capability-plane surfaces
 Current builtin invocation coverage includes:
 
 - `builtin.agent.state.query`
+- `builtin.agent.events.query`
+- `builtin.agent.actions.replay`
+- `builtin.agent.audit.configure`
 - `builtin.collab.peer.discover.query`
 - `builtin.collab.session.state.query`
 - `builtin.ui.settings.update`

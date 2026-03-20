@@ -1,7 +1,12 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 
-const { invokeCapability } = await import("../src/lib/capabilityContracts.ts");
+const {
+  getCapability,
+  invokeCapability,
+  listCapabilities,
+  queryCapability,
+} = await import("../src/lib/capabilityContracts.ts");
 
 function setTestWindow(windowValue) {
   Object.defineProperty(globalThis, "window", {
@@ -86,4 +91,124 @@ test("invokeCapability throws on command envelope failure", async () => {
       }),
     /plugin settings update failed/
   );
+});
+
+test("queryCapability unwraps query envelope result", async () => {
+  const invocations = [];
+
+  setTestWindow({
+    nativeBridge: {
+      call: async (method, params) => {
+        invocations.push({ method, params });
+        return {
+          message_type: "query",
+          payload: {
+            ok: true,
+            capability_id: "builtin.agent.events.query",
+            result: {
+              next_cursor: 42,
+              events: [],
+            },
+          },
+        };
+      },
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  });
+
+  const result = await queryCapability("builtin.agent.events.query", {
+    cursor: 12,
+    limit: 50,
+  });
+
+  assert.deepEqual(invocations, [
+    {
+      method: "capability.query",
+      params: {
+        capability_id: "builtin.agent.events.query",
+        input: {
+          cursor: 12,
+          limit: 50,
+        },
+      },
+    },
+  ]);
+  assert.deepEqual(result, {
+    next_cursor: 42,
+    events: [],
+  });
+});
+
+test("listCapabilities returns registry descriptors", async () => {
+  const invocations = [];
+
+  setTestWindow({
+    nativeBridge: {
+      call: async (method, params) => {
+        invocations.push({ method, params });
+        return {
+          ok: true,
+          capabilities: [
+            { capability_id: "builtin.agent.state.query" },
+            { capability_id: "builtin.agent.events.query" },
+          ],
+        };
+      },
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  });
+
+  const result = await listCapabilities();
+
+  assert.deepEqual(invocations, [
+    {
+      method: "registry.listCapabilities",
+      params: {},
+    },
+  ]);
+  assert.deepEqual(result, [
+    { capability_id: "builtin.agent.state.query" },
+    { capability_id: "builtin.agent.events.query" },
+  ]);
+});
+
+test("getCapability unwraps descriptor envelope", async () => {
+  const invocations = [];
+
+  setTestWindow({
+    nativeBridge: {
+      call: async (method, params) => {
+        invocations.push({ method, params });
+        return {
+          message_type: "query",
+          payload: {
+            ok: true,
+            capability: {
+              capability_id: "builtin.agent.audit.configure",
+              provider_id: "integritellent.core",
+            },
+          },
+        };
+      },
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  });
+
+  const result = await getCapability("builtin.agent.audit.configure");
+
+  assert.deepEqual(invocations, [
+    {
+      method: "registry.getCapability",
+      params: {
+        capability_id: "builtin.agent.audit.configure",
+      },
+    },
+  ]);
+  assert.deepEqual(result, {
+    capability_id: "builtin.agent.audit.configure",
+    provider_id: "integritellent.core",
+  });
 });
