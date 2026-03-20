@@ -48,17 +48,15 @@ Returns a query envelope whose `payload` contains:
 - `next_cursor`
 - `events`
 
-## Agent query/command/event surfaces
+## Agent surfaces retained
 
-- `agent.state.query`
-- `agent.action.apply`
 - `agent.events.poll`
+- `agent.replayActions`
+- `agent.configureAudit`
 
-`agent.state.query` reuses the same world-state payload shape inside the query envelope and adds agent metadata via envelope `meta`.
+Active agent command/query execution now flows through capability-plane surfaces instead of direct `agent.state.query` / `agent.action.apply` entrypoints.
 
-`agent.action.apply` reuses the same action shape as `world.action.apply`, returns the same command-envelope payload shape, attributes actor/source to the agent runtime, and emits `agent.action` audit entries plus `world.action` world events.
-
-`agent.events.poll` returns a query envelope whose `payload` exposes filtered polling over the shared audit/event stream for agent consumers.
+`agent.events.poll` remains the current filtered query envelope over the shared audit/event stream for agent consumers.
 
 ## Capability plane surfaces
 
@@ -102,22 +100,11 @@ Current builtin invocation coverage includes:
 
 Successful invocations emit `capability.invoked` audit events through the shared envelope contract.
 
-## Collab command/query surfaces
+## Collab surfaces retained
 
-- `collab.hostStart`
-- `collab.lanDiscover`
-- `collab.pair`
-- `collab.getState`
-- `collab.setSitePolicies`
-- `collab.requestEnvAccess`
-- `collab.pushEvent`
+No direct `collab.*` execution entrypoints remain in the active runtime contract summary.
 
-These collab entry points now return either command envelopes or query envelopes instead of raw `collab_version` blobs.
-
-- `collab.hostStart`, `collab.pair`, `collab.setSitePolicies`, `collab.requestEnvAccess`, and `collab.pushEvent` return command envelopes.
-- `collab.lanDiscover` and `collab.getState` return query envelopes.
-
-Collab audit entries now store event envelopes under the `collab` channel so correlation/context/target metadata stays aligned with the rest of runtime.
+Collab command/query execution now flows through capability-plane surfaces. Collab audit entries continue to store event envelopes under the `collab` channel so correlation/context/target metadata stays aligned with the rest of runtime.
 
 ## Shell surfaces retained
 

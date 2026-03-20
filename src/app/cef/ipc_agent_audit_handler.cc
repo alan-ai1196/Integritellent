@@ -43,33 +43,6 @@ namespace aw
                              IpcAsyncDeps async_deps,
                              const AgentAuditHandlerDeps &deps)
   {
-    if (method == "agent.state.query")
-    {
-      auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
-      if (!worker)
-      {
-        callback->Failure(409, "store worker not ready");
-        return true;
-      }
-      const auto requested_workspace_id = params.value("workspace_id", "");
-      const bool requested_audit_read = params.value("audit_read", false);
-      const bool has_requested_audit_read = params.contains("audit_read");
-      auto future = worker->Post([deps, requested_workspace_id,
-                                  requested_audit_read, has_requested_audit_read](aw::store::StoreApi &api)
-                                 {
-        AgentStateQueryDeps query_deps;
-        query_deps.build_world_state_response = deps.build_world_state_response;
-        query_deps.load_ui_settings = deps.load_ui_settings;
-        query_deps.append_agent_audit = deps.append_agent_audit;
-        return BuildAgentStateQueryResponse(api,
-                                            requested_workspace_id,
-                                            has_requested_audit_read,
-                                            requested_audit_read,
-                                            query_deps); });
-      StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      return true;
-    }
-
     if (method == "agent.events.poll")
     {
       static std::atomic<uint64_t> g_agent_sub_seq{0};
@@ -136,57 +109,6 @@ namespace aw
             std::nullopt,
             "qry");
         return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope)); });
-      StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      return true;
-    }
-
-    if (method == "agent.action.apply")
-    {
-      auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
-      if (!worker)
-      {
-        callback->Failure(409, "store worker not ready");
-        return true;
-      }
-      if (!params.contains("action") || !params.at("action").is_object())
-      {
-        callback->Failure(400, "agent.action.apply: missing action object");
-        return true;
-      }
-      const auto action = params.at("action");
-      const auto agent_id = params.value("agent_id", std::string("default-agent"));
-      auto future = worker->Post([deps, action, agent_id](aw::store::StoreApi &api)
-                                 {
-        AgentActionCommandResult execution;
-        std::string exec_err;
-        AgentActionCommandDeps command_deps;
-        command_deps.apply_world_action = deps.apply_world_action;
-        command_deps.load_ui_settings = deps.load_ui_settings;
-        command_deps.append_world_audit = deps.append_world_audit;
-        command_deps.append_agent_audit = deps.append_agent_audit;
-        command_deps.detach_deleted_pane = deps.detach_deleted_pane;
-        if (!ExecuteAgentActionCommand(api,
-                                       action,
-                                       agent_id,
-                                       command_deps,
-                                       &execution,
-                                       &exec_err))
-        {
-          return ErrorResponse(500, exec_err.empty() ? "agent action execution failed" : exec_err);
-        }
-        const auto command_envelope = aw::engine::contracts::MakeActionCommandEnvelope(
-            action,
-            execution.response_payload,
-            execution.ok,
-            aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
-            aw::engine::contracts::EnvelopeActor{"agent", agent_id},
-            nlohmann::json{{"source_method", "agent.action.apply"}},
-            execution.error_code,
-            execution.error,
-            execution.correlation_id,
-            std::nullopt,
-            agent_id);
-        return OkResponse(aw::engine::contracts::EnvelopeToJson(command_envelope)); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }

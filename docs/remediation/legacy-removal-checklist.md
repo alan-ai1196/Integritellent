@@ -32,15 +32,15 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `agent.getState`
 - [x] `agent.applyAction`
 - [x] `agent.subscribeEvents`
-- [ ] `agent.state.query` after query-backed capability surfaces become the primary contract
-- [ ] `agent.action.apply` after capability-backed command surfaces become the primary contract
-- [ ] `collab.hostStart`
-- [ ] `collab.lanDiscover`
-- [ ] `collab.pair`
-- [ ] `collab.getState`
-- [ ] `collab.setSitePolicies`
-- [ ] `collab.requestEnvAccess`
-- [ ] `collab.pushEvent`
+- [x] `agent.state.query`
+- [x] `agent.action.apply`
+- [x] `collab.hostStart`
+- [x] `collab.lanDiscover`
+- [x] `collab.pair`
+- [x] `collab.getState`
+- [x] `collab.setSitePolicies`
+- [x] `collab.requestEnvAccess`
+- [x] `collab.pushEvent`
 - [ ] shell-owned `contract_version = "vnext-1"` shaping duplicated across handlers
 
 ## Store and DTO residue

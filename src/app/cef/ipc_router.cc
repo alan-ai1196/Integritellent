@@ -1,5 +1,4 @@
 #include "app/cef/ipc_router.h"
-#include "app/cef/ipc_collab_handler.h"
 #include "app/cef/ipc_desktop_graph_handler.h"
 #include "app/cef/ipc_env_handler.h"
 #include "app/cef/ipc_live_browser_handler.h"
@@ -541,10 +540,6 @@ namespace aw
       {
         return main_window ? main_window->store_worker() : std::shared_ptr<store::StoreWorker>();
       };
-      deps.build_world_state_response = [](aw::store::StoreApi &api, const std::string &requested_workspace_id)
-      {
-        return BuildWorldStateResponse(api, requested_workspace_id);
-      };
       deps.apply_world_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
       {
         return ApplyWorldAction(api, action);
@@ -597,24 +592,6 @@ namespace aw
       return deps;
     }
 
-    CollabHandlerDeps MakeCollabHandlerDeps()
-    {
-      CollabHandlerDeps deps;
-      deps.load_ui_settings = []()
-      {
-        return LoadUiSettings();
-      };
-      deps.now_unix_ms = []()
-      {
-        return NowUnixMs();
-      };
-      deps.now_iso_utc = []()
-      {
-        return NowIsoUtc();
-      };
-      return deps;
-    }
-
     AgentAuditHandlerDeps MakeAgentAuditHandlerDeps(MainWindow *main_window)
     {
       AgentAuditHandlerDeps deps;
@@ -629,10 +606,6 @@ namespace aw
       deps.write_ui_settings = [](const nlohmann::json &settings, std::string *error)
       {
         return WriteUiSettings(settings, error);
-      };
-      deps.build_world_state_response = [](aw::store::StoreApi &api, const std::string &requested_workspace_id)
-      {
-        return BuildWorldStateResponse(api, requested_workspace_id);
       };
       deps.apply_world_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
       {
@@ -3413,11 +3386,6 @@ namespace aw
               callback,
               EnvAsyncDeps{is_query_canceled, forget_query_cancellation},
               MakeEnvHandlerDeps(main_window_)))
-      {
-        return true;
-      }
-
-      if (HandleCollabQuery(method, params, callback, MakeCollabHandlerDeps()))
       {
         return true;
       }

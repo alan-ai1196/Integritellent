@@ -179,8 +179,6 @@ add_executable(Integritellent WIN32
   src/app/cef/agent_action_command.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
-  src/app/cef/ipc_collab_handler.cc
-  src/app/cef/ipc_collab_handler.h
   src/app/cef/ipc_env_handler.cc
   src/app/cef/ipc_env_handler.h
   src/app/cef/ipc_handler_support.cc

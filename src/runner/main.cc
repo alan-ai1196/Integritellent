@@ -5305,7 +5305,7 @@ namespace aw::runner
                 {"action", action},
                 {"result", result},
             },
-            nlohmann::json{{"source_method", "agent.action.apply"}},
+            nlohmann::json{{"source_method", "capability.invoke"}},
             correlation_id,
             std::nullopt,
             "evt");
@@ -9089,7 +9089,7 @@ namespace aw::runner
           host_start_payload,
           build_collab_context(session.session_id),
           build_collab_target("collab_session", session.session_id),
-          nlohmann::json{{"source_method", "collab.hostStart"}},
+          nlohmann::json{{"source_method", "capability.invoke"}},
           aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
           aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
           "cmd");
@@ -9112,7 +9112,7 @@ namespace aw::runner
           },
           nlohmann::json::object(),
           build_collab_target("collab_peer_registry", "local-lan"),
-          nlohmann::json{{"source_method", "collab.lanDiscover"}},
+          nlohmann::json{{"source_method", "capability.query"}},
           aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
           aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
           "qry");
@@ -9145,7 +9145,7 @@ namespace aw::runner
           pair_payload,
           build_collab_context(session.session_id),
           build_collab_target("collab_session", session.session_id),
-          nlohmann::json{{"source_method", "collab.pair"}},
+          nlohmann::json{{"source_method", "capability.invoke"}},
           aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
           aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
           "cmd");
@@ -9254,7 +9254,7 @@ namespace aw::runner
           },
           build_collab_context(session.session_id, rw_request.pane_id, rw_request.env_id),
           build_collab_target("env_access_request", rw_request.pane_id),
-          nlohmann::json{{"source_method", "collab.requestEnvAccess"}},
+          nlohmann::json{{"source_method", "capability.invoke"}},
           aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
           aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
           "cmd");
@@ -9288,7 +9288,7 @@ namespace aw::runner
           },
           build_collab_context(session.session_id, "pane-1"),
           build_collab_target("collab_pane", "pane-1"),
-          nlohmann::json{{"source_method", "collab.pushEvent"}},
+          nlohmann::json{{"source_method", "capability.invoke"}},
           aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
           aw::engine::contracts::EnvelopeActor{"remote_user", "guest"},
           "cmd");

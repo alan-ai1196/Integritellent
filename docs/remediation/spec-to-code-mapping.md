@@ -85,7 +85,7 @@ This file translates the latest architecture/philosophy/contract docs into concr
 - `src/integrations/collab_runtime.cc`
   - Models collab events locally and pushes them through separate `collab.*` routes rather than a shared event plane contract.
 - `src/app/cef/ipc_capability_handler.cc`
-  - Now owns builtin command/query capabilities for plugin settings, plugin commands, UI settings, agent state/action, and collab write/query paths, but agent/collab still expose legacy-named outer methods in parallel.
+  - Now owns builtin command/query capabilities for plugin settings, plugin commands, UI settings, agent state/action, and collab write/query paths.
 
 #### Parallel subscription and contract families still active
 
@@ -93,9 +93,6 @@ This file translates the latest architecture/philosophy/contract docs into concr
   - `world.events.poll`
 - `src/app/cef/ipc_agent_audit_handler.cc`
   - `agent.events.poll`
-- `src/app/cef/ipc_collab_handler.cc`
-  - `collab.lanDiscover`
-  - `collab.getState`
 - `src/app/cef/ipc_settings_plugin_storage_handler.cc`
   - plugin registry discovery remains in `registry.listPlugins`, while plugin settings writes now flow through `capability.invoke`
 - `src/app/cef/ipc_snapshot_handler.cc`
