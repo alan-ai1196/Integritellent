@@ -24,6 +24,7 @@ import {
   type NativeLinkClickOpenUrlMessage,
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
+import { callDomainCommand } from "./lib/domainCommandContracts";
 import { invokeCapability, queryCapability } from "./lib/capabilityContracts";
 import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
 import {
@@ -2716,7 +2717,7 @@ export function App() {
       )
     );
     try {
-      await nativeCall("workspace.update", {
+      await callDomainCommand("workspace.update", {
         workspace_id: workspaceId,
         ui_prefs: nextPrefs
       });
@@ -3156,7 +3157,7 @@ export function App() {
       const existingCount = workspaces.length;
       const autoName = existingCount === 0 ? "My Workspace" : `Workspace ${existingCount + 1}`;
       console.log("ui:create-workspace:calling-ipc name=", autoName);
-      const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
+      const resp = await callDomainCommand<{ workspace: WorkbenchWorkspace }>(
         "workspace.create",
         {
           name: autoName,
@@ -3183,7 +3184,7 @@ export function App() {
     if (name === null) return;
     setWorkspaceActionError("");
     try {
-      const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
+      const resp = await callDomainCommand<{ workspace: WorkbenchWorkspace }>(
         "workspace.update",
         { workspace_id: workspace.workspace_id, name: name.trim() || workspace.name }
       );
@@ -3200,7 +3201,7 @@ export function App() {
     if (name === null) return;
     setWorkspaceActionError("");
     try {
-      await nativeCall("workspace.copy", {
+      await callDomainCommand("workspace.copy", {
         workspace_id: workspace.workspace_id,
         name: name.trim()
       });
@@ -3214,7 +3215,7 @@ export function App() {
     if (!window.confirm(`Delete workspace "${workspace.name}"?`)) return;
     setWorkspaceActionError("");
     try {
-      await nativeCall("workspace.delete", { workspace_id: workspace.workspace_id });
+      await callDomainCommand("workspace.delete", { workspace_id: workspace.workspace_id });
       await loadWorkbenchState();
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3225,7 +3226,7 @@ export function App() {
     if (!workspaceId) return;
     setWorkspaceActionError("");
     try {
-      await nativeCall("workspace.setDefault", { workspace_id: workspaceId });
+      await callDomainCommand("workspace.setDefault", { workspace_id: workspaceId });
       await loadWorkbenchState();
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3250,7 +3251,7 @@ export function App() {
     setPaneIconMenu(null);
     setOfflineCacheState(null);
     try {
-      await nativeCall("workspace.switch", { workspace_id: workspaceId });
+      await callDomainCommand("workspace.switch", { workspace_id: workspaceId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     } finally {
@@ -3519,11 +3520,11 @@ export function App() {
     if (!activeWorkspaceId) {
       // Need to create a workspace first
       try {
-        const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
+        const resp = await callDomainCommand<{ workspace: WorkbenchWorkspace }>(
           "workspace.create",
           { name: "New workspace", set_default: workspaces.length === 0 }
         );
-        await nativeCall("workspace.switch", { workspace_id: resp.workspace.workspace_id });
+        await callDomainCommand("workspace.switch", { workspace_id: resp.workspace.workspace_id });
         await loadWorkbenchState();
         // Retry with updated state
         return null;
@@ -6792,7 +6793,7 @@ export function App() {
         : "Imported share."
     );
     if (resp.workspace_id) {
-      await nativeCall("workspace.switch", { workspace_id: resp.workspace_id });
+      await callDomainCommand("workspace.switch", { workspace_id: resp.workspace_id });
       await loadWorkbenchState();
       setActiveSection("Workbench");
     }
@@ -6908,7 +6909,7 @@ export function App() {
     try {
       let workspaceId = activeWorkspaceId;
       if (!workspaceId) {
-        const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
+        const resp = await callDomainCommand<{ workspace: WorkbenchWorkspace }>(
           "workspace.create",
           {
             name: "New workspace",
@@ -6916,7 +6917,7 @@ export function App() {
           }
         );
         workspaceId = resp.workspace.workspace_id;
-        await nativeCall("workspace.switch", { workspace_id: workspaceId });
+        await callDomainCommand("workspace.switch", { workspace_id: workspaceId });
       }
       if (!workspaceId) return;
 
@@ -7183,10 +7184,10 @@ export function App() {
     setFreezeTimedOut(false);
     setFreezeLastOpId("");
     try {
-      const start = await nativeCall<{ ok: boolean; op_id: string }>(
-        "workspace.freezeNow",
-        snapshotNote ? { note: snapshotNote } : {}
-      );
+        const start = await callDomainCommand<{ op_id: string }>(
+          "snapshot.workspace.freeze",
+          snapshotNote ? { note: snapshotNote } : {}
+        );
       setFreezeLastOpId(start.op_id);
       const final = await waitForOp(
         start.op_id,
@@ -7234,7 +7235,7 @@ export function App() {
 
   async function createPaneSnapshot(pane: WorkbenchPane, note = "") {
     try {
-      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>("snapshot.pane.create", {
+      const resp = await callDomainCommand<{ snapshot_id?: string }>("snapshot.pane.create", {
         pane_id: pane.pane_id,
         note: note || undefined
       });
@@ -7279,7 +7280,7 @@ export function App() {
         setDockNotice("No valid pane snapshot id found.");
         return;
       }
-      await nativeCall("snapshot.pane.restore", {
+      await callDomainCommand("snapshot.pane.restore", {
         pane_id: pane.pane_id,
         snapshot_id: latestId
       });
@@ -7296,7 +7297,7 @@ export function App() {
     setRestoreBusy(true);
     setRestoreError("");
     try {
-      const resp = await nativeCall<any>("workspace.restoreSnapshot", {
+      const resp = await callDomainCommand<any>("snapshot.workspace.restore", {
         snapshot_id: snapshotId
       });
       setRestoreResult(resp);
@@ -7340,7 +7341,7 @@ export function App() {
     if (!snapshotId) return;
     setSnapshotListError("");
     try {
-      await nativeCall("workspace.pinSnapshot", { snapshot_id: snapshotId, pinned });
+      await callDomainCommand("snapshot.workspace.pin", { snapshot_id: snapshotId, pinned });
       await refreshSnapshots();
     } catch (e) {
       setSnapshotListError((e as Error).message);
@@ -7354,7 +7355,7 @@ export function App() {
     }
     setSnapshotListError("");
     try {
-      await nativeCall("workspace.deleteSnapshot", { snapshot_id: snapshotId });
+      await callDomainCommand("snapshot.workspace.delete", { snapshot_id: snapshotId });
       await refreshSnapshots();
     } catch (e) {
       setSnapshotListError((e as Error).message);
@@ -7409,7 +7410,7 @@ export function App() {
     setReindexLastOpId("");
     setReindexBusy(true);
     try {
-      const start = await nativeCall<{ ok: boolean; op_id: string }>("workspace.reindexLogs", {
+      const start = await callDomainCommand<{ op_id: string }>("audit.reindex", {
         from_beginning: reindexFromBeginning
       });
       setReindexLastOpId(start.op_id);

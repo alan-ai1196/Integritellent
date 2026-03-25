@@ -72,6 +72,49 @@ namespace aw
       return OkResponse(envelope_json);
     }
 
+    IpcResponse BuildWorkspaceCommandEnvelopeResponse(const std::string &command_name,
+                                                      nlohmann::json payload,
+                                                      nlohmann::json context,
+                                                      nlohmann::json target,
+                                                      std::optional<std::string> correlation_id,
+                                                      std::optional<std::string> trace_id)
+    {
+      nlohmann::json meta = nlohmann::json{
+          {"source_method", command_name},
+          {"command_plane", "workspace-domain"},
+      };
+      if (trace_id && !trace_id->empty())
+      {
+        meta["trace_id"] = *trace_id;
+      }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "command",
+          command_name,
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::nullopt,
+          "cmd");
+      const auto envelope_json = aw::engine::contracts::EnvelopeToJson(envelope);
+      audit::GlobalActionLog().Append(nlohmann::json{
+          {"ts", envelope.timestamp},
+          {"level", "audit"},
+          {"channel", "workspace"},
+          {"kind", "workspace.command"},
+          {"run_id", "workspace_command_api"},
+          {"origin", ""},
+          {"url", ""},
+          {"adapter_id", ""},
+          {"state_id", ""},
+          {"payload", envelope_json},
+      });
+      return OkResponse(envelope_json);
+    }
+
   } // namespace
 
   bool HandleWorkspaceQuery(const std::string &method,
@@ -185,14 +228,30 @@ namespace aw
       }
       const std::optional<std::string> layout_version =
           layout_version_raw.empty() ? std::nullopt : std::optional<std::string>(layout_version_raw);
-      auto future = worker->Post([deps, name, layout_version, ui_prefs_json, set_default](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, name, layout_version, ui_prefs_json, set_default, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         aw::store::WorkspaceRow row;
         std::string err;
         if (!api.CreateWorkspace(name, layout_version, ui_prefs_json, set_default, &row, &err)) {
-          return ErrorResponse(500, err.empty() ? "CreateWorkspace failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.create",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", 500},
+                  {"error", err.empty() ? "CreateWorkspace failed" : err},
+              },
+              nlohmann::json::object(),
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", nullptr}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(row)}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "workspace.create",
+            nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(row)}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", row.workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -268,21 +327,47 @@ namespace aw
       }
 
       const auto now = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      auto future = worker->Post([deps, workspace_id, name, layout_version, ui_prefs_json, now](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, workspace_id, name, layout_version, ui_prefs_json, now, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         auto row = api.GetWorkspace(workspace_id, &err);
         if (!row) {
-          return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "workspace not found" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.update",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", err.empty() ? 404 : 500},
+                  {"error", err.empty() ? "workspace not found" : err},
+              },
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         if (name) row->name = *name;
         if (layout_version.has_value()) row->layout_version = layout_version;
         if (ui_prefs_json.has_value()) row->ui_prefs_json = ui_prefs_json;
         row->updated_at_ms = now;
         if (!api.UpsertWorkspaceRow(*row, &err)) {
-          return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.update",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", 500},
+                  {"error", err.empty() ? "UpsertWorkspace failed" : err},
+              },
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(*row)}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "workspace.update",
+            nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(*row)}},
+            nlohmann::json{{"workspace_id", workspace_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -300,21 +385,47 @@ namespace aw
         callback->Failure(400, "workspace.delete: missing workspace_id");
         return true;
       }
-      auto future = worker->Post([deps, workspace_id](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, workspace_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         if (!api.DeleteWorkspace(workspace_id, &err)) {
-          return ErrorResponse(500, err.empty() ? "DeleteWorkspace failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.delete",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", 500},
+                  {"error", err.empty() ? "DeleteWorkspace failed" : err},
+              },
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
         if (settings.value("last_workspace_id", "") == workspace_id) {
           settings.erase("last_workspace_id");
           std::string write_err;
           if (deps.write_ui_settings && !deps.write_ui_settings(settings, &write_err)) {
-            return ErrorResponse(500, write_err.empty() ? "failed to update ui settings" : write_err);
+            return BuildWorkspaceCommandEnvelopeResponse(
+                "workspace.delete",
+                nlohmann::json{
+                    {"ok", false},
+                    {"error_code", 500},
+                    {"error", write_err.empty() ? "failed to update ui settings" : write_err},
+                },
+                nlohmann::json{{"workspace_id", workspace_id}},
+                nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+                correlation_id,
+                trace_id);
           }
         }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "workspace.delete",
+            nlohmann::json{{"ok", true}},
+            nlohmann::json{{"workspace_id", workspace_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -332,13 +443,29 @@ namespace aw
         callback->Failure(400, "workspace.setDefault: missing workspace_id");
         return true;
       }
-      auto future = worker->Post([workspace_id](aw::store::StoreApi &api)
+      auto future = worker->Post([workspace_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         if (!api.SetDefaultWorkspace(workspace_id, &err)) {
-          return ErrorResponse(500, err.empty() ? "SetDefaultWorkspace failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.setDefault",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", 500},
+                  {"error", err.empty() ? "SetDefaultWorkspace failed" : err},
+              },
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "workspace.setDefault",
+            nlohmann::json{{"ok", true}},
+            nlohmann::json{{"workspace_id", workspace_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -357,19 +484,45 @@ namespace aw
         return true;
       }
       const auto now = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      auto future = worker->Post([deps, workspace_id, now](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, workspace_id, now, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         if (!api.UpdateWorkspaceLastOpened(workspace_id, now, &err)) {
-          return ErrorResponse(500, err.empty() ? "UpdateWorkspaceLastOpened failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.switch",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", 500},
+                  {"error", err.empty() ? "UpdateWorkspaceLastOpened failed" : err},
+              },
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
         settings["last_workspace_id"] = workspace_id;
         std::string write_err;
         if (deps.write_ui_settings && !deps.write_ui_settings(settings, &write_err)) {
-          return ErrorResponse(500, write_err.empty() ? "failed to update ui settings" : write_err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.switch",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", 500},
+                  {"error", write_err.empty() ? "failed to update ui settings" : write_err},
+              },
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "workspace.switch",
+            nlohmann::json{{"ok", true}},
+            nlohmann::json{{"workspace_id", workspace_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -389,12 +542,22 @@ namespace aw
       }
       const auto name_override = params.value("name", "");
       const auto now = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      auto future = worker->Post([deps, workspace_id, name_override, now](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, workspace_id, name_override, now, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         const auto src_workspace = api.GetWorkspace(workspace_id, &err);
         if (!src_workspace) {
-          return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "workspace not found" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.copy",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", err.empty() ? 404 : 500},
+                  {"error", err.empty() ? "workspace not found" : err},
+              },
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         std::vector<aw::store::DesktopNodeRow> src_nodes;
         if (!api.ListDesktopNodes(workspace_id, &src_nodes, &err)) {
@@ -460,7 +623,17 @@ namespace aw
             made_progress = true;
           }
           if (!made_progress) {
-            return ErrorResponse(500, "workspace.copy: failed to resolve parent node order");
+            return BuildWorkspaceCommandEnvelopeResponse(
+                "workspace.copy",
+                nlohmann::json{
+                    {"ok", false},
+                    {"error_code", 500},
+                    {"error", "workspace.copy: failed to resolve parent node order"},
+                },
+                nlohmann::json{{"workspace_id", workspace_id}},
+                nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+                correlation_id,
+                trace_id);
           }
         }
 
@@ -468,8 +641,18 @@ namespace aw
           const auto from_it = node_id_map.find(src_edge.from_node_id);
           const auto to_it = node_id_map.find(src_edge.to_node_id);
           if (from_it == node_id_map.end() || to_it == node_id_map.end()) {
-            return ErrorResponse(500, "workspace.copy: edge node mapping missing");
-          }
+              return BuildWorkspaceCommandEnvelopeResponse(
+                  "workspace.copy",
+                  nlohmann::json{
+                      {"ok", false},
+                      {"error_code", 500},
+                      {"error", "workspace.copy: edge node mapping missing"},
+                  },
+                  nlohmann::json{{"workspace_id", workspace_id}},
+                  nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+                  correlation_id,
+                  trace_id);
+            }
           aw::store::DesktopEdgeRow copied_edge;
           if (!api.CreateDesktopEdge(
                   new_workspace.workspace_id,
@@ -493,8 +676,18 @@ namespace aw
           }
           const auto mapped_folder = node_id_map.find(src_node.node_id);
           if (mapped_folder == node_id_map.end()) {
-            return ErrorResponse(500, "workspace.copy: folder mapping missing");
-          }
+              return BuildWorkspaceCommandEnvelopeResponse(
+                  "workspace.copy",
+                  nlohmann::json{
+                      {"ok", false},
+                      {"error_code", 500},
+                      {"error", "workspace.copy: folder mapping missing"},
+                  },
+                  nlohmann::json{{"workspace_id", workspace_id}},
+                  nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+                  correlation_id,
+                  trace_id);
+            }
           std::vector<aw::store::FolderItemRow> src_items;
           if (!api.ListFolderItems(src_node.node_id, &src_items, &err)) {
             return ErrorResponse(500, err.empty() ? "ListFolderItems failed" : err);
@@ -513,7 +706,13 @@ namespace aw
           return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
         }
 
-        return OkResponse(nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(new_workspace)}}); });
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "workspace.copy",
+              nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(new_workspace)}},
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", new_workspace.workspace_id}},
+              correlation_id,
+              trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -1176,16 +1375,7 @@ namespace aw
       return true;
     }
 
-    if (method == "workspace.reindex")
-    {
-      const bool from_beginning = params.value("from_beginning", false);
-      main_window->RequestLogReindex(from_beginning);
-      callback->Success(aw::util::DumpCanonical(
-          nlohmann::json{{"ok", true}, {"requested", true}, {"from_beginning", from_beginning}}));
-      return true;
-    }
-
-    if (method == "workspace.reindexLogs")
+    if (method == "audit.reindex")
     {
       const bool from_beginning = params.value("from_beginning", false);
       nlohmann::json details;
@@ -1246,7 +1436,14 @@ namespace aw
         main_window->op_manager().Fail(op_id, 504, "timeout waiting for indexer tick", "Reindex timeout");
       }).detach();
 
-      callback->Success(aw::util::DumpCanonical(nlohmann::json{{"ok", true}, {"op_id", op_id}}));
+      const auto response = BuildWorkspaceCommandEnvelopeResponse(
+          "audit.reindex",
+          nlohmann::json{{"ok", true}, {"op_id", op_id}},
+          nlohmann::json{{"from_beginning", from_beginning}},
+          nlohmann::json{{"entity_type", "audit_indexer"}, {"entity_id", "workspace"}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload);
       return true;
     }
 

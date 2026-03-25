@@ -1,0 +1,52 @@
+import { nativeCall } from "./nativeBridge.ts";
+import { unwrapEnvelopePayload, type EnvelopeResponse } from "./worldContracts.ts";
+
+export type DomainCommandMethod =
+  | "workspace.create"
+  | "workspace.update"
+  | "workspace.copy"
+  | "workspace.delete"
+  | "workspace.setDefault"
+  | "workspace.switch"
+  | "snapshot.workspace.freeze"
+  | "snapshot.workspace.restore"
+  | "snapshot.workspace.pin"
+  | "snapshot.workspace.delete"
+  | "snapshot.pane.create"
+  | "snapshot.pane.restore"
+  | "audit.reindex";
+
+export type DomainCommandEnvelopePayload<TResult> = {
+  ok: boolean;
+  error_code?: number;
+  error?: string;
+} & TResult;
+
+function newMessageId(prefix: string) {
+  const cryptoObject = (globalThis as any).crypto;
+  if (cryptoObject?.randomUUID) {
+    return `${prefix}_${cryptoObject.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+}
+
+export async function callDomainCommand<TResult extends Record<string, any>>(
+  method: DomainCommandMethod,
+  params: Record<string, any> = {}
+): Promise<DomainCommandEnvelopePayload<TResult>> {
+  const correlationId = params.correlation_id ?? newMessageId("corr");
+  const traceId = params.trace_id ?? newMessageId("trace");
+  const response = await nativeCall<EnvelopeResponse<DomainCommandEnvelopePayload<TResult>>>(
+    method,
+    {
+      ...params,
+      correlation_id: correlationId,
+      trace_id: traceId,
+    }
+  );
+  const payload = unwrapEnvelopePayload(response);
+  if (!payload?.ok) {
+    throw new Error(payload?.error || `${method} failed`);
+  }
+  return payload;
+}

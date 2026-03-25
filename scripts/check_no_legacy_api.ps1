@@ -2,10 +2,12 @@ param(
   [switch]$EnforceDesktopWritePaths,
   [switch]$EnforceWorldEnvelopeClientPaths,
   [switch]$EnforceCapabilityClientPaths,
+  [switch]$EnforceDomainCommandClientPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryCapabilityClientPaths,
+  [switch]$InventoryDomainCommandClientPaths,
   [switch]$InventoryWorkspaceDomainQueryClientPaths,
   [string]$ReportPath = ""
 )
@@ -169,6 +171,13 @@ $gatePatterns = @(
   '"registry\.listPlugins"',
   '"storage\.getGovernance"',
   '"storage\.runGc"',
+  '"workspace\.freezeNow"',
+  '"workspace\.restoreSnapshot"',
+  '"workspace\.pinSnapshot"',
+  '"workspace\.deleteSnapshot"',
+  '"workspace\.reindexLogs"',
+  '"workspace\.createSnapshot"',
+  '"workspace\.reindex"',
   '"desktop\.listTabs"',
   '"desktop\.reorderTabs"',
   '"desktop\.setActiveTab"',
@@ -245,6 +254,30 @@ $capabilityClientBypassExcludeRegexes = @(
 )
 $capabilityClientBypassExcludeGlobs = @(
   "!apps/ui/src/lib/capabilityContracts.ts"
+)
+
+$domainCommandBypassPatterns = @(
+  'nativeCall[^\r\n]*"workspace\.create"',
+  'nativeCall[^\r\n]*"workspace\.update"',
+  'nativeCall[^\r\n]*"workspace\.copy"',
+  'nativeCall[^\r\n]*"workspace\.delete"',
+  'nativeCall[^\r\n]*"workspace\.setDefault"',
+  'nativeCall[^\r\n]*"workspace\.switch"',
+  'nativeCall[^\r\n]*"snapshot\.workspace\.create"',
+  'nativeCall[^\r\n]*"snapshot\.workspace\.freeze"',
+  'nativeCall[^\r\n]*"snapshot\.workspace\.restore"',
+  'nativeCall[^\r\n]*"snapshot\.workspace\.pin"',
+  'nativeCall[^\r\n]*"snapshot\.workspace\.delete"',
+  'nativeCall[^\r\n]*"snapshot\.pane\.create"',
+  'nativeCall[^\r\n]*"snapshot\.pane\.restore"',
+  'nativeCall[^\r\n]*"audit\.reindex"'
+)
+$domainCommandBypassRoots = @("apps/ui/src")
+$domainCommandBypassExcludeRegexes = @(
+  '/apps/ui/src/lib/domainCommandContracts\.ts$'
+)
+$domainCommandBypassExcludeGlobs = @(
+  "!apps/ui/src/lib/domainCommandContracts.ts"
 )
 
 $workspaceDomainQueryBypassPatterns = @(
@@ -416,6 +449,58 @@ if ($EnforceCapabilityClientPaths) {
   }
 
   Write-Host "Capability client-path gate passed."
+  exit 0
+}
+
+if ($InventoryDomainCommandClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $domainCommandBypassPatterns `
+    -PathRoots $domainCommandBypassRoots `
+    -ExcludeRegexes $domainCommandBypassExcludeRegexes `
+    -ExtraRgGlobs $domainCommandBypassExcludeGlobs
+  $reportLines = @()
+  $reportLines += "domain_command_client_bypass_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Direct domain command client bypasses still exist in apps/ui/src."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Domain command client bypass inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceDomainCommandClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $domainCommandBypassPatterns `
+    -PathRoots $domainCommandBypassRoots `
+    -ExcludeRegexes $domainCommandBypassExcludeRegexes `
+    -ExtraRgGlobs $domainCommandBypassExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Direct domain command client bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Domain command client-path gate failed. Route explicit workspace/snapshot/audit commands through apps/ui/src/lib/domainCommandContracts.ts."
+  }
+
+  Write-Host "Domain command client-path gate passed."
   exit 0
 }
 

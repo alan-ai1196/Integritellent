@@ -22,11 +22,16 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `desktop.focusPane`
 - [x] ad-hoc `plugin.*`, `agent.*`, and `collab.*` method families after they are replaced by envelope + capability surfaces
 - [x] `plugin.list`
-- [x] `registry.listPlugins`
-- [x] `app.getUiSettings`
-- [x] `storage.getGovernance`
-- [x] `storage.runGc`
-- [x] `plugin.getSettings`
+  - [x] `registry.listPlugins`
+  - [x] `app.getUiSettings`
+  - [x] `storage.getGovernance`
+  - [x] `storage.runGc`
+  - [x] `workspace.freezeNow`
+  - [x] `workspace.restoreSnapshot`
+  - [x] `workspace.pinSnapshot`
+  - [x] `workspace.deleteSnapshot`
+  - [x] `workspace.reindexLogs`
+  - [x] `plugin.getSettings`
 - [x] `plugin.setSettings`
 - [x] `plugin.settings.get`
 - [x] `plugin.settings.set`
