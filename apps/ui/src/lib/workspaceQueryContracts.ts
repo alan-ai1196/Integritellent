@@ -7,7 +7,10 @@ export type WorkspaceDomainQueryMethod =
   | "workspace.queryView"
   | "workspace.listChildren"
   | "workspace.getRunDetail"
-  | "workspace.getBlock";
+  | "workspace.getBlock"
+  | "workspace.getOpStatus"
+  | "workspace.getIndexerStatus"
+  | "workspace.getLogEventPayload";
 
 export async function callWorkspaceDomainQuery<TPayload>(
   method: WorkspaceDomainQueryMethod,
@@ -43,4 +46,16 @@ export async function getWorkspaceRunDetail<TPayload>(
 
 export async function getWorkspaceBlock<TPayload>(blockId: string): Promise<TPayload> {
   return callWorkspaceDomainQuery<TPayload>("workspace.getBlock", { block_id: blockId });
+}
+
+export async function getWorkspaceOpStatus<TPayload>(opId: string): Promise<TPayload> {
+  return callWorkspaceDomainQuery<TPayload>("workspace.getOpStatus", { op_id: opId });
+}
+
+export async function getWorkspaceIndexerStatus<TPayload>(): Promise<TPayload> {
+  return callWorkspaceDomainQuery<TPayload>("workspace.getIndexerStatus", {});
+}
+
+export async function getWorkspaceLogEventPayload<TPayload>(eventId: string): Promise<TPayload> {
+  return callWorkspaceDomainQuery<TPayload>("workspace.getLogEventPayload", { event_id: eventId });
 }

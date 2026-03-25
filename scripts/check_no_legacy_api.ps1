@@ -253,7 +253,10 @@ $workspaceDomainQueryBypassPatterns = @(
   '"workspace\.queryView"',
   '"workspace\.listChildren"',
   '"workspace\.getRunDetail"',
-  '"workspace\.getBlock"'
+  '"workspace\.getBlock"',
+  '"workspace\.getOpStatus"',
+  '"workspace\.getIndexerStatus"',
+  '"workspace\.getLogEventPayload"'
 )
 $workspaceDomainQueryBypassRoots = @("apps/ui/src")
 $workspaceDomainQueryBypassExcludeRegexes = @(

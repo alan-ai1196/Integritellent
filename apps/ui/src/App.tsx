@@ -28,6 +28,9 @@ import { invokeCapability, queryCapability } from "./lib/capabilityContracts";
 import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
 import {
   getWorkspaceBlock,
+  getWorkspaceIndexerStatus,
+  getWorkspaceLogEventPayload,
+  getWorkspaceOpStatus,
   getWorkspaceRunDetail,
   listWorkspaceChildren,
   listWorkspaceSchemas,
@@ -2292,7 +2295,7 @@ export function App() {
     let alive = true;
     const tick = async () => {
       try {
-        const resp = await nativeCall<IndexerStatusResponse>("workspace.getIndexerStatus", {});
+        const resp = await getWorkspaceIndexerStatus<IndexerStatusResponse>();
         if (!alive) return;
         setIndexerStatus(resp);
         setIndexerStatusError("");
@@ -7036,7 +7039,7 @@ export function App() {
       if (shouldAbort && shouldAbort()) {
         throw new OpCancelledError();
       }
-      const st = await nativeCall<OpStatusResponse>("workspace.getOpStatus", { op_id: opId });
+      const st = await getWorkspaceOpStatus<OpStatusResponse>(opId);
       last = st;
       onUpdate(st);
       if (st.state === "success" || st.state === "failed") {
@@ -7611,12 +7614,7 @@ export function App() {
     setEventPayloadLoading(true);
     setEventPayloadError("");
     try {
-      const resp = await nativeCall<LogEventPayloadResponse>(
-        "workspace.getLogEventPayload",
-        {
-          event_id: eventId
-        }
-      );
+        const resp = await getWorkspaceLogEventPayload<LogEventPayloadResponse>(eventId);
       setEventPayload(resp);
     } catch (e) {
       setEventPayload(null);

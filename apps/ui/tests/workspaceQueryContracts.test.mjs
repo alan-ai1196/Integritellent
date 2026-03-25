@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 
 const {
   getWorkspaceBlock,
+  getWorkspaceIndexerStatus,
+  getWorkspaceLogEventPayload,
+  getWorkspaceOpStatus,
   getWorkspaceRunDetail,
   listWorkspaceChildren,
   listWorkspaceSchemas,
@@ -79,6 +82,9 @@ test("workspace query helpers preserve domain methods while using envelope paylo
   await listWorkspaceChildren("block_1");
   await getWorkspaceRunDetail({ run_id: "run_1", events_limit: 100 });
   await getWorkspaceBlock("block_2");
+  await getWorkspaceOpStatus("op_1");
+  await getWorkspaceIndexerStatus();
+  await getWorkspaceLogEventPayload("evt_1");
 
   assert.deepEqual(invocations, [
     {
@@ -100,6 +106,18 @@ test("workspace query helpers preserve domain methods while using envelope paylo
     {
       method: "workspace.getBlock",
       params: { block_id: "block_2" },
+    },
+    {
+      method: "workspace.getOpStatus",
+      params: { op_id: "op_1" },
+    },
+    {
+      method: "workspace.getIndexerStatus",
+      params: {},
+    },
+    {
+      method: "workspace.getLogEventPayload",
+      params: { event_id: "evt_1" },
     },
   ]);
 });

@@ -45,6 +45,9 @@ The following remain explicit workspace-domain queries instead of capability ids
 - `workspace.listChildren`
 - `workspace.getBlock`
 - `workspace.getRunDetail`
+- `workspace.getOpStatus`
+- `workspace.getIndexerStatus`
+- `workspace.getLogEventPayload`
 
 These remain first-class workspace-domain query names, but they travel through the shared query plane and return `QueryEnvelope` responses with shared correlation/context/target/meta fields.
 
