@@ -3,11 +3,13 @@ param(
   [switch]$EnforceWorldEnvelopeClientPaths,
   [switch]$EnforceCapabilityClientPaths,
   [switch]$EnforceDomainCommandClientPaths,
+  [switch]$EnforceDomainQueryClientPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryCapabilityClientPaths,
   [switch]$InventoryDomainCommandClientPaths,
+  [switch]$InventoryDomainQueryClientPaths,
   [switch]$InventoryWorkspaceDomainQueryClientPaths,
   [string]$ReportPath = ""
 )
@@ -304,6 +306,18 @@ $domainCommandBypassExcludeGlobs = @(
   "!apps/ui/src/lib/domainCommandContracts.ts"
 )
 
+$domainQueryBypassPatterns = @(
+  'nativeCall[^\r\n]*"env\.list"',
+  'nativeCall[^\r\n]*"templates\.list"'
+)
+$domainQueryBypassRoots = @("apps/ui/src")
+$domainQueryBypassExcludeRegexes = @(
+  '/apps/ui/src/lib/domainQueryContracts\.ts$'
+)
+$domainQueryBypassExcludeGlobs = @(
+  "!apps/ui/src/lib/domainQueryContracts.ts"
+)
+
 $workspaceDomainQueryBypassPatterns = @(
   '"workspace\.list"',
   '"workspace\.get"',
@@ -525,6 +539,58 @@ if ($EnforceDomainCommandClientPaths) {
   }
 
   Write-Host "Domain command client-path gate passed."
+  exit 0
+}
+
+if ($InventoryDomainQueryClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $domainQueryBypassPatterns `
+    -PathRoots $domainQueryBypassRoots `
+    -ExcludeRegexes $domainQueryBypassExcludeRegexes `
+    -ExtraRgGlobs $domainQueryBypassExcludeGlobs
+  $reportLines = @()
+  $reportLines += "domain_query_client_bypass_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Direct domain query client bypasses still exist in apps/ui/src."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Domain query client bypass inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceDomainQueryClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $domainQueryBypassPatterns `
+    -PathRoots $domainQueryBypassRoots `
+    -ExcludeRegexes $domainQueryBypassExcludeRegexes `
+    -ExtraRgGlobs $domainQueryBypassExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Direct domain query client bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Domain query client-path gate failed. Route explicit env/templates queries through apps/ui/src/lib/domainQueryContracts.ts."
+  }
+
+  Write-Host "Domain query client-path gate passed."
   exit 0
 }
 

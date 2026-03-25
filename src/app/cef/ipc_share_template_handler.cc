@@ -106,6 +106,36 @@ namespace aw
       return util::DumpCanonical(envelope_json);
     }
 
+    IpcResponse BuildShareQueryEnvelopeResponse(const std::string &query_name,
+                                                nlohmann::json payload,
+                                                nlohmann::json context,
+                                                nlohmann::json target,
+                                                std::optional<std::string> correlation_id,
+                                                std::optional<std::string> trace_id)
+    {
+      nlohmann::json meta = nlohmann::json{
+          {"source_method", query_name},
+          {"query_plane", "domain"},
+      };
+      if (trace_id && !trace_id->empty())
+      {
+        meta["trace_id"] = *trace_id;
+      }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "query",
+          query_name,
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::nullopt,
+          "qry");
+      return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope));
+    }
+
     class CommandEnvelopeCallback final : public CefMessageRouterBrowserSide::Callback
     {
     public:
@@ -449,10 +479,10 @@ namespace aw
 
     if (method == "templates.list")
     {
-      auto future = std::async(std::launch::async, []()
+      auto future = std::async(std::launch::async, [correlation_id, trace_id]()
                                {
-        const auto exe_dir = std::filesystem::path(util::GetExeDir());
-        auto built_in_root = exe_dir / "templates";
+          const auto exe_dir = std::filesystem::path(util::GetExeDir());
+          auto built_in_root = exe_dir / "templates";
         const auto templates_resolution = util::GetTemplatesDirResolution();
         if (templates_resolution.priority == util::UiRootPriority::kP1) {
           built_in_root = templates_resolution.path;
@@ -466,11 +496,17 @@ namespace aw
           user = CollectTemplates(user_root, "user");
         }
 
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["built_in"] = built_in;
-        resp["user"] = user;
-        return OkResponse(resp); });
+          nlohmann::json resp;
+          resp["ok"] = true;
+          resp["built_in"] = built_in;
+          resp["user"] = user;
+          return BuildShareQueryEnvelopeResponse(
+              "templates.list",
+              std::move(resp),
+              nlohmann::json::object(),
+              nlohmann::json{{"entity_type", "template_registry"}, {"entity_id", "workspace"}},
+              correlation_id,
+              trace_id); });
       StartAsyncResponse(callback, std::move(future), IpcAsyncDeps{});
       return true;
     }

@@ -25,6 +25,7 @@ import {
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
 import { callDomainCommand } from "./lib/domainCommandContracts";
+import { listEnvironments, listTemplates } from "./lib/domainQueryContracts";
 import { invokeCapability, queryCapability } from "./lib/capabilityContracts";
 import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
 import {
@@ -2678,7 +2679,7 @@ export function App() {
 
   async function loadEnvState() {
     try {
-      const resp = await nativeCall<EnvStateResponse>("env.list");
+        const resp = await listEnvironments<EnvStateResponse>();
       if (!resp.ok) return;
       const envs = resp.environments ?? [];
       const bindings = resp.pane_env_bindings ?? [];
@@ -6888,7 +6889,7 @@ export function App() {
     setTemplatesLoading(true);
     setTemplatesError("");
     try {
-      const resp = await nativeCall<TemplateListResponse>("templates.list");
+      const resp = await listTemplates<TemplateListResponse>();
       setTemplatesBuiltIn(resp.built_in ?? []);
       setTemplatesUser(resp.user ?? []);
     } catch (e) {

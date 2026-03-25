@@ -69,6 +69,36 @@ namespace aw
       return OkResponse(envelope_json);
     }
 
+    IpcResponse BuildEnvQueryEnvelopeResponse(const std::string &query_name,
+                                              nlohmann::json payload,
+                                              nlohmann::json context,
+                                              nlohmann::json target,
+                                              std::optional<std::string> correlation_id,
+                                              std::optional<std::string> trace_id)
+    {
+      nlohmann::json meta = nlohmann::json{
+          {"source_method", query_name},
+          {"query_plane", "domain"},
+      };
+      if (trace_id && !trace_id->empty())
+      {
+        meta["trace_id"] = *trace_id;
+      }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "query",
+          query_name,
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::nullopt,
+          "qry");
+      return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope));
+    }
+
   } // namespace
 
   bool HandleEnvQuery(const std::string &method,
@@ -87,7 +117,7 @@ namespace aw
 
     if (method == "env.list")
     {
-      auto future = worker->Post([deps](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         std::vector<aw::store::EnvironmentRow> envs;
@@ -117,7 +147,13 @@ namespace aw
         }
         resp["default_env_id"] =
             default_env_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(default_env_id);
-        return OkResponse(resp); });
+        return BuildEnvQueryEnvelopeResponse(
+            "env.list",
+            std::move(resp),
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "environment_registry"}, {"entity_id", "workspace"}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future),
                          IpcAsyncDeps{std::move(async_deps.is_query_canceled),
                                       std::move(async_deps.forget_query_cancellation)});
