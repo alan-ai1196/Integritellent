@@ -39,6 +39,10 @@ Successful writes emit `world.action` audit/event entries through the shared env
 
 The following remain explicit domain command names instead of capability ids:
 
+- `env.create`
+- `env.setDefault`
+- `env.delete`
+- `env.bindPane`
 - `workspace.create`
 - `workspace.update`
 - `workspace.copy`
@@ -58,6 +62,8 @@ The following remain explicit domain command names instead of capability ids:
 - `snapshot.pane.create`
 - `snapshot.pane.restore`
 - `audit.reindex`
+- `share.exportTemplateSafe`
+- `share.importTemplateSafe`
 
 These commands travel through the shared command plane and return `CommandEnvelope` responses with shared correlation/context/target/meta fields.
 

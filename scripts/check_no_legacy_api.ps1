@@ -178,6 +178,8 @@ $gatePatterns = @(
   '"workspace\.reindexLogs"',
   '"workspace\.createSnapshot"',
   '"workspace\.reindex"',
+  '"share\.exportTemplate"',
+  '"share\.importTemplate"',
   '"workspace\.createChildBlock"',
   '"workspace\.moveChildBlock"',
   '"workspace\.updateBlock"',
@@ -261,6 +263,10 @@ $capabilityClientBypassExcludeGlobs = @(
 )
 
 $domainCommandBypassPatterns = @(
+  'nativeCall[^\r\n]*"env\.create"',
+  'nativeCall[^\r\n]*"env\.setDefault"',
+  'nativeCall[^\r\n]*"env\.delete"',
+  'nativeCall[^\r\n]*"env\.bindPane"',
   'nativeCall[^\r\n]*"workspace\.create"',
   'nativeCall[^\r\n]*"workspace\.update"',
   'nativeCall[^\r\n]*"workspace\.copy"',
@@ -279,7 +285,13 @@ $domainCommandBypassPatterns = @(
   'nativeCall[^\r\n]*"snapshot\.workspace\.delete"',
   'nativeCall[^\r\n]*"snapshot\.pane\.create"',
   'nativeCall[^\r\n]*"snapshot\.pane\.restore"',
-  'nativeCall[^\r\n]*"audit\.reindex"'
+  'nativeCall[^\r\n]*"audit\.reindex"',
+  'nativeCall[^\r\n]*"env\.create"',
+  'nativeCall[^\r\n]*"env\.setDefault"',
+  'nativeCall[^\r\n]*"env\.delete"',
+  'nativeCall[^\r\n]*"env\.bindPane"',
+  'nativeCall[^\r\n]*"share\.exportTemplateSafe"',
+  'nativeCall[^\r\n]*"share\.importTemplateSafe"'
 )
 $domainCommandBypassRoots = @("apps/ui/src")
 $domainCommandBypassExcludeRegexes = @(

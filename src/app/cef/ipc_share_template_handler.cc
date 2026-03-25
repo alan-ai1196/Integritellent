@@ -9,6 +9,8 @@
 
 #include "app/cef/ipc_handler_support.h"
 #include "app/win/main_window.h"
+#include "audit/action_log.h"
+#include "contracts/envelope.h"
 #include "integrations/template_share.h"
 #include "spdlog/spdlog.h"
 #include "util/fs.h"
@@ -51,6 +53,137 @@ namespace aw
       }
       return std::equal(suffix.rbegin(), suffix.rend(), value.rbegin());
     }
+
+    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
+    {
+      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
+      {
+        return std::nullopt;
+      }
+      return input.at(key).get<std::string>();
+    }
+
+    std::string BuildShareCommandEnvelopeJson(const std::string &command_name,
+                                              nlohmann::json payload,
+                                              nlohmann::json context,
+                                              nlohmann::json target,
+                                              std::optional<std::string> correlation_id,
+                                              std::optional<std::string> trace_id)
+    {
+      nlohmann::json meta = nlohmann::json{
+          {"source_method", command_name},
+          {"command_plane", "domain"},
+      };
+      if (trace_id && !trace_id->empty())
+      {
+        meta["trace_id"] = *trace_id;
+      }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "command",
+          command_name,
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::nullopt,
+          "cmd");
+      const auto envelope_json = aw::engine::contracts::EnvelopeToJson(envelope);
+      audit::GlobalActionLog().Append(nlohmann::json{
+          {"ts", envelope.timestamp},
+          {"level", "audit"},
+          {"channel", "share"},
+          {"kind", "share.command"},
+          {"run_id", "share_command_api"},
+          {"origin", ""},
+          {"url", ""},
+          {"adapter_id", ""},
+          {"state_id", ""},
+          {"payload", envelope_json},
+      });
+      return util::DumpCanonical(envelope_json);
+    }
+
+    class CommandEnvelopeCallback final : public CefMessageRouterBrowserSide::Callback
+    {
+    public:
+      CommandEnvelopeCallback(CefRefPtr<CefMessageRouterBrowserSide::Callback> inner,
+                              std::string command_name,
+                              nlohmann::json context,
+                              nlohmann::json target,
+                              std::optional<std::string> correlation_id,
+                              std::optional<std::string> trace_id)
+          : inner_(std::move(inner)),
+            command_name_(std::move(command_name)),
+            context_(std::move(context)),
+            target_(std::move(target)),
+            correlation_id_(std::move(correlation_id)),
+            trace_id_(std::move(trace_id))
+      {
+      }
+
+      void Success(const CefString &response) override
+      {
+        nlohmann::json payload = nlohmann::json::object();
+        try
+        {
+          payload = util::ParseJsonOrThrow(response.ToString());
+        }
+        catch (...)
+        {
+          payload = nlohmann::json{{"ok", true}, {"result", response.ToString()}};
+        }
+        if (!payload.is_object())
+        {
+          payload = nlohmann::json{{"ok", true}, {"result", payload}};
+        }
+        if (!payload.contains("ok"))
+        {
+          payload["ok"] = true;
+        }
+        inner_->Success(BuildShareCommandEnvelopeJson(
+                            command_name_,
+                            std::move(payload),
+                            context_,
+                            target_,
+                            correlation_id_,
+                            trace_id_)
+                            .c_str());
+      }
+
+      void Success(const void *data, size_t size) override
+      {
+        inner_->Success(data, size);
+      }
+
+      void Failure(int error_code, const CefString &error_message) override
+      {
+        inner_->Success(BuildShareCommandEnvelopeJson(
+                            command_name_,
+                            nlohmann::json{
+                                {"ok", false},
+                                {"error_code", error_code},
+                                {"error", error_message.ToString()},
+                            },
+                            context_,
+                            target_,
+                            correlation_id_,
+                            trace_id_)
+                            .c_str());
+      }
+
+    private:
+      CefRefPtr<CefMessageRouterBrowserSide::Callback> inner_;
+      std::string command_name_;
+      nlohmann::json context_;
+      nlohmann::json target_;
+      std::optional<std::string> correlation_id_;
+      std::optional<std::string> trace_id_;
+
+      IMPLEMENT_REFCOUNTING(CommandEnvelopeCallback);
+    };
 
     std::string TemplateIdFromZip(const std::filesystem::path &zip_path)
     {
@@ -169,13 +302,23 @@ namespace aw
                                 CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
                                 const ShareTemplateHandlerDeps &deps)
   {
-    if (method == "share.exportTemplate" || method == "share.exportTemplateSafe")
+    const auto correlation_id = OptionalString(params, "correlation_id");
+    const auto trace_id = OptionalString(params, "trace_id");
+
+    if (method == "share.exportTemplateSafe")
     {
       integrations::TemplateExportParams opts;
       const auto workspace_id = params.value("workspace_id", "");
       if (workspace_id.empty())
       {
-        callback->Failure(400, "share.exportTemplate: missing workspace_id");
+        callback->Success(BuildShareCommandEnvelopeJson(
+                              "share.exportTemplateSafe",
+                              nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "share.exportTemplateSafe: missing workspace_id"}},
+                              nlohmann::json::object(),
+                              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", nullptr}},
+                              correlation_id,
+                              trace_id)
+                              .c_str());
         return true;
       }
       opts.workspace_id = workspace_id;
@@ -190,31 +333,50 @@ namespace aw
       opts.include_scroll = params.value("include_scroll", false);
       opts.include_screenshot = params.value("include_screenshot", false);
       opts.include_mhtml = params.value("include_mhtml", false);
-      auto future = std::async(std::launch::async, [opts]()
+      auto future = std::async(std::launch::async, [opts, workspace_id, correlation_id, trace_id]()
                                {
         auto result = integrations::ExportTemplateSafe(opts);
         if (!result.ok) {
-          return ErrorResponse(500, result.error.empty() ? "export failed" : result.error);
+          return OkResponse(aw::util::ParseJsonOrThrow(BuildShareCommandEnvelopeJson(
+              "share.exportTemplateSafe",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", result.error.empty() ? "export failed" : result.error}},
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id)));
         }
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["output_dir"] = result.output_dir.string();
-        resp["zip_path"] = result.zip_path.string();
-        resp["path"] = result.zip_path.string();
-        resp["readme_path"] = result.readme_path.string();
-        resp["share_card_path"] = result.share_card_path.string();
-        resp["share_card_text"] = result.share_card_text;
-        return OkResponse(resp); });
+        return OkResponse(aw::util::ParseJsonOrThrow(BuildShareCommandEnvelopeJson(
+            "share.exportTemplateSafe",
+            nlohmann::json{
+                {"ok", true},
+                {"output_dir", result.output_dir.string()},
+                {"zip_path", result.zip_path.string()},
+                {"path", result.zip_path.string()},
+                {"readme_path", result.readme_path.string()},
+                {"share_card_path", result.share_card_path.string()},
+                {"share_card_text", result.share_card_text},
+            },
+            nlohmann::json{{"workspace_id", workspace_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id))); });
       StartAsyncResponse(callback, std::move(future), IpcAsyncDeps{});
       return true;
     }
 
-    if (method == "share.importTemplate" || method == "share.importTemplateSafe")
+    if (method == "share.importTemplateSafe")
     {
       const auto zip_path = params.value("zip_path", "");
       if (zip_path.empty())
       {
-        callback->Failure(400, "share.importTemplate: missing zip_path");
+        callback->Success(BuildShareCommandEnvelopeJson(
+                              "share.importTemplateSafe",
+                              nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "share.importTemplateSafe: missing zip_path"}},
+                              nlohmann::json::object(),
+                              nlohmann::json{{"entity_type", "share_bundle"}, {"entity_id", nullptr}},
+                              correlation_id,
+                              trace_id)
+                              .c_str());
         return true;
       }
       if (deps.main_window)
@@ -238,29 +400,48 @@ namespace aw
       opts.workspace_conflict_policy = params.value("workspace_conflict_policy", "copy");
       const auto requested_env_policy = params.value("env_conflict_policy", "copy");
       opts.env_conflict_policy = "copy";
-      if (requested_env_policy == "overwrite")
-      {
-        spdlog::warn("share.importTemplate: env overwrite policy requested but v1 forces copy");
-      }
-      std::thread([callback, opts, deps]() mutable
+        if (requested_env_policy == "overwrite")
+        {
+          spdlog::warn("share.importTemplateSafe: env overwrite policy requested but v1 forces copy");
+        }
+      std::thread([callback, opts, deps, correlation_id, trace_id, zip_path]() mutable
                   {
         auto result = integrations::ImportTemplateSafe(opts);
-        deps.post_to_ui([callback, main_window = deps.main_window, result = std::move(result)]() mutable {
+        deps.post_to_ui([callback,
+                         main_window = deps.main_window,
+                         result = std::move(result),
+                         correlation_id,
+                         trace_id,
+                         zip_path]() mutable {
           if (main_window) {
             main_window->RestartStoreWorker();
             main_window->PrimeLogIndexStateToEnd();
           }
           if (!result.ok) {
-            callback->Failure(500, result.error.empty() ? "import failed" : result.error);
+            callback->Success(BuildShareCommandEnvelopeJson(
+                                  "share.importTemplateSafe",
+                                  nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", result.error.empty() ? "import failed" : result.error}},
+                                  nlohmann::json{{"zip_path", zip_path}},
+                                  nlohmann::json{{"entity_type", "share_bundle"}, {"entity_id", zip_path}},
+                                  correlation_id,
+                                  trace_id)
+                                  .c_str());
             return;
           }
-          nlohmann::json resp;
-          resp["ok"] = true;
-          resp["workspace_id"] = result.workspace_id;
-          resp["workspace_root"] = result.workspace_root.string();
-          resp["imported_content_types"] = result.imported_content_types;
-          resp["env_conflict_policy_applied"] = "copy";
-          callback->Success(resp.dump());
+          callback->Success(BuildShareCommandEnvelopeJson(
+                                "share.importTemplateSafe",
+                                nlohmann::json{
+                                    {"ok", true},
+                                    {"workspace_id", result.workspace_id},
+                                    {"workspace_root", result.workspace_root.string()},
+                                    {"imported_content_types", result.imported_content_types},
+                                    {"env_conflict_policy_applied", "copy"},
+                                },
+                                nlohmann::json{{"zip_path", zip_path}},
+                                nlohmann::json{{"entity_type", "share_bundle"}, {"entity_id", zip_path}},
+                                correlation_id,
+                                trace_id)
+                                .c_str());
         }); })
           .detach();
       return true;

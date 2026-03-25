@@ -2,6 +2,10 @@ import { nativeCall } from "./nativeBridge.ts";
 import { unwrapEnvelopePayload, type EnvelopeResponse } from "./worldContracts.ts";
 
 export type DomainCommandMethod =
+  | "env.create"
+  | "env.setDefault"
+  | "env.delete"
+  | "env.bindPane"
   | "workspace.create"
   | "workspace.update"
   | "workspace.copy"
@@ -19,7 +23,9 @@ export type DomainCommandMethod =
   | "snapshot.workspace.delete"
   | "snapshot.pane.create"
   | "snapshot.pane.restore"
-  | "audit.reindex";
+  | "audit.reindex"
+  | "share.exportTemplateSafe"
+  | "share.importTemplateSafe";
 
 export type DomainCommandEnvelopePayload<TResult> = {
   ok: boolean;

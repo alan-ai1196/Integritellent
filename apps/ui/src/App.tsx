@@ -2782,7 +2782,7 @@ export function App() {
   async function bindPaneToEnvironment(paneId: string, envId: string) {
     if (!paneId || !envId) return;
     try {
-      const resp = await nativeCall<{ ok: boolean; binding?: PaneEnvironmentBinding }>(
+      const resp = await callDomainCommand<{ binding?: PaneEnvironmentBinding }>(
         "env.bindPane",
         { pane_id: paneId, env_id: envId }
       );
@@ -2796,21 +2796,21 @@ export function App() {
     }
   }
 
-  async function createEnvironment(name: string) {
-    try {
-      await nativeCall("env.create", { name: name.trim() || "Environment", set_default: false });
-      await loadEnvState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
+    async function createEnvironment(name: string) {
+      try {
+        await callDomainCommand("env.create", { name: name.trim() || "Environment", set_default: false });
+        await loadEnvState();
+      } catch (e) {
+        setWorkspaceActionError((e as Error).message);
     }
   }
 
-  async function setDefaultEnvironment(envId: string) {
-    try {
-      await nativeCall("env.setDefault", { env_id: envId });
-      await loadEnvState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
+    async function setDefaultEnvironment(envId: string) {
+      try {
+        await callDomainCommand("env.setDefault", { env_id: envId });
+        await loadEnvState();
+      } catch (e) {
+        setWorkspaceActionError((e as Error).message);
     }
   }
 
@@ -2820,12 +2820,12 @@ export function App() {
     const confirmed = window.confirm(
       `Delete environment \"${target?.name || envId}\"?\nThis rebinds affected panes to another environment and cannot be undone.`
     );
-    if (!confirmed) return;
-    try {
-      await nativeCall("env.delete", { env_id: envId });
-      await loadEnvState();
-      setDockNotice("Environment deleted.");
-    } catch (e) {
+      if (!confirmed) return;
+      try {
+        await callDomainCommand("env.delete", { env_id: envId });
+        await loadEnvState();
+        setDockNotice("Environment deleted.");
+      } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
   }
@@ -2847,8 +2847,8 @@ export function App() {
       if (shareOutDir) {
         params.out_dir = shareOutDir;
       }
-      const resp = await nativeCall<ShareExportResponse>("share.exportTemplateSafe", params);
-      setShareExportDir(resp.output_dir ?? "");
+        const resp = await callDomainCommand<ShareExportResponse>("share.exportTemplateSafe", params);
+        setShareExportDir(resp.output_dir ?? "");
       setShareZipPath(resp.zip_path ?? "");
       setShareReadmePath(resp.readme_path ?? "");
       setShareShareCardPath(resp.share_card_path ?? "");
@@ -6665,8 +6665,8 @@ export function App() {
       if (shareOutDir) {
         params.out_dir = shareOutDir;
       }
-      const resp = await nativeCall<ShareExportResponse>("share.exportTemplateSafe", params);
-      setShareExportDir(resp.output_dir ?? "");
+        const resp = await callDomainCommand<ShareExportResponse>("share.exportTemplateSafe", params);
+        setShareExportDir(resp.output_dir ?? "");
       setShareZipPath(resp.zip_path ?? "");
       setShareReadmePath(resp.readme_path ?? "");
       setShareShareCardPath(resp.share_card_path ?? "");
@@ -6774,10 +6774,10 @@ export function App() {
   }
 
   async function importTemplateZip(zipPath: string, options?: ShareImportOptions) {
-    const resp = await nativeCall<ShareImportResponse>("share.importTemplateSafe", {
-      zip_path: zipPath,
-      selected_content_types: options?.selectedContentTypes ?? [],
-      workspace_conflict_policy: options?.workspaceConflictPolicy ?? "copy",
+      const resp = await callDomainCommand<ShareImportResponse>("share.importTemplateSafe", {
+        zip_path: zipPath,
+        selected_content_types: options?.selectedContentTypes ?? [],
+        workspace_conflict_policy: options?.workspaceConflictPolicy ?? "copy",
       env_conflict_policy: "copy"
     });
     const importedTypes = Array.isArray(resp.imported_content_types)
