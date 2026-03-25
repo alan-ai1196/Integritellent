@@ -31,6 +31,10 @@ This checklist tracks all architecture residue that conflicts with the current a
   - [x] `workspace.pinSnapshot`
   - [x] `workspace.deleteSnapshot`
   - [x] `workspace.reindexLogs`
+  - [x] `workspace.createChildBlock`
+  - [x] `workspace.moveChildBlock`
+  - [x] `workspace.updateBlock`
+  - [x] `workspace.deleteBlock`
   - [x] `plugin.getSettings`
 - [x] `plugin.setSettings`
 - [x] `plugin.settings.get`

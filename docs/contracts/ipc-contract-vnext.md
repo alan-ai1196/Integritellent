@@ -35,6 +35,32 @@ The command envelope `payload` contains:
 
 Successful writes emit `world.action` audit/event entries through the shared envelope contract, and the emitted event `causation_id` points back to the command envelope `message_id`.
 
+## Domain Command Surfaces
+
+The following remain explicit domain command names instead of capability ids:
+
+- `workspace.create`
+- `workspace.update`
+- `workspace.copy`
+- `workspace.delete`
+- `workspace.setDefault`
+- `workspace.switch`
+- `node.create`
+- `node.move`
+- `node.delete`
+- `node.setContent`
+- `node.setMeta`
+- `snapshot.workspace.create`
+- `snapshot.workspace.freeze`
+- `snapshot.workspace.restore`
+- `snapshot.workspace.pin`
+- `snapshot.workspace.delete`
+- `snapshot.pane.create`
+- `snapshot.pane.restore`
+- `audit.reindex`
+
+These commands travel through the shared command plane and return `CommandEnvelope` responses with shared correlation/context/target/meta fields.
+
 ## Workspace Domain Query Surfaces
 
 The following remain explicit workspace-domain queries instead of capability ids:

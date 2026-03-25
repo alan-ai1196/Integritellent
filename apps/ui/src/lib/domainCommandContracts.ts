@@ -8,6 +8,11 @@ export type DomainCommandMethod =
   | "workspace.delete"
   | "workspace.setDefault"
   | "workspace.switch"
+  | "node.create"
+  | "node.move"
+  | "node.delete"
+  | "node.setContent"
+  | "node.setMeta"
   | "snapshot.workspace.freeze"
   | "snapshot.workspace.restore"
   | "snapshot.workspace.pin"
@@ -32,7 +37,8 @@ function newMessageId(prefix: string) {
 
 export async function callDomainCommand<TResult extends Record<string, any>>(
   method: DomainCommandMethod,
-  params: Record<string, any> = {}
+  params: Record<string, any> = {},
+  opts?: { timeoutMs?: number }
 ): Promise<DomainCommandEnvelopePayload<TResult>> {
   const correlationId = params.correlation_id ?? newMessageId("corr");
   const traceId = params.trace_id ?? newMessageId("trace");
@@ -42,7 +48,8 @@ export async function callDomainCommand<TResult extends Record<string, any>>(
       ...params,
       correlation_id: correlationId,
       trace_id: traceId,
-    }
+    },
+    opts
   );
   const payload = unwrapEnvelopePayload(response);
   if (!payload?.ok) {

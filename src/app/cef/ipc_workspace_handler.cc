@@ -81,7 +81,7 @@ namespace aw
     {
       nlohmann::json meta = nlohmann::json{
           {"source_method", command_name},
-          {"command_plane", "workspace-domain"},
+          {"command_plane", "domain"},
       };
       if (trace_id && !trace_id->empty())
       {
@@ -113,6 +113,40 @@ namespace aw
           {"payload", envelope_json},
       });
       return OkResponse(envelope_json);
+    }
+
+    std::optional<std::string> LegacyBlockTypeFromNodeKind(const std::string &node_kind)
+    {
+      if (node_kind == "page")
+      {
+        return std::string("page");
+      }
+      if (node_kind == "system")
+      {
+        return std::string("system");
+      }
+      if (node_kind == "code")
+      {
+        return std::string("code");
+      }
+      if (node_kind == "paragraph")
+      {
+        return std::string("paragraph");
+      }
+      if (node_kind == "run_detail_view")
+      {
+        return std::string("run-detail");
+      }
+      return std::nullopt;
+    }
+
+    std::string NodeKindFromLegacyBlockType(const std::string &block_type)
+    {
+      if (block_type == "run-detail")
+      {
+        return "run_detail_view";
+      }
+      return block_type;
     }
 
   } // namespace
@@ -1253,124 +1287,238 @@ namespace aw
       return true;
     }
 
-    if (method == "workspace.createChildBlock")
+    if (method == "node.create")
     {
       if (!worker)
       {
         callback->Failure(409, "store worker not ready");
         return true;
       }
-      const auto parent_id = params.value("parent_id", "");
-      const auto type = params.value("type", "");
-      if (parent_id.empty() || type.empty())
+      const auto parent_node_id = params.value("parent_node_id", "");
+      const auto node_kind = params.value("node_kind", "");
+      const auto legacy_type = LegacyBlockTypeFromNodeKind(node_kind);
+      if (parent_node_id.empty() || !legacy_type)
       {
-        callback->Failure(400, "workspace.createChildBlock: missing parent_id or type");
+        const auto response = BuildWorkspaceCommandEnvelopeResponse(
+            "node.create",
+            nlohmann::json{
+                {"ok", false},
+                {"error_code", 400},
+                {"error", "node.create: missing parent_node_id or unsupported node_kind"},
+            },
+            nlohmann::json{{"parent_node_id", parent_node_id}},
+            nlohmann::json{{"entity_type", "node"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload);
         return true;
       }
       aw::store::PropertyMap props;
-      if (params.contains("props") && !params.at("props").is_null())
+      if (params.contains("content") && !params.at("content").is_null())
       {
         std::string parse_err;
-        if (!deps.parse_property_map(params.at("props"), &props, &parse_err))
+        if (!deps.parse_property_map(params.at("content"), &props, &parse_err))
         {
-          callback->Failure(400, parse_err.c_str());
+          const auto response = BuildWorkspaceCommandEnvelopeResponse(
+              "node.create",
+              nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", parse_err}},
+              nlohmann::json{{"parent_node_id", parent_node_id}},
+              nlohmann::json{{"entity_type", "node"}, {"entity_id", nullptr}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload);
           return true;
         }
       }
-      int insert_index = params.value("insert_index", -1);
-      auto future = worker->Post([parent_id, type, props, insert_index](aw::store::StoreApi &api)
+      if (params.contains("meta") && !params.at("meta").is_null())
+      {
+        aw::store::PropertyMap meta_props;
+        std::string parse_err;
+        if (!deps.parse_property_map(params.at("meta"), &meta_props, &parse_err))
+        {
+          const auto response = BuildWorkspaceCommandEnvelopeResponse(
+              "node.create",
+              nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", parse_err}},
+              nlohmann::json{{"parent_node_id", parent_node_id}},
+              nlohmann::json{{"entity_type", "node"}, {"entity_id", nullptr}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload);
+          return true;
+        }
+        props.insert(meta_props.begin(), meta_props.end());
+      }
+      const int insert_index = params.value("insert_index", -1);
+      auto future = worker->Post([parent_node_id, legacy_type, node_kind, props, insert_index, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         std::string block_id;
-        if (!api.CreateChildBlock(parent_id, type, props, insert_index, &block_id, &err)) {
-          return ErrorResponse(500, err.empty() ? "CreateChildBlock failed" : err);
+        if (!api.CreateChildBlock(parent_node_id, *legacy_type, props, insert_index, &block_id, &err)) {
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "node.create",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "CreateChildBlock failed" : err}},
+              nlohmann::json{{"parent_node_id", parent_node_id}, {"node_kind", node_kind}},
+              nlohmann::json{{"entity_type", "node"}, {"entity_id", nullptr}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}, {"block_id", block_id}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "node.create",
+            nlohmann::json{{"ok", true}, {"node_id", block_id}, {"node_kind", node_kind}},
+            nlohmann::json{{"parent_node_id", parent_node_id}, {"node_kind", node_kind}},
+            nlohmann::json{{"entity_type", "node"}, {"entity_id", block_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
 
-    if (method == "workspace.moveChildBlock")
+    if (method == "node.move")
     {
       if (!worker)
       {
         callback->Failure(409, "store worker not ready");
         return true;
       }
-      const auto parent_id = params.value("parent_id", "");
-      const auto block_id = params.value("block_id", "");
-      if (parent_id.empty() || block_id.empty())
+      const auto parent_node_id = params.value("parent_node_id", "");
+      const auto node_id = params.value("node_id", "");
+      if (parent_node_id.empty() || node_id.empty())
       {
-        callback->Failure(400, "workspace.moveChildBlock: missing parent_id or block_id");
+        const auto response = BuildWorkspaceCommandEnvelopeResponse(
+            "node.move",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "node.move: missing parent_node_id or node_id"}},
+            nlohmann::json{{"parent_node_id", parent_node_id}},
+            nlohmann::json{{"entity_type", "node"}, {"entity_id", node_id.empty() ? nullptr : nlohmann::json(node_id)}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload);
         return true;
       }
       const int new_index = params.value("new_index", -1);
-      auto future = worker->Post([parent_id, block_id, new_index](aw::store::StoreApi &api)
+      auto future = worker->Post([parent_node_id, node_id, new_index, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
-        if (!api.MoveChildBlock(parent_id, block_id, new_index, &err)) {
-          return ErrorResponse(500, err.empty() ? "MoveChildBlock failed" : err);
+        if (!api.MoveChildBlock(parent_node_id, node_id, new_index, &err)) {
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "node.move",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "MoveChildBlock failed" : err}},
+              nlohmann::json{{"parent_node_id", parent_node_id}},
+              nlohmann::json{{"entity_type", "node"}, {"entity_id", node_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "node.move",
+            nlohmann::json{{"ok", true}, {"node_id", node_id}, {"parent_node_id", parent_node_id}, {"new_index", new_index}},
+            nlohmann::json{{"parent_node_id", parent_node_id}},
+            nlohmann::json{{"entity_type", "node"}, {"entity_id", node_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
 
-    if (method == "workspace.updateBlock")
+    if (method == "node.setMeta" || method == "node.setContent")
     {
       if (!worker)
       {
         callback->Failure(409, "store worker not ready");
         return true;
       }
-      const auto block_id = params.value("block_id", "");
-      if (block_id.empty())
+      const auto node_id = params.value("node_id", "");
+      if (node_id.empty())
       {
-        callback->Failure(400, "workspace.updateBlock: missing block_id");
+        const auto response = BuildWorkspaceCommandEnvelopeResponse(
+            method,
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", method + ": missing node_id"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "node"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload);
         return true;
       }
+      const char *field = method == "node.setMeta" ? "meta" : "content";
       aw::store::PropertyMap props;
-      if (params.contains("patch") && !params.at("patch").is_null())
+      if (params.contains(field) && !params.at(field).is_null())
       {
         std::string parse_err;
-        if (!deps.parse_property_map(params.at("patch"), &props, &parse_err))
+        if (!deps.parse_property_map(params.at(field), &props, &parse_err))
         {
-          callback->Failure(400, parse_err.c_str());
+          const auto response = BuildWorkspaceCommandEnvelopeResponse(
+              method,
+              nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", parse_err}},
+              nlohmann::json::object(),
+              nlohmann::json{{"entity_type", "node"}, {"entity_id", node_id}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload);
           return true;
         }
       }
-      auto future = worker->Post([block_id, props](aw::store::StoreApi &api)
+      auto future = worker->Post([method, node_id, props, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
-        if (!api.UpdateBlockProps(block_id, props, &err)) {
-          return ErrorResponse(500, err.empty() ? "UpdateBlockProps failed" : err);
+        if (!api.UpdateBlockProps(node_id, props, &err)) {
+          return BuildWorkspaceCommandEnvelopeResponse(
+              method,
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "UpdateBlockProps failed" : err}},
+              nlohmann::json::object(),
+              nlohmann::json{{"entity_type", "node"}, {"entity_id", node_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            method,
+            nlohmann::json{{"ok", true}, {"node_id", node_id}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "node"}, {"entity_id", node_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
 
-    if (method == "workspace.deleteBlock")
+    if (method == "node.delete")
     {
       if (!worker)
       {
         callback->Failure(409, "store worker not ready");
         return true;
       }
-      const auto block_id = params.value("block_id", "");
-      if (block_id.empty())
+      const auto node_id = params.value("node_id", "");
+      if (node_id.empty())
       {
-        callback->Failure(400, "workspace.deleteBlock: missing block_id");
+        const auto response = BuildWorkspaceCommandEnvelopeResponse(
+            "node.delete",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "node.delete: missing node_id"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "node"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload);
         return true;
       }
       const bool cascade = params.value("cascade", true);
-      auto future = worker->Post([block_id, cascade](aw::store::StoreApi &api)
+      auto future = worker->Post([node_id, cascade, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
-        if (!api.DeleteBlock(block_id, cascade, &err)) {
-          return ErrorResponse(500, err.empty() ? "DeleteBlock failed" : err);
+        if (!api.DeleteBlock(node_id, cascade, &err)) {
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "node.delete",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "DeleteBlock failed" : err}},
+              nlohmann::json::object(),
+              nlohmann::json{{"entity_type", "node"}, {"entity_id", node_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "node.delete",
+            nlohmann::json{{"ok", true}, {"node_id", node_id}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "node"}, {"entity_id", node_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }

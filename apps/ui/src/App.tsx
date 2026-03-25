@@ -7469,9 +7469,9 @@ export function App() {
     if (!selectedPageId) return;
     setPageChildrenError("");
     try {
-      await nativeCall("workspace.updateBlock", {
-        block_id: selectedPageId,
-        patch: { _title: makeTextProp(pageTitle) }
+      await callDomainCommand("node.setMeta", {
+        node_id: selectedPageId,
+        meta: { _title: makeTextProp(pageTitle) }
       });
       setWorkspaceRows((prev) =>
         prev.map((row) =>
@@ -7499,10 +7499,17 @@ export function App() {
 
   async function saveChildProp(blockId: string, key: string, value: string) {
     try {
-      await nativeCall("workspace.updateBlock", {
-        block_id: blockId,
-        patch: { [key]: makeTextProp(value) }
-      });
+      if (key === "text" || key === "code") {
+        await callDomainCommand("node.setContent", {
+          node_id: blockId,
+          content: { [key]: makeTextProp(value) }
+        });
+      } else {
+        await callDomainCommand("node.setMeta", {
+          node_id: blockId,
+          meta: { [key]: makeTextProp(value) }
+        });
+      }
     } catch (e) {
       setPageChildrenError((e as Error).message);
     }
@@ -7539,19 +7546,21 @@ export function App() {
 
   async function addChildBlock(type: "paragraph" | "code") {
     if (!selectedPageId) return;
-    const props: Record<string, PropertyValue> = {};
+    const content: Record<string, PropertyValue> = {};
+    const meta: Record<string, PropertyValue> = {};
     if (type === "paragraph") {
-      props.text = makeTextProp("");
+      content.text = makeTextProp("");
     } else {
-      props.language = makeTextProp("plaintext");
-      props.code = makeTextProp("");
+      meta.language = makeTextProp("plaintext");
+      content.code = makeTextProp("");
     }
     setPageChildrenError("");
     try {
-      await nativeCall("workspace.createChildBlock", {
-        parent_id: selectedPageId,
-        type,
-        props,
+      await callDomainCommand("node.create", {
+        parent_node_id: selectedPageId,
+        node_kind: type,
+        content,
+        meta,
         insert_index: pageChildren.length
       });
       await reloadPageChildren();
@@ -7564,9 +7573,9 @@ export function App() {
     if (!selectedPageId) return;
     setPageChildrenError("");
     try {
-      await nativeCall("workspace.moveChildBlock", {
-        parent_id: selectedPageId,
-        block_id: blockId,
+      await callDomainCommand("node.move", {
+        parent_node_id: selectedPageId,
+        node_id: blockId,
         new_index: newIndex
       });
       await reloadPageChildren();
@@ -7578,7 +7587,7 @@ export function App() {
   async function deleteChildBlock(blockId: string) {
     setPageChildrenError("");
     try {
-      await nativeCall("workspace.deleteBlock", { block_id: blockId, cascade: true });
+      await callDomainCommand("node.delete", { node_id: blockId, cascade: true });
       await reloadPageChildren();
     } catch (e) {
       setPageChildrenError((e as Error).message);
