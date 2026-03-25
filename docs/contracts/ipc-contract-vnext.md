@@ -35,6 +35,19 @@ The command envelope `payload` contains:
 
 Successful writes emit `world.action` audit/event entries through the shared envelope contract, and the emitted event `causation_id` points back to the command envelope `message_id`.
 
+## Workspace Domain Query Surfaces
+
+The following remain explicit workspace-domain queries instead of capability ids:
+
+- `workspace.listSchemas`
+- `workspace.listViews`
+- `workspace.queryView`
+- `workspace.listChildren`
+- `workspace.getBlock`
+- `workspace.getRunDetail`
+
+These remain first-class workspace-domain query names, but they travel through the shared query plane and return `QueryEnvelope` responses with shared correlation/context/target/meta fields.
+
 ## Agent surfaces retained
 
 No direct `agent.*` execution entrypoints remain in the active runtime contract summary.

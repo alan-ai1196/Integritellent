@@ -2,9 +2,11 @@ param(
   [switch]$EnforceDesktopWritePaths,
   [switch]$EnforceWorldEnvelopeClientPaths,
   [switch]$EnforceCapabilityClientPaths,
+  [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryCapabilityClientPaths,
+  [switch]$InventoryWorkspaceDomainQueryClientPaths,
   [string]$ReportPath = ""
 )
 
@@ -245,6 +247,22 @@ $capabilityClientBypassExcludeGlobs = @(
   "!apps/ui/src/lib/capabilityContracts.ts"
 )
 
+$workspaceDomainQueryBypassPatterns = @(
+  '"workspace\.listSchemas"',
+  '"workspace\.listViews"',
+  '"workspace\.queryView"',
+  '"workspace\.listChildren"',
+  '"workspace\.getRunDetail"',
+  '"workspace\.getBlock"'
+)
+$workspaceDomainQueryBypassRoots = @("apps/ui/src")
+$workspaceDomainQueryBypassExcludeRegexes = @(
+  '/apps/ui/src/lib/workspaceQueryContracts\.ts$'
+)
+$workspaceDomainQueryBypassExcludeGlobs = @(
+  "!apps/ui/src/lib/workspaceQueryContracts.ts"
+)
+
 if ($InventoryOnly) {
   $inventoryMatches = Invoke-PatternSearch -Patterns $inventoryPatterns
   $reportLines = @()
@@ -390,6 +408,58 @@ if ($EnforceCapabilityClientPaths) {
   }
 
   Write-Host "Capability client-path gate passed."
+  exit 0
+}
+
+if ($InventoryWorkspaceDomainQueryClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $workspaceDomainQueryBypassPatterns `
+    -PathRoots $workspaceDomainQueryBypassRoots `
+    -ExcludeRegexes $workspaceDomainQueryBypassExcludeRegexes `
+    -ExtraRgGlobs $workspaceDomainQueryBypassExcludeGlobs
+  $reportLines = @()
+  $reportLines += "workspace_domain_query_client_bypass_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Direct workspace-domain query client bypasses still exist in apps/ui/src."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Workspace-domain query client bypass inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceWorkspaceDomainQueryClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $workspaceDomainQueryBypassPatterns `
+    -PathRoots $workspaceDomainQueryBypassRoots `
+    -ExcludeRegexes $workspaceDomainQueryBypassExcludeRegexes `
+    -ExtraRgGlobs $workspaceDomainQueryBypassExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Direct workspace-domain query client bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Workspace-domain query client-path gate failed. Route workspace schema/view/run-detail queries through apps/ui/src/lib/workspaceQueryContracts.ts."
+  }
+
+  Write-Host "Workspace-domain query client-path gate passed."
   exit 0
 }
 

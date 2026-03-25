@@ -1,0 +1,105 @@
+import { afterEach, test } from "node:test";
+import assert from "node:assert/strict";
+
+const {
+  getWorkspaceBlock,
+  getWorkspaceRunDetail,
+  listWorkspaceChildren,
+  listWorkspaceSchemas,
+  listWorkspaceViews,
+  queryWorkspaceView,
+} = await import("../src/lib/workspaceQueryContracts.ts");
+
+function setTestWindow(windowValue) {
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    writable: true,
+    value: windowValue,
+  });
+}
+
+afterEach(() => {
+  delete globalThis.window;
+});
+
+test("listWorkspaceSchemas unwraps query envelope payload", async () => {
+  const invocations = [];
+
+  setTestWindow({
+    nativeBridge: {
+      call: async (method, params) => {
+        invocations.push({ method, params });
+        return {
+          message_type: "query",
+          payload: {
+            ok: true,
+            rows: [{ schema_id: "runs" }],
+          },
+        };
+      },
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  });
+
+  const result = await listWorkspaceSchemas();
+
+  assert.deepEqual(invocations, [
+    {
+      method: "workspace.listSchemas",
+      params: {},
+    },
+  ]);
+  assert.deepEqual(result, { ok: true, rows: [{ schema_id: "runs" }] });
+});
+
+test("workspace query helpers preserve domain methods while using envelope payloads", async () => {
+  const invocations = [];
+
+  setTestWindow({
+    nativeBridge: {
+      call: async (method, params) => {
+        invocations.push({ method, params });
+        return {
+          message_type: "query",
+          payload: {
+            ok: true,
+            rows: [],
+            events: [],
+          },
+        };
+      },
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  });
+
+  await listWorkspaceViews("runs");
+  await queryWorkspaceView({ view_id: "runs_all", cursor: { updated_at: 1, id: "a" } });
+  await listWorkspaceChildren("block_1");
+  await getWorkspaceRunDetail({ run_id: "run_1", events_limit: 100 });
+  await getWorkspaceBlock("block_2");
+
+  assert.deepEqual(invocations, [
+    {
+      method: "workspace.listViews",
+      params: { schema_id: "runs" },
+    },
+    {
+      method: "workspace.queryView",
+      params: { view_id: "runs_all", cursor: { updated_at: 1, id: "a" } },
+    },
+    {
+      method: "workspace.listChildren",
+      params: { parent_id: "block_1" },
+    },
+    {
+      method: "workspace.getRunDetail",
+      params: { run_id: "run_1", events_limit: 100 },
+    },
+    {
+      method: "workspace.getBlock",
+      params: { block_id: "block_2" },
+    },
+  ]);
+});

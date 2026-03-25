@@ -120,6 +120,16 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1 -EnforceCapabilityClientPaths
 
+      - name: Inventory direct workspace-domain query client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryWorkspaceDomainQueryClientPaths -ReportPath out/workspace_domain_query_client_bypass_inventory.txt
+
+      - name: Enforce workspace-domain query client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceWorkspaceDomainQueryClientPaths
+
       - name: Measure remediation gate baselines
         shell: pwsh
         run: |
@@ -637,6 +647,15 @@ jobs:
           if-no-files-found: error
           path: |
             out/capability_client_bypass_inventory.txt
+
+      - name: Upload workspace-domain query client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-workspace-domain-query-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/workspace_domain_query_client_bypass_inventory.txt
 
       - name: Upload packaging smoke log (on failure)
         if: failure() && env.PACKAGE_SMOKE_LOG != ''

@@ -35,6 +35,8 @@ Replacement runtime entry names:
 - `capability.invoke` with `builtin.collab.env.access.request`
 - `capability.invoke` with `builtin.collab.event.push`
 
+Workspace schema/view/block/run-detail reads remain explicit workspace-domain query names rather than capability ids, but should travel through the shared query plane and return query envelopes.
+
 ## Current source of truth
 
 Use these files instead:

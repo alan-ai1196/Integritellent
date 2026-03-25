@@ -26,6 +26,14 @@ import {
 } from "./lib/nativeBridge";
 import { invokeCapability, queryCapability } from "./lib/capabilityContracts";
 import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
+import {
+  getWorkspaceBlock,
+  getWorkspaceRunDetail,
+  listWorkspaceChildren,
+  listWorkspaceSchemas,
+  listWorkspaceViews,
+  queryWorkspaceView,
+} from "./lib/workspaceQueryContracts";
 import { useDesktopGraphState } from "./lib/desktopGraphState";
 import { useLivePaneState } from "./lib/livePaneState";
 import { useNativeUiMessages } from "./lib/nativeUiMessages";
@@ -2192,7 +2200,7 @@ export function App() {
     setWorkspaceError("");
     (async () => {
       try {
-        const schemaResp = await nativeCall<ListSchemasResponse>("workspace.listSchemas", {});
+        const schemaResp = await listWorkspaceSchemas<ListSchemasResponse>();
         if (!alive) return;
         const schemas = schemaResp.rows ?? [];
         setWorkspaceSchemas(schemas);
@@ -2237,9 +2245,7 @@ export function App() {
         }
         setWorkspacePropTypes(nextTypes);
 
-        const viewsResp = await nativeCall<ListViewsResponse>("workspace.listViews", {
-          schema_id: workspaceSchemaId
-        });
+        const viewsResp = await listWorkspaceViews<ListViewsResponse>(workspaceSchemaId);
         if (!alive) return;
         const views = viewsResp.rows ?? [];
         setWorkspaceViews(views);
@@ -2253,7 +2259,7 @@ export function App() {
         setWorkspaceViewId(nextView.view_id);
         setWorkspaceViewName(nextView.name ?? nextView.view_id);
 
-        const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
+        const resp = await queryWorkspaceView<QueryViewResponse>({
           view_id: nextView.view_id
         });
         if (!alive) return;
@@ -2325,9 +2331,7 @@ export function App() {
         typeof currentRow.values?._title === "string" ? currentRow.values._title : ""
       );
     }
-    nativeCall<{ ok: boolean; rows: BlockWithProperties[] }>("workspace.listChildren", {
-      parent_id: selectedPageId
-    })
+    listWorkspaceChildren<{ ok: boolean; rows: BlockWithProperties[] }>(selectedPageId)
       .then((resp) => {
         if (!alive) return;
         setPageChildren(resp.rows ?? []);
@@ -2355,7 +2359,7 @@ export function App() {
     let alive = true;
     setRunDetailLoading(true);
     setRunDetailError("");
-    nativeCall<RunDetailResponse>("workspace.getRunDetail", {
+    getWorkspaceRunDetail<RunDetailResponse>({
       run_id: selectedRowId,
       events_limit: 100
     })
@@ -7307,10 +7311,10 @@ export function App() {
     setSnapshotLoading(true);
     setSnapshotListError("");
     try {
-      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
-        view_id: "snapshots_all",
-        workspace_id: workspaceRootId
-      });
+        const resp = await queryWorkspaceView<QueryViewResponse>({
+          view_id: "snapshots_all",
+          workspace_id: workspaceRootId
+        });
       const rows = resp.rows ?? [];
       setSnapshotRows(rows);
       let latestId = "";
@@ -7360,9 +7364,9 @@ export function App() {
     setWorkspaceLoading(true);
     setWorkspaceError("");
     try {
-      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
-        view_id: targetViewId
-      });
+        const resp = await queryWorkspaceView<QueryViewResponse>({
+          view_id: targetViewId
+        });
       setWorkspaceColumns(resp.columns ?? []);
       setWorkspaceRows(resp.rows ?? []);
       setWorkspaceNextCursor(resp.next_cursor ?? null);
@@ -7381,10 +7385,10 @@ export function App() {
     setWorkspaceLoading(true);
     setWorkspaceError("");
     try {
-      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
-        view_id: workspaceViewId,
-        cursor: workspaceNextCursor
-      });
+        const resp = await queryWorkspaceView<QueryViewResponse>({
+          view_id: workspaceViewId,
+          cursor: workspaceNextCursor
+        });
       setWorkspaceRows((prev) => [...prev, ...(resp.rows ?? [])]);
       setWorkspaceNextCursor(resp.next_cursor ?? null);
     } catch (e) {
@@ -7446,10 +7450,9 @@ export function App() {
     setPageChildrenLoading(true);
     setPageChildrenError("");
     try {
-      const resp = await nativeCall<{ ok: boolean; rows: BlockWithProperties[] }>(
-        "workspace.listChildren",
-        { parent_id: selectedPageId }
-      );
+        const resp = await listWorkspaceChildren<{ ok: boolean; rows: BlockWithProperties[] }>(
+          selectedPageId
+        );
       setPageChildren(resp.rows ?? []);
     } catch (e) {
       setPageChildrenError((e as Error).message);
@@ -7517,9 +7520,7 @@ export function App() {
       [blockId]: { loading: true }
     }));
     try {
-      const resp = await nativeCall<BlockDetailResponse>("workspace.getBlock", {
-        block_id: blockId
-      });
+        const resp = await getWorkspaceBlock<BlockDetailResponse>(blockId);
       setSystemBlockDetails((prev) => ({
         ...prev,
         [blockId]: { loading: false, data: { block: resp.block, properties: resp.properties } }
@@ -7585,10 +7586,10 @@ export function App() {
     setRunDetailLoading(true);
     setRunDetailError("");
     try {
-      const resp = await nativeCall<RunDetailResponse>("workspace.getRunDetail", {
-        run_id: selectedRowId,
-        events_limit: 100,
-        events_cursor: runDetail.events_next_cursor
+        const resp = await getWorkspaceRunDetail<RunDetailResponse>({
+          run_id: selectedRowId,
+          events_limit: 100,
+          events_cursor: runDetail.events_next_cursor
       });
       setRunDetail((prev) => {
         if (!prev) return resp;

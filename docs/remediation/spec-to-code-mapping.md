@@ -51,6 +51,8 @@ This file translates the latest architecture/philosophy/contract docs into concr
   - Still carries direct native method strings for workspaces, snapshots, plugins, env, live panes, shell file actions, and desktop snapshot methods.
   - World graph query/action calls now route through `apps/ui/src/lib/worldContracts.ts`, but the rest of the shell still bypasses contract-specific helpers.
   - Still owns many derived shell projections that should be moved to dedicated hooks or derived from canonical graph/runtime inputs.
+- `apps/ui/src/lib/workspaceQueryContracts.ts`
+  - Centralizes explicit workspace-domain schema/view/block/run-detail reads while keeping them out of the capability plane.
 - `apps/ui/src/lib/nativeBridge.ts`
   - Still exposes stringly-typed `nativeCall(method, params)` rather than envelope-oriented client helpers.
 - `apps/ui/src/lib/worldContracts.ts`

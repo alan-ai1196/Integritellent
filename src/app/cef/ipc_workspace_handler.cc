@@ -7,6 +7,7 @@
 
 #include "app/win/main_window.h"
 #include "audit/action_log.h"
+#include "contracts/envelope.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
 #include "integrations/workspace_snapshot.h"
@@ -16,6 +17,62 @@
 
 namespace aw
 {
+  namespace
+  {
+
+    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
+    {
+      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
+      {
+        return std::nullopt;
+      }
+      return input.at(key).get<std::string>();
+    }
+
+    IpcResponse BuildWorkspaceQueryEnvelopeResponse(const std::string &query_name,
+                                                    nlohmann::json payload,
+                                                    nlohmann::json context,
+                                                    nlohmann::json target,
+                                                    std::optional<std::string> correlation_id,
+                                                    std::optional<std::string> trace_id)
+    {
+      nlohmann::json meta = nlohmann::json{
+          {"source_method", query_name},
+          {"query_plane", "workspace-domain"},
+      };
+      if (trace_id && !trace_id->empty())
+      {
+        meta["trace_id"] = *trace_id;
+      }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "query",
+          query_name,
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::nullopt,
+          "qry");
+      const auto envelope_json = aw::engine::contracts::EnvelopeToJson(envelope);
+      audit::GlobalActionLog().Append(nlohmann::json{
+          {"ts", envelope.timestamp},
+          {"level", "audit"},
+          {"channel", "workspace"},
+          {"kind", "workspace.query"},
+          {"run_id", "workspace_query_api"},
+          {"origin", ""},
+          {"url", ""},
+          {"adapter_id", ""},
+          {"state_id", ""},
+          {"payload", envelope_json},
+      });
+      return OkResponse(envelope_json);
+    }
+
+  } // namespace
 
   bool HandleWorkspaceQuery(const std::string &method,
                             const nlohmann::json &params,
@@ -25,6 +82,8 @@ namespace aw
   {
     auto *main_window = deps.main_window;
     auto worker = main_window ? main_window->store_worker() : nullptr;
+    const auto correlation_id = OptionalString(params, "correlation_id");
+    const auto trace_id = OptionalString(params, "trace_id");
 
     if (method == "workspace.list")
     {
@@ -33,7 +92,7 @@ namespace aw
         callback->Failure(409, "store worker not ready");
         return true;
       }
-      auto future = worker->Post([deps](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::vector<aw::store::WorkspaceRow> rows;
         std::string err;
@@ -46,7 +105,13 @@ namespace aw
         for (const auto &row : rows) {
           resp["rows"].push_back(deps.workspace_row_to_json(row));
         }
-        return OkResponse(resp); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.list",
+            std::move(resp),
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "workspace_registry"}, {"entity_id", "workspace"}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -64,14 +129,20 @@ namespace aw
         callback->Failure(400, "workspace.get: missing workspace_id");
         return true;
       }
-      auto future = worker->Post([deps, workspace_id](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, workspace_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         const auto row = api.GetWorkspace(workspace_id, &err);
         if (!row) {
           return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "workspace not found" : err);
         }
-        return OkResponse(nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(*row)}}); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.get",
+            nlohmann::json{{"ok", true}, {"workspace", deps.workspace_row_to_json(*row)}},
+            nlohmann::json{{"workspace_id", workspace_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -707,7 +778,7 @@ namespace aw
         callback->Failure(409, "store worker not ready");
         return true;
       }
-      auto future = worker->Post([deps](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::vector<aw::store::SchemaRow> rows;
         std::string err;
@@ -720,7 +791,13 @@ namespace aw
         for (const auto &row : rows) {
           resp["rows"].push_back(deps.schema_row_to_json(row));
         }
-        return OkResponse(resp); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.listSchemas",
+            std::move(resp),
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "schema_registry"}, {"entity_id", "workspace"}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -738,14 +815,20 @@ namespace aw
         callback->Failure(400, "workspace.getSchema: missing schema_id");
         return true;
       }
-      auto future = worker->Post([deps, schema_id](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, schema_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         const auto row = api.GetSchema(schema_id, &err);
         if (!row) {
           return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "schema not found" : err);
         }
-        return OkResponse(nlohmann::json{{"ok", true}, {"schema", deps.schema_row_to_json(*row)}}); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.getSchema",
+            nlohmann::json{{"ok", true}, {"schema", deps.schema_row_to_json(*row)}},
+            nlohmann::json{{"schema_id", schema_id}},
+            nlohmann::json{{"entity_type", "schema"}, {"entity_id", schema_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -763,7 +846,7 @@ namespace aw
         callback->Failure(400, "workspace.listViews: missing schema_id");
         return true;
       }
-      auto future = worker->Post([deps, schema_id](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, schema_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::vector<aw::store::ViewRow> rows;
         std::string err;
@@ -776,7 +859,13 @@ namespace aw
         for (const auto &row : rows) {
           resp["rows"].push_back(deps.view_row_to_json(row));
         }
-        return OkResponse(resp); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.listViews",
+            std::move(resp),
+            nlohmann::json{{"schema_id", schema_id}},
+            nlohmann::json{{"entity_type", "schema"}, {"entity_id", schema_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -794,14 +883,20 @@ namespace aw
         callback->Failure(400, "workspace.getView: missing view_id");
         return true;
       }
-      auto future = worker->Post([deps, view_id](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, view_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         const auto row = api.GetView(view_id, &err);
         if (!row) {
           return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "view not found" : err);
         }
-        return OkResponse(nlohmann::json{{"ok", true}, {"view", deps.view_row_to_json(*row)}}); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.getView",
+            nlohmann::json{{"ok", true}, {"view", deps.view_row_to_json(*row)}},
+            nlohmann::json{{"view_id", view_id}},
+            nlohmann::json{{"entity_type", "view"}, {"entity_id", view_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -837,7 +932,7 @@ namespace aw
       }
       const auto workspace_id = params.value("workspace_id", "");
       if (!workspace_id.empty()) query.workspace_id = workspace_id;
-      auto future = worker->Post([deps, view_id, query](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, view_id, query, workspace_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         aw::store::ViewQueryResult result;
         std::string err;
@@ -871,7 +966,17 @@ namespace aw
         }
         resp["next_cursor"] = result.next_cursor ? deps.view_cursor_to_json(*result.next_cursor)
                                                  : nlohmann::json(nullptr);
-        return OkResponse(resp); });
+        nlohmann::json context = nlohmann::json{{"view_id", view_id}, {"schema_id", result.schema_id}};
+        if (!workspace_id.empty()) {
+          context["workspace_id"] = workspace_id;
+        }
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.queryView",
+            std::move(resp),
+            std::move(context),
+            nlohmann::json{{"entity_type", "view"}, {"entity_id", view_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -889,7 +994,7 @@ namespace aw
         callback->Failure(400, "workspace.listChildren: missing parent_id");
         return true;
       }
-      auto future = worker->Post([deps, parent_id](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, parent_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::vector<aw::store::BlockWithProperties> rows;
         std::string err;
@@ -902,7 +1007,13 @@ namespace aw
         for (const auto &row : rows) {
           resp["rows"].push_back(deps.block_with_props_to_json(row));
         }
-        return OkResponse(resp); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.listChildren",
+            std::move(resp),
+            nlohmann::json{{"parent_id", parent_id}},
+            nlohmann::json{{"entity_type", "block"}, {"entity_id", parent_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -920,7 +1031,7 @@ namespace aw
         callback->Failure(400, "workspace.getBlock: missing block_id");
         return true;
       }
-      auto future = worker->Post([deps, block_id](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, block_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         const auto row = api.GetBlock(block_id, &err);
@@ -928,11 +1039,17 @@ namespace aw
           return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "block not found" : err);
         }
         const auto row_json = deps.block_with_props_to_json(*row);
-        return OkResponse(nlohmann::json{
-            {"ok", true},
-            {"block", row_json["block"]},
-            {"properties", row_json["properties"]},
-            {"updated_at", row->block.updated_at_ms}}); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.getBlock",
+            nlohmann::json{
+                {"ok", true},
+                {"block", row_json["block"]},
+                {"properties", row_json["properties"]},
+                {"updated_at", row->block.updated_at_ms}},
+            nlohmann::json{{"block_id", block_id}},
+            nlohmann::json{{"entity_type", "block"}, {"entity_id", block_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -1159,7 +1276,14 @@ namespace aw
       resp["details"] = st->details;
       resp["error_code"] = st->error_code;
       resp["error"] = st->error;
-      callback->Success(aw::util::DumpCanonical(resp));
+      const auto response = BuildWorkspaceQueryEnvelopeResponse(
+          "workspace.getOpStatus",
+          std::move(resp),
+          nlohmann::json{{"op_id", op_id}},
+          nlohmann::json{{"entity_type", "operation"}, {"entity_id", op_id}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload);
       return true;
     }
 
@@ -1171,12 +1295,19 @@ namespace aw
         callback->Failure(409, "log indexer not ready");
         return true;
       }
-      callback->Success(aw::util::DumpCanonical(nlohmann::json{
-          {"ok", true},
-          {"state", status.state},
-          {"last_index_time", status.last_index_time_ms},
-          {"last_offset", status.last_offset},
-          {"last_error", status.last_error}}));
+      const auto response = BuildWorkspaceQueryEnvelopeResponse(
+          "workspace.getIndexerStatus",
+          nlohmann::json{
+              {"ok", true},
+              {"state", status.state},
+              {"last_index_time", status.last_index_time_ms},
+              {"last_offset", status.last_offset},
+              {"last_error", status.last_error}},
+          nlohmann::json::object(),
+          nlohmann::json{{"entity_type", "log_indexer"}, {"entity_id", "workspace-indexer"}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload);
       return true;
     }
 
@@ -1207,7 +1338,7 @@ namespace aw
         }
         query.cursor = *cursor;
       }
-      auto future = worker->Post([deps, query](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, query, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         aw::store::RunQueryResult result;
         std::string err;
@@ -1222,7 +1353,13 @@ namespace aw
         }
         resp["next_cursor"] = result.next_cursor ? deps.run_cursor_to_json(*result.next_cursor)
                                                  : nlohmann::json(nullptr);
-        return OkResponse(resp); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.queryRuns",
+            std::move(resp),
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "run_registry"}, {"entity_id", "workspace_runs"}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -1254,7 +1391,7 @@ namespace aw
           return true;
         }
       }
-      auto future = worker->Post([deps, run_id, limit, cursor](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, run_id, limit, cursor, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         const auto run = api.GetBlock(run_id, &err);
@@ -1301,7 +1438,13 @@ namespace aw
         }
         resp["events_next_cursor"] = events.next_cursor ? deps.event_cursor_to_json(*events.next_cursor)
                                                         : nlohmann::json(nullptr);
-        return OkResponse(resp); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.getRunDetail",
+            std::move(resp),
+            nlohmann::json{{"run_id", run_id}},
+            nlohmann::json{{"entity_type", "run"}, {"entity_id", run_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -1319,17 +1462,23 @@ namespace aw
         callback->Failure(400, "workspace.getLogEventPayload: missing event_id");
         return true;
       }
-      auto future = worker->Post([deps, event_id](aw::store::StoreApi &api)
+      auto future = worker->Post([deps, event_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         const auto payload = aw::integrations::FetchLogEventPayload(api, event_id, &err);
         if (!payload) {
           return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "event not found" : err);
         }
-        return OkResponse(nlohmann::json{
-            {"ok", true},
-            {"meta", deps.log_event_row_to_json(payload->meta)},
-            {"payload", payload->payload}}); });
+        return BuildWorkspaceQueryEnvelopeResponse(
+            "workspace.getLogEventPayload",
+            nlohmann::json{
+                {"ok", true},
+                {"meta", deps.log_event_row_to_json(payload->meta)},
+                {"payload", payload->payload}},
+            nlohmann::json{{"event_id", event_id}},
+            nlohmann::json{{"entity_type", "log_event"}, {"entity_id", event_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
