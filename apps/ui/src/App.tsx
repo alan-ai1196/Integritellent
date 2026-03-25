@@ -3646,7 +3646,7 @@ export function App() {
     setActiveTabId(tabId);
     if (!activeWorkspaceId || !tabId) return;
     try {
-      await nativeCall("shell.tabs.setActive", { workspace_id: activeWorkspaceId, tab_id: tabId });
+      await callDomainCommand("shell.tabs.setActive", { workspace_id: activeWorkspaceId, tab_id: tabId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3759,9 +3759,9 @@ export function App() {
       setActiveTabId(nextTabId);
       // switch active tab in native as well
       if (nextTabId && activeWorkspaceId) {
-        void nativeCall("shell.tabs.setActive", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
-          () => { }
-        );
+          void callDomainCommand("shell.tabs.setActive", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
+            () => { }
+          );
       }
     }
 
@@ -3803,7 +3803,7 @@ export function App() {
       }))
     );
     try {
-      await nativeCall("shell.tabs.reorder", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
+      await callDomainCommand("shell.tabs.reorder", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -4187,7 +4187,7 @@ export function App() {
       );
     });
     try {
-      await nativeCall("shell.panes.focus", { workspace_id: activeWorkspaceId, pane_id: paneId });
+      await callDomainCommand("shell.panes.focus", { workspace_id: activeWorkspaceId, pane_id: paneId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -6958,7 +6958,7 @@ export function App() {
         pane = await createPaneForTab(tabId, centered.x, centered.y);
         paneId = pane?.pane_id ?? "";
       } else {
-        await nativeCall("shell.panes.focus", { workspace_id: workspaceId, pane_id: paneId });
+        await callDomainCommand("shell.panes.focus", { workspace_id: workspaceId, pane_id: paneId });
       }
 
       setActiveSection("Workbench");

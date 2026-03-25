@@ -826,12 +826,18 @@ namespace aw
           }
         }
       }
-      auto future = worker->Post([workspace_id, ordered_ids](aw::store::StoreApi &api)
+      auto future = worker->Post([workspace_id, ordered_ids, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         std::vector<aw::store::DesktopNodeRow> nodes;
         if (!api.ListDesktopNodes(workspace_id, &nodes, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "shell.tabs.reorder",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "ListDesktopNodes failed" : err}},
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         std::unordered_set<std::string> seen_tabs;
         std::vector<std::string> normalized_tabs;
@@ -863,9 +869,21 @@ namespace aw
           }
         }
         if (!api.ReorderDesktopNodes(workspace_id, ordered_node_ids, &err)) {
-          return ErrorResponse(500, err.empty() ? "ReorderDesktopNodes failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "shell.tabs.reorder",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "ReorderDesktopNodes failed" : err}},
+              nlohmann::json{{"workspace_id", workspace_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "shell.tabs.reorder",
+            nlohmann::json{{"ok", true}},
+            nlohmann::json{{"workspace_id", workspace_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -885,12 +903,18 @@ namespace aw
         return true;
       }
       const auto now = deps.now_unix_ms ? deps.now_unix_ms() : 0;
-      auto future = worker->Post([workspace_id, tab_id, now](aw::store::StoreApi &api)
+      auto future = worker->Post([workspace_id, tab_id, now, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         std::vector<aw::store::DesktopNodeRow> nodes;
         if (!api.ListDesktopNodes(workspace_id, &nodes, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "shell.tabs.setActive",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "ListDesktopNodes failed" : err}},
+              nlohmann::json{{"workspace_id", workspace_id}, {"tab_id", tab_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         const auto found = std::any_of(nodes.begin(), nodes.end(),
                                        [&](const aw::store::DesktopNodeRow& node) {
@@ -898,18 +922,36 @@ namespace aw
                                                 node.source_tab_id.value_or(node.node_id) == tab_id;
                                        });
         if (!found) {
-          return ErrorResponse(404, "tab not found");
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "shell.tabs.setActive",
+              nlohmann::json{{"ok", false}, {"error_code", 404}, {"error", "tab not found"}},
+              nlohmann::json{{"workspace_id", workspace_id}, {"tab_id", tab_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         auto workspace = api.GetWorkspace(workspace_id, &err);
         if (!workspace) {
-          return ErrorResponse(err.empty() ? 404 : 500, err.empty() ? "workspace not found" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "shell.tabs.setActive",
+              nlohmann::json{{"ok", false}, {"error_code", err.empty() ? 404 : 500}, {"error", err.empty() ? "workspace not found" : err}},
+              nlohmann::json{{"workspace_id", workspace_id}, {"tab_id", tab_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         nlohmann::json prefs = nlohmann::json::object();
         if (workspace->ui_prefs_json && !workspace->ui_prefs_json->empty()) {
           try {
             prefs = util::ParseJsonStrict(*workspace->ui_prefs_json);
           } catch (const std::exception &e) {
-            return ErrorResponse(500, std::string("invalid workspace ui_prefs: ") + e.what());
+            return BuildWorkspaceCommandEnvelopeResponse(
+                "shell.tabs.setActive",
+                nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", std::string("invalid workspace ui_prefs: ") + e.what()}},
+                nlohmann::json{{"workspace_id", workspace_id}, {"tab_id", tab_id}},
+                nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+                correlation_id,
+                trace_id);
           }
           if (!prefs.is_object()) {
             prefs = nlohmann::json::object();
@@ -919,13 +961,31 @@ namespace aw
         try {
           workspace->ui_prefs_json = util::DumpCanonical(prefs);
         } catch (const std::exception &e) {
-          return ErrorResponse(500, e.what());
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "shell.tabs.setActive",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", e.what()}},
+              nlohmann::json{{"workspace_id", workspace_id}, {"tab_id", tab_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
         workspace->updated_at_ms = now;
         if (!api.UpsertWorkspaceRow(*workspace, &err)) {
-          return ErrorResponse(500, err.empty() ? "UpsertWorkspace failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "shell.tabs.setActive",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "UpsertWorkspace failed" : err}},
+              nlohmann::json{{"workspace_id", workspace_id}, {"tab_id", tab_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}, {"workspace_id", workspace_id}, {"tab_id", tab_id}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "shell.tabs.setActive",
+            nlohmann::json{{"ok", true}, {"workspace_id", workspace_id}, {"tab_id", tab_id}},
+            nlohmann::json{{"workspace_id", workspace_id}, {"tab_id", tab_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
@@ -983,13 +1043,25 @@ namespace aw
       {
         main_window->live_manager()->FocusPane(pane_id);
       }
-      auto future = worker->Post([workspace_id, pane_id](aw::store::StoreApi &api)
+      auto future = worker->Post([workspace_id, pane_id, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
         if (!api.FocusDesktopNode(workspace_id, pane_id, &err)) {
-          return ErrorResponse(500, err.empty() ? "FocusDesktopNode failed" : err);
+          return BuildWorkspaceCommandEnvelopeResponse(
+              "shell.panes.focus",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", err.empty() ? "FocusDesktopNode failed" : err}},
+              nlohmann::json{{"workspace_id", workspace_id}, {"pane_id", pane_id}},
+              nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+              correlation_id,
+              trace_id);
         }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
+        return BuildWorkspaceCommandEnvelopeResponse(
+            "shell.panes.focus",
+            nlohmann::json{{"ok", true}},
+            nlohmann::json{{"workspace_id", workspace_id}, {"pane_id", pane_id}},
+            nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+            correlation_id,
+            trace_id); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
