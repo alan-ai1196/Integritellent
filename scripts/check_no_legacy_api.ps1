@@ -248,10 +248,15 @@ $capabilityClientBypassExcludeGlobs = @(
 )
 
 $workspaceDomainQueryBypassPatterns = @(
+  '"workspace\.list"',
+  '"workspace\.get"',
   '"workspace\.listSchemas"',
+  '"workspace\.getSchema"',
   '"workspace\.listViews"',
+  '"workspace\.getView"',
   '"workspace\.queryView"',
   '"workspace\.listChildren"',
+  '"workspace\.queryRuns"',
   '"workspace\.getRunDetail"',
   '"workspace\.getBlock"',
   '"workspace\.getOpStatus"',

@@ -39,10 +39,15 @@ Successful writes emit `world.action` audit/event entries through the shared env
 
 The following remain explicit workspace-domain queries instead of capability ids:
 
+- `workspace.list`
+- `workspace.get`
 - `workspace.listSchemas`
+- `workspace.getSchema`
 - `workspace.listViews`
+- `workspace.getView`
 - `workspace.queryView`
 - `workspace.listChildren`
+- `workspace.queryRuns`
 - `workspace.getBlock`
 - `workspace.getRunDetail`
 - `workspace.getOpStatus`
