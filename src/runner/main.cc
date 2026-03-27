@@ -36,6 +36,7 @@
 #include "app/cef/scheme_handler.h"
 #include "contracts/action_envelope.h"
 #include "contracts/envelope.h"
+#include "policy/policy_decision.h"
 #include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
 #include "app/operation_manager.h"
@@ -202,6 +203,7 @@ namespace aw::runner
   X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")             \
   X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
   X(capability_registry_selfcheck, L"--capability-registry-selfcheck", "--capability-registry-selfcheck") \
+  X(policy_decision_selfcheck, L"--policy-decision-selfcheck", "--policy-decision-selfcheck")    \
   X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
   X(world_state_selfcheck, L"--world-state-selfcheck", "--world-state-selfcheck")                \
   X(world_events_selfcheck, L"--world-events-selfcheck", "--world-events-selfcheck")             \
@@ -5036,6 +5038,184 @@ namespace aw::runner
         aw::util::EnsureDir(*out_dir);
         std::string write_err;
         ShareWriteTextFile(*out_dir / "capability_registry_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunPolicyDecisionSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                  std::string *report,
+                                  std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &msg)
+    {
+      throw std::runtime_error(msg);
+    };
+
+    bool ok = false;
+    try
+    {
+      auto make_descriptor = [](const std::string &capability_id,
+                                const std::vector<std::string> &required_permissions,
+                                const std::string &audit_level,
+                                const aw::engine::contracts::CapabilityStorageProfile &storage_profile,
+                                const std::vector<std::string> &side_effects,
+                                const std::vector<std::string> &capability_refs = std::vector<std::string>{})
+      {
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        descriptor.capability_id = capability_id;
+        descriptor.provider_kind = "plugin";
+        descriptor.provider_id = "plugin.selfcheck";
+        descriptor.display_name = capability_id;
+        descriptor.description = capability_id;
+        descriptor.required_permissions = required_permissions;
+        descriptor.audit_level = audit_level;
+        descriptor.capability_refs = capability_refs;
+        descriptor.storage_profile = storage_profile;
+        descriptor.side_effect_profile = side_effects;
+        descriptor.execution_modes = {"manual"};
+        descriptor.documentation_ref = "docs/contracts/policy-decision.md";
+        descriptor.examples_ref = "docs/contracts/policy-decision.md";
+        descriptor.source_manifest_ref = "plugins/official/sample-plugin/manifest.json";
+        return descriptor;
+      };
+
+      aw::engine::contracts::CapabilityStorageProfile no_storage;
+      auto no_permission_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.missing_permission",
+                          {"modify_workspace"},
+                          "basic",
+                          no_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_agent",
+              .actor_grants = std::vector<std::string>{},
+          });
+      if (no_permission_decision.allow ||
+          no_permission_decision.denial_reasons.empty())
+      {
+        fail("missing required_permissions should deny");
+      }
+      lines.push_back("missing_required_permissions=deny");
+
+      auto plugin_permission_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.plugin_permission",
+                          {"modify_workspace"},
+                          "basic",
+                          no_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_plugin:sample",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+              .declared_permissions = std::vector<std::string>{"read_workspace_state"},
+          });
+      if (plugin_permission_decision.allow)
+      {
+        fail("insufficient plugin manifest permission should deny");
+      }
+      lines.push_back("insufficient_manifest_permission=deny");
+
+      auto audit_required_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.audit_required",
+                          {"modify_workspace"},
+                          "required",
+                          no_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .audit_sink_available = false,
+          });
+      if (audit_required_decision.allow)
+      {
+        fail("audit_level=required without sink should deny");
+      }
+      lines.push_back("audit_required_without_sink=deny");
+
+      auto storage_missing_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.storage_missing",
+                          {"write_artifacts"},
+                          "basic",
+                          no_storage,
+                          {"artifact_generation"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .persistent_write_requested = true,
+              .requested_storage_classes = {"offline_assets"},
+          });
+      if (storage_missing_decision.allow)
+      {
+        fail("missing storage_profile + persistent write should deny");
+      }
+      lines.push_back("missing_storage_profile_persistent_write=deny");
+
+      aw::engine::contracts::CapabilityStorageProfile child_storage;
+      auto parent_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.parent",
+                          {"read_workspace_state"},
+                          "basic",
+                          no_storage,
+                          {"read_only"},
+                          {"selfcheck.child"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .policy_refs_used = {"policy.parent"},
+          });
+      auto child_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.child",
+                          {"governance_sensitive"},
+                          "required",
+                          child_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_plugin:sample",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+              .declared_permissions = std::vector<std::string>{"read_workspace_state"},
+              .policy_refs_used = {"policy.child"},
+          });
+      if (!parent_decision.allow || child_decision.allow ||
+          parent_decision.resolved_capability_refs.size() != 1 ||
+          parent_decision.resolved_capability_refs.front() != "selfcheck.child")
+      {
+        fail("capability_refs nested invocation should still re-check policy");
+      }
+      lines.push_back("nested_capability_refs_recheck=deny");
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      if (error)
+      {
+        *error = e.what();
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("policy_decision_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && error && !error->empty())
+    {
+      report_text += "\nerror=" + *error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "policy_decision_selfcheck.txt", report_text, &write_err);
       }
       catch (...)
       {
@@ -16668,6 +16848,31 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("CAPABILITY REGISTRY SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.policy_decision_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunPolicyDecisionSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("POLICY DECISION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("POLICY DECISION SELFCHECK OK\n");
     return 0;
   }
   if (args.single_instance_selfcheck)

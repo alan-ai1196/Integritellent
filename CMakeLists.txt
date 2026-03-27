@@ -147,6 +147,8 @@ add_executable(Integritellent WIN32
   engine/contracts/capability_descriptor.h
   engine/contracts/plugin_manifest.cc
   engine/contracts/plugin_manifest.h
+  engine/policy/policy_decision.cc
+  engine/policy/policy_decision.h
   engine/runtime/capability_registry.cc
   engine/runtime/capability_registry.h
   src/app/main.cc
@@ -281,6 +283,8 @@ add_executable(IntegritellentRunner
   engine/contracts/capability_descriptor.h
   engine/contracts/plugin_manifest.cc
   engine/contracts/plugin_manifest.h
+  engine/policy/policy_decision.cc
+  engine/policy/policy_decision.h
   engine/runtime/capability_registry.cc
   engine/runtime/capability_registry.h
   src/runner/main.cc
