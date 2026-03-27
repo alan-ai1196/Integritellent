@@ -4639,11 +4639,36 @@ namespace aw::runner
       {
         fail("sample plugin capabilities missing");
       }
+      const auto &sample_capability = sample->capabilities.front();
+      if (sample_capability.provider_kind != "plugin" ||
+          sample_capability.provider_id != sample->plugin_id)
+      {
+        fail("sample capability provider normalization mismatch");
+      }
+      if (sample_capability.display_name.empty())
+      {
+        fail("sample capability display_name missing");
+      }
+      if (sample_capability.audit_level.empty())
+      {
+        fail("sample capability audit_level missing");
+      }
+      if (!aw::engine::contracts::ValidateCapabilityStorageProfile(sample_capability.storage_profile, &err))
+      {
+        fail(err.empty() ? "sample capability storage_profile invalid" : err);
+      }
+      if (!sample_capability.source_manifest_ref || sample_capability.source_manifest_ref->empty())
+      {
+        fail("sample capability source_manifest_ref missing");
+      }
       lines.push_back("sample_commands=" + std::to_string(sample->commands.size()));
       lines.push_back("sample_panes=" + std::to_string(sample->panes.size()));
       lines.push_back("sample_context_actions=" + std::to_string(sample->context_actions.size()));
       lines.push_back("sample_toolbar_actions=" + std::to_string(toolbar_actions));
       lines.push_back("sample_capabilities=" + std::to_string(sample->capabilities.size()));
+      lines.push_back("sample_capability_provider_kind=" + sample_capability.provider_kind);
+      lines.push_back("sample_capability_audit_level=" + sample_capability.audit_level);
+      lines.push_back("sample_capability_storage_persistence=" + sample_capability.storage_profile.persistence_mode);
 
       const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
       if (!defaults.is_object())
@@ -4908,6 +4933,26 @@ namespace aw::runner
       }
       for (const auto &descriptor : aw::engine::runtime::BuiltinCapabilityDescriptors())
       {
+        if (descriptor.provider_kind != "builtin")
+        {
+          fail(descriptor.capability_id + " provider_kind must be builtin");
+        }
+        if (descriptor.display_name.empty())
+        {
+          fail(descriptor.capability_id + " missing display_name");
+        }
+        if (descriptor.audit_level.empty())
+        {
+          fail(descriptor.capability_id + " missing audit_level");
+        }
+        if (!aw::engine::contracts::ValidateCapabilityStorageProfile(descriptor.storage_profile, &registry_err))
+        {
+          fail(descriptor.capability_id + " invalid storage_profile: " + registry_err);
+        }
+        if (!descriptor.source_builtin_metadata_ref || descriptor.source_builtin_metadata_ref->empty())
+        {
+          fail(descriptor.capability_id + " missing source_builtin_metadata_ref");
+        }
         validate_markdown_ref(descriptor.documentation_ref, "documentation_ref", descriptor.capability_id);
         validate_markdown_ref(descriptor.examples_ref, "examples_ref", descriptor.capability_id);
       }
@@ -4918,6 +4963,7 @@ namespace aw::runner
       lines.push_back("registry_size=" + std::to_string(registry.size()));
       lines.push_back("builtin_documentation_refs=ok");
       lines.push_back("builtin_examples_refs=ok");
+      lines.push_back("builtin_metadata_completeness=ok");
       lines.push_back("builtin_event_stream_capability=" + builtin_event_stream->capability_id);
       lines.push_back("builtin_ui_settings_query_capability=" + builtin_ui_settings_query->capability_id);
       lines.push_back("builtin_storage_governance_query_capability=" + builtin_storage_governance_query->capability_id);

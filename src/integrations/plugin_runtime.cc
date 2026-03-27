@@ -549,6 +549,10 @@ namespace aw::integrations
     }
 
     bool ParseCapabilityArray(const nlohmann::json &capabilities_json,
+                              const std::string &plugin_id,
+                              const std::filesystem::path &manifest_path,
+                              const engine::contracts::PluginAuditProfile &audit_profile,
+                              const engine::contracts::PluginStorageProfile &storage_profile,
                               std::vector<engine::contracts::CapabilityDescriptor> *out,
                               std::string *error)
     {
@@ -577,6 +581,69 @@ namespace aw::integrations
       {
         engine::contracts::CapabilityDescriptor descriptor;
         if (!engine::contracts::ParseCapabilityDescriptor(row, &descriptor, error))
+        {
+          return false;
+        }
+        descriptor.provider_kind = "plugin";
+        descriptor.provider_id = plugin_id;
+        if (descriptor.display_name.empty())
+        {
+          descriptor.display_name =
+              row.value("display_name", row.value("name", descriptor.capability_id));
+        }
+        descriptor.source_manifest_ref = manifest_path.string();
+        const bool capability_has_storage_profile =
+            row.contains("storage_profile") && row.at("storage_profile").is_object();
+        if (!capability_has_storage_profile)
+        {
+          descriptor.storage_profile.allowed_classes = storage_profile.allowed_classes;
+          descriptor.storage_profile.persistence_mode = storage_profile.persistence_mode;
+          descriptor.storage_profile.expected_side_effects = storage_profile.expected_side_effects;
+          descriptor.storage_profile.quota_scope_hint = storage_profile.quota_scope_hint;
+          descriptor.storage_profile.gc_behavior = storage_profile.gc_behavior;
+        }
+        const bool capability_has_audit_level =
+            row.contains("audit_level") && row.at("audit_level").is_string();
+        if (!capability_has_audit_level)
+        {
+          const auto has_side_effect = std::any_of(
+              descriptor.side_effect_profile.begin(),
+              descriptor.side_effect_profile.end(),
+              [](const std::string &effect)
+              {
+                return effect != "read_only" && effect != "audit_optional";
+              });
+          const auto has_high_risk_side_effect = std::any_of(
+              descriptor.side_effect_profile.begin(),
+              descriptor.side_effect_profile.end(),
+              [](const std::string &effect)
+              {
+                return effect == "env_state_write" ||
+                       effect == "env_policy" ||
+                       effect == "governance_sensitive" ||
+                       effect == "audit_sensitive" ||
+                       effect == "external_system_write" ||
+                       effect == "policy_write";
+              });
+          if (audit_profile.required)
+          {
+            descriptor.audit_level = "required";
+          }
+          else if (!has_side_effect &&
+                   descriptor.storage_profile.persistence_mode == "none")
+          {
+            descriptor.audit_level = "none";
+          }
+          else if (has_high_risk_side_effect)
+          {
+            descriptor.audit_level = "full";
+          }
+          else
+          {
+            descriptor.audit_level = "basic";
+          }
+        }
+        if (!engine::contracts::ValidateCapabilityDescriptor(descriptor, error))
         {
           return false;
         }
@@ -611,7 +678,7 @@ namespace aw::integrations
         return false;
       }
       out->required = input.value("required", true);
-      out->level = input.value("level", std::string("normal"));
+      out->level = input.value("level", std::string("basic"));
       out->required_events = ParseStringArray(input, "required_events", error);
       if (error && !error->empty())
       {
@@ -651,15 +718,26 @@ namespace aw::integrations
         }
         return false;
       }
-      out->storage_classes = ParseStringArray(input, "storage_classes", error);
+      out->allowed_classes = ParseStringArray(input, "allowed_classes", error);
       if (error && !error->empty())
       {
         return false;
       }
-      out->creates_artifacts = input.value("creates_artifacts", false);
-      out->uses_cache = input.value("uses_cache", false);
-      out->gc_policy = input.value("gc_policy", std::string("allowed"));
-      return true;
+      out->persistence_mode = input.value("persistence_mode", std::string("none"));
+      out->expected_side_effects = ParseStringArray(input, "expected_side_effects", error);
+      if (error && !error->empty())
+      {
+        return false;
+      }
+      out->quota_scope_hint = input.value("quota_scope_hint", std::string("app"));
+      out->gc_behavior = input.value("gc_behavior", std::string("none"));
+      engine::contracts::CapabilityStorageProfile normalized;
+      normalized.allowed_classes = out->allowed_classes;
+      normalized.persistence_mode = out->persistence_mode;
+      normalized.expected_side_effects = out->expected_side_effects;
+      normalized.quota_scope_hint = out->quota_scope_hint;
+      normalized.gc_behavior = out->gc_behavior;
+      return engine::contracts::ValidateCapabilityStorageProfile(normalized, error);
     }
 
     bool ParseDocumentation(const nlohmann::json &input,
@@ -1019,11 +1097,6 @@ namespace aw::integrations
     {
       return false;
     }
-    if (!ParseCapabilityArray(parsed.value("capabilities", nlohmann::json::array()),
-                              &manifest.capabilities, error))
-    {
-      return false;
-    }
     if (!ParseAuditProfile(parsed.value("audit_profile", nlohmann::json::object()),
                            &manifest.audit_profile, error))
     {
@@ -1031,6 +1104,16 @@ namespace aw::integrations
     }
     if (!ParseStorageProfile(parsed.value("storage_profile", nlohmann::json::object()),
                              &manifest.storage_profile, error))
+    {
+      return false;
+    }
+    if (!ParseCapabilityArray(parsed.value("capabilities", nlohmann::json::array()),
+                              manifest.plugin_id,
+                              manifest_path,
+                              manifest.audit_profile,
+                              manifest.storage_profile,
+                              &manifest.capabilities,
+                              error))
     {
       return false;
     }
@@ -1190,7 +1273,7 @@ namespace aw::integrations
       }
 
       std::string route = "home";
-      std::string title = descriptor_it->name;
+      std::string title = descriptor_it->display_name;
       const auto pane_it = std::find_if(
           manifest.panes.begin(), manifest.panes.end(),
           [&](const PluginPaneSpec &pane)
@@ -1235,7 +1318,7 @@ namespace aw::integrations
           {"title", title},
           {"action", "open_plugin_pane"},
           {"target_url", target_url},
-          {"provider_type", descriptor_it->provider_type},
+          {"provider_kind", descriptor_it->provider_kind},
       };
       return true;
     }

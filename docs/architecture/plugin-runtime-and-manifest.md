@@ -297,14 +297,18 @@ Manifest schema 版本，而不是插件本身版本。
 每个 capability 至少应声明：
 
 - `capability_id`
-- `name`
+- `display_name`
 - `description`
+- `provider_kind`
+- `provider_id`
 - `input_schema_ref`
 - `output_schema_ref`
+- `required_permissions`
+- `audit_level`
+- `capability_refs`
+- `storage_profile`
 - `side_effect_profile`
 - `execution_modes`
-- `required_permissions`
-- `audit_requirements`
 - `documentation_ref`
 - `agent_tool_hints`
 

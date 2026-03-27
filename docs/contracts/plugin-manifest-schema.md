@@ -38,7 +38,13 @@ Source of truth for code: `engine/contracts/plugin_manifest.h`
 - `plugin_id` must be lowercase and limited to `[a-z0-9.-]`.
 - `settings.defaults` and `settings.ui_hints` must be objects.
 - Capability descriptors embedded in the manifest must validate against the shared capability descriptor contract.
-- Plugin capability descriptors must use `provider_type = "plugin"` and `provider_id = plugin_id`.
+- Plugin capability descriptors must normalize to `provider_kind = "plugin"` and `provider_id = plugin_id`.
+- `storage_profile` now uses:
+  - `allowed_classes`
+  - `persistence_mode`
+  - `expected_side_effects`
+  - `quota_scope_hint`
+  - `gc_behavior`
 - Required documentation and schema references must exist on disk relative to the manifest directory.
 
 ## Current runtime behavior

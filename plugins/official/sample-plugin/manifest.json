@@ -98,9 +98,9 @@
   "capabilities": [
     {
       "capability_id": "com.integritellent.sample.query",
+      "provider_kind": "plugin",
       "provider_id": "com.integritellent.sample",
-      "provider_type": "plugin",
-      "name": "Sample Query Capability",
+      "display_name": "Sample Query Capability",
       "description": "Demonstrates a plugin capability registered through the shared capability plane.",
       "category": "analysis",
       "version": "1.0",
@@ -110,7 +110,15 @@
       "execution_modes": ["manual", "assisted"],
       "required_permissions": ["read_workspace_state"],
       "env_requirements": [],
-      "audit_requirements": ["required"],
+      "audit_level": "required",
+      "capability_refs": [],
+      "storage_profile": {
+        "allowed_classes": ["plugin_storage"],
+        "persistence_mode": "persistent",
+        "expected_side_effects": ["local_state_write"],
+        "quota_scope_hint": "plugin",
+        "gc_behavior": "protected"
+      },
       "policy_tags": ["plugin", "sample"],
       "ui_hints": {
         "icon": "sample"
@@ -131,10 +139,11 @@
     "replay_friendly": true
   },
   "storage_profile": {
-    "storage_classes": ["plugin_storage"],
-    "creates_artifacts": false,
-    "uses_cache": true,
-    "gc_policy": "allowed"
+    "allowed_classes": ["plugin_storage"],
+    "persistence_mode": "persistent",
+    "expected_side_effects": ["local_state_write"],
+    "quota_scope_hint": "plugin",
+    "gc_behavior": "protected"
   },
   "documentation": {
     "overview": "docs/overview.md",

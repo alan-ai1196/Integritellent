@@ -125,23 +125,27 @@ Capability Descriptor 是能力的声明对象，是 Capability Plane 的核心�
 建议字段包括：
 
 - `capability_id`
+- `provider_kind`
 - `provider_id`
-- `provider_type`
-- `name`
+- `display_name`
 - `description`
 - `category`
 - `version`
+- `required_permissions`
+- `audit_level`
+- `policy_tags`
+- `capability_refs`
+- `storage_profile`
 - `input_schema_ref`
 - `output_schema_ref`
 - `side_effect_profile`
 - `execution_modes`
-- `required_permissions`
 - `env_requirements`
-- `audit_requirements`
-- `policy_tags`
 - `ui_hints`
 - `documentation_ref`
 - `examples_ref`
+- `source_manifest_ref`
+- `source_builtin_metadata_ref`
 - `deprecation_status`
 
 ---

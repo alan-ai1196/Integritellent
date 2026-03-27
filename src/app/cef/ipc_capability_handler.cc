@@ -910,7 +910,7 @@ namespace aw
           }
         }
       }
-      else if (descriptor.provider_type == "plugin")
+      else if (descriptor.provider_kind == "plugin")
       {
         std::vector<integrations::PluginManifest> manifests;
         std::string load_err;

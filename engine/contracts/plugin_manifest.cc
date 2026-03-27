@@ -100,11 +100,11 @@ namespace aw::engine::contracts
       {
         return false;
       }
-      if (descriptor.provider_type != "plugin" || descriptor.provider_id != manifest.plugin_id)
+      if (descriptor.provider_kind != "plugin" || descriptor.provider_id != manifest.plugin_id)
       {
         if (error)
         {
-          *error = "plugin capability descriptors must use provider_type=plugin and provider_id=plugin_id";
+          *error = "plugin capability descriptors must use provider_kind=plugin and provider_id=plugin_id";
         }
         return false;
       }
@@ -231,10 +231,11 @@ namespace aw::engine::contracts
         {"replay_friendly", manifest.audit_profile.replay_friendly},
     };
     out["storage_profile"] = nlohmann::json{
-        {"storage_classes", manifest.storage_profile.storage_classes},
-        {"creates_artifacts", manifest.storage_profile.creates_artifacts},
-        {"uses_cache", manifest.storage_profile.uses_cache},
-        {"gc_policy", manifest.storage_profile.gc_policy},
+        {"allowed_classes", manifest.storage_profile.allowed_classes},
+        {"persistence_mode", manifest.storage_profile.persistence_mode},
+        {"expected_side_effects", manifest.storage_profile.expected_side_effects},
+        {"quota_scope_hint", manifest.storage_profile.quota_scope_hint},
+        {"gc_behavior", manifest.storage_profile.gc_behavior},
     };
     out["documentation"] = nlohmann::json{
         {"overview", manifest.documentation.overview},

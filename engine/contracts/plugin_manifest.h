@@ -21,7 +21,7 @@ namespace aw::engine::contracts
     std::string result_schema_ref;
     std::string run_mode = "manual";
     std::vector<std::string> required_permissions;
-    std::string audit_level = "normal";
+    std::string audit_level = "basic";
     std::string visibility = "public";
     std::string action = "open_plugin_pane";
     std::string target_url;
@@ -52,7 +52,7 @@ namespace aw::engine::contracts
     std::string command_ref;
     std::string capability_ref;
     std::vector<std::string> required_permissions;
-    std::string audit_level = "normal";
+    std::string audit_level = "basic";
     std::string action = "open_plugin_pane";
     std::string target_url;
   };
@@ -96,10 +96,11 @@ namespace aw::engine::contracts
 
   struct PluginStorageProfile
   {
-    std::vector<std::string> storage_classes;
-    bool creates_artifacts = false;
-    bool uses_cache = false;
-    std::string gc_policy = "allowed";
+    std::vector<std::string> allowed_classes;
+    std::string persistence_mode = "none";
+    std::vector<std::string> expected_side_effects;
+    std::string quota_scope_hint = "app";
+    std::string gc_behavior = "none";
   };
 
   struct PluginDocumentation

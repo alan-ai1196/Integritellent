@@ -139,6 +139,8 @@ endif()
 add_executable(Integritellent WIN32
   engine/contracts/action_envelope.cc
   engine/contracts/action_envelope.h
+  engine/contracts/capability/builtin_capability_metadata.cc
+  engine/contracts/capability/builtin_capability_metadata.h
   engine/contracts/envelope.cc
   engine/contracts/envelope.h
   engine/contracts/capability_descriptor.cc
@@ -271,6 +273,8 @@ add_executable(Integritellent WIN32
 add_executable(IntegritellentRunner
   engine/contracts/action_envelope.cc
   engine/contracts/action_envelope.h
+  engine/contracts/capability/builtin_capability_metadata.cc
+  engine/contracts/capability/builtin_capability_metadata.h
   engine/contracts/envelope.cc
   engine/contracts/envelope.h
   engine/contracts/capability_descriptor.cc
