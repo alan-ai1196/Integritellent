@@ -201,6 +201,10 @@ add_executable(Integritellent WIN32
   src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc
   src/app/cef/plugin_registry_query.h
+  src/app/cef/plugin_registry_policy_projection.cc
+  src/app/cef/plugin_registry_policy_projection.h
+  src/app/cef/policy_runtime_support.cc
+  src/app/cef/policy_runtime_support.h
   src/app/cef/ui_settings_query.cc
   src/app/cef/ui_settings_query.h
   src/app/cef/storage_governance_query.cc
@@ -333,6 +337,10 @@ add_executable(IntegritellentRunner
   src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc
   src/app/cef/plugin_registry_query.h
+  src/app/cef/plugin_registry_policy_projection.cc
+  src/app/cef/plugin_registry_policy_projection.h
+  src/app/cef/policy_runtime_support.cc
+  src/app/cef/policy_runtime_support.h
   src/app/cef/ui_settings_query.cc
   src/app/cef/ui_settings_query.h
   src/app/cef/storage_governance_query.cc

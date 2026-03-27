@@ -6,6 +6,8 @@
 #include "app/cef/agent_state_query.h"
 #include "app/cef/event_stream_query.h"
 #include "app/cef/plugin_registry_query.h"
+#include "app/cef/plugin_registry_policy_projection.h"
+#include "app/cef/policy_runtime_support.h"
 #include "app/cef/storage_gc_command.h"
 #include "app/cef/storage_governance_query.h"
 #include "app/cef/ui_settings_query.h"
@@ -81,23 +83,6 @@ namespace aw
         out.push_back('%');
         out.push_back(kHex[(ch >> 4) & 0xF]);
         out.push_back(kHex[ch & 0xF]);
-      }
-      return out;
-    }
-
-    std::vector<std::string> OptionalStringArray(const nlohmann::json &input, const char *key)
-    {
-      std::vector<std::string> out;
-      if (!input.contains(key) || !input.at(key).is_array())
-      {
-        return out;
-      }
-      for (const auto &entry : input.at(key))
-      {
-        if (entry.is_string())
-        {
-          out.push_back(entry.get<std::string>());
-        }
       }
       return out;
     }
@@ -604,115 +589,6 @@ namespace aw
         return false;
       }
       *descriptor = *found;
-      return true;
-    }
-
-    aw::engine::policy::PolicyRuntimeContext BuildPolicyRuntimeContext(
-        const std::string &provider_kind,
-        const std::string &provider_id,
-        const nlohmann::json &params,
-        const aw::engine::contracts::CapabilityStorageProfile &storage_profile,
-        const CapabilityHandlerDeps &deps,
-        std::string *error)
-    {
-      aw::engine::policy::PolicyRuntimeContext context;
-      context.actor = params.value(
-          "actor",
-          provider_kind == "plugin"
-              ? "local_plugin:" + provider_id
-              : std::string("local_user"));
-      const auto actor_grants = OptionalStringArray(params, "actor_grants");
-      if (!actor_grants.empty())
-      {
-        context.actor_grants = actor_grants;
-      }
-      const auto policy_allows = OptionalStringArray(params, "policy_allows");
-      if (!policy_allows.empty())
-      {
-        context.policy_allows = policy_allows;
-      }
-      const auto context_overrides = OptionalStringArray(params, "context_overrides");
-      if (!context_overrides.empty())
-      {
-        context.context_overrides = context_overrides;
-      }
-      if (provider_kind == "plugin")
-      {
-        std::vector<std::string> declared_permissions;
-        std::string permission_err;
-        if (!integrations::ResolvePluginDeclaredPermissions(provider_id, &declared_permissions, &permission_err))
-        {
-          if (error)
-          {
-            *error = permission_err.empty() ? "policy failed to resolve plugin permissions" : permission_err;
-          }
-          return context;
-        }
-        context.declared_permissions = declared_permissions;
-        if (!context.actor_grants.has_value())
-        {
-          context.actor_grants = declared_permissions;
-        }
-      }
-
-      if (params.contains("audit_sink_available") && params.at("audit_sink_available").is_boolean())
-      {
-        context.audit_sink_available = params.at("audit_sink_available").get<bool>();
-      }
-
-      const auto requested_storage_classes = OptionalStringArray(params, "requested_storage_classes");
-      if (!requested_storage_classes.empty())
-      {
-        context.requested_storage_classes = requested_storage_classes;
-      }
-      else
-      {
-        context.requested_storage_classes = storage_profile.allowed_classes;
-      }
-
-      if (params.contains("persistent_write_requested") && params.at("persistent_write_requested").is_boolean())
-      {
-        context.persistent_write_requested = params.at("persistent_write_requested").get<bool>();
-      }
-      else
-      {
-        context.persistent_write_requested =
-            storage_profile.persistence_mode != "none";
-      }
-
-      context.policy_refs_used = {"policy.default.local-runtime"};
-      const auto settings = deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object();
-      context.storage_degraded_mode = integrations::ShouldBlockNewPersistentAssets(
-          integrations::ParseStorageQuotaConfig(settings));
-      return context;
-    }
-
-    bool TryEvaluatePolicySubject(const aw::engine::policy::PolicySubjectDescriptor &subject,
-                                  const nlohmann::json &params,
-                                  const CapabilityHandlerDeps &deps,
-                                  aw::engine::policy::PolicyDecision *out,
-                                  std::string *error)
-    {
-      if (!out)
-      {
-        if (error)
-        {
-          *error = "policy decision output is null";
-        }
-        return false;
-      }
-      auto context = BuildPolicyRuntimeContext(
-          subject.provider_kind,
-          subject.provider_id,
-          params,
-          subject.storage_profile,
-          deps,
-          error);
-      if (error && !error->empty())
-      {
-        return false;
-      }
-      *out = aw::engine::policy::EvaluatePolicyDecision(subject, context);
       return true;
     }
 
@@ -1574,173 +1450,18 @@ namespace aw
           callback->Failure(500, "capability.query: invalid plugin registry response");
           return;
         }
-        if (result_payload.contains("plugins") && result_payload.at("plugins").is_array())
+        std::string policy_projection_err;
+        if (!ApplyPluginRegistryPolicyProjection(
+                &result_payload,
+                params,
+                deps,
+                &policy_projection_err))
         {
-          for (auto &plugin_row : result_payload["plugins"])
-          {
-            if (!plugin_row.is_object())
-            {
-              continue;
-            }
-            const auto plugin_id = plugin_row.value("plugin_id", std::string());
-            if (plugin_id.empty())
-            {
-              continue;
-            }
-            nlohmann::json policy_summary = nlohmann::json{
-                {"commands", nlohmann::json{{"visible_count", 0}, {"hidden_count", 0}}},
-                {"context_actions", nlohmann::json{{"visible_count", 0}, {"hidden_count", 0}}},
-                {"capabilities", nlohmann::json{{"visible_count", 0}, {"hidden_count", 0}}},
-            };
-            if (plugin_row.contains("commands") && plugin_row.at("commands").is_array())
-            {
-              nlohmann::json filtered = nlohmann::json::array();
-              size_t hidden_count = 0;
-              for (const auto &command_row : plugin_row.at("commands"))
-              {
-                if (!command_row.is_object())
-                {
-                  continue;
-                }
-                const auto command_id = command_row.value("command_id", std::string());
-                integrations::CommandDescriptor descriptor_row;
-                std::string descriptor_err;
-                if (!integrations::ResolvePluginCommandDescriptor(plugin_id, command_id, &descriptor_row, &descriptor_err))
-                {
-                  ++hidden_count;
-                  continue;
-                }
-                aw::engine::policy::PolicyDecision decision;
-                if (TryEvaluatePolicySubject(
-                        aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
-                        params,
-                        deps,
-                        &decision,
-                        &descriptor_err) &&
-                    decision.allow)
-                {
-                  filtered.push_back(command_row);
-                  continue;
-                }
-                ++hidden_count;
-              }
-              plugin_row["commands"] = filtered;
-              policy_summary["commands"]["visible_count"] = filtered.size();
-              policy_summary["commands"]["hidden_count"] = hidden_count;
-            }
-            if (plugin_row.contains("context_actions") && plugin_row.at("context_actions").is_array())
-            {
-              nlohmann::json filtered = nlohmann::json::array();
-              size_t hidden_count = 0;
-              for (const auto &action_row : plugin_row.at("context_actions"))
-              {
-                if (!action_row.is_object())
-                {
-                  continue;
-                }
-                const auto action_id = action_row.value("action_id", std::string());
-                integrations::ContextActionDescriptor descriptor_row;
-                std::string descriptor_err;
-                if (!integrations::ResolvePluginContextActionDescriptor(plugin_id, action_id, &descriptor_row, &descriptor_err))
-                {
-                  ++hidden_count;
-                  continue;
-                }
-                aw::engine::policy::PolicyDecision decision;
-                if (TryEvaluatePolicySubject(
-                        aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
-                        params,
-                        deps,
-                        &decision,
-                        &descriptor_err) &&
-                    decision.allow)
-                {
-                  filtered.push_back(action_row);
-                  continue;
-                }
-                ++hidden_count;
-              }
-              plugin_row["context_actions"] = filtered;
-              policy_summary["context_actions"]["visible_count"] = filtered.size();
-              policy_summary["context_actions"]["hidden_count"] = hidden_count;
-            }
-            if (plugin_row.contains("capabilities") && plugin_row.at("capabilities").is_array())
-            {
-              nlohmann::json filtered = nlohmann::json::array();
-              size_t hidden_count = 0;
-              for (const auto &capability_row : plugin_row.at("capabilities"))
-              {
-                if (!capability_row.is_object())
-                {
-                  continue;
-                }
-                const auto plugin_capability_id =
-                    capability_row.value("capability_id", std::string());
-                if (plugin_capability_id.empty())
-                {
-                  ++hidden_count;
-                  continue;
-                }
-                aw::engine::runtime::CapabilityRegistry capability_registry;
-                aw::engine::contracts::CapabilityDescriptor descriptor_row;
-                std::string descriptor_err;
-                if (!ResolveCapabilityDescriptor(
-                        plugin_capability_id,
-                        &capability_registry,
-                        &descriptor_row,
-                        &descriptor_err) ||
-                    descriptor_row.provider_kind != "plugin" ||
-                    descriptor_row.provider_id != plugin_id)
-                {
-                  ++hidden_count;
-                  continue;
-                }
-                aw::engine::policy::PolicyDecision decision;
-                if (TryEvaluatePolicySubject(
-                        aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
-                        params,
-                        deps,
-                        &decision,
-                        &descriptor_err) &&
-                    decision.allow)
-                {
-                  filtered.push_back(capability_row);
-                  continue;
-                }
-                ++hidden_count;
-              }
-              plugin_row["capabilities"] = filtered;
-              policy_summary["capabilities"]["visible_count"] = filtered.size();
-              policy_summary["capabilities"]["hidden_count"] = hidden_count;
-            }
-            integrations::SettingsDescriptor settings_descriptor;
-            std::string settings_err;
-            if (integrations::ResolvePluginSettingsDescriptor(plugin_id, &settings_descriptor, &settings_err))
-            {
-              aw::engine::policy::PolicyDecision settings_decision;
-              if (!TryEvaluatePolicySubject(
-                      aw::engine::policy::MakePolicySubjectDescriptor(
-                          settings_descriptor,
-                          "settings_read",
-                          "plugin"),
-                      params,
-                      deps,
-                      &settings_decision,
-                      &settings_err))
-              {
-                settings_decision.allow = false;
-                settings_decision.denial_reasons.push_back(
-                    settings_err.empty() ? "settings policy evaluation failed" : settings_err);
-              }
-              policy_summary["settings_read"] =
-                  aw::engine::policy::PolicyDecisionToJson(settings_decision);
-              if (!settings_decision.allow)
-              {
-                plugin_row["settings_values"] = nlohmann::json::object();
-              }
-            }
-            plugin_row["policy_summary"] = std::move(policy_summary);
-          }
+          callback->Failure(500,
+                            policy_projection_err.empty()
+                                ? "capability.query: failed to project plugin registry policy"
+                                : policy_projection_err.c_str());
+          return;
         }
         SuccessEnvelope(callback,
                         "query",
