@@ -71,8 +71,13 @@ namespace aw
                          nlohmann::json meta = nlohmann::json::object(),
                          std::optional<std::string> correlation_id = std::nullopt,
                          std::optional<std::string> causation_id = std::nullopt,
-                         const std::string &message_id_prefix = "msg")
+                         const std::string &message_id_prefix = "msg",
+                         std::optional<std::string> trace_id = std::nullopt)
     {
+      if (trace_id && !trace_id->empty())
+      {
+        meta["trace_id"] = *trace_id;
+      }
       const auto envelope = aw::engine::contracts::MakeEnvelope(
           message_type,
           name,
@@ -1364,6 +1369,8 @@ namespace aw
   {
     if (method == "registry.listCapabilities")
     {
+      const auto correlation_id = OptionalString(params, "correlation_id");
+      const auto trace_id = OptionalString(params, "trace_id");
       aw::engine::runtime::CapabilityRegistry registry;
       std::string registry_err;
       if (!integrations::LoadCapabilityRegistry(&registry, &registry_err))
@@ -1380,12 +1387,24 @@ namespace aw
         resp["capabilities"].push_back(
             aw::engine::contracts::CapabilityDescriptorToJson(descriptor));
       }
-      callback->Success(resp.dump());
+      SuccessEnvelope(callback,
+                      "query",
+                      "registry.listCapabilities",
+                      std::move(resp),
+                      nlohmann::json::object(),
+                      nlohmann::json{{"entity_type", "capability_registry"}, {"entity_id", "builtin"}},
+                      nlohmann::json{{"source_method", "registry.listCapabilities"}},
+                      correlation_id,
+                      std::nullopt,
+                      "qry",
+                      trace_id);
       return true;
     }
 
     if (method == "registry.getCapability")
     {
+      const auto correlation_id = OptionalString(params, "correlation_id");
+      const auto trace_id = OptionalString(params, "trace_id");
       const auto capability_id = params.value("capability_id", "");
       if (capability_id.empty())
       {
@@ -1410,9 +1429,10 @@ namespace aw
                       nlohmann::json{{"capability_id", capability_id}},
                       nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
                       nlohmann::json{{"source_method", "registry.getCapability"}},
+                      correlation_id,
                       std::nullopt,
-                      std::nullopt,
-                      "qry");
+                      "qry",
+                      trace_id);
       return true;
     }
 

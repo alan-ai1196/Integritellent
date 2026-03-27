@@ -148,6 +148,8 @@ Active agent command/query execution now flows through capability-plane surfaces
 - `capability.invoke`
 - `capability.query`
 
+`registry.listCapabilities` returns a query envelope for the capability registry descriptor list.
+
 `registry.getCapability` returns a query envelope for a single capability descriptor.
 
 `capability.invoke` returns a command envelope. The command payload contains:

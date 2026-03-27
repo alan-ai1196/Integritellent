@@ -58,9 +58,13 @@ test("invokeCapability unwraps command envelope result", async () => {
           plugin_id: "com.integritellent.sample",
           values: { welcome_text: "updated" },
         },
+        correlation_id: invocations[0].params.correlation_id,
+        trace_id: invocations[0].params.trace_id,
       },
     },
   ]);
+  assert.equal(typeof invocations[0].params.correlation_id, "string");
+  assert.equal(typeof invocations[0].params.trace_id, "string");
   assert.deepEqual(result, {
     plugin_id: "com.integritellent.sample",
     values: { welcome_text: "updated" },
@@ -135,9 +139,13 @@ test("queryCapability unwraps query envelope result", async () => {
           include_world_events: false,
           include_agent_events: true,
         },
+        correlation_id: invocations[0].params.correlation_id,
+        trace_id: invocations[0].params.trace_id,
       },
     },
   ]);
+  assert.equal(typeof invocations[0].params.correlation_id, "string");
+  assert.equal(typeof invocations[0].params.trace_id, "string");
   assert.deepEqual(result, {
     next_cursor: 42,
     events: [],
@@ -152,11 +160,14 @@ test("listCapabilities returns registry descriptors", async () => {
       call: async (method, params) => {
         invocations.push({ method, params });
         return {
-          ok: true,
-          capabilities: [
-            { capability_id: "builtin.agent.state.query" },
-            { capability_id: "builtin.event.stream.query" },
-          ],
+          message_type: "query",
+          payload: {
+            ok: true,
+            capabilities: [
+              { capability_id: "builtin.agent.state.query" },
+              { capability_id: "builtin.event.stream.query" },
+            ],
+          },
         };
       },
     },
@@ -169,9 +180,14 @@ test("listCapabilities returns registry descriptors", async () => {
   assert.deepEqual(invocations, [
     {
       method: "registry.listCapabilities",
-      params: {},
+      params: {
+        correlation_id: invocations[0].params.correlation_id,
+        trace_id: invocations[0].params.trace_id,
+      },
     },
   ]);
+  assert.equal(typeof invocations[0].params.correlation_id, "string");
+  assert.equal(typeof invocations[0].params.trace_id, "string");
   assert.deepEqual(result, [
     { capability_id: "builtin.agent.state.query" },
     { capability_id: "builtin.event.stream.query" },
@@ -208,9 +224,13 @@ test("getCapability unwraps descriptor envelope", async () => {
       method: "registry.getCapability",
       params: {
         capability_id: "builtin.agent.audit.configure",
+        correlation_id: invocations[0].params.correlation_id,
+        trace_id: invocations[0].params.trace_id,
       },
     },
   ]);
+  assert.equal(typeof invocations[0].params.correlation_id, "string");
+  assert.equal(typeof invocations[0].params.trace_id, "string");
   assert.deepEqual(result, {
     capability_id: "builtin.agent.audit.configure",
     provider_id: "integritellent.core",
