@@ -191,10 +191,8 @@ Collab command/query execution now flows through capability-plane surfaces. Coll
 
 Some shell-only interaction methods remain explicitly shell-scoped rather than world-scoped:
 
-- `shell.tabs.list`
 - `shell.tabs.reorder`
 - `shell.tabs.setActive`
-- `shell.panes.reorderZ`
 - `shell.panes.focus`
 
 These are shell projection controls, not world-kernel truth.

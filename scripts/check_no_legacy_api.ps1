@@ -186,6 +186,8 @@ $gatePatterns = @(
   '"workspace\.reindex"',
   '"share\.exportTemplate"',
   '"share\.importTemplate"',
+  '"shell\.tabs\.list"',
+  '"shell\.panes\.reorderZ"',
   '"app\.requestExit"',
   '"diagnostics\.exportSupportBundle"',
   '"shell\.pickFolder"',

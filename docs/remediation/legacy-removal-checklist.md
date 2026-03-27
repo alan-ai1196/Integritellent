@@ -42,6 +42,8 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `shell.pickFolder`
 - [x] `shell.openFolder`
 - [x] `filesystem.openPath`
+- [x] `shell.tabs.list`
+- [x] `shell.panes.reorderZ`
 - [x] `setSafeModeOverride`
 - [x] `offline.cacheNow`
 - [x] `offline.cancel`

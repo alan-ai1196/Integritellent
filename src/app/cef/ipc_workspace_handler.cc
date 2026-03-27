@@ -751,57 +751,6 @@ namespace aw
       return true;
     }
 
-    if (method == "shell.tabs.list")
-    {
-      if (!worker)
-      {
-        callback->Failure(409, "store worker not ready");
-        return true;
-      }
-      const auto workspace_id = params.value("workspace_id", "");
-      if (workspace_id.empty())
-      {
-        callback->Failure(400, "tab.list: missing workspace_id");
-        return true;
-      }
-      auto future = worker->Post([deps, workspace_id](aw::store::StoreApi &api)
-                                 {
-        std::vector<aw::store::DesktopNodeRow> nodes;
-        std::string err;
-        if (!api.ListDesktopNodes(workspace_id, &nodes, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListDesktopNodes failed" : err);
-        }
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["rows"] = nlohmann::json::array();
-        std::unordered_set<std::string> seen;
-        for (const auto &node : nodes) {
-          if (node.node_type != "pane") {
-            continue;
-          }
-          const auto tab_id = node.source_tab_id.value_or(node.node_id);
-          if (!seen.insert(tab_id).second) {
-            continue;
-          }
-          resp["rows"].push_back(nlohmann::json{
-              {"tab_id", tab_id},
-              {"workspace_id", node.workspace_id},
-              {"title_last", node.title ? nlohmann::json(*node.title) : nlohmann::json("")},
-              {"url_last", node.url ? nlohmann::json(*node.url) : nlohmann::json("")},
-              {"color", node.color ? nlohmann::json(*node.color) : nlohmann::json("")},
-              {"resume_state", node.resume_state ? nlohmann::json(*node.resume_state) : nlohmann::json("")},
-              {"last_scroll", node.last_scroll_json ? aw::util::ParseJsonStrict(*node.last_scroll_json)
-                                                     : nlohmann::json(nullptr)},
-              {"offline_artifacts", node.offline_artifacts_json ? aw::util::ParseJsonStrict(*node.offline_artifacts_json)
-                                                                 : nlohmann::json(nullptr)},
-              {"position", node.z_index},
-          });
-        }
-        return OkResponse(resp); });
-      StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      return true;
-    }
-
     if (method == "shell.tabs.reorder")
     {
       if (!worker)
@@ -986,41 +935,6 @@ namespace aw
             nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
             correlation_id,
             trace_id); });
-      StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-      return true;
-    }
-
-    if (method == "shell.panes.reorderZ")
-    {
-      if (!worker)
-      {
-        callback->Failure(409, "store worker not ready");
-        return true;
-      }
-      const auto workspace_id = params.value("workspace_id", "");
-      if (workspace_id.empty())
-      {
-        callback->Failure(400, "pane.reorderZ: missing workspace_id");
-        return true;
-      }
-      std::vector<std::string> ordered_ids;
-      if (params.contains("pane_ids") && params.at("pane_ids").is_array())
-      {
-        for (const auto &entry : params.at("pane_ids"))
-        {
-          if (entry.is_string())
-          {
-            ordered_ids.push_back(entry.get<std::string>());
-          }
-        }
-      }
-      auto future = worker->Post([workspace_id, ordered_ids](aw::store::StoreApi &api)
-                                 {
-        std::string err;
-        if (!api.ReorderDesktopNodes(workspace_id, ordered_ids, &err)) {
-          return ErrorResponse(500, err.empty() ? "ReorderDesktopNodes failed" : err);
-        }
-        return OkResponse(nlohmann::json{{"ok", true}}); });
       StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
