@@ -3,6 +3,7 @@
 #include <functional>
 #include <string>
 
+#include "app/cef/ipc_capability_handler.h"
 #include "app/cef/ipc_handler_support.h"
 #include "integrations/plugin_runtime.h"
 #include "nlohmann/json.hpp"
@@ -20,6 +21,8 @@ namespace aw
         ensure_plugin_settings_values;
   };
 
-  IpcResponse BuildPluginRegistryQueryResponse(const PluginRegistryQueryDeps &deps);
+  IpcResponse BuildPluginRegistryDiscoveryResponse(const nlohmann::json &params,
+                                                   const PluginRegistryQueryDeps &query_deps,
+                                                   const CapabilityHandlerDeps &capability_deps);
 
 } // namespace aw

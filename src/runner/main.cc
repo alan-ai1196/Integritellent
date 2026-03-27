@@ -35,7 +35,6 @@
 #include "app/cef/capability_registry_query.h"
 #include "app/cef/ipc_capability_handler.h"
 #include "app/cef/message_names.h"
-#include "app/cef/plugin_registry_policy_projection.h"
 #include "app/cef/plugin_registry_query.h"
 #include "app/cef/scheme_handler.h"
 #include "contracts/action_envelope.h"
@@ -4842,15 +4841,6 @@ namespace aw::runner
       };
       plugin_registry_query_deps.ensure_plugin_settings_values = ensure_plugin_settings_values;
 
-      const auto raw_plugin_registry_response =
-          aw::BuildPluginRegistryQueryResponse(plugin_registry_query_deps);
-      if (!raw_plugin_registry_response.ok)
-      {
-        fail(raw_plugin_registry_response.error.empty()
-                 ? "BuildPluginRegistryQueryResponse failed"
-                 : raw_plugin_registry_response.error);
-      }
-
       aw::CapabilityHandlerDeps projection_deps;
       projection_deps.load_ui_settings = plugin_registry_query_deps.load_ui_settings;
       projection_deps.write_ui_settings = plugin_registry_query_deps.write_ui_settings;
@@ -4899,15 +4889,12 @@ namespace aw::runner
         }
       };
 
-      auto local_plugin_registry_payload = parse_registry_payload(raw_plugin_registry_response);
-      if (!aw::ApplyPluginRegistryPolicyProjection(
-              &local_plugin_registry_payload,
+      const auto local_plugin_registry_response =
+          aw::BuildPluginRegistryDiscoveryResponse(
               nlohmann::json{{"actor", "local_user"}},
-              projection_deps,
-              &err))
-      {
-        fail(err.empty() ? "ApplyPluginRegistryPolicyProjection local_user failed" : err);
-      }
+              plugin_registry_query_deps,
+              projection_deps);
+      auto local_plugin_registry_payload = parse_registry_payload(local_plugin_registry_response);
       auto *local_plugin_row = find_plugin_row(&local_plugin_registry_payload);
       if (!local_plugin_row)
       {
@@ -4945,15 +4932,12 @@ namespace aw::runner
       }
       lines.push_back("plugin_registry_local_discovery_report=ok");
 
-      auto remote_plugin_registry_payload = parse_registry_payload(raw_plugin_registry_response);
-      if (!aw::ApplyPluginRegistryPolicyProjection(
-              &remote_plugin_registry_payload,
+      const auto remote_plugin_registry_response =
+          aw::BuildPluginRegistryDiscoveryResponse(
               nlohmann::json{{"actor", "remote_user"}, {"actor_grants", nlohmann::json::array()}},
-              projection_deps,
-              &err))
-      {
-        fail(err.empty() ? "ApplyPluginRegistryPolicyProjection remote_user failed" : err);
-      }
+              plugin_registry_query_deps,
+              projection_deps);
+      auto remote_plugin_registry_payload = parse_registry_payload(remote_plugin_registry_response);
       auto *remote_plugin_row = find_plugin_row(&remote_plugin_registry_payload);
       if (!remote_plugin_row)
       {

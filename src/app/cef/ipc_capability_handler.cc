@@ -7,7 +7,6 @@
 #include "app/cef/capability_registry_query.h"
 #include "app/cef/event_stream_query.h"
 #include "app/cef/plugin_registry_query.h"
-#include "app/cef/plugin_registry_policy_projection.h"
 #include "app/cef/policy_runtime_support.h"
 #include "app/cef/storage_gc_command.h"
 #include "app/cef/storage_governance_query.h"
@@ -1435,7 +1434,7 @@ namespace aw
         query_deps.load_ui_settings = deps.load_ui_settings;
         query_deps.write_ui_settings = deps.write_ui_settings;
         query_deps.ensure_plugin_settings_values = deps.ensure_plugin_settings_values;
-        const auto response = BuildPluginRegistryQueryResponse(query_deps);
+        const auto response = BuildPluginRegistryDiscoveryResponse(params, query_deps, deps);
         if (!response.ok)
         {
           callback->Failure(response.error_code, response.error.c_str());
@@ -1449,19 +1448,6 @@ namespace aw
         catch (...)
         {
           callback->Failure(500, "capability.query: invalid plugin registry response");
-          return;
-        }
-        std::string policy_projection_err;
-        if (!ApplyPluginRegistryPolicyProjection(
-                &result_payload,
-                params,
-                deps,
-                &policy_projection_err))
-        {
-          callback->Failure(500,
-                            policy_projection_err.empty()
-                                ? "capability.query: failed to project plugin registry policy"
-                                : policy_projection_err.c_str());
           return;
         }
         SuccessEnvelope(callback,

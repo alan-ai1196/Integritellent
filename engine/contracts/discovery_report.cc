@@ -1,6 +1,7 @@
 #include "contracts/discovery_report.h"
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace aw::engine::contracts
 {
@@ -123,10 +124,19 @@ namespace aw::engine::contracts
       }
       return false;
     }
+    std::unordered_set<std::string> warning_codes;
     for (const auto &warning : report.warnings)
     {
       if (!ValidateDiscoveryWarning(warning, error))
       {
+        return false;
+      }
+      if (!warning_codes.insert(warning.code).second)
+      {
+        if (error)
+        {
+          *error = "discovery warning codes must be unique";
+        }
         return false;
       }
     }
