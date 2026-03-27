@@ -93,14 +93,17 @@ namespace aw::engine::policy
 
   } // namespace
 
-  PolicyDecision EvaluatePolicyDecision(const contracts::CapabilityDescriptor &descriptor,
+  PolicyDecision EvaluatePolicyDecision(const PolicySubjectDescriptor &descriptor,
                                         const PolicyRuntimeContext &context)
   {
     PolicyDecision decision;
     decision.allow = true;
     decision.required_confirmations = context.required_confirmations;
     decision.policy_refs_used = context.policy_refs_used;
-    decision.resolved_capability_refs = descriptor.capability_refs;
+    if (!descriptor.resolved_capability_ref.empty())
+    {
+      decision.resolved_capability_refs.push_back(descriptor.resolved_capability_ref);
+    }
     decision.audit_mode = descriptor.audit_level.empty() ? "basic" : descriptor.audit_level;
     decision.storage_grant.allow = true;
     decision.storage_grant.allowed_classes = descriptor.storage_profile.allowed_classes;
@@ -108,7 +111,18 @@ namespace aw::engine::policy
     decision.storage_grant.quota_scope_hint = descriptor.storage_profile.quota_scope_hint;
     decision.storage_grant.gc_behavior = descriptor.storage_profile.gc_behavior;
 
-    auto effective_permissions = NormalizePermissions(context.actor_grants, DefaultActorGrants(descriptor, context));
+    auto effective_permissions = NormalizePermissions(context.actor_grants, DefaultActorGrants(contracts::CapabilityDescriptor{
+                                                                                                   .capability_id = descriptor.subject_id,
+                                                                                                   .provider_kind = descriptor.provider_kind,
+                                                                                                   .provider_id = descriptor.provider_id,
+                                                                                                   .display_name = descriptor.subject_id,
+                                                                                                   .description = descriptor.subject_id,
+                                                                                                   .required_permissions = descriptor.required_permissions,
+                                                                                                   .audit_level = descriptor.audit_level,
+                                                                                                   .storage_profile = descriptor.storage_profile,
+                                                                                                   .side_effect_profile = descriptor.side_effect_profile,
+                                                                                               },
+                                                                                               context));
     effective_permissions =
         IntersectPermissions(effective_permissions,
                              NormalizePermissions(context.policy_allows, effective_permissions));
@@ -185,6 +199,17 @@ namespace aw::engine::policy
       }
     }
 
+    return decision;
+  }
+
+  PolicyDecision EvaluatePolicyDecision(const contracts::CapabilityDescriptor &descriptor,
+                                        const PolicyRuntimeContext &context)
+  {
+    auto decision = EvaluatePolicyDecision(MakePolicySubjectDescriptor(descriptor), context);
+    if (!descriptor.capability_refs.empty())
+    {
+      decision.resolved_capability_refs = descriptor.capability_refs;
+    }
     return decision;
   }
 

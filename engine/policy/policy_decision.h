@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "contracts/capability_descriptor.h"
+#include "policy/policy_subject_descriptor.h"
 #include "nlohmann/json.hpp"
 
 namespace aw::engine::policy
@@ -48,6 +49,8 @@ namespace aw::engine::policy
   };
 
   PolicyDecision EvaluatePolicyDecision(const contracts::CapabilityDescriptor &descriptor,
+                                        const PolicyRuntimeContext &context);
+  PolicyDecision EvaluatePolicyDecision(const PolicySubjectDescriptor &descriptor,
                                         const PolicyRuntimeContext &context);
   nlohmann::json PolicyDecisionToJson(const PolicyDecision &decision);
 

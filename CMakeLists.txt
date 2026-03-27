@@ -145,10 +145,18 @@ add_executable(Integritellent WIN32
   engine/contracts/envelope.h
   engine/contracts/capability_descriptor.cc
   engine/contracts/capability_descriptor.h
+  engine/contracts/command_descriptor.cc
+  engine/contracts/command_descriptor.h
+  engine/contracts/context_action_descriptor.cc
+  engine/contracts/context_action_descriptor.h
   engine/contracts/plugin_manifest.cc
   engine/contracts/plugin_manifest.h
+  engine/contracts/settings_descriptor.cc
+  engine/contracts/settings_descriptor.h
   engine/policy/policy_decision.cc
   engine/policy/policy_decision.h
+  engine/policy/policy_subject_descriptor.cc
+  engine/policy/policy_subject_descriptor.h
   engine/runtime/capability_registry.cc
   engine/runtime/capability_registry.h
   src/app/main.cc
@@ -281,10 +289,18 @@ add_executable(IntegritellentRunner
   engine/contracts/envelope.h
   engine/contracts/capability_descriptor.cc
   engine/contracts/capability_descriptor.h
+  engine/contracts/command_descriptor.cc
+  engine/contracts/command_descriptor.h
+  engine/contracts/context_action_descriptor.cc
+  engine/contracts/context_action_descriptor.h
   engine/contracts/plugin_manifest.cc
   engine/contracts/plugin_manifest.h
+  engine/contracts/settings_descriptor.cc
+  engine/contracts/settings_descriptor.h
   engine/policy/policy_decision.cc
   engine/policy/policy_decision.h
+  engine/policy/policy_subject_descriptor.cc
+  engine/policy/policy_subject_descriptor.h
   engine/runtime/capability_registry.cc
   engine/runtime/capability_registry.h
   src/runner/main.cc

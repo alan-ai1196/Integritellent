@@ -13,11 +13,11 @@
 namespace aw::integrations
 {
 
-  using PluginCommandSpec = engine::contracts::PluginCommandSpec;
+  using CommandDescriptor = engine::contracts::CommandDescriptor;
   using PluginPaneSpec = engine::contracts::PluginPaneSpec;
-  using PluginContextActionSpec = engine::contracts::PluginContextActionSpec;
-  using PluginSettingFieldSpec = engine::contracts::PluginSettingFieldSpec;
-  using PluginSettingsSchemaSpec = engine::contracts::PluginSettingsSchemaSpec;
+  using ContextActionDescriptor = engine::contracts::ContextActionDescriptor;
+  using SettingFieldDescriptor = engine::contracts::SettingFieldDescriptor;
+  using SettingsDescriptor = engine::contracts::SettingsDescriptor;
   using PluginManifest = engine::contracts::PluginManifest;
 
   bool LoadPluginManifestFile(const std::filesystem::path &manifest_path,
@@ -32,6 +32,17 @@ namespace aw::integrations
   bool ResolvePluginDeclaredPermissions(const std::string &plugin_id,
                                         std::vector<std::string> *out,
                                         std::string *error);
+  bool ResolvePluginCommandDescriptor(const std::string &plugin_id,
+                                      const std::string &command_id,
+                                      CommandDescriptor *out,
+                                      std::string *error);
+  bool ResolvePluginContextActionDescriptor(const std::string &plugin_id,
+                                            const std::string &action_id,
+                                            ContextActionDescriptor *out,
+                                            std::string *error);
+  bool ResolvePluginSettingsDescriptor(const std::string &plugin_id,
+                                       SettingsDescriptor *out,
+                                       std::string *error);
   bool UpdatePluginSettingsFromManifest(
       const std::string &plugin_id,
       const nlohmann::json &values,
@@ -62,7 +73,7 @@ namespace aw::integrations
     return engine::contracts::PluginManifestToJson(manifest);
   }
 
-  inline bool ValidatePluginSettingValue(const PluginSettingFieldSpec &spec,
+  inline bool ValidatePluginSettingValue(const SettingFieldDescriptor &spec,
                                          const nlohmann::json &value)
   {
     return engine::contracts::ValidatePluginSettingValue(spec, value);

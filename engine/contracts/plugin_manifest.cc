@@ -3,7 +3,7 @@
 namespace aw::engine::contracts
 {
 
-  bool ValidatePluginSettingValue(const PluginSettingFieldSpec &spec, const nlohmann::json &value)
+  bool ValidatePluginSettingValue(const SettingFieldDescriptor &spec, const nlohmann::json &value)
   {
     const auto &type = spec.value_type;
     if (type == "boolean")
@@ -145,21 +145,7 @@ namespace aw::engine::contracts
     out["commands"] = nlohmann::json::array();
     for (const auto &command : manifest.commands)
     {
-      out["commands"].push_back(nlohmann::json{
-          {"command_id", command.command_id},
-          {"title", command.title},
-          {"description", command.description},
-          {"category", command.category},
-          {"args_schema_ref", command.args_schema_ref},
-          {"result_schema_ref", command.result_schema_ref},
-          {"run_mode", command.run_mode},
-          {"required_permissions", command.required_permissions},
-          {"audit_level", command.audit_level},
-          {"visibility", command.visibility},
-          {"action", command.action},
-          {"target_url", command.target_url},
-          {"match_text", command.match_text},
-      });
+      out["commands"].push_back(CommandDescriptorToJson(command));
     }
 
     out["panes"] = nlohmann::json::array();
@@ -180,12 +166,20 @@ namespace aw::engine::contracts
     }
 
     out["settings"] = nlohmann::json{
-        {"schema_id", manifest.settings.schema_id},
+        {"settings_id", manifest.settings.settings_id},
+        {"plugin_id", manifest.settings.plugin_id},
         {"schema_version", manifest.settings.schema_version},
         {"defaults", manifest.settings.defaults},
         {"migration_rules", manifest.settings.migration_rules},
-        {"scope_support", manifest.settings.scope_support},
+        {"scopes_supported", manifest.settings.scopes_supported},
         {"sensitive_fields", manifest.settings.sensitive_fields},
+        {"required_permissions_read", manifest.settings.required_permissions_read},
+        {"required_permissions_write", manifest.settings.required_permissions_write},
+        {"audit_level_read", manifest.settings.audit_level_read},
+        {"audit_level_write", manifest.settings.audit_level_write},
+        {"storage_profile", CapabilityStorageProfileToJson(manifest.settings.storage_profile)},
+        {"export_policy", manifest.settings.export_policy},
+        {"policy_tags", manifest.settings.policy_tags},
         {"ui_hints", manifest.settings.ui_hints},
         {"fields", nlohmann::json::object()},
     };
@@ -201,19 +195,7 @@ namespace aw::engine::contracts
     out["context_actions"] = nlohmann::json::array();
     for (const auto &action : manifest.context_actions)
     {
-      out["context_actions"].push_back(nlohmann::json{
-          {"action_id", action.action_id},
-          {"surface", action.surface},
-          {"title", action.title},
-          {"when", action.when},
-          {"required_context", action.required_context},
-          {"command_ref", action.command_ref},
-          {"capability_ref", action.capability_ref},
-          {"required_permissions", action.required_permissions},
-          {"audit_level", action.audit_level},
-          {"action", action.action},
-          {"target_url", action.target_url},
-      });
+      out["context_actions"].push_back(ContextActionDescriptorToJson(action));
     }
 
     out["capabilities"] = nlohmann::json::array();
@@ -223,20 +205,6 @@ namespace aw::engine::contracts
     }
 
     out["permissions"] = manifest.permissions;
-    out["audit_profile"] = nlohmann::json{
-        {"required", manifest.audit_profile.required},
-        {"level", manifest.audit_profile.level},
-        {"required_events", manifest.audit_profile.required_events},
-        {"redact_fields", manifest.audit_profile.redact_fields},
-        {"replay_friendly", manifest.audit_profile.replay_friendly},
-    };
-    out["storage_profile"] = nlohmann::json{
-        {"allowed_classes", manifest.storage_profile.allowed_classes},
-        {"persistence_mode", manifest.storage_profile.persistence_mode},
-        {"expected_side_effects", manifest.storage_profile.expected_side_effects},
-        {"quota_scope_hint", manifest.storage_profile.quota_scope_hint},
-        {"gc_behavior", manifest.storage_profile.gc_behavior},
-    };
     out["documentation"] = nlohmann::json{
         {"overview", manifest.documentation.overview},
         {"agent_usage", manifest.documentation.agent_usage},

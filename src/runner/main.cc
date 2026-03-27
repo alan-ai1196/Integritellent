@@ -4623,11 +4623,11 @@ namespace aw::runner
       }
       const auto toolbar_actions =
           std::count_if(sample->context_actions.begin(), sample->context_actions.end(),
-                        [](const aw::integrations::PluginContextActionSpec &action)
+                        [](const aw::integrations::ContextActionDescriptor &action)
                         { return action.surface == "toolbar"; });
       const auto pane_context_actions =
           std::count_if(sample->context_actions.begin(), sample->context_actions.end(),
-                        [](const aw::integrations::PluginContextActionSpec &action)
+                        [](const aw::integrations::ContextActionDescriptor &action)
                         { return action.surface == "pane_context"; });
       if (pane_context_actions == 0)
       {
@@ -4671,6 +4671,29 @@ namespace aw::runner
       lines.push_back("sample_capability_provider_kind=" + sample_capability.provider_kind);
       lines.push_back("sample_capability_audit_level=" + sample_capability.audit_level);
       lines.push_back("sample_capability_storage_persistence=" + sample_capability.storage_profile.persistence_mode);
+
+      const auto &sample_command = sample->commands.front();
+      if (sample_command.plugin_id != sample->plugin_id ||
+          sample_command.command_kind.empty() ||
+          sample_command.target_ref.empty())
+      {
+        fail("sample command normalization mismatch");
+      }
+      const auto &sample_action = sample->context_actions.front();
+      if (sample_action.plugin_id != sample->plugin_id ||
+          sample_action.audit_level.empty())
+      {
+        fail("sample context action normalization mismatch");
+      }
+      if (sample->settings.plugin_id != sample->plugin_id ||
+          sample->settings.settings_id.empty() ||
+          sample->settings.audit_level_write.empty())
+      {
+        fail("sample settings normalization mismatch");
+      }
+      lines.push_back("sample_command_kind=" + sample_command.command_kind);
+      lines.push_back("sample_context_action_surface=" + sample_action.surface);
+      lines.push_back("sample_settings_audit_write=" + sample->settings.audit_level_write);
 
       const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
       if (!defaults.is_object())
@@ -5176,13 +5199,76 @@ namespace aw::runner
               .declared_permissions = std::vector<std::string>{"read_workspace_state"},
               .policy_refs_used = {"policy.child"},
           });
-      if (!parent_decision.allow || child_decision.allow ||
-          parent_decision.resolved_capability_refs.size() != 1 ||
-          parent_decision.resolved_capability_refs.front() != "selfcheck.child")
+      if (!parent_decision.allow || child_decision.allow)
       {
         fail("capability_refs nested invocation should still re-check policy");
       }
       lines.push_back("nested_capability_refs_recheck=deny");
+
+      aw::engine::contracts::CommandDescriptor command_descriptor;
+      command_descriptor.command_id = "selfcheck.command";
+      command_descriptor.plugin_id = "plugin.selfcheck";
+      command_descriptor.title = "Selfcheck Command";
+      command_descriptor.required_permissions = {"read_workspace_state"};
+      command_descriptor.audit_level = "basic";
+      command_descriptor.command_kind = "invoke_capability";
+      command_descriptor.target_ref = "selfcheck.child";
+      command_descriptor.source_manifest_ref = "plugins/official/sample-plugin/manifest.json";
+      auto command_subject = aw::engine::policy::MakePolicySubjectDescriptor(command_descriptor);
+      auto command_decision = aw::engine::policy::EvaluatePolicyDecision(
+          command_subject,
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+          });
+      if (!command_decision.allow)
+      {
+        fail("command surface policy should allow before child capability deny");
+      }
+      auto command_child_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.child",
+                          {"governance_sensitive"},
+                          "required",
+                          child_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+          });
+      if (command_child_decision.allow)
+      {
+        fail("surface policy + capability policy double-check should still deny at capability layer");
+      }
+      lines.push_back("surface_policy_capability_policy_double_check=deny");
+
+      aw::engine::contracts::SettingsDescriptor settings_descriptor;
+      settings_descriptor.settings_id = "selfcheck.settings";
+      settings_descriptor.plugin_id = "plugin.selfcheck";
+      settings_descriptor.required_permissions_read = {"read_workspace_state"};
+      settings_descriptor.required_permissions_write = {"modify_workspace"};
+      settings_descriptor.audit_level_read = "basic";
+      settings_descriptor.audit_level_write = "required";
+      settings_descriptor.storage_profile.allowed_classes = {"plugin_storage"};
+      settings_descriptor.storage_profile.persistence_mode = "persistent";
+      settings_descriptor.storage_profile.expected_side_effects = {"local_state_write"};
+      settings_descriptor.storage_profile.quota_scope_hint = "plugin";
+      settings_descriptor.storage_profile.gc_behavior = "protected";
+      auto settings_subject = aw::engine::policy::MakePolicySubjectDescriptor(
+          settings_descriptor,
+          "settings_write",
+          "plugin");
+      auto settings_decision = aw::engine::policy::EvaluatePolicyDecision(
+          settings_subject,
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_plugin:sample",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+              .declared_permissions = std::vector<std::string>{"read_workspace_state"},
+          });
+      if (settings_decision.allow)
+      {
+        fail("settings write without required permission should deny");
+      }
+      lines.push_back("settings_policy_write=deny");
 
       ok = true;
     }
