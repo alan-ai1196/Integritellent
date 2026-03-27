@@ -203,6 +203,8 @@ add_executable(Integritellent WIN32
   src/app/cef/capability_registry_query.h
   src/app/cef/capability_registry_support.cc
   src/app/cef/capability_registry_support.h
+  src/app/cef/collab_invoke_capabilities.cc
+  src/app/cef/collab_invoke_capabilities.h
   src/app/cef/event_stream_query.cc
   src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc
@@ -349,6 +351,8 @@ add_executable(IntegritellentRunner
   src/app/cef/capability_registry_query.h
   src/app/cef/capability_registry_support.cc
   src/app/cef/capability_registry_support.h
+  src/app/cef/collab_invoke_capabilities.cc
+  src/app/cef/collab_invoke_capabilities.h
   src/app/cef/event_stream_query.cc
   src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc
