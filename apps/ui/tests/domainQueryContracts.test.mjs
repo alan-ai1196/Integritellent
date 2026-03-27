@@ -62,7 +62,7 @@ test("listTemplates unwraps query envelope payload", async () => {
 
   const result = await listTemplates();
 
-  assert.deepEqual(invocations, [{ method: "templates.list", params: {} }]);
+  assert.deepEqual(invocations, [{ method: "share.templates.list", params: {} }]);
   assert.deepEqual(result, { ok: true, built_in: [], user: [] });
 });
 

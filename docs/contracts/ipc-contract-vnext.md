@@ -117,7 +117,7 @@ These remain first-class workspace-domain query names, but they travel through t
 The following remain explicit non-workspace domain queries instead of capability ids:
 
 - `env.list`
-- `templates.list`
+- `share.templates.list`
 - `snapshot.pane.list`
 
 These also travel through the shared query plane and return `QueryEnvelope` responses with shared correlation/context/target/meta fields.

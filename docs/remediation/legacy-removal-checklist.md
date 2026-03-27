@@ -47,6 +47,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `openUrl`
 - [x] `workspace.getLayoutState`
 - [x] `setSafeModeOverride`
+- [x] `templates.list`
 - [x] `live.attach`
 - [x] `live.setBounds`
 - [x] `live.detach`

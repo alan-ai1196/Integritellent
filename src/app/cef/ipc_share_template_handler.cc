@@ -477,7 +477,7 @@ namespace aw
       return true;
     }
 
-    if (method == "templates.list")
+    if (method == "share.templates.list")
     {
       auto future = std::async(std::launch::async, [correlation_id, trace_id]()
                                {
@@ -501,7 +501,7 @@ namespace aw
           resp["built_in"] = built_in;
           resp["user"] = user;
           return BuildShareQueryEnvelopeResponse(
-              "templates.list",
+              "share.templates.list",
               std::move(resp),
               nlohmann::json::object(),
               nlohmann::json{{"entity_type", "template_registry"}, {"entity_id", "workspace"}},
