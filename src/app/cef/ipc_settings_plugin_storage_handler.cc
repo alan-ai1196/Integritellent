@@ -155,72 +155,14 @@ namespace aw
         return false;
       }
 
-      std::vector<integrations::PluginManifest> manifests;
-      std::string load_err;
-      if (!integrations::LoadPluginManifests(&manifests, &load_err))
-      {
-        if (error)
-        {
-          *error = load_err.empty() ? "failed to load plugins" : load_err;
-        }
-        return false;
-      }
-      const auto plugin = deps.find_plugin_manifest(manifests, plugin_id);
-      if (!plugin)
-      {
-        if (error)
-        {
-          *error = "plugin not found";
-        }
-        return false;
-      }
-
-      auto settings = deps.load_ui_settings(nullptr);
-      auto merged = deps.ensure_plugin_settings_values(&settings, *plugin, nullptr);
-      const auto &updates = input.at("values");
-      for (auto it = updates.begin(); it != updates.end(); ++it)
-      {
-        const auto schema_it = plugin->settings.fields.find(it.key());
-        if (schema_it == plugin->settings.fields.end())
-        {
-          if (error)
-          {
-            *error = "unknown key " + it.key();
-          }
-          return false;
-        }
-        if (!integrations::ValidatePluginSettingValue(schema_it->second, it.value()))
-        {
-          if (error)
-          {
-            *error = "invalid value type for " + it.key();
-          }
-          return false;
-        }
-        merged[it.key()] = it.value();
-      }
-      merged = integrations::NormalizePluginSettings(*plugin, merged);
-
-      settings["plugin_settings"][plugin->plugin_id] = nlohmann::json{
-          {"schema_version", plugin->settings.schema_version},
-          {"values", merged},
-      };
-      std::string write_err;
-      if (!deps.write_ui_settings(settings, &write_err))
-      {
-        if (error)
-        {
-          *error = write_err.empty() ? "failed to persist plugin settings" : write_err;
-        }
-        return false;
-      }
-
-      *out = nlohmann::json{
-          {"plugin_id", plugin->plugin_id},
-          {"schema_version", plugin->settings.schema_version},
-          {"values", merged},
-      };
-      return true;
+      return integrations::UpdatePluginSettingsFromManifest(
+          plugin_id,
+          input.at("values"),
+          deps.load_ui_settings,
+          deps.write_ui_settings,
+          deps.ensure_plugin_settings_values,
+          out,
+          error);
     }
 
     bool UpdateUiSettingsCapability(const nlohmann::json &input,
@@ -493,75 +435,12 @@ namespace aw
         return false;
       }
 
-      std::vector<integrations::PluginManifest> manifests;
-      std::string load_err;
-      if (!integrations::LoadPluginManifests(&manifests, &load_err))
-      {
-        if (error)
-        {
-          *error = load_err.empty() ? "failed to load plugins" : load_err;
-        }
-        return false;
-      }
-
-      const auto plugin_it = std::find_if(
-          manifests.begin(), manifests.end(),
-          [&](const integrations::PluginManifest &manifest)
-          { return manifest.plugin_id == plugin_id; });
-      if (plugin_it == manifests.end())
-      {
-        if (error)
-        {
-          *error = "plugin not found";
-        }
-        return false;
-      }
-
-      const auto command_it = std::find_if(
-          plugin_it->commands.begin(), plugin_it->commands.end(),
-          [&](const integrations::PluginCommandSpec &command)
-          { return command.command_id == command_id; });
-      if (command_it == plugin_it->commands.end())
-      {
-        if (error)
-        {
-          *error = "plugin command not found";
-        }
-        return false;
-      }
-
-      auto target_url = command_it->target_url;
-      if (const auto pane_id = OptionalString(input, "pane_id"))
-      {
-        const auto encoded = UrlEncodeComponent(*pane_id);
-        size_t pos = 0;
-        while ((pos = target_url.find("{pane_id}", pos)) != std::string::npos)
-        {
-          target_url.replace(pos, std::string("{pane_id}").size(), encoded);
-          pos += encoded.size();
-        }
-      }
-      if (const auto tab_id = OptionalString(input, "tab_id"))
-      {
-        const auto encoded = UrlEncodeComponent(*tab_id);
-        size_t pos = 0;
-        while ((pos = target_url.find("{tab_id}", pos)) != std::string::npos)
-        {
-          target_url.replace(pos, std::string("{tab_id}").size(), encoded);
-          pos += encoded.size();
-        }
-      }
-
-      *out = nlohmann::json{
-          {"plugin_id", plugin_it->plugin_id},
-          {"command_id", command_it->command_id},
-          {"title", command_it->title},
-          {"action", command_it->action},
-          {"target_url", target_url},
-          {"required_permissions", command_it->required_permissions},
-          {"audit_level", command_it->audit_level},
-      };
-      return true;
+      return integrations::ResolvePluginCommandInvocation(
+          plugin_id,
+          command_id,
+          input,
+          out,
+          error);
     }
 
   } // namespace

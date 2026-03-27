@@ -1236,6 +1236,12 @@ namespace aw::integrations
     return true;
   }
 
+  bool LoadPluginRegistrySnapshot(std::vector<PluginManifest> *out,
+                                  std::string *error)
+  {
+    return LoadPluginManifests(out, error);
+  }
+
   bool LoadCapabilityRegistry(engine::runtime::CapabilityRegistry *out,
                               std::string *error)
   {
@@ -1245,6 +1251,243 @@ namespace aw::integrations
       return false;
     }
     return engine::runtime::BuildCapabilityRegistry(manifests, out, error);
+  }
+
+  bool ResolvePluginDeclaredPermissions(const std::string &plugin_id,
+                                        std::vector<std::string> *out,
+                                        std::string *error)
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "plugin permissions output is null";
+      }
+      return false;
+    }
+    std::vector<PluginManifest> manifests;
+    if (!LoadPluginManifests(&manifests, error))
+    {
+      return false;
+    }
+    const auto plugin_it = std::find_if(
+        manifests.begin(), manifests.end(),
+        [&](const PluginManifest &manifest)
+        { return manifest.plugin_id == plugin_id; });
+    if (plugin_it == manifests.end())
+    {
+      if (error)
+      {
+        *error = "plugin not found";
+      }
+      return false;
+    }
+    *out = plugin_it->permissions;
+    return true;
+  }
+
+  bool UpdatePluginSettingsFromManifest(
+      const std::string &plugin_id,
+      const nlohmann::json &values,
+      std::function<nlohmann::json(bool *normalized_changed)> load_ui_settings,
+      std::function<bool(const nlohmann::json &settings, std::string *error)> write_ui_settings,
+      std::function<nlohmann::json(nlohmann::json *settings,
+                                   const PluginManifest &manifest,
+                                   bool *changed)> ensure_plugin_settings_values,
+      nlohmann::json *out,
+      std::string *error)
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "plugin settings result output is null";
+      }
+      return false;
+    }
+    if (plugin_id.empty())
+    {
+      if (error)
+      {
+        *error = "plugin_id is required";
+      }
+      return false;
+    }
+    if (!values.is_object())
+    {
+      if (error)
+      {
+        *error = "values must be object";
+      }
+      return false;
+    }
+
+    std::vector<PluginManifest> manifests;
+    if (!LoadPluginManifests(&manifests, error))
+    {
+      return false;
+    }
+    const auto plugin_it = std::find_if(
+        manifests.begin(), manifests.end(),
+        [&](const PluginManifest &manifest)
+        { return manifest.plugin_id == plugin_id; });
+    if (plugin_it == manifests.end())
+    {
+      if (error)
+      {
+        *error = "plugin not found";
+      }
+      return false;
+    }
+
+    auto settings = load_ui_settings ? load_ui_settings(nullptr) : nlohmann::json::object();
+    auto merged = ensure_plugin_settings_values
+                      ? ensure_plugin_settings_values(&settings, *plugin_it, nullptr)
+                      : integrations::BuildPluginDefaultSettings(*plugin_it);
+    for (auto it = values.begin(); it != values.end(); ++it)
+    {
+      const auto schema_it = plugin_it->settings.fields.find(it.key());
+      if (schema_it == plugin_it->settings.fields.end())
+      {
+        if (error)
+        {
+          *error = "unknown key " + it.key();
+        }
+        return false;
+      }
+      if (!integrations::ValidatePluginSettingValue(schema_it->second, it.value()))
+      {
+        if (error)
+        {
+          *error = "invalid value type for " + it.key();
+        }
+        return false;
+      }
+      merged[it.key()] = it.value();
+    }
+    merged = integrations::NormalizePluginSettings(*plugin_it, merged);
+
+    settings["plugin_settings"][plugin_it->plugin_id] = nlohmann::json{
+        {"schema_version", plugin_it->settings.schema_version},
+        {"values", merged},
+    };
+    std::string write_err;
+    if (!write_ui_settings || !write_ui_settings(settings, &write_err))
+    {
+      if (error)
+      {
+        *error = write_err.empty() ? "failed to persist plugin settings" : write_err;
+      }
+      return false;
+    }
+
+    *out = nlohmann::json{
+        {"plugin_id", plugin_it->plugin_id},
+        {"schema_version", plugin_it->settings.schema_version},
+        {"values", merged},
+    };
+    return true;
+  }
+
+  bool ResolvePluginCommandInvocation(const std::string &plugin_id,
+                                      const std::string &command_id,
+                                      const nlohmann::json &input,
+                                      nlohmann::json *out,
+                                      std::string *error)
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "plugin command result output is null";
+      }
+      return false;
+    }
+    if (plugin_id.empty() || command_id.empty())
+    {
+      if (error)
+      {
+        *error = "plugin_id and command_id are required";
+      }
+      return false;
+    }
+
+    std::vector<PluginManifest> manifests;
+    if (!LoadPluginManifests(&manifests, error))
+    {
+      return false;
+    }
+    const auto plugin_it = std::find_if(
+        manifests.begin(), manifests.end(),
+        [&](const PluginManifest &manifest)
+        { return manifest.plugin_id == plugin_id; });
+    if (plugin_it == manifests.end())
+    {
+      if (error)
+      {
+        *error = "plugin not found";
+      }
+      return false;
+    }
+
+    const auto command_it = std::find_if(
+        plugin_it->commands.begin(), plugin_it->commands.end(),
+        [&](const PluginCommandSpec &command)
+        { return command.command_id == command_id; });
+    if (command_it == plugin_it->commands.end())
+    {
+      if (error)
+      {
+        *error = "plugin command not found";
+      }
+      return false;
+    }
+
+    auto target_url = command_it->target_url;
+    if (input.is_object() && input.contains("pane_id") && input.at("pane_id").is_string())
+    {
+      const auto encoded = input.at("pane_id").get<std::string>();
+      size_t pos = 0;
+      while ((pos = target_url.find("{pane_id}", pos)) != std::string::npos)
+      {
+        target_url.replace(pos, std::string("{pane_id}").size(), encoded);
+        pos += encoded.size();
+      }
+    }
+    if (input.is_object() && input.contains("tab_id") && input.at("tab_id").is_string())
+    {
+      const auto encoded = input.at("tab_id").get<std::string>();
+      size_t pos = 0;
+      while ((pos = target_url.find("{tab_id}", pos)) != std::string::npos)
+      {
+        target_url.replace(pos, std::string("{tab_id}").size(), encoded);
+        pos += encoded.size();
+      }
+    }
+
+    *out = nlohmann::json{
+        {"plugin_id", plugin_it->plugin_id},
+        {"command_id", command_it->command_id},
+        {"title", command_it->title},
+        {"action", command_it->action},
+        {"target_url", target_url},
+        {"required_permissions", command_it->required_permissions},
+        {"audit_level", command_it->audit_level},
+    };
+    return true;
+  }
+
+  bool ResolvePluginCapabilityInvocation(const std::string &capability_id,
+                                         const nlohmann::json &input,
+                                         nlohmann::json *out,
+                                         std::string *error)
+  {
+    std::vector<PluginManifest> manifests;
+    if (!LoadPluginManifests(&manifests, error))
+    {
+      return false;
+    }
+    return ResolvePluginCapabilityInvocation(manifests, capability_id, input, out, error);
   }
 
   bool ResolvePluginCapabilityInvocation(const std::vector<PluginManifest> &manifests,

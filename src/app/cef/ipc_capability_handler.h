@@ -26,10 +26,6 @@ namespace aw
                                  const integrations::PluginManifest &manifest,
                                  bool *changed)>
         ensure_plugin_settings_values;
-    std::function<std::optional<integrations::PluginManifest>(
-        const std::vector<integrations::PluginManifest> &manifests,
-        const std::string &plugin_id)>
-        find_plugin_manifest;
     std::function<std::string(std::string)> normalize_render_backend;
     std::function<bool(const std::string &value)> is_valid_render_backend;
     std::function<nlohmann::json(const nlohmann::json &settings)> build_storage_governance_json;

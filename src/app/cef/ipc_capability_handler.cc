@@ -10,7 +10,10 @@
 #include "app/cef/storage_governance_query.h"
 #include "app/cef/ui_settings_query.h"
 #include <algorithm>
+#include <chrono>
 #include <cctype>
+#include <cstdio>
+#include <ctime>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,6 +21,7 @@
 #include "audit/action_log.h"
 #include "contracts/action_envelope.h"
 #include "contracts/envelope.h"
+#include "policy/policy_decision.h"
 #include "integrations/collab_command_service.h"
 #include "integrations/collab_query_service.h"
 #include "integrations/collab_session_registry.h"
@@ -41,6 +45,24 @@ namespace aw
       return input.at(key).get<std::string>();
     }
 
+    std::string NowIsoUtc()
+    {
+      using namespace std::chrono;
+      const auto now = system_clock::now();
+      const auto now_t = system_clock::to_time_t(now);
+
+      std::tm tm{};
+      gmtime_s(&tm, &now_t);
+
+      char buf[32];
+      strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
+
+      const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
+      char out[40];
+      snprintf(out, sizeof(out), "%s.%03lldZ", buf, static_cast<long long>(ms));
+      return out;
+    }
+
     std::string UrlEncodeComponent(const std::string &value)
     {
       static constexpr char kHex[] = "0123456789ABCDEF";
@@ -58,6 +80,23 @@ namespace aw
         out.push_back('%');
         out.push_back(kHex[(ch >> 4) & 0xF]);
         out.push_back(kHex[ch & 0xF]);
+      }
+      return out;
+    }
+
+    std::vector<std::string> OptionalStringArray(const nlohmann::json &input, const char *key)
+    {
+      std::vector<std::string> out;
+      if (!input.contains(key) || !input.at(key).is_array())
+      {
+        return out;
+      }
+      for (const auto &entry : input.at(key))
+      {
+        if (entry.is_string())
+        {
+          out.push_back(entry.get<std::string>());
+        }
       }
       return out;
     }
@@ -172,72 +211,14 @@ namespace aw
         return false;
       }
 
-      std::vector<integrations::PluginManifest> manifests;
-      std::string load_err;
-      if (!integrations::LoadPluginManifests(&manifests, &load_err))
-      {
-        if (error)
-        {
-          *error = load_err.empty() ? "failed to load plugins" : load_err;
-        }
-        return false;
-      }
-      const auto plugin = deps.find_plugin_manifest(manifests, plugin_id);
-      if (!plugin)
-      {
-        if (error)
-        {
-          *error = "plugin not found";
-        }
-        return false;
-      }
-
-      auto settings = deps.load_ui_settings(nullptr);
-      auto merged = deps.ensure_plugin_settings_values(&settings, *plugin, nullptr);
-      const auto &updates = input.at("values");
-      for (auto it = updates.begin(); it != updates.end(); ++it)
-      {
-        const auto schema_it = plugin->settings.fields.find(it.key());
-        if (schema_it == plugin->settings.fields.end())
-        {
-          if (error)
-          {
-            *error = "unknown key " + it.key();
-          }
-          return false;
-        }
-        if (!integrations::ValidatePluginSettingValue(schema_it->second, it.value()))
-        {
-          if (error)
-          {
-            *error = "invalid value type for " + it.key();
-          }
-          return false;
-        }
-        merged[it.key()] = it.value();
-      }
-      merged = integrations::NormalizePluginSettings(*plugin, merged);
-
-      settings["plugin_settings"][plugin->plugin_id] = nlohmann::json{
-          {"schema_version", plugin->settings.schema_version},
-          {"values", merged},
-      };
-      std::string write_err;
-      if (!deps.write_ui_settings(settings, &write_err))
-      {
-        if (error)
-        {
-          *error = write_err.empty() ? "failed to persist plugin settings" : write_err;
-        }
-        return false;
-      }
-
-      *out = nlohmann::json{
-          {"plugin_id", plugin->plugin_id},
-          {"schema_version", plugin->settings.schema_version},
-          {"values", merged},
-      };
-      return true;
+      return integrations::UpdatePluginSettingsFromManifest(
+          plugin_id,
+          input.at("values"),
+          deps.load_ui_settings,
+          deps.write_ui_settings,
+          deps.ensure_plugin_settings_values,
+          out,
+          error);
     }
 
     bool UpdateUiSettingsCapability(const nlohmann::json &input,
@@ -499,75 +480,12 @@ namespace aw
         return false;
       }
 
-      std::vector<integrations::PluginManifest> manifests;
-      std::string load_err;
-      if (!integrations::LoadPluginManifests(&manifests, &load_err))
-      {
-        if (error)
-        {
-          *error = load_err.empty() ? "failed to load plugins" : load_err;
-        }
-        return false;
-      }
-
-      const auto plugin_it = std::find_if(
-          manifests.begin(), manifests.end(),
-          [&](const integrations::PluginManifest &manifest)
-          { return manifest.plugin_id == plugin_id; });
-      if (plugin_it == manifests.end())
-      {
-        if (error)
-        {
-          *error = "plugin not found";
-        }
-        return false;
-      }
-
-      const auto command_it = std::find_if(
-          plugin_it->commands.begin(), plugin_it->commands.end(),
-          [&](const integrations::PluginCommandSpec &command)
-          { return command.command_id == command_id; });
-      if (command_it == plugin_it->commands.end())
-      {
-        if (error)
-        {
-          *error = "plugin command not found";
-        }
-        return false;
-      }
-
-      auto target_url = command_it->target_url;
-      if (const auto pane_id = OptionalString(input, "pane_id"))
-      {
-        const auto encoded = UrlEncodeComponent(*pane_id);
-        size_t pos = 0;
-        while ((pos = target_url.find("{pane_id}", pos)) != std::string::npos)
-        {
-          target_url.replace(pos, std::string("{pane_id}").size(), encoded);
-          pos += encoded.size();
-        }
-      }
-      if (const auto tab_id = OptionalString(input, "tab_id"))
-      {
-        const auto encoded = UrlEncodeComponent(*tab_id);
-        size_t pos = 0;
-        while ((pos = target_url.find("{tab_id}", pos)) != std::string::npos)
-        {
-          target_url.replace(pos, std::string("{tab_id}").size(), encoded);
-          pos += encoded.size();
-        }
-      }
-
-      *out = nlohmann::json{
-          {"plugin_id", plugin_it->plugin_id},
-          {"command_id", command_it->command_id},
-          {"title", command_it->title},
-          {"action", command_it->action},
-          {"target_url", target_url},
-          {"required_permissions", command_it->required_permissions},
-          {"audit_level", command_it->audit_level},
-      };
-      return true;
+      return integrations::ResolvePluginCommandInvocation(
+          plugin_id,
+          command_id,
+          input,
+          out,
+          error);
     }
 
     std::vector<std::string> JsonArrayToStrings(const nlohmann::json &value)
@@ -688,6 +606,128 @@ namespace aw
       return true;
     }
 
+    bool LoadPluginDeclaredPermissions(const CapabilityHandlerDeps &deps,
+                                       const std::string &plugin_id,
+                                       std::vector<std::string> *out,
+                                       std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "plugin permissions output is null";
+        }
+        return false;
+      }
+      return integrations::ResolvePluginDeclaredPermissions(plugin_id, out, error);
+    }
+
+    bool EnforcePolicyDecision(const std::string &source_method,
+                               const aw::engine::contracts::CapabilityDescriptor &descriptor,
+                               const nlohmann::json &params,
+                               const CapabilityHandlerDeps &deps,
+                               CefRefPtr<CefMessageRouterBrowserSide::Callback> callback)
+    {
+      aw::engine::policy::PolicyRuntimeContext context;
+      context.actor = params.value(
+          "actor",
+          descriptor.provider_kind == "plugin"
+              ? "local_plugin:" + descriptor.provider_id
+              : std::string("local_user"));
+      const auto actor_grants = OptionalStringArray(params, "actor_grants");
+      if (!actor_grants.empty())
+      {
+        context.actor_grants = actor_grants;
+      }
+      const auto policy_allows = OptionalStringArray(params, "policy_allows");
+      if (!policy_allows.empty())
+      {
+        context.policy_allows = policy_allows;
+      }
+      const auto context_overrides = OptionalStringArray(params, "context_overrides");
+      if (!context_overrides.empty())
+      {
+        context.context_overrides = context_overrides;
+      }
+      if (descriptor.provider_kind == "plugin")
+      {
+        std::vector<std::string> declared_permissions;
+        std::string permission_err;
+        if (!LoadPluginDeclaredPermissions(deps, descriptor.provider_id, &declared_permissions, &permission_err))
+        {
+          callback->Failure(500, permission_err.empty() ? "policy failed to resolve plugin permissions"
+                                                        : permission_err.c_str());
+          return false;
+        }
+        context.declared_permissions = declared_permissions;
+        if (!context.actor_grants.has_value())
+        {
+          context.actor_grants = declared_permissions;
+        }
+      }
+
+      if (params.contains("audit_sink_available") && params.at("audit_sink_available").is_boolean())
+      {
+        context.audit_sink_available = params.at("audit_sink_available").get<bool>();
+      }
+
+      const auto requested_storage_classes = OptionalStringArray(params, "requested_storage_classes");
+      if (!requested_storage_classes.empty())
+      {
+        context.requested_storage_classes = requested_storage_classes;
+      }
+      else
+      {
+        context.requested_storage_classes = descriptor.storage_profile.allowed_classes;
+      }
+
+      if (params.contains("persistent_write_requested") && params.at("persistent_write_requested").is_boolean())
+      {
+        context.persistent_write_requested = params.at("persistent_write_requested").get<bool>();
+      }
+      else
+      {
+        context.persistent_write_requested =
+            descriptor.storage_profile.persistence_mode != "none";
+      }
+
+      context.policy_refs_used = {"policy.default.local-runtime"};
+      const auto settings = deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object();
+      context.storage_degraded_mode = integrations::ShouldBlockNewPersistentAssets(
+          integrations::ParseStorageQuotaConfig(settings));
+
+      const auto decision = aw::engine::policy::EvaluatePolicyDecision(descriptor, context);
+      audit::GlobalActionLog().Append(nlohmann::json{
+          {"ts", NowIsoUtc()},
+          {"level", "audit"},
+          {"channel", "policy"},
+          {"kind", "capability.policy_decision"},
+          {"run_id", "policy_decision"},
+          {"origin", ""},
+          {"url", ""},
+          {"adapter_id", ""},
+          {"state_id", ""},
+          {"payload", nlohmann::json{
+              {"source_method", source_method},
+              {"capability_id", descriptor.capability_id},
+              {"decision", aw::engine::policy::PolicyDecisionToJson(decision)},
+          }},
+      });
+
+      if (decision.allow)
+      {
+        return true;
+      }
+
+      std::string denial = "policy denied";
+      if (!decision.denial_reasons.empty())
+      {
+        denial += ": " + decision.denial_reasons.front();
+      }
+      callback->Failure(403, denial.c_str());
+      return false;
+    }
+
     void HandleCapabilityInvoke(const std::string &capability_id,
                                 const nlohmann::json &params,
                                 CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
@@ -699,6 +739,10 @@ namespace aw
       if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
       {
         callback->Failure(500, resolve_err.c_str());
+        return;
+      }
+      if (!EnforcePolicyDecision("capability.invoke", descriptor, params, deps, callback))
+      {
         return;
       }
 
@@ -912,26 +956,14 @@ namespace aw
       }
       else if (descriptor.provider_kind == "plugin")
       {
-        std::vector<integrations::PluginManifest> manifests;
-        std::string load_err;
-        if (!integrations::LoadPluginManifests(&manifests, &load_err))
+        std::string invoke_cap_err;
+        ok = integrations::ResolvePluginCapabilityInvocation(
+            capability_id, input, &result, &invoke_cap_err);
+        if (!ok)
         {
-          ok = false;
-          error_code = 500;
-          invoke_error = load_err.empty() ? std::optional<std::string>("failed to load plugins")
-                                          : std::optional<std::string>(load_err);
-        }
-        else
-        {
-          std::string invoke_cap_err;
-          ok = integrations::ResolvePluginCapabilityInvocation(
-              manifests, capability_id, input, &result, &invoke_cap_err);
-          if (!ok)
-          {
-            error_code = 400;
-            invoke_error = invoke_cap_err.empty() ? std::optional<std::string>("plugin capability invoke failed")
-                                                  : std::optional<std::string>(invoke_cap_err);
-          }
+          error_code = 400;
+          invoke_error = invoke_cap_err.empty() ? std::optional<std::string>("plugin capability invoke failed")
+                                                : std::optional<std::string>(invoke_cap_err);
         }
       }
       else
@@ -997,6 +1029,10 @@ namespace aw
         if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
         {
           callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
+        {
           return;
         }
         const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
@@ -1067,6 +1103,10 @@ namespace aw
         if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
         {
           callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
+        {
           return;
         }
         const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
@@ -1155,6 +1195,10 @@ namespace aw
           callback->Failure(404, resolve_err.c_str());
           return;
         }
+        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
+        {
+          return;
+        }
         UiSettingsQueryDeps query_deps;
         query_deps.load_ui_settings = deps.load_ui_settings;
         query_deps.write_ui_settings = deps.write_ui_settings;
@@ -1212,6 +1256,10 @@ namespace aw
           callback->Failure(404, resolve_err.c_str());
           return;
         }
+        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
+        {
+          return;
+        }
         StorageGovernanceQueryDeps query_deps;
         query_deps.load_ui_settings = deps.load_ui_settings;
         query_deps.build_storage_usage_json = deps.build_storage_usage_json;
@@ -1261,6 +1309,10 @@ namespace aw
         if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
         {
           callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
+        {
           return;
         }
         PluginRegistryQueryDeps query_deps;
@@ -1315,6 +1367,10 @@ namespace aw
           callback->Failure(404, resolve_err.c_str());
           return;
         }
+        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
+        {
+          return;
+        }
         SuccessEnvelope(callback,
                         "query",
                         "capability.query",
@@ -1345,6 +1401,10 @@ namespace aw
         if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
         {
           callback->Failure(404, resolve_err.c_str());
+          return;
+        }
+        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
+        {
           return;
         }
         const auto input = params.value("input", nlohmann::json::object());
@@ -1495,6 +1555,10 @@ namespace aw
           callback->Failure(404, resolve_err.c_str());
           return true;
         }
+        if (!EnforcePolicyDecision("capability.invoke", descriptor, params, deps, callback))
+        {
+          return true;
+        }
         const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
         const auto action = input.at("action");
         const auto agent_id = input.value("agent_id", std::string("default-agent"));
@@ -1581,6 +1645,10 @@ namespace aw
           callback->Failure(404, resolve_err.c_str());
           return true;
         }
+        if (!EnforcePolicyDecision("capability.invoke", descriptor, params, deps, callback))
+        {
+          return true;
+        }
         const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
         const auto correlation_id = OptionalString(params, "correlation_id");
         const auto trace_id = OptionalString(params, "trace_id");
@@ -1603,6 +1671,10 @@ namespace aw
         if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
         {
           callback->Failure(404, resolve_err.c_str());
+          return true;
+        }
+        if (!EnforcePolicyDecision("capability.invoke", descriptor, params, deps, callback))
+        {
           return true;
         }
         AgentAuditConfigureCommandDeps command_deps;
@@ -1633,6 +1705,10 @@ namespace aw
         if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
         {
           callback->Failure(404, resolve_err.c_str());
+          return true;
+        }
+        if (!EnforcePolicyDecision("capability.invoke", descriptor, params, deps, callback))
+        {
           return true;
         }
         StorageGcCommandDeps command_deps;

@@ -23,10 +23,6 @@ namespace aw
                                  const integrations::PluginManifest &manifest,
                                  bool *changed)>
         ensure_plugin_settings_values;
-    std::function<std::optional<integrations::PluginManifest>(
-        const std::vector<integrations::PluginManifest> &manifests,
-        const std::string &plugin_id)>
-        find_plugin_manifest;
     std::function<std::string(std::string)> normalize_render_backend;
     std::function<bool(const std::string &value)> is_valid_render_backend;
     std::function<std::string()> get_effective_render_backend_from_command_line;

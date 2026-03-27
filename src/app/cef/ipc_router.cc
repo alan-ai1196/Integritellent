@@ -433,16 +433,10 @@ namespace aw
         return BuildStorageUsageJson(appdata_dir);
       };
       deps.ensure_plugin_settings_values = [](nlohmann::json *settings,
-                                             const integrations::PluginManifest &manifest,
-                                             bool *changed)
+                                              const integrations::PluginManifest &manifest,
+                                              bool *changed)
       {
         return EnsurePluginSettingsValues(settings, manifest, changed);
-      };
-      deps.find_plugin_manifest = [](
-                                      const std::vector<integrations::PluginManifest> &manifests,
-                                      const std::string &plugin_id)
-      {
-        return FindPluginManifest(manifests, plugin_id);
       };
       deps.normalize_render_backend = [](std::string value)
       {
@@ -479,16 +473,10 @@ namespace aw
         return WriteUiSettings(settings, error);
       };
       deps.ensure_plugin_settings_values = [](nlohmann::json *settings,
-                                             const integrations::PluginManifest &manifest,
-                                             bool *changed)
+                                              const integrations::PluginManifest &manifest,
+                                              bool *changed)
       {
         return EnsurePluginSettingsValues(settings, manifest, changed);
-      };
-      deps.find_plugin_manifest = [](
-                                        const std::vector<integrations::PluginManifest> &manifests,
-                                        const std::string &plugin_id)
-      {
-        return FindPluginManifest(manifests, plugin_id);
       };
       deps.normalize_render_backend = [](std::string value)
       {

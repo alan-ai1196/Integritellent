@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,8 +25,32 @@ namespace aw::integrations
                               std::string *error);
   bool LoadPluginManifests(std::vector<PluginManifest> *out,
                            std::string *error);
+  bool LoadPluginRegistrySnapshot(std::vector<PluginManifest> *out,
+                                  std::string *error);
   bool LoadCapabilityRegistry(engine::runtime::CapabilityRegistry *out,
                               std::string *error);
+  bool ResolvePluginDeclaredPermissions(const std::string &plugin_id,
+                                        std::vector<std::string> *out,
+                                        std::string *error);
+  bool UpdatePluginSettingsFromManifest(
+      const std::string &plugin_id,
+      const nlohmann::json &values,
+      std::function<nlohmann::json(bool *normalized_changed)> load_ui_settings,
+      std::function<bool(const nlohmann::json &settings, std::string *error)> write_ui_settings,
+      std::function<nlohmann::json(nlohmann::json *settings,
+                                   const PluginManifest &manifest,
+                                   bool *changed)> ensure_plugin_settings_values,
+      nlohmann::json *out,
+      std::string *error);
+  bool ResolvePluginCommandInvocation(const std::string &plugin_id,
+                                      const std::string &command_id,
+                                      const nlohmann::json &input,
+                                      nlohmann::json *out,
+                                      std::string *error);
+  bool ResolvePluginCapabilityInvocation(const std::string &capability_id,
+                                         const nlohmann::json &input,
+                                         nlohmann::json *out,
+                                         std::string *error);
   bool ResolvePluginCapabilityInvocation(const std::vector<PluginManifest> &manifests,
                                          const std::string &capability_id,
                                          const nlohmann::json &input,

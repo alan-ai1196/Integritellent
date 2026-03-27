@@ -3,6 +3,7 @@ param(
   [switch]$EnforceWorldEnvelopeClientPaths,
   [switch]$EnforceWorldActionHelperPaths,
   [switch]$EnforcePluginCapabilityHelperPaths,
+  [switch]$EnforceHandlerManifestReadPaths,
   [switch]$EnforceCapabilityClientPaths,
   [switch]$EnforceDomainCommandClientPaths,
   [switch]$EnforceDomainCommandHelperPaths,
@@ -15,6 +16,7 @@ param(
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryWorldActionHelperPaths,
   [switch]$InventoryPluginCapabilityHelperPaths,
+  [switch]$InventoryHandlerManifestReadPaths,
   [switch]$InventoryCapabilityClientPaths,
   [switch]$InventoryDomainCommandClientPaths,
   [switch]$InventoryDomainCommandHelperPaths,
@@ -322,6 +324,12 @@ $pluginCapabilityHelperExcludeRegexes = @(
 $pluginCapabilityHelperExcludeGlobs = @(
   "!apps/ui/src/lib/pluginCapabilityContracts.ts"
 )
+
+$handlerManifestReadPatterns = @(
+  '\bLoadPluginManifests\s*\(',
+  '\bfind_plugin_manifest\b'
+)
+$handlerManifestReadRoots = @("src/app/cef")
 
 $capabilityClientBypassPatterns = @(
   '"capability\.invoke"',
@@ -657,6 +665,54 @@ if ($EnforcePluginCapabilityHelperPaths) {
   }
 
   Write-Host "Plugin capability helper gate passed."
+  exit 0
+}
+
+if ($InventoryHandlerManifestReadPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $handlerManifestReadPatterns `
+    -PathRoots $handlerManifestReadRoots
+  $reportLines = @()
+  $reportLines += "handler_manifest_read_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Handler-layer manifest reads still exist."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Handler manifest-read inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceHandlerManifestReadPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $handlerManifestReadPatterns `
+    -PathRoots $handlerManifestReadRoots
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Handler manifest-read bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Handler manifest-read gate failed. Move raw manifest reads out of src/app/cef and into plugin runtime normalization services."
+  }
+
+  Write-Host "Handler manifest-read gate passed."
   exit 0
 }
 

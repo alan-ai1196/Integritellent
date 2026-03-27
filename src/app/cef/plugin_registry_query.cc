@@ -7,7 +7,7 @@ namespace aw
   {
     std::vector<integrations::PluginManifest> manifests;
     std::string load_err;
-    if (!integrations::LoadPluginManifests(&manifests, &load_err))
+    if (!integrations::LoadPluginRegistrySnapshot(&manifests, &load_err))
     {
       return ErrorResponse(500, load_err.empty() ? "failed to load plugins" : load_err);
     }
