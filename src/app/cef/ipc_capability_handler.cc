@@ -1576,25 +1576,26 @@ namespace aw
         callback->Failure(400, "registry.getCapability: missing capability_id");
         return true;
       }
-      aw::engine::runtime::CapabilityRegistry registry;
-      aw::engine::contracts::CapabilityDescriptor descriptor;
-      std::string resolve_err;
-      if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+      const auto response = BuildCapabilityRegistryGetResponse(capability_id, params, deps);
+      if (!response.ok)
       {
-        callback->Failure(404, resolve_err.c_str());
+        callback->Failure(response.error_code, response.error.c_str());
         return true;
       }
-      if (!EnforcePolicyDecision("registry.getCapability", descriptor, params, deps, callback))
+      nlohmann::json resp;
+      try
       {
+        resp = util::ParseJsonOrThrow(response.payload);
+      }
+      catch (...)
+      {
+        callback->Failure(500, "registry.getCapability: invalid response payload");
         return true;
       }
       SuccessEnvelope(callback,
                       "query",
                       "registry.capability.get",
-                      nlohmann::json{
-                          {"ok", true},
-                          {"capability", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-                      },
+                      std::move(resp),
                       nlohmann::json{{"capability_id", capability_id}},
                       nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
                       nlohmann::json{{"source_method", "registry.getCapability"}},

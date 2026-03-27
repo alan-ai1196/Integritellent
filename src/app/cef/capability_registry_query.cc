@@ -1,8 +1,8 @@
 #include "app/cef/capability_registry_query.h"
 
+#include "app/cef/capability_registry_support.h"
 #include "app/cef/policy_runtime_support.h"
 #include "contracts/discovery_report.h"
-#include "integrations/plugin_runtime.h"
 #include <map>
 
 namespace aw
@@ -102,6 +102,46 @@ namespace aw
     }
     resp = aw::engine::contracts::BuildDiscoveryResultJson(items, report);
     return OkResponse(resp);
+  }
+
+  IpcResponse BuildCapabilityRegistryGetResponse(const std::string &capability_id,
+                                                 const nlohmann::json &params,
+                                                 const CapabilityHandlerDeps &deps)
+  {
+    aw::engine::contracts::CapabilityDescriptor descriptor;
+    std::string resolve_err;
+    if (!ResolveCapabilityDescriptor(capability_id, &descriptor, &resolve_err))
+    {
+      return ErrorResponse(404, resolve_err.empty() ? "capability not found" : resolve_err);
+    }
+
+    std::string decision_err;
+    aw::engine::policy::PolicyDecision decision;
+    if (!TryEvaluatePolicySubject(
+            aw::engine::policy::MakePolicySubjectDescriptor(descriptor),
+            params,
+            deps,
+            &decision,
+            &decision_err))
+    {
+      return ErrorResponse(
+          500,
+          decision_err.empty() ? "failed to evaluate capability discovery policy" : decision_err);
+    }
+    if (!decision.allow)
+    {
+      std::string denial = "policy denied";
+      if (!decision.denial_reasons.empty())
+      {
+        denial += ": " + decision.denial_reasons.front();
+      }
+      return ErrorResponse(403, denial);
+    }
+
+    return OkResponse(nlohmann::json{
+        {"ok", true},
+        {"capability", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+    });
   }
 
 } // namespace aw

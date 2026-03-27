@@ -5433,6 +5433,38 @@ namespace aw::runner
         fail("remote_user capability registry query projection mismatch");
       }
 
+      const auto local_registry_get_response =
+          aw::BuildCapabilityRegistryGetResponse(
+              "builtin.agent.state.query",
+              nlohmann::json{{"actor", "local_user"}},
+              capability_query_deps);
+      if (!local_registry_get_response.ok)
+      {
+        fail(local_registry_get_response.error.empty()
+                 ? "BuildCapabilityRegistryGetResponse local_user failed"
+                 : local_registry_get_response.error);
+      }
+      const auto local_registry_get_payload =
+          aw::util::ParseJsonStrict(local_registry_get_response.payload);
+      if (!local_registry_get_payload.value("ok", false) ||
+          !local_registry_get_payload.contains("capability") ||
+          !local_registry_get_payload.at("capability").is_object() ||
+          local_registry_get_payload.at("capability").value("capability_id", std::string()) !=
+              "builtin.agent.state.query")
+      {
+        fail("local_user capability registry get query mismatch");
+      }
+
+      const auto remote_registry_get_response =
+          aw::BuildCapabilityRegistryGetResponse(
+              "builtin.agent.state.query",
+              nlohmann::json{{"actor", "remote_user"}, {"actor_grants", nlohmann::json::array()}},
+              capability_query_deps);
+      if (remote_registry_get_response.ok || remote_registry_get_response.error_code != 403)
+      {
+        fail("remote_user capability registry get should deny hidden descriptor");
+      }
+
       lines.push_back("manifest_count=" + std::to_string(manifests.size()));
       lines.push_back("builtin_capability_count=" + std::to_string(builtin_count));
       lines.push_back("plugin_capability_count=" + std::to_string(plugin_capability_count));
@@ -5444,6 +5476,8 @@ namespace aw::runner
       lines.push_back("local_discovery_visible_count=" + std::to_string(local_visible_count));
       lines.push_back("capability_registry_query_local=ok");
       lines.push_back("capability_registry_query_remote=ok");
+      lines.push_back("capability_registry_get_local=ok");
+      lines.push_back("capability_registry_get_remote=deny");
       lines.push_back("builtin_event_stream_capability=" + builtin_event_stream->capability_id);
       lines.push_back("builtin_ui_settings_query_capability=" + builtin_ui_settings_query->capability_id);
       lines.push_back("builtin_storage_governance_query_capability=" + builtin_storage_governance_query->capability_id);

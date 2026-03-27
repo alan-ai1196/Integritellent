@@ -8,5 +8,8 @@ namespace aw
 
   IpcResponse BuildCapabilityRegistryListResponse(const nlohmann::json &params,
                                                   const CapabilityHandlerDeps &deps);
+  IpcResponse BuildCapabilityRegistryGetResponse(const std::string &capability_id,
+                                                 const nlohmann::json &params,
+                                                 const CapabilityHandlerDeps &deps);
 
 } // namespace aw
