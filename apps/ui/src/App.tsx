@@ -125,6 +125,7 @@ import { DeveloperSettingsSection } from "./components/DeveloperSettingsSection"
 import { SupportSettingsSection } from "./components/SupportSettingsSection";
 import { AboutSettingsSection } from "./components/AboutSettingsSection";
 import { useAboutSupportState } from "./lib/aboutSupportState";
+import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
 import {
   createTranslator,
 } from "./i18n";
@@ -5866,105 +5867,29 @@ export function App() {
                 />
               ) : null}
               {settingsSection === "Share Defaults" ? (
-                <div className="card">
-                  <div className="workspace-header">
-                    <div>Share Defaults</div>
-                    <div className="spacer" />
-                    <button onClick={() => void exportShareTemplate()} disabled={shareExporting}>
-                      {shareExporting ? "Exporting..." : "Export Template"}
-                    </button>
-                  </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Export Workbench canvas state. Sensitive fields default OFF and are remembered.
-                  </div>
-                  <div className="share-form">
-                    <label className="share-field">
-                      <span className="muted">Template name</span>
-                      <input
-                        className="share-input"
-                        value={shareName}
-                        onChange={(e) => setShareName(e.target.value)}
-                        placeholder="Template name"
-                      />
-                    </label>
-                    <label className="share-field">
-                      <span className="muted">Description (optional)</span>
-                      <textarea
-                        className="share-textarea"
-                        value={shareDescription}
-                        onChange={(e) => setShareDescription(e.target.value)}
-                        placeholder="Short description"
-                        rows={3}
-                      />
-                    </label>
-                  </div>
-                  <div className="share-options">
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={shareIncludeUrls}
-                        onChange={(e) => requestShareToggle("include_urls", e.target.checked)}
-                      />
-                      <span>Include URLs (sanitized)</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={shareIncludeScroll}
-                        onChange={(e) =>
-                          requestShareToggle("include_scroll", e.target.checked)
-                        }
-                      />
-                      <span>Include scroll restore</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={shareIncludeScreenshot}
-                        onChange={(e) =>
-                          requestShareToggle("include_screenshot", e.target.checked)
-                        }
-                      />
-                      <span>Include screenshots</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={shareIncludeMhtml}
-                        onChange={(e) =>
-                          requestShareToggle("include_mhtml", e.target.checked)
-                        }
-                      />
-                      <span>Include MHTML offline preview</span>
-                    </label>
-                  </div>
-                  <div className="share-actions">
-                    <button onClick={() => void pickShareFolder()}>Choose Folder</button>
-                    {shareOutDir ? (
-                      <span className="mono share-path">{shareOutDir}</span>
-                    ) : (
-                      <span className="muted">Using default output folder.</span>
-                    )}
-                  </div>
-                  {shareExportError ? <div className="muted">{shareExportError}</div> : null}
-                  {shareZipPath ? (
-                    <div className="share-result">
-                      <span className="mono share-path">{shareZipPath}</span>
-                      <button onClick={() => void openShareFolder()}>Open Folder</button>
-                      <button onClick={() => void copyShareMessage()} disabled={!shareCardText}>
-                        Copy Share Message
-                      </button>
-                    </div>
-                  ) : null}
-                  <div className="share-divider" />
-                  <div className="share-import">
-                    <div className="share-section-title">Import Template</div>
-                    <button onClick={() => void importShareTemplate()} disabled={shareImporting}>
-                      {shareImporting ? "Importing..." : "Import Template..."}
-                    </button>
-                    {shareImportError ? <div className="muted">{shareImportError}</div> : null}
-                  </div>
-                </div>
+                <ShareDefaultsSettingsSection
+                  shareName={shareName}
+                  shareDescription={shareDescription}
+                  shareIncludeUrls={shareIncludeUrls}
+                  shareIncludeScroll={shareIncludeScroll}
+                  shareIncludeScreenshot={shareIncludeScreenshot}
+                  shareIncludeMhtml={shareIncludeMhtml}
+                  shareOutDir={shareOutDir}
+                  shareExporting={shareExporting}
+                  shareExportError={shareExportError}
+                  shareZipPath={shareZipPath}
+                  shareCardText={shareCardText}
+                  shareImporting={shareImporting}
+                  shareImportError={shareImportError}
+                  setShareName={setShareName}
+                  setShareDescription={setShareDescription}
+                  requestShareToggle={requestShareToggle}
+                  onPickFolder={() => void pickShareFolder()}
+                  onExport={() => void exportShareTemplate()}
+                  onOpenFolder={() => void openShareFolder()}
+                  onCopyShareMessage={() => void copyShareMessage()}
+                  onImport={() => void importShareTemplate()}
+                />
               ) : null}
               {settingsSection === "Privacy" ? (
                 <div className="settings-stack">
