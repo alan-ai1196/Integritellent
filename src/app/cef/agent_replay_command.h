@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "app/cef/ipc_handler_support.h"
@@ -23,6 +24,8 @@ namespace aw
   IpcResponse BuildAgentReplayCommandResponse(store::StoreApi &api,
                                               const nlohmann::json &input,
                                               const nlohmann::json &descriptor_json,
-                                              const AgentReplayCommandDeps &deps);
+                                              const AgentReplayCommandDeps &deps,
+                                              std::optional<std::string> correlation_id = std::nullopt,
+                                              std::optional<std::string> trace_id = std::nullopt);
 
 } // namespace aw

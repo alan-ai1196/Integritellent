@@ -704,6 +704,7 @@ namespace aw
 
       const auto input = params.value("input", nlohmann::json::object());
       const auto correlation_id = OptionalString(params, "correlation_id");
+      const auto trace_id = OptionalString(params, "trace_id");
       bool ok = false;
       nlohmann::json result = nlohmann::json::object();
       std::optional<int> error_code = std::nullopt;
@@ -947,6 +948,14 @@ namespace aw
           {"error_code", error_code ? nlohmann::json(*error_code) : nlohmann::json(nullptr)},
           {"error", invoke_error ? nlohmann::json(*invoke_error) : nlohmann::json(nullptr)},
       };
+      nlohmann::json meta = nlohmann::json{
+          {"source_method", "capability.invoke"},
+          {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+      };
+      if (trace_id && !trace_id->empty())
+      {
+        meta["trace_id"] = *trace_id;
+      }
       const auto command_envelope = aw::engine::contracts::MakeEnvelope(
           "command",
           "capability.invoke",
@@ -955,10 +964,7 @@ namespace aw
           nlohmann::json{{"capability_id", capability_id}},
           nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
           payload,
-          nlohmann::json{
-              {"source_method", "capability.invoke"},
-              {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-          },
+          std::move(meta),
           correlation_id,
           std::nullopt,
           "cmd");
@@ -980,6 +986,9 @@ namespace aw
                                      IpcAsyncDeps async_deps,
                                      const CapabilityHandlerDeps &deps)
     {
+      const auto correlation_id = OptionalString(params, "correlation_id");
+      const auto trace_id = OptionalString(params, "trace_id");
+
       if (capability_id == "builtin.event.stream.query")
       {
         aw::engine::runtime::CapabilityRegistry registry;
@@ -992,7 +1001,7 @@ namespace aw
         }
         const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
         const auto input = params.value("input", nlohmann::json::object());
-        auto future = std::async(std::launch::async, [deps, input, descriptor_json]()
+        auto future = std::async(std::launch::async, [deps, input, descriptor_json, correlation_id, trace_id]()
                                  {
           EventStreamQueryDeps query_deps;
           query_deps.load_ui_settings = [deps]() {
@@ -1015,6 +1024,13 @@ namespace aw
           const auto result_payload = envelope_json.contains("payload") && envelope_json.at("payload").is_object()
                                           ? envelope_json.at("payload")
                                           : nlohmann::json::object();
+          nlohmann::json meta = nlohmann::json{
+              {"source_method", "capability.query"},
+              {"descriptor", descriptor_json},
+          };
+          if (trace_id && !trace_id->empty()) {
+            meta["trace_id"] = *trace_id;
+          }
           const auto capability_query_envelope = aw::engine::contracts::MakeEnvelope(
               "query",
               "capability.query",
@@ -1028,11 +1044,8 @@ namespace aw
                   {"input", input},
                   {"result", result_payload},
               },
-              nlohmann::json{
-                  {"source_method", "capability.query"},
-                  {"descriptor", descriptor_json},
-              },
-              std::nullopt,
+              std::move(meta),
+              correlation_id,
               std::nullopt,
               "qry");
           return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_query_envelope)); });
@@ -1066,7 +1079,9 @@ namespace aw
                                     descriptor_json,
                                     requested_workspace_id,
                                     requested_audit_read,
-                                    has_requested_audit_read](aw::store::StoreApi &api)
+                                    has_requested_audit_read,
+                                    correlation_id,
+                                    trace_id](aw::store::StoreApi &api)
                                    {
           AgentStateQueryDeps query_deps;
           query_deps.build_world_state_response = deps.build_world_state_response;
@@ -1100,6 +1115,13 @@ namespace aw
           const auto result_meta = envelope_json.contains("meta") && envelope_json.at("meta").is_object()
                                        ? envelope_json.at("meta")
                                        : nlohmann::json::object();
+          nlohmann::json meta = nlohmann::json{
+              {"source_method", "capability.query"},
+              {"descriptor", descriptor_json},
+          };
+          if (trace_id && !trace_id->empty()) {
+            meta["trace_id"] = *trace_id;
+          }
           const auto capability_query_envelope = aw::engine::contracts::MakeEnvelope(
               "query",
               "capability.query",
@@ -1114,11 +1136,8 @@ namespace aw
                   {"result", result_payload},
                   {"result_meta", result_meta},
               },
-              nlohmann::json{
-                  {"source_method", "capability.query"},
-                  {"descriptor", descriptor_json},
-              },
-              std::nullopt,
+              std::move(meta),
+              correlation_id,
               std::nullopt,
               "qry");
           return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_query_envelope)); });
@@ -1176,9 +1195,10 @@ namespace aw
                             {"source_method", "capability.query"},
                             {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
                         },
+                        correlation_id,
                         std::nullopt,
-                        std::nullopt,
-                        "qry");
+                        "qry",
+                        trace_id);
         return;
       }
 
@@ -1226,9 +1246,10 @@ namespace aw
                             {"source_method", "capability.query"},
                             {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
                         },
+                        correlation_id,
                         std::nullopt,
-                        std::nullopt,
-                        "qry");
+                        "qry",
+                        trace_id);
         return;
       }
 
@@ -1277,9 +1298,10 @@ namespace aw
                             {"source_method", "capability.query"},
                             {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
                         },
+                        correlation_id,
                         std::nullopt,
-                        std::nullopt,
-                        "qry");
+                        "qry",
+                        trace_id);
         return;
       }
 
@@ -1308,9 +1330,10 @@ namespace aw
                             {"source_method", "capability.query"},
                             {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
                         },
+                        correlation_id,
                         std::nullopt,
-                        std::nullopt,
-                        "qry");
+                        "qry",
+                        trace_id);
         return;
       }
 
@@ -1350,9 +1373,10 @@ namespace aw
                             {"source_method", "capability.query"},
                             {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
                         },
+                        correlation_id,
                         std::nullopt,
-                        std::nullopt,
-                        "qry");
+                        "qry",
+                        trace_id);
         return;
       }
 
@@ -1475,7 +1499,8 @@ namespace aw
         const auto action = input.at("action");
         const auto agent_id = input.value("agent_id", std::string("default-agent"));
         const auto correlation_id = OptionalString(params, "correlation_id");
-        auto future = worker->Post([deps, input, action, agent_id, correlation_id, descriptor_json](aw::store::StoreApi &api)
+        const auto trace_id = OptionalString(params, "trace_id");
+        auto future = worker->Post([deps, input, action, agent_id, correlation_id, trace_id, descriptor_json](aw::store::StoreApi &api)
                                    {
           AgentActionCommandResult execution;
           std::string exec_err;
@@ -1508,6 +1533,13 @@ namespace aw
               {"error", execution.ok ? nlohmann::json(nullptr)
                                       : nlohmann::json(execution.error.value_or(std::string()))},
           };
+          nlohmann::json meta = nlohmann::json{
+              {"source_method", "capability.invoke"},
+              {"descriptor", descriptor_json},
+          };
+          if (trace_id && !trace_id->empty()) {
+            meta["trace_id"] = *trace_id;
+          }
           const auto capability_command_envelope = aw::engine::contracts::MakeEnvelope(
               "command",
               "capability.invoke",
@@ -1516,10 +1548,7 @@ namespace aw
               nlohmann::json{{"capability_id", "builtin.agent.action.apply"}},
               nlohmann::json{{"entity_type", "capability"}, {"entity_id", "builtin.agent.action.apply"}},
               capability_payload,
-              nlohmann::json{
-                  {"source_method", "capability.invoke"},
-                  {"descriptor", descriptor_json},
-              },
+              std::move(meta),
               execution.correlation_id,
               std::nullopt,
               "cmd");
@@ -1553,13 +1582,15 @@ namespace aw
           return true;
         }
         const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
+        const auto correlation_id = OptionalString(params, "correlation_id");
+        const auto trace_id = OptionalString(params, "trace_id");
         AgentReplayCommandDeps replay_deps;
         replay_deps.load_ui_settings = [deps]()
         { return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object(); };
         replay_deps.apply_world_action = deps.apply_world_action;
-        auto future = worker->Post([input, descriptor_json, replay_deps](aw::store::StoreApi &api)
+        auto future = worker->Post([input, descriptor_json, replay_deps, correlation_id, trace_id](aw::store::StoreApi &api)
                                    {
-          return BuildAgentReplayCommandResponse(api, input, descriptor_json, replay_deps); });
+          return BuildAgentReplayCommandResponse(api, input, descriptor_json, replay_deps, correlation_id, trace_id); });
         StartAsyncResponse(callback, std::move(future), std::move(async_deps));
         return true;
       }
@@ -1578,10 +1609,14 @@ namespace aw
         command_deps.load_ui_settings = [deps]()
         { return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object(); };
         command_deps.write_ui_settings = deps.write_ui_settings;
+        const auto correlation_id = OptionalString(params, "correlation_id");
+        const auto trace_id = OptionalString(params, "trace_id");
         const auto response = BuildAgentAuditConfigureCommandResponse(
             input,
             aw::engine::contracts::CapabilityDescriptorToJson(descriptor),
-            command_deps);
+            command_deps,
+            correlation_id,
+            trace_id);
         if (!response.ok)
         {
           callback->Failure(response.error_code, response.error.c_str());
@@ -1605,6 +1640,8 @@ namespace aw
         command_deps.write_ui_settings = deps.write_ui_settings;
         command_deps.build_storage_usage_json = deps.build_storage_usage_json;
         const auto input = params.value("input", nlohmann::json::object());
+        const auto correlation_id = OptionalString(params, "correlation_id");
+        const auto trace_id = OptionalString(params, "trace_id");
         const auto response = BuildStorageGcCommandResponse(input, command_deps);
         if (!response.ok)
         {
@@ -1621,6 +1658,14 @@ namespace aw
           callback->Failure(500, "capability.invoke: invalid storage gc response");
           return true;
         }
+        nlohmann::json meta = nlohmann::json{
+            {"source_method", "capability.invoke"},
+            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+        };
+        if (trace_id && !trace_id->empty())
+        {
+          meta["trace_id"] = *trace_id;
+        }
         const auto command_envelope = aw::engine::contracts::MakeEnvelope(
             "command",
             "capability.invoke",
@@ -1634,11 +1679,8 @@ namespace aw
                 {"input", input},
                 {"result", result_payload},
             },
-            nlohmann::json{
-                {"source_method", "capability.invoke"},
-                {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-            },
-            std::nullopt,
+            std::move(meta),
+            correlation_id,
             std::nullopt,
             "cmd");
         callback->Success(util::DumpCanonical(aw::engine::contracts::EnvelopeToJson(command_envelope)));

@@ -1,6 +1,7 @@
 #include "app/cef/agent_replay_command.h"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -14,7 +15,9 @@ namespace aw
   IpcResponse BuildAgentReplayCommandResponse(store::StoreApi &api,
                                               const nlohmann::json &input,
                                               const nlohmann::json &descriptor_json,
-                                              const AgentReplayCommandDeps &deps)
+                                              const AgentReplayCommandDeps &deps,
+                                              std::optional<std::string> correlation_id,
+                                              std::optional<std::string> trace_id)
   {
     const int64_t from_cursor = std::max<int64_t>(0, input.value("from_cursor", 0ll));
     const int limit = input.value("limit", 500);
@@ -139,6 +142,15 @@ namespace aw
         target_workspace_id.empty() ? nlohmann::json(nullptr)
                                     : nlohmann::json(target_workspace_id);
 
+    nlohmann::json meta = nlohmann::json{
+        {"source_method", "capability.invoke"},
+        {"descriptor", descriptor_json},
+    };
+    if (trace_id && !trace_id->empty())
+    {
+      meta["trace_id"] = *trace_id;
+    }
+
     const auto capability_command_envelope = aw::engine::contracts::MakeEnvelope(
         "command",
         "capability.invoke",
@@ -152,11 +164,8 @@ namespace aw
             {"input", input},
             {"result", replay_result},
         },
-        nlohmann::json{
-            {"source_method", "capability.invoke"},
-            {"descriptor", descriptor_json},
-        },
-        std::nullopt,
+        std::move(meta),
+        std::move(correlation_id),
         std::nullopt,
         "cmd");
     return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_command_envelope));

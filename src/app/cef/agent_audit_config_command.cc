@@ -1,5 +1,6 @@
 #include "app/cef/agent_audit_config_command.h"
 
+#include <optional>
 #include <string>
 
 #include "contracts/envelope.h"
@@ -13,7 +14,9 @@ namespace aw
   IpcResponse BuildAgentAuditConfigureCommandResponse(
       const nlohmann::json &input,
       const nlohmann::json &descriptor_json,
-      const AgentAuditConfigureCommandDeps &deps)
+      const AgentAuditConfigureCommandDeps &deps,
+      std::optional<std::string> correlation_id,
+      std::optional<std::string> trace_id)
   {
     auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
     auto config = integrations::ParseAgentAuditConfig(settings);
@@ -67,6 +70,15 @@ namespace aw
                                             : err);
     }
 
+    nlohmann::json meta = nlohmann::json{
+        {"source_method", "capability.invoke"},
+        {"descriptor", descriptor_json},
+    };
+    if (trace_id && !trace_id->empty())
+    {
+      meta["trace_id"] = *trace_id;
+    }
+
     const auto command_envelope = aw::engine::contracts::MakeEnvelope(
         "command",
         "capability.invoke",
@@ -87,11 +99,8 @@ namespace aw
                 {"gc_managed", !config.user_managed_path},
             }},
         },
-        nlohmann::json{
-            {"source_method", "capability.invoke"},
-            {"descriptor", descriptor_json},
-        },
-        std::nullopt,
+        std::move(meta),
+        std::move(correlation_id),
         std::nullopt,
         "cmd");
     return OkResponse(aw::engine::contracts::EnvelopeToJson(command_envelope));

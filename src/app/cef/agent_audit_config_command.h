@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <optional>
 
 #include "app/cef/ipc_handler_support.h"
 #include "nlohmann/json.hpp"
@@ -17,6 +18,8 @@ namespace aw
   IpcResponse BuildAgentAuditConfigureCommandResponse(
       const nlohmann::json &input,
       const nlohmann::json &descriptor_json,
-      const AgentAuditConfigureCommandDeps &deps);
+      const AgentAuditConfigureCommandDeps &deps,
+      std::optional<std::string> correlation_id = std::nullopt,
+      std::optional<std::string> trace_id = std::nullopt);
 
 } // namespace aw
