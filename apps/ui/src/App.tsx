@@ -120,6 +120,12 @@ import {
   type PluginContextActionMeta,
 } from "./routing/pluginRegistry";
 import {
+  buildPluginCatalog,
+  buildPluginContextItems,
+  buildPluginDockCommandSpecs,
+  buildPluginToolbarItems,
+} from "./lib/pluginRegistryViewModels";
+import {
   createTranslator,
 } from "./i18n";
 import "./styles/app.css";
@@ -1117,43 +1123,20 @@ export function App() {
     : undefined;
   const activePaneIsOfflinePreview =
     Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
-  const pluginCatalog: Record<string, PluginManifestMeta> = {};
-  for (const plugin of plugins) {
-    if (!plugin?.plugin_id) continue;
-    pluginCatalog[plugin.plugin_id] = {
-      ...plugin,
-      settings_values: pluginSettingsById[plugin.plugin_id] ?? plugin.settings_values ?? {}
-    };
-  }
-  const pluginToolbarItems = plugins.flatMap((plugin) =>
-    (plugin.context_actions ?? [])
-      .filter((item) => item.surface === "toolbar")
-      .map((item) => ({
-      pluginId: plugin.plugin_id,
-      pluginName: plugin.name,
-      item
-    }))
-  );
-  const pluginContextItems = plugins.flatMap((plugin) =>
-    (plugin.context_actions ?? [])
-      .filter((item) => item.surface === "pane_context")
-      .map((item) => ({
-      pluginId: plugin.plugin_id,
-      pluginName: plugin.name,
-      item
-    }))
-  );
-  const pluginDockCommands: DockCommand[] = plugins.flatMap((plugin) =>
-    (plugin.commands ?? []).map((command) => ({
-      id: `plugin-command:${plugin.plugin_id}:${command.command_id}`,
+  const pluginCatalog = buildPluginCatalog(plugins, pluginSettingsById);
+  const pluginToolbarItems = buildPluginToolbarItems(plugins);
+  const pluginContextItems = buildPluginContextItems(plugins);
+  const pluginDockCommands: DockCommand[] = buildPluginDockCommandSpecs(plugins).map(
+    ({ pluginId, pluginName, command }) => ({
+      id: `plugin-command:${pluginId}:${command.command_id}`,
       label: command.title || command.command_id,
       matchText:
         command.match_text ||
-        `${plugin.display_name || plugin.name} ${command.title || command.command_id}`.toLowerCase(),
+        `${pluginName} ${command.title || command.command_id}`.toLowerCase(),
       run: async () => {
-        await executePluginMenuAction(plugin.plugin_id, command);
+        await executePluginMenuAction(pluginId, command);
       },
-    }))
+    })
   );
   const dockCommands: DockCommand[] = [
     {
