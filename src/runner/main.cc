@@ -32,7 +32,10 @@
 #include "app/cef/agent_audit_config_command.h"
 #include "app/cef/event_stream_query.h"
 #include "app/cef/agent_replay_command.h"
+#include "app/cef/ipc_capability_handler.h"
 #include "app/cef/message_names.h"
+#include "app/cef/plugin_registry_policy_projection.h"
+#include "app/cef/plugin_registry_query.h"
 #include "app/cef/scheme_handler.h"
 #include "contracts/action_envelope.h"
 #include "contracts/envelope.h"
@@ -4765,6 +4768,188 @@ namespace aw::runner
       lines.push_back("remote_context_action_visibility=hidden");
       lines.push_back("remote_capability_visibility=hidden");
       lines.push_back("remote_settings_read_visibility=hidden");
+
+      nlohmann::json registry_settings = nlohmann::json::object();
+      auto ensure_plugin_settings_values =
+          [](nlohmann::json *settings,
+             const aw::integrations::PluginManifest &manifest,
+             bool *changed)
+      {
+        if (!settings || !settings->is_object())
+        {
+          return aw::integrations::BuildPluginDefaultSettings(manifest);
+        }
+        auto &root = *settings;
+        if (!root.contains("plugin_settings") || !root.at("plugin_settings").is_object())
+        {
+          root["plugin_settings"] = nlohmann::json::object();
+          if (changed)
+          {
+            *changed = true;
+          }
+        }
+        auto &plugins = root["plugin_settings"];
+        if (!plugins.contains(manifest.plugin_id) || !plugins.at(manifest.plugin_id).is_object())
+        {
+          plugins[manifest.plugin_id] = nlohmann::json::object();
+          if (changed)
+          {
+            *changed = true;
+          }
+        }
+        auto &entry = plugins[manifest.plugin_id];
+        nlohmann::json current_values = nlohmann::json::object();
+        if (entry.contains("values") && entry.at("values").is_object())
+        {
+          current_values = entry.at("values");
+        }
+        const auto normalized =
+            aw::integrations::NormalizePluginSettings(manifest, current_values);
+        const int schema_version =
+            std::max(1, entry.value("schema_version", manifest.settings.schema_version));
+        if (schema_version != manifest.settings.schema_version ||
+            current_values != normalized ||
+            !entry.contains("values") ||
+            !entry.at("values").is_object())
+        {
+          entry["schema_version"] = manifest.settings.schema_version;
+          entry["values"] = normalized;
+          if (changed)
+          {
+            *changed = true;
+          }
+        }
+        return entry.value("values", nlohmann::json::object());
+      };
+
+      aw::PluginRegistryQueryDeps plugin_registry_query_deps;
+      plugin_registry_query_deps.load_ui_settings =
+          [&registry_settings](bool *normalized_changed)
+      {
+        if (normalized_changed)
+        {
+          *normalized_changed = false;
+        }
+        return registry_settings;
+      };
+      plugin_registry_query_deps.write_ui_settings =
+          [&registry_settings](const nlohmann::json &settings, std::string * /*write_error*/)
+      {
+        registry_settings = settings;
+        return true;
+      };
+      plugin_registry_query_deps.ensure_plugin_settings_values = ensure_plugin_settings_values;
+
+      const auto raw_plugin_registry_response =
+          aw::BuildPluginRegistryQueryResponse(plugin_registry_query_deps);
+      if (!raw_plugin_registry_response.ok)
+      {
+        fail(raw_plugin_registry_response.error.empty()
+                 ? "BuildPluginRegistryQueryResponse failed"
+                 : raw_plugin_registry_response.error);
+      }
+
+      aw::CapabilityHandlerDeps projection_deps;
+      projection_deps.load_ui_settings = plugin_registry_query_deps.load_ui_settings;
+      projection_deps.write_ui_settings = plugin_registry_query_deps.write_ui_settings;
+      projection_deps.ensure_plugin_settings_values =
+          plugin_registry_query_deps.ensure_plugin_settings_values;
+
+      auto parse_registry_payload = [&](const aw::IpcResponse &response)
+      {
+        if (!response.ok)
+        {
+          fail(response.error.empty() ? "plugin registry response failed" : response.error);
+        }
+        return aw::util::ParseJsonStrict(response.payload);
+      };
+      auto find_plugin_row = [&](nlohmann::json *payload) -> nlohmann::json *
+      {
+        if (!payload || !payload->contains("plugins") || !payload->at("plugins").is_array())
+        {
+          return nullptr;
+        }
+        for (auto &row : (*payload)["plugins"])
+        {
+          if (row.is_object() && row.value("plugin_id", std::string()) == sample->plugin_id)
+          {
+            return &row;
+          }
+        }
+        return nullptr;
+      };
+
+      auto local_plugin_registry_payload = parse_registry_payload(raw_plugin_registry_response);
+      if (!aw::ApplyPluginRegistryPolicyProjection(
+              &local_plugin_registry_payload,
+              nlohmann::json{{"actor", "local_user"}},
+              projection_deps,
+              &err))
+      {
+        fail(err.empty() ? "ApplyPluginRegistryPolicyProjection local_user failed" : err);
+      }
+      auto *local_plugin_row = find_plugin_row(&local_plugin_registry_payload);
+      if (!local_plugin_row)
+      {
+        fail("local plugin registry projection missing sample plugin row");
+      }
+      if (local_plugin_row->value("commands", nlohmann::json::array()).size() != sample->commands.size() ||
+          local_plugin_row->value("context_actions", nlohmann::json::array()).size() != sample->context_actions.size() ||
+          local_plugin_row->value("capabilities", nlohmann::json::array()).size() != sample->capabilities.size() ||
+          local_plugin_row->value("settings_values", nlohmann::json::object()).empty())
+      {
+        fail("local plugin registry projection should retain visible sample plugin surfaces");
+      }
+      if (local_plugin_row->at("policy_summary").at("commands").value("hidden_count", 0) != 0 ||
+          local_plugin_row->at("policy_summary").at("context_actions").value("hidden_count", 0) != 0 ||
+          local_plugin_row->at("policy_summary").at("capabilities").value("hidden_count", 0) != 0 ||
+          !local_plugin_row->at("policy_summary").at("settings_read").value("allow", false))
+      {
+        fail("local plugin registry policy_summary should report visible sample plugin surfaces");
+      }
+      lines.push_back("plugin_registry_local_policy_summary=ok");
+
+      auto remote_plugin_registry_payload = parse_registry_payload(raw_plugin_registry_response);
+      if (!aw::ApplyPluginRegistryPolicyProjection(
+              &remote_plugin_registry_payload,
+              nlohmann::json{{"actor", "remote_user"}, {"actor_grants", nlohmann::json::array()}},
+              projection_deps,
+              &err))
+      {
+        fail(err.empty() ? "ApplyPluginRegistryPolicyProjection remote_user failed" : err);
+      }
+      auto *remote_plugin_row = find_plugin_row(&remote_plugin_registry_payload);
+      if (!remote_plugin_row)
+      {
+        fail("remote plugin registry projection missing sample plugin row");
+      }
+      if (!remote_plugin_row->value("commands", nlohmann::json::array()).empty())
+      {
+        fail("remote plugin registry projection should hide sample commands");
+      }
+      if (!remote_plugin_row->value("context_actions", nlohmann::json::array()).empty())
+      {
+        fail("remote plugin registry projection should hide sample context actions");
+      }
+      if (!remote_plugin_row->value("capabilities", nlohmann::json::array()).empty())
+      {
+        fail("remote plugin registry projection should hide sample capabilities");
+      }
+      if (!remote_plugin_row->value("settings_values", nlohmann::json::object()).empty())
+      {
+        fail("remote plugin registry projection should hide sample settings values");
+      }
+      if (remote_plugin_row->at("policy_summary").at("commands").value("hidden_count", 0) !=
+              static_cast<int>(sample->commands.size()) ||
+          remote_plugin_row->at("policy_summary").at("context_actions").value("hidden_count", 0) !=
+              static_cast<int>(sample->context_actions.size()) ||
+          remote_plugin_row->at("policy_summary").at("capabilities").value("hidden_count", 0) !=
+              static_cast<int>(sample->capabilities.size()) ||
+          remote_plugin_row->at("policy_summary").at("settings_read").value("allow", true))
+      {
+        fail("remote plugin registry policy_summary should report hidden sample plugin surfaces");
+      }
+      lines.push_back("plugin_registry_remote_policy_summary=ok");
 
       const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
       if (!defaults.is_object())

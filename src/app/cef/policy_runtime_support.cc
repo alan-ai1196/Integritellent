@@ -72,7 +72,8 @@ namespace aw
         return context;
       }
       context.declared_permissions = declared_permissions;
-      if (!context.actor_grants.has_value())
+      if (!context.actor_grants.has_value() &&
+          context.actor == "local_plugin:" + provider_id)
       {
         context.actor_grants = declared_permissions;
       }
