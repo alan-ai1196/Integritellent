@@ -27,7 +27,6 @@ import { callDomainCommand } from "./lib/domainCommandContracts";
 import { listEnvironments, listPaneSnapshots, listTemplates } from "./lib/domainQueryContracts";
 import {
   cancelRuntimeCache,
-  callInfrastructureCommand,
   collectDiagnosticsBundle,
   openShellPath,
   pickShellDirectory,
@@ -36,6 +35,16 @@ import {
   setDiagnosticsSafeModeOverride,
   startRuntimeCache,
 } from "./lib/infrastructureCommandContracts";
+import {
+  attachRuntimePane,
+  detachRuntimePane,
+  goBackRuntimePane,
+  goForwardRuntimePane,
+  navigateRuntimePane,
+  reloadRuntimePane,
+  restoreRuntimeScroll,
+  setRuntimePaneBounds,
+} from "./lib/liveRuntimeContracts";
 import {
   getDiagnosticsSnapshot,
   getDiagnosticsTailLogs,
@@ -2181,7 +2190,7 @@ export function App() {
       } else if (scrollRatio !== null) {
         params.scroll_ratio = scrollRatio;
       }
-      void callLive("runtime.restoreScroll", params, { timeoutMs: 3500, silent: true });
+      void runLiveCommand(restoreRuntimeScroll(params, { timeoutMs: 3500 }), { silent: true });
     }
   }, [liveStates, workbenchTabs]);
 
@@ -2889,67 +2898,22 @@ export function App() {
     }
   }
 
-  function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-    return new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        reject(new Error(`${label} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      promise
-        .then((value) => {
-          window.clearTimeout(timer);
-          resolve(value);
-        })
-        .catch((err) => {
-          window.clearTimeout(timer);
-          reject(err);
-        });
-    });
-  }
-
-  async function callLive<T extends Record<string, any>>(
-    method:
-      | "runtime.attachPane"
-      | "runtime.setPaneBounds"
-      | "runtime.detachPane"
-      | "runtime.navigatePane"
-      | "runtime.goBack"
-      | "runtime.goForward"
-      | "runtime.reloadPane"
-      | "runtime.stopPane"
-      | "runtime.restoreScroll",
-    params?: any,
-    opts?: { timeoutMs?: number; silent?: boolean }
+  async function runLiveCommand<T extends Record<string, any>>(
+    promise: Promise<T>,
+    opts?: { silent?: boolean }
   ): Promise<T | null> {
-    const timeoutMs = opts?.timeoutMs ?? 5000;
     try {
-      const resp = await withTimeout(
-        callInfrastructureCommand<T>(method, params, { timeoutMs }),
-        timeoutMs,
-        method
-      );
+      const resp = await promise;
       if (!opts?.silent) {
         setLiveError("");
       }
       return resp;
     } catch (e) {
       if (!opts?.silent) {
-        setLiveError(`${method} failed: ${(e as Error).message}`);
+        setLiveError((e as Error).message);
       }
       return null;
     }
-  }
-
-  async function callLiveForPane<T extends Record<string, any>>(
-    paneId: string,
-    method:
-      | "runtime.goBack"
-      | "runtime.goForward"
-      | "runtime.reloadPane"
-      | "runtime.stopPane",
-    params?: any,
-    opts?: { timeoutMs?: number; silent?: boolean }
-  ): Promise<T | null> {
-    return callLive<T>(method, { pane_id: paneId, ...(params ?? {}) }, opts);
   }
 
   const LIVE_INSET_PX = 8;
@@ -2990,10 +2954,9 @@ export function App() {
 
     liveBoundsInFlightRef.current.add(paneId);
     try {
-      const resp = await callLive(
-        "runtime.setPaneBounds",
-        { pane_id: paneId, bounds },
-        { timeoutMs: 2000, silent: true }
+      const resp = await runLiveCommand(
+        setRuntimePaneBounds({ pane_id: paneId, bounds }, { timeoutMs: 2000 }),
+        { silent: true }
       );
       if (resp) {
         liveBoundsLastSentKeyRef.current[paneId] = key;
@@ -3053,11 +3016,16 @@ export function App() {
       }
       return;
     }
-    const resp = await callLive<LiveStateResponse>("runtime.attachPane", {
-      pane_id: pane.pane_id,
-      tab_id: pane.tab_id,
-      bounds
-    });
+    const resp = await runLiveCommand<LiveStateResponse>(
+      attachRuntimePane<LiveStateResponse>(
+        {
+          pane_id: pane.pane_id,
+          tab_id: pane.tab_id,
+          bounds
+        },
+        { timeoutMs: 5000 }
+      )
+    );
     if (!resp) return;
     if (resp.state?.pane_id) {
       upsertLiveStateLocal(resp.state);
@@ -3081,10 +3049,9 @@ export function App() {
     }
     if (targetUrl && isWebPaneRoute(route)) {
       console.debug("ui:attach-live:navigate url=", route.normalized);
-      const navigateResp = await callLive(
-        "runtime.navigatePane",
-        { pane_id: pane.pane_id, url: route.normalized },
-        { timeoutMs: 5000, silent: true }
+      const navigateResp = await runLiveCommand(
+        navigateRuntimePane(pane.pane_id, route.normalized, { timeoutMs: 5000 }),
+        { silent: true }
       );
       if (navigateResp) {
         upsertLiveStateLocal({
@@ -3127,7 +3094,7 @@ export function App() {
         await startOfflineCache(tab, "live_detach", { paneId });
       }
     }
-    const detached = await callLive("runtime.detachPane", { pane_id: paneId });
+    const detached = await runLiveCommand(detachRuntimePane(paneId));
     if (!detached) {
       return;
     }
@@ -3165,10 +3132,7 @@ export function App() {
       setLiveError("Live pane is not attached for this pane.");
       return;
     }
-    const resp = await callLive<{ ok: boolean }>("runtime.navigatePane", {
-      pane_id: paneId,
-      url: route.normalized
-    });
+    const resp = await runLiveCommand<{ ok: boolean }>(navigateRuntimePane(paneId, route.normalized));
     if (!resp) return;
     upsertLiveStateLocal({
       ...(state ?? null),
@@ -3806,7 +3770,7 @@ export function App() {
       await Promise.all(
         panesToDelete.map((pane) =>
           liveStatesRef.current[pane.pane_id]?.attached
-            ? callLive("runtime.detachPane", { pane_id: pane.pane_id }, { silent: true, timeoutMs: 2000 }).catch(() => null)
+            ? runLiveCommand(detachRuntimePane(pane.pane_id, { timeoutMs: 2000 }), { silent: true }).catch(() => null)
             : Promise.resolve(null)
         )
       );
@@ -4289,7 +4253,7 @@ export function App() {
     // 4) finally call native to delete
     try {
       if (liveStatesRef.current[paneId]?.attached) {
-        await callLive("runtime.detachPane", { pane_id: paneId }, { silent: true, timeoutMs: 2000 });
+        await runLiveCommand(detachRuntimePane(paneId, { timeoutMs: 2000 }), { silent: true });
       }
       if (node) {
         await markNodeEdgesBroken(node.node_id);
@@ -4333,11 +4297,17 @@ export function App() {
     await setPaneLifecycleState(pane, "minimized");
     const state = liveStatesRef.current[pane.pane_id];
     if (state?.attached) {
-      await callLive("runtime.setPaneBounds", {
-        pane_id: pane.pane_id,
-        bounds: { x: 0, y: 0, w: 1, h: 1 },
-        visible: false,
-      }, { silent: true, timeoutMs: 1200 });
+      await runLiveCommand(
+        setRuntimePaneBounds(
+          {
+            pane_id: pane.pane_id,
+            bounds: { x: 0, y: 0, w: 1, h: 1 },
+            visible: false,
+          },
+          { timeoutMs: 1200 }
+        ),
+        { silent: true }
+      );
     }
   }
 
@@ -4651,7 +4621,9 @@ export function App() {
                                   event.stopPropagation();
                                   if (!canBack) return;
                                   void focusPane(pane.pane_id);
-                                  void callLiveForPane(pane.pane_id, "runtime.goBack", {}, { timeoutMs: 2000 });
+                                  void runLiveCommand(goBackRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
+                                    silent: true
+                                  });
                                 }}
                               >
                                 <span className="pane-nav-icon" aria-hidden="true">&#8592;</span>
@@ -4667,7 +4639,9 @@ export function App() {
                                   event.stopPropagation();
                                   if (!canForward) return;
                                   void focusPane(pane.pane_id);
-                                  void callLiveForPane(pane.pane_id, "runtime.goForward", {}, { timeoutMs: 2000 });
+                                  void runLiveCommand(goForwardRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
+                                    silent: true
+                                  });
                                 }}
                               >
                                 <span className="pane-nav-icon" aria-hidden="true">&#8594;</span>
@@ -4683,7 +4657,9 @@ export function App() {
                                   event.stopPropagation();
                                   if (!canReload) return;
                                   void focusPane(pane.pane_id);
-                                  void callLiveForPane(pane.pane_id, "runtime.reloadPane", {}, { timeoutMs: 2000 });
+                                  void runLiveCommand(reloadRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
+                                    silent: true
+                                  });
                                 }}
                               >
                                 <span className="pane-nav-icon" aria-hidden="true">&#8635;</span>

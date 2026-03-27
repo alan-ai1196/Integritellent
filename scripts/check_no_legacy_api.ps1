@@ -6,6 +6,7 @@ param(
   [switch]$EnforceDomainQueryClientPaths,
   [switch]$EnforceInfrastructureCommandClientPaths,
   [switch]$EnforceInfrastructureQueryClientPaths,
+  [switch]$EnforceLiveRuntimeHelperPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
@@ -14,6 +15,7 @@ param(
   [switch]$InventoryDomainQueryClientPaths,
   [switch]$InventoryInfrastructureCommandClientPaths,
   [switch]$InventoryInfrastructureQueryClientPaths,
+  [switch]$InventoryLiveRuntimeHelperPaths,
   [switch]$InventoryWorkspaceDomainQueryClientPaths,
   [string]$ReportPath = ""
 )
@@ -186,6 +188,7 @@ $gatePatterns = @(
   '"workspace\.reindex"',
   '"share\.exportTemplate"',
   '"share\.importTemplate"',
+  '"templates\.list"',
   '"shell\.tabs\.list"',
   '"shell\.panes\.reorderZ"',
   '"app\.requestExit"',
@@ -362,7 +365,7 @@ $infrastructureCommandBypassExcludeGlobs = @(
 
 $domainQueryBypassPatterns = @(
   'nativeCall[^\r\n]*"env\.list"',
-  'nativeCall[^\r\n]*"templates\.list"',
+  'nativeCall[^\r\n]*"share\.templates\.list"',
   'nativeCall[^\r\n]*"snapshot\.pane\.list"'
 )
 $domainQueryBypassRoots = @("apps/ui/src")
@@ -387,6 +390,29 @@ $infrastructureQueryBypassExcludeRegexes = @(
 )
 $infrastructureQueryBypassExcludeGlobs = @(
   "!apps/ui/src/lib/infrastructureQueryContracts.ts"
+)
+
+$liveRuntimeHelperPatterns = @(
+  '"runtime\.attachPane"',
+  '"runtime\.setPaneBounds"',
+  '"runtime\.detachPane"',
+  '"runtime\.navigatePane"',
+  '"runtime\.goBack"',
+  '"runtime\.goForward"',
+  '"runtime\.reloadPane"',
+  '"runtime\.stopPane"',
+  '"runtime\.restoreScroll"'
+)
+$liveRuntimeHelperRoots = @("apps/ui/src")
+$liveRuntimeHelperExcludeRegexes = @(
+  '/apps/ui/src/lib/liveRuntimeContracts\.ts$',
+  '/apps/ui/src/lib/infrastructureCommandContracts\.ts$',
+  '/apps/ui/src/lib/nativeBridge\.ts$'
+)
+$liveRuntimeHelperExcludeGlobs = @(
+  "!apps/ui/src/lib/liveRuntimeContracts.ts",
+  "!apps/ui/src/lib/infrastructureCommandContracts.ts",
+  "!apps/ui/src/lib/nativeBridge.ts"
 )
 
 $workspaceDomainQueryBypassPatterns = @(
@@ -766,6 +792,58 @@ if ($EnforceInfrastructureQueryClientPaths) {
   }
 
   Write-Host "Infrastructure query client-path gate passed."
+  exit 0
+}
+
+if ($InventoryLiveRuntimeHelperPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $liveRuntimeHelperPatterns `
+    -PathRoots $liveRuntimeHelperRoots `
+    -ExcludeRegexes $liveRuntimeHelperExcludeRegexes `
+    -ExtraRgGlobs $liveRuntimeHelperExcludeGlobs
+  $reportLines = @()
+  $reportLines += "live_runtime_helper_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Live runtime method strings still exist outside the dedicated helper."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Live runtime helper inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceLiveRuntimeHelperPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $liveRuntimeHelperPatterns `
+    -PathRoots $liveRuntimeHelperRoots `
+    -ExcludeRegexes $liveRuntimeHelperExcludeRegexes `
+    -ExtraRgGlobs $liveRuntimeHelperExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Live runtime helper bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Live runtime helper gate failed. Route runtime pane lifecycle calls through apps/ui/src/lib/liveRuntimeContracts.ts."
+  }
+
+  Write-Host "Live runtime helper gate passed."
   exit 0
 }
 

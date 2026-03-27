@@ -160,6 +160,16 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1 -EnforceInfrastructureQueryClientPaths
 
+      - name: Inventory live runtime helper bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryLiveRuntimeHelperPaths -ReportPath out/live_runtime_helper_inventory.txt
+
+      - name: Enforce live runtime helper paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceLiveRuntimeHelperPaths
+
       - name: Inventory direct workspace-domain query client bypasses
         shell: pwsh
         run: |
@@ -723,6 +733,15 @@ jobs:
           if-no-files-found: error
           path: |
             out/infrastructure_query_client_bypass_inventory.txt
+
+      - name: Upload live runtime helper inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-live-runtime-helper-inventory
+          if-no-files-found: error
+          path: |
+            out/live_runtime_helper_inventory.txt
 
       - name: Upload workspace-domain query client bypass inventory
         if: always()
