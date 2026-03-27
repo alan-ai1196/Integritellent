@@ -1800,11 +1800,28 @@ namespace aw
       nlohmann::json resp;
       resp["ok"] = true;
       resp["capabilities"] = nlohmann::json::array();
+      size_t hidden_count = 0;
       for (const auto &descriptor : registry.List())
       {
+        std::string decision_err;
+        aw::engine::policy::PolicyDecision decision;
+        if (!TryEvaluatePolicySubject(
+                aw::engine::policy::MakePolicySubjectDescriptor(descriptor),
+                params,
+                deps,
+                &decision,
+                &decision_err) ||
+            !decision.allow)
+        {
+          ++hidden_count;
+          continue;
+        }
         resp["capabilities"].push_back(
             aw::engine::contracts::CapabilityDescriptorToJson(descriptor));
       }
+      resp["visible_count"] = resp["capabilities"].size();
+      resp["hidden_count"] = hidden_count;
+      resp["policy_filtered"] = true;
       SuccessEnvelope(callback,
                       "query",
                       "registry.listCapabilities",
@@ -1835,6 +1852,10 @@ namespace aw
       if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
       {
         callback->Failure(404, resolve_err.c_str());
+        return true;
+      }
+      if (!EnforcePolicyDecision("registry.getCapability", descriptor, params, deps, callback))
+      {
         return true;
       }
       SuccessEnvelope(callback,

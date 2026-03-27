@@ -196,6 +196,9 @@ Registry 是能力注册表。
 
 Registry 是 Capability Plane 的索引层，不等于执行器。
 
+Registry discovery is still policy-scoped.
+`registry.listCapabilities` and `registry.getCapability` must evaluate discovery visibility for the current actor/context rather than exposing the raw full descriptor set unfiltered.
+
 ---
 
 ## 5. 为什么需要 Capability Plane

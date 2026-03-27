@@ -5016,6 +5016,51 @@ namespace aw::runner
         validate_markdown_ref(descriptor.examples_ref, "examples_ref", descriptor.capability_id);
       }
 
+      size_t remote_visible_count = 0;
+      size_t remote_hidden_count = 0;
+      for (const auto &descriptor : registry.List())
+      {
+        const auto remote_decision = aw::engine::policy::EvaluatePolicyDecision(
+            descriptor,
+            aw::engine::policy::PolicyRuntimeContext{
+                .actor = "remote_user",
+                .actor_grants = std::vector<std::string>{},
+                .policy_refs_used = {"policy.discovery.remote"},
+            });
+        if (remote_decision.allow)
+        {
+          ++remote_visible_count;
+        }
+        else
+        {
+          ++remote_hidden_count;
+        }
+      }
+      if (remote_hidden_count == 0)
+      {
+        fail("capability discovery should hide at least one descriptor for remote_user");
+      }
+
+      size_t local_visible_count = 0;
+      for (const auto &descriptor : registry.List())
+      {
+        const auto local_decision = aw::engine::policy::EvaluatePolicyDecision(
+            descriptor,
+            aw::engine::policy::PolicyRuntimeContext{
+                .actor = "local_user",
+                .policy_refs_used = {"policy.discovery.local"},
+            });
+        if (!local_decision.allow)
+        {
+          fail("local_user capability discovery unexpectedly denied " + descriptor.capability_id);
+        }
+        ++local_visible_count;
+      }
+      if (local_visible_count != registry.size())
+      {
+        fail("local_user capability discovery should see the full descriptor set");
+      }
+
       lines.push_back("manifest_count=" + std::to_string(manifests.size()));
       lines.push_back("builtin_capability_count=" + std::to_string(builtin_count));
       lines.push_back("plugin_capability_count=" + std::to_string(plugin_capability_count));
@@ -5023,6 +5068,8 @@ namespace aw::runner
       lines.push_back("builtin_documentation_refs=ok");
       lines.push_back("builtin_examples_refs=ok");
       lines.push_back("builtin_metadata_completeness=ok");
+      lines.push_back("remote_discovery_hidden_count=" + std::to_string(remote_hidden_count));
+      lines.push_back("local_discovery_visible_count=" + std::to_string(local_visible_count));
       lines.push_back("builtin_event_stream_capability=" + builtin_event_stream->capability_id);
       lines.push_back("builtin_ui_settings_query_capability=" + builtin_ui_settings_query->capability_id);
       lines.push_back("builtin_storage_governance_query_capability=" + builtin_storage_governance_query->capability_id);
