@@ -22,6 +22,24 @@ afterEach(() => {
 
 test("queryPluginRegistry routes through builtin plugin registry capability", async () => {
   const invocations = [];
+  const report = {
+    subject_kind: "plugin",
+    total_count: 0,
+    returned_count: 0,
+    visible_count: 0,
+    hidden_count: 0,
+    policy_filtered_count: 0,
+    compatibility_filtered_count: 0,
+    provider_filtered_count: 0,
+    scope_filtered_count: 0,
+    env_filtered_count: 0,
+    search_filtered_count: 0,
+    deprecated_count: 0,
+    disabled_count: 0,
+    warnings: [],
+    summary_tags: [],
+    subject_specific: {},
+  };
   setTestWindow({
     nativeBridge: {
       call: async (method, params) => {
@@ -32,10 +50,8 @@ test("queryPluginRegistry routes through builtin plugin registry capability", as
             ok: true,
             capability_id: "builtin.plugin.registry.query",
             result: {
-              plugins: [],
-              policy_summary: {
-                visible_count: 0,
-              },
+              items: [],
+              report,
             },
           },
         };
@@ -50,10 +66,8 @@ test("queryPluginRegistry routes through builtin plugin registry capability", as
   assert.equal(invocations[0].method, "capability.query");
   assert.equal(invocations[0].params.capability_id, "builtin.plugin.registry.query");
   assert.deepEqual(result, {
-    plugins: [],
-    policy_summary: {
-      visible_count: 0,
-    },
+    items: [],
+    report,
   });
 });
 

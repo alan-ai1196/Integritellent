@@ -16,14 +16,21 @@ namespace aw
     bool settings_changed = false;
     nlohmann::json resp;
     resp["ok"] = true;
-    resp["plugins"] = nlohmann::json::array();
+    resp["items"] = nlohmann::json::array();
+    resp["normalized_plugin_ids"] = nlohmann::json::array();
     for (const auto &manifest : manifests)
     {
       auto row = integrations::PluginManifestToJson(manifest);
+      bool plugin_changed = false;
       row["settings_values"] =
-          deps.ensure_plugin_settings_values ? deps.ensure_plugin_settings_values(&settings, manifest, &settings_changed)
+          deps.ensure_plugin_settings_values ? deps.ensure_plugin_settings_values(&settings, manifest, &plugin_changed)
                                              : nlohmann::json::object();
-      resp["plugins"].push_back(std::move(row));
+      if (plugin_changed)
+      {
+        settings_changed = true;
+        resp["normalized_plugin_ids"].push_back(manifest.plugin_id);
+      }
+      resp["items"].push_back(std::move(row));
     }
     if (settings_changed && deps.write_ui_settings)
     {
@@ -32,7 +39,6 @@ namespace aw
       {
         return ErrorResponse(500, write_err.empty() ? "failed to persist plugin settings" : write_err);
       }
-      resp["warning"] = "plugin settings were normalized to manifest defaults";
     }
 
     return OkResponse(resp);

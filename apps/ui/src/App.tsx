@@ -455,12 +455,6 @@ type TabTitleEdit = {
   original: string;
 };
 
-type PluginListResponse = {
-  ok: boolean;
-  warning?: string;
-  plugins?: PluginManifestMeta[];
-};
-
 type PluginSettingsResponse = {
   ok: boolean;
   plugin_id: string;
@@ -1478,8 +1472,8 @@ export function App() {
 
   async function loadPluginRegistry() {
     try {
-      const resp = await queryPluginRegistry<PluginListResponse>();
-      const rows = Array.isArray(resp.plugins) ? resp.plugins : [];
+      const resp = await queryPluginRegistry<PluginManifestMeta>();
+      const rows = Array.isArray(resp.items) ? resp.items : [];
       setPlugins(rows);
       const nextSettings: Record<string, Record<string, any>> = {};
       for (const plugin of rows) {
@@ -1491,7 +1485,10 @@ export function App() {
         nextSettings[plugin.plugin_id] = values;
       }
       setPluginSettingsById(nextSettings);
-      setPluginWarning(typeof resp.warning === "string" ? resp.warning : "");
+      const warningMessages = Array.isArray(resp.report?.warnings)
+        ? resp.report.warnings.map((warning) => warning.message).filter(Boolean)
+        : [];
+      setPluginWarning(warningMessages.join(" "));
     } catch (e) {
       setPlugins([]);
       setPluginSettingsById({});
@@ -6379,16 +6376,7 @@ export function App() {
                     {plugins.length ? (
                       <div className="template-list" style={{ marginTop: 12 }}>
                         {plugins.map((plugin) => {
-                          const policySummary = plugin.policy_summary;
-                          const hiddenCommandCount = policySummary?.commands?.hidden_count ?? 0;
-                          const hiddenContextActionCount =
-                            policySummary?.context_actions?.hidden_count ?? 0;
-                          const hiddenCapabilityCount =
-                            policySummary?.capabilities?.hidden_count ?? 0;
-                          const settingsReadDenied = policySummary?.settings_read?.allow === false;
-                          const settingsReadReason =
-                            policySummary?.settings_read?.denial_reasons?.[0] ?? "policy denied";
-                          const properties = settingsReadDenied ? {} : plugin.settings?.fields ?? {};
+                          const properties = plugin.settings?.fields ?? {};
                           const values =
                             pluginSettingsById[plugin.plugin_id] ?? plugin.settings_values ?? {};
                           return (
@@ -6398,24 +6386,6 @@ export function App() {
                               <div className="template-meta">
                                 Commands: {(plugin.commands ?? []).length} · Panes: {(plugin.panes ?? []).length} · Capabilities: {(plugin.capabilities ?? []).length}
                               </div>
-                              {hiddenCommandCount || hiddenContextActionCount || hiddenCapabilityCount ? (
-                                <div className="muted" style={{ marginTop: 8 }}>
-                                  Hidden by policy:
-                                  {" "}
-                                  {[
-                                    hiddenCommandCount ? `${hiddenCommandCount} commands` : null,
-                                    hiddenContextActionCount ? `${hiddenContextActionCount} context actions` : null,
-                                    hiddenCapabilityCount ? `${hiddenCapabilityCount} capabilities` : null,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(" · ")}
-                                </div>
-                              ) : null}
-                              {settingsReadDenied ? (
-                                <div className="muted" style={{ marginTop: 8 }}>
-                                  Settings read denied: {settingsReadReason}
-                                </div>
-                              ) : null}
                               {Object.entries(properties).map(([key, field]) => {
                                 const value = values[key] ?? field.default ?? "";
                                 if (field.type === "boolean") {

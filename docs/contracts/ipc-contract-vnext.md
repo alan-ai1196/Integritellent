@@ -196,13 +196,10 @@ Current builtin invocation coverage includes:
 
 Successful invocations emit `capability.invoked` audit events through the shared envelope contract.
 
-`capability.query("builtin.plugin.registry.query")` returns policy-filtered plugin rows.
-Each plugin row may include a `policy_summary` object with:
-
-- `commands.visible_count` / `commands.hidden_count`
-- `context_actions.visible_count` / `context_actions.hidden_count`
-- `capabilities.visible_count` / `capabilities.hidden_count`
-- `settings_read` as the evaluated `PolicyDecision` summary for settings reads
+`capability.query("builtin.plugin.registry.query")` also uses the shared
+`DiscoveryResult<T>` / `DiscoveryReport` contract from `docs/contracts/discovery-report.md`.
+For plugin discovery, the returned item array is `items`, and plugin-specific aggregate reporting lives under
+`report.subject_specific`.
 
 ## Collab surfaces retained
 

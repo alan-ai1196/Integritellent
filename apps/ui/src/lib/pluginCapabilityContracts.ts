@@ -1,7 +1,8 @@
+import type { DiscoveryResult } from "./discoveryContracts.ts";
 import { invokeCapability, queryCapability } from "./capabilityContracts.ts";
 
-export async function queryPluginRegistry<TResult>(): Promise<TResult> {
-  return queryCapability<TResult>("builtin.plugin.registry.query");
+export async function queryPluginRegistry<TItem>(): Promise<DiscoveryResult<TItem>> {
+  return queryCapability<DiscoveryResult<TItem>>("builtin.plugin.registry.query");
 }
 
 export async function updatePluginSettingsCapability<TResult>(
