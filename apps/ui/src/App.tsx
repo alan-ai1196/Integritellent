@@ -125,6 +125,7 @@ import {
 import { PluginSettingsSection } from "./components/PluginSettingsSection";
 import { DeveloperSettingsSection } from "./components/DeveloperSettingsSection";
 import { SupportSettingsSection } from "./components/SupportSettingsSection";
+import { AboutSettingsSection } from "./components/AboutSettingsSection";
 import {
   createTranslator,
 } from "./i18n";
@@ -5859,123 +5860,33 @@ export function App() {
             </div>
             <div className="settings-content">
               {settingsSection === "About" ? (
-                <div className="card">
-                  <div className="workspace-header">
-                    <div>About</div>
-                    <div className="spacer" />
-                    <button
-                      onClick={() => {
-                        void refreshBuildInfo();
-                        void loadUiSettings();
-                      }}
-                      disabled={buildInfoLoading}
-                    >
-                      Refresh
-                    </button>
-                  </div>
-                  {buildInfoError ? <div className="muted">{buildInfoError}</div> : null}
-                  {buildInfoLoading ? <div className="muted">loading...</div> : null}
-                  {info?.portable_ui_leakage ? (
-                    <div className="warning-banner">
-                      <div className="warning-title">Portable UI leakage detected</div>
-                      <div>
-                        This portable build resolved the UI from a repo/dev path. Packaging
-                        should fail if this persists.
-                      </div>
-                    </div>
-                  ) : null}
-                  {info ? (
-                    <div className="about-table">
-                      {aboutRows.map((row) => (
-                        <div key={row.label} className="about-row">
-                          <span className="muted">{row.label}</span>
-                          <span className="mono about-value">{row.value || "-"}</span>
-                        </div>
-                      ))}
-
-                      {/* Render: show effective + allow switching preferred backend */}
-                      <div className="about-row">
-                        <span className="muted">Render</span>
-                        <span
-                          className="about-value"
-                          style={{
-                            display: "flex",
-                            justifyContent: "flex-end",
-                            alignItems: "center",
-                            gap: 10,
-                            flexWrap: "wrap"
-                          }}
-                        >
-                          <span className="mono" title="Effective backend for this run">
-                            {renderEffective || "-"}
-                          </span>
-
-                          <select
-                            value={renderBackend}
-                            onChange={(e) => void updateRenderBackend(e.target.value as RenderBackend)}
-                            title="Preferred backend (takes effect after restart)"
-                            style={{ width: 220 }}
-                          >
-                            <option value="auto">auto</option>
-                            <option value="d3d11on12">d3d11on12</option>
-                            <option value="gl">gl</option>
-                            <option value="d3d11">d3d11</option>
-                          </select>
-
-                          <span className="muted" style={{ whiteSpace: "nowrap" }}>
-                            {renderRestartNeeded ? "Saved. Restart to apply." : "Restart required"}
-                          </span>
-                        </span>
-                      </div>
-                      <div className="about-row">
-                        <span className="muted">
-                          {t("settings.locale.label", "Language")}
-                        </span>
-                        <span
-                          className="about-value"
-                          style={{
-                            display: "flex",
-                            justifyContent: "flex-end",
-                            alignItems: "center",
-                            gap: 10,
-                            flexWrap: "wrap"
-                          }}
-                        >
-                          <select
-                            value={uiLocale}
-                            onChange={(e) => void updateLocaleSetting(e.target.value)}
-                            title={t(
-                              "settings.locale.description",
-                              "UI language (requires restart)"
-                            )}
-                            style={{ width: 220 }}
-                          >
-                            {supportedLocales.map((locale) => (
-                              <option key={locale} value={locale}>
-                                {locale}
-                              </option>
-                            ))}
-                          </select>
-                          <span className="muted" style={{ whiteSpace: "nowrap" }}>
-                            {localeRestartNeeded
-                              ? t(
-                                "settings.locale.restart_required",
-                                "Saved. Restart to apply."
-                              )
-                              : t("settings.locale.restart_hint", "Restart required")}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="about-actions">
-                    <button onClick={() => void copyBuildInfo()} disabled={!info}>
-                      Copy Info
-                    </button>
-                    {buildInfoCopied ? <span className="muted">{buildInfoCopied}</span> : null}
-                  </div>
-                </div>
+                <AboutSettingsSection
+                  aboutRows={aboutRows}
+                  buildInfoError={buildInfoError}
+                  buildInfoLoading={buildInfoLoading}
+                  portableUiLeakage={Boolean(info?.portable_ui_leakage)}
+                  renderEffective={renderEffective}
+                  renderBackend={renderBackend}
+                  renderRestartNeeded={renderRestartNeeded}
+                  uiLocale={uiLocale}
+                  supportedLocales={supportedLocales}
+                  localeRestartNeeded={localeRestartNeeded}
+                  buildInfoCopied={buildInfoCopied}
+                  onRefresh={() => {
+                    void refreshBuildInfo();
+                    void loadUiSettings();
+                  }}
+                  onCopy={() => {
+                    void copyBuildInfo();
+                  }}
+                  updateRenderBackend={(value) => {
+                    void updateRenderBackend(value);
+                  }}
+                  updateLocaleSetting={(value) => {
+                    void updateLocaleSetting(value);
+                  }}
+                  translate={t}
+                />
               ) : null}
               {settingsSection === "Support" ? (
                 <SupportSettingsSection
