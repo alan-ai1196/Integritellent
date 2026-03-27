@@ -1,6 +1,7 @@
 param(
   [switch]$EnforceDesktopWritePaths,
   [switch]$EnforceWorldEnvelopeClientPaths,
+  [switch]$EnforceWorldActionHelperPaths,
   [switch]$EnforceCapabilityClientPaths,
   [switch]$EnforceDomainCommandClientPaths,
   [switch]$EnforceDomainCommandHelperPaths,
@@ -11,6 +12,7 @@ param(
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
+  [switch]$InventoryWorldActionHelperPaths,
   [switch]$InventoryCapabilityClientPaths,
   [switch]$InventoryDomainCommandClientPaths,
   [switch]$InventoryDomainCommandHelperPaths,
@@ -291,6 +293,21 @@ $worldEnvelopeBypassExcludeGlobs = @(
   "!apps/ui/src/lib/worldContracts.ts"
 )
 
+$worldActionHelperPatterns = @(
+  'type:\s*"node\.create"',
+  'type:\s*"node\.update"',
+  'type:\s*"node\.delete"',
+  'type:\s*"edge\.create"',
+  'type:\s*"edge\.update"'
+)
+$worldActionHelperRoots = @("apps/ui/src")
+$worldActionHelperExcludeRegexes = @(
+  '/apps/ui/src/lib/worldActionContracts\.ts$'
+)
+$worldActionHelperExcludeGlobs = @(
+  "!apps/ui/src/lib/worldActionContracts.ts"
+)
+
 $capabilityClientBypassPatterns = @(
   '"capability\.invoke"',
   '"capability\.query"',
@@ -521,6 +538,58 @@ if ($EnforceDesktopWritePaths) {
   }
 
   Write-Host "Legacy desktop write-path gate passed."
+  exit 0
+}
+
+if ($InventoryWorldActionHelperPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $worldActionHelperPatterns `
+    -PathRoots $worldActionHelperRoots `
+    -ExcludeRegexes $worldActionHelperExcludeRegexes `
+    -ExtraRgGlobs $worldActionHelperExcludeGlobs
+  $reportLines = @()
+  $reportLines += "world_action_helper_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "World action type strings still exist outside the dedicated helper."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "World action helper inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceWorldActionHelperPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $worldActionHelperPatterns `
+    -PathRoots $worldActionHelperRoots `
+    -ExcludeRegexes $worldActionHelperExcludeRegexes `
+    -ExtraRgGlobs $worldActionHelperExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "World action helper bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "World action helper gate failed. Route node/edge world action types through apps/ui/src/lib/worldActionContracts.ts."
+  }
+
+  Write-Host "World action helper gate passed."
   exit 0
 }
 

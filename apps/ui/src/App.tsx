@@ -82,7 +82,14 @@ import {
   pingSystem,
 } from "./lib/infrastructureQueryContracts";
 import { invokeCapability, queryCapability } from "./lib/capabilityContracts";
-import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
+import { callWorldStateQuery } from "./lib/worldContracts";
+import {
+  createWorldPaneNode,
+  createWorldReferenceEdge,
+  deleteWorldNode,
+  updateWorldEdge,
+  updateWorldNode,
+} from "./lib/worldActionContracts";
 import {
   getWorkspaceBlock,
   getWorkspaceIndexerStatus,
@@ -2519,8 +2526,7 @@ export function App() {
     offlineArtifacts?: Record<string, any> | null;
     quickResumeEnabled?: boolean;
   }): Promise<{ tab: WorkbenchTab; pane: WorkbenchPane; node: DesktopNode }> {
-    const result = await callWorldAction<{ node?: DesktopNode }>({
-      type: "node.create",
+    const result = await createWorldPaneNode<{ node?: DesktopNode }>({
       workspace_id: options.workspaceId,
       node_type: "pane",
       state: "open",
@@ -2564,11 +2570,7 @@ export function App() {
     nodeId: string,
     patch: Record<string, any>
   ): Promise<DesktopNode> {
-    const result = await callWorldAction<{ node?: DesktopNode }>({
-      type: "node.update",
-      node_id: nodeId,
-      ...patch,
-    });
+    const result = await updateWorldNode<{ node?: DesktopNode }>(nodeId, patch);
     if (!result.node) {
       throw new Error(`Failed to update desktop node ${nodeId}.`);
     }
@@ -2583,10 +2585,7 @@ export function App() {
   }
 
   async function deleteDesktopNode(nodeId: string) {
-    await callWorldAction<Record<string, unknown>>({
-      type: "node.delete",
-      node_id: nodeId,
-    });
+    await deleteWorldNode<Record<string, unknown>>(nodeId);
   }
 
   function buildPaneAutoLiveDisabledFromNodes(nodes: DesktopNode[]) {
@@ -3297,17 +3296,14 @@ export function App() {
   async function updateDesktopEdge(edgeId: string, patch: Partial<DesktopEdge>) {
     const existing = desktopEdges.find((edge) => edge.edge_id === edgeId);
     if (!existing) return;
-    const action: Record<string, any> = {
-      type: "edge.update",
-      edge_id: edgeId,
-    };
+    const action: Record<string, any> = {};
     if (patch.label !== undefined) action.label = patch.label;
     if (patch.source_url !== undefined) action.source_url = patch.source_url;
     if (patch.source_anchor_text !== undefined) action.source_anchor_text = patch.source_anchor_text;
     if (patch.weakened !== undefined) action.weakened = patch.weakened;
     if (patch.broken !== undefined) action.broken = patch.broken;
     try {
-      const result = await callWorldAction<{ edge?: DesktopEdge }>(action);
+      const result = await updateWorldEdge<{ edge?: DesktopEdge }>(edgeId, action);
       if (result.edge) {
         mergeDesktopEdge(result.edge);
       } else {
@@ -3342,8 +3338,7 @@ export function App() {
 
     const label = (anchorText || sourceUrl).trim();
     try {
-      const result = await callWorldAction<{ edge?: DesktopEdge }>({
-        type: "edge.create",
+      const result = await createWorldReferenceEdge<{ edge?: DesktopEdge }>({
         workspace_id: activeWorkspaceId,
         from_node_id: fromNode.node_id,
         to_node_id: toNode.node_id,
@@ -3397,7 +3392,6 @@ export function App() {
     if (!activeWorkspaceId) return null;
 
     const action: Record<string, any> = {
-      type: "node.create",
       workspace_id: activeWorkspaceId,
       node_type: "pane",
       state: "open",
@@ -3417,7 +3411,7 @@ export function App() {
       z_index: pane.z_index,
       is_focused: pane.is_focused,
     };
-    const result = await callWorldAction<{ node?: DesktopNode }>(action);
+    const result = await createWorldPaneNode<{ node?: DesktopNode }>(action);
     if (!result.node) return null;
     mergeDesktopNode(result.node);
     return result.node;
@@ -3430,9 +3424,7 @@ export function App() {
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
     const node = await ensureDesktopNodeForPane(pane, tab);
     if (!node) return;
-    const result = await callWorldAction<{ node?: DesktopNode }>({
-      type: "node.update",
-      node_id: node.node_id,
+    const result = await updateWorldNode<{ node?: DesktopNode }>(node.node_id, {
       state: nextState,
       x: pane.x,
       y: pane.y,
@@ -3450,9 +3442,7 @@ export function App() {
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
     const node = await ensureDesktopNodeForPane(pane, tab);
     if (!node) return;
-    const result = await callWorldAction<{ node?: DesktopNode }>({
-      type: "node.update",
-      node_id: node.node_id,
+    const result = await updateWorldNode<{ node?: DesktopNode }>(node.node_id, {
       quick_resume_enabled: enabled,
     });
     if (result.node) {

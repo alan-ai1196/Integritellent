@@ -100,6 +100,16 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1
 
+      - name: Inventory world action helper bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryWorldActionHelperPaths -ReportPath out/world_action_helper_inventory.txt
+
+      - name: Enforce world action helper paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceWorldActionHelperPaths
+
       - name: Inventory direct world envelope client bypasses
         shell: pwsh
         run: |
@@ -698,6 +708,15 @@ jobs:
           if-no-files-found: error
           path: |
             out/world_envelope_client_bypass_inventory.txt
+
+      - name: Upload world action helper inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-world-action-helper-inventory
+          if-no-files-found: error
+          path: |
+            out/world_action_helper_inventory.txt
 
       - name: Upload capability client bypass inventory
         if: always()
