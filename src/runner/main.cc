@@ -32,6 +32,7 @@
 #include "app/cef/agent_audit_config_command.h"
 #include "app/cef/event_stream_query.h"
 #include "app/cef/agent_replay_command.h"
+#include "app/cef/capability_registry_query.h"
 #include "app/cef/ipc_capability_handler.h"
 #include "app/cef/message_names.h"
 #include "app/cef/plugin_registry_policy_projection.h"
@@ -5284,6 +5285,58 @@ namespace aw::runner
         fail("local_user capability discovery should see the full descriptor set");
       }
 
+      aw::CapabilityHandlerDeps capability_query_deps;
+      capability_query_deps.load_ui_settings = [](bool *normalized_changed)
+      {
+        if (normalized_changed)
+        {
+          *normalized_changed = false;
+        }
+        return nlohmann::json::object();
+      };
+
+      const auto local_registry_query_response =
+          aw::BuildCapabilityRegistryListResponse(
+              nlohmann::json{{"actor", "local_user"}},
+              capability_query_deps);
+      if (!local_registry_query_response.ok)
+      {
+        fail(local_registry_query_response.error.empty()
+                 ? "BuildCapabilityRegistryListResponse local_user failed"
+                 : local_registry_query_response.error);
+      }
+      const auto local_registry_query_payload =
+          aw::util::ParseJsonStrict(local_registry_query_response.payload);
+      if (!local_registry_query_payload.value("ok", false) ||
+          !local_registry_query_payload.value("policy_filtered", false) ||
+          local_registry_query_payload.value("visible_count", 0) != static_cast<int>(registry.size()) ||
+          local_registry_query_payload.value("hidden_count", 0) != 0 ||
+          local_registry_query_payload.value("capabilities", nlohmann::json::array()).size() != registry.size())
+      {
+        fail("local_user capability registry query projection mismatch");
+      }
+
+      const auto remote_registry_query_response =
+          aw::BuildCapabilityRegistryListResponse(
+              nlohmann::json{{"actor", "remote_user"}, {"actor_grants", nlohmann::json::array()}},
+              capability_query_deps);
+      if (!remote_registry_query_response.ok)
+      {
+        fail(remote_registry_query_response.error.empty()
+                 ? "BuildCapabilityRegistryListResponse remote_user failed"
+                 : remote_registry_query_response.error);
+      }
+      const auto remote_registry_query_payload =
+          aw::util::ParseJsonStrict(remote_registry_query_response.payload);
+      if (!remote_registry_query_payload.value("ok", false) ||
+          !remote_registry_query_payload.value("policy_filtered", false) ||
+          remote_registry_query_payload.value("visible_count", 0) != static_cast<int>(remote_visible_count) ||
+          remote_registry_query_payload.value("hidden_count", 0) != static_cast<int>(remote_hidden_count) ||
+          remote_registry_query_payload.value("capabilities", nlohmann::json::array()).size() != remote_visible_count)
+      {
+        fail("remote_user capability registry query projection mismatch");
+      }
+
       lines.push_back("manifest_count=" + std::to_string(manifests.size()));
       lines.push_back("builtin_capability_count=" + std::to_string(builtin_count));
       lines.push_back("plugin_capability_count=" + std::to_string(plugin_capability_count));
@@ -5293,6 +5346,8 @@ namespace aw::runner
       lines.push_back("builtin_metadata_completeness=ok");
       lines.push_back("remote_discovery_hidden_count=" + std::to_string(remote_hidden_count));
       lines.push_back("local_discovery_visible_count=" + std::to_string(local_visible_count));
+      lines.push_back("capability_registry_query_local=ok");
+      lines.push_back("capability_registry_query_remote=ok");
       lines.push_back("builtin_event_stream_capability=" + builtin_event_stream->capability_id);
       lines.push_back("builtin_ui_settings_query_capability=" + builtin_ui_settings_query->capability_id);
       lines.push_back("builtin_storage_governance_query_capability=" + builtin_storage_governance_query->capability_id);
