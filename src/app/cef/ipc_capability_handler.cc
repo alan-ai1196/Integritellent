@@ -12,6 +12,7 @@
 #include "app/cef/plugin_invoke_capabilities.h"
 #include "app/cef/policy_runtime_support.h"
 #include "app/cef/settings_update_capabilities.h"
+#include "app/cef/sync_capability_queries.h"
 #include "app/cef/storage_gc_command.h"
 #include "app/cef/storage_governance_query.h"
 #include "app/cef/ui_settings_query.h"
@@ -544,257 +545,56 @@ namespace aw
 
       if (capability_id == "builtin.ui.settings.query")
       {
-        aw::engine::runtime::CapabilityRegistry registry;
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
+        const auto sync_query_result =
+            TryHandleSyncCapabilityQuery(capability_id, params, deps);
+        if (sync_query_result.handled)
         {
-          callback->Failure(404, resolve_err.c_str());
+          if (!sync_query_result.response || !sync_query_result.response->ok)
+          {
+            callback->Failure(
+                sync_query_result.response ? sync_query_result.response->error_code : 500,
+                sync_query_result.response ? sync_query_result.response->error.c_str()
+                                           : "capability.query failed");
+            return;
+          }
+          aw::engine::contracts::CapabilityDescriptor descriptor;
+          std::string resolve_err;
+          if (!ResolveCapabilityDescriptor(capability_id, &descriptor, &resolve_err))
+          {
+            callback->Failure(404, resolve_err.c_str());
+            return;
+          }
+          nlohmann::json result_payload;
+          try
+          {
+            result_payload = util::ParseJsonOrThrow(sync_query_result.response->payload);
+          }
+          catch (...)
+          {
+            callback->Failure(500, "capability.query: invalid synchronous query response");
+            return;
+          }
+          SuccessEnvelope(callback,
+                          "query",
+                          "capability.query",
+                          nlohmann::json{
+                              {"ok", true},
+                              {"capability_id", capability_id},
+                              {"input", params.value("input", nlohmann::json::object())},
+                              {"result", result_payload},
+                          },
+                          nlohmann::json{{"capability_id", capability_id}},
+                          nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+                          nlohmann::json{
+                              {"source_method", "capability.query"},
+                              {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
+                          },
+                          correlation_id,
+                          std::nullopt,
+                          "qry",
+                          trace_id);
           return;
         }
-        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
-        {
-          return;
-        }
-        UiSettingsQueryDeps query_deps;
-        query_deps.load_ui_settings = deps.load_ui_settings;
-        query_deps.write_ui_settings = deps.write_ui_settings;
-        query_deps.normalize_render_backend = deps.normalize_render_backend;
-        query_deps.is_valid_render_backend = deps.is_valid_render_backend;
-        query_deps.build_storage_governance_json = deps.build_storage_governance_json;
-        query_deps.get_effective_render_backend_from_command_line = deps.get_effective_render_backend_from_command_line;
-        query_deps.dx12_runtime_present = deps.dx12_runtime_present;
-        query_deps.get_recommended_render_backend = deps.get_recommended_render_backend;
-        const auto response = BuildUiSettingsQueryResponse(query_deps);
-        if (!response.ok)
-        {
-          callback->Failure(response.error_code, response.error.c_str());
-          return;
-        }
-        nlohmann::json result_payload;
-        try
-        {
-          result_payload = util::ParseJsonOrThrow(response.payload);
-        }
-        catch (...)
-        {
-          callback->Failure(500, "capability.query: invalid ui settings response");
-          return;
-        }
-        SuccessEnvelope(callback,
-                        "query",
-                        "capability.query",
-                        nlohmann::json{
-                            {"ok", true},
-                            {"capability_id", capability_id},
-                            {"input", params.value("input", nlohmann::json::object())},
-                            {"result", result_payload},
-                        },
-                        nlohmann::json{{"capability_id", capability_id}},
-                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
-                        nlohmann::json{
-                            {"source_method", "capability.query"},
-                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-                        },
-                        correlation_id,
-                        std::nullopt,
-                        "qry",
-                        trace_id);
-        return;
-      }
-
-      if (capability_id == "builtin.storage.governance.query")
-      {
-        aw::engine::runtime::CapabilityRegistry registry;
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
-        {
-          callback->Failure(404, resolve_err.c_str());
-          return;
-        }
-        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
-        {
-          return;
-        }
-        StorageGovernanceQueryDeps query_deps;
-        query_deps.load_ui_settings = deps.load_ui_settings;
-        query_deps.build_storage_usage_json = deps.build_storage_usage_json;
-        const auto response = BuildStorageGovernanceQueryResponse(query_deps);
-        if (!response.ok)
-        {
-          callback->Failure(response.error_code, response.error.c_str());
-          return;
-        }
-        nlohmann::json result_payload;
-        try
-        {
-          result_payload = util::ParseJsonOrThrow(response.payload);
-        }
-        catch (...)
-        {
-          callback->Failure(500, "capability.query: invalid storage governance response");
-          return;
-        }
-        SuccessEnvelope(callback,
-                        "query",
-                        "capability.query",
-                        nlohmann::json{
-                            {"ok", true},
-                            {"capability_id", capability_id},
-                            {"input", params.value("input", nlohmann::json::object())},
-                            {"result", result_payload},
-                        },
-                        nlohmann::json{{"capability_id", capability_id}},
-                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
-                        nlohmann::json{
-                            {"source_method", "capability.query"},
-                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-                        },
-                        correlation_id,
-                        std::nullopt,
-                        "qry",
-                        trace_id);
-        return;
-      }
-
-      if (capability_id == "builtin.plugin.registry.query")
-      {
-        aw::engine::runtime::CapabilityRegistry registry;
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
-        {
-          callback->Failure(404, resolve_err.c_str());
-          return;
-        }
-        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
-        {
-          return;
-        }
-        PluginRegistryQueryDeps query_deps;
-        query_deps.load_ui_settings = deps.load_ui_settings;
-        query_deps.write_ui_settings = deps.write_ui_settings;
-        query_deps.ensure_plugin_settings_values = deps.ensure_plugin_settings_values;
-        const auto response = BuildPluginRegistryDiscoveryResponse(params, query_deps, deps);
-        if (!response.ok)
-        {
-          callback->Failure(response.error_code, response.error.c_str());
-          return;
-        }
-        nlohmann::json result_payload;
-        try
-        {
-          result_payload = util::ParseJsonOrThrow(response.payload);
-        }
-        catch (...)
-        {
-          callback->Failure(500, "capability.query: invalid plugin registry response");
-          return;
-        }
-        SuccessEnvelope(callback,
-                        "query",
-                        "capability.query",
-                        nlohmann::json{
-                            {"ok", true},
-                            {"capability_id", capability_id},
-                            {"input", params.value("input", nlohmann::json::object())},
-                            {"result", result_payload},
-                        },
-                        nlohmann::json{{"capability_id", capability_id}},
-                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
-                        nlohmann::json{
-                            {"source_method", "capability.query"},
-                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-                        },
-                        correlation_id,
-                        std::nullopt,
-                        "qry",
-                        trace_id);
-        return;
-      }
-
-      if (capability_id == "builtin.collab.peer.discover.query")
-      {
-        aw::engine::runtime::CapabilityRegistry registry;
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
-        {
-          callback->Failure(404, resolve_err.c_str());
-          return;
-        }
-        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
-        {
-          return;
-        }
-        SuccessEnvelope(callback,
-                        "query",
-                        "capability.query",
-                        nlohmann::json{
-                            {"ok", true},
-                            {"capability_id", capability_id},
-                            {"input", params.value("input", nlohmann::json::object())},
-                            {"result", integrations::BuildCollabPeerDiscoveryPayload()},
-                        },
-                        nlohmann::json{{"capability_id", capability_id}},
-                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
-                        nlohmann::json{
-                            {"source_method", "capability.query"},
-                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-                        },
-                        correlation_id,
-                        std::nullopt,
-                        "qry",
-                        trace_id);
-        return;
-      }
-
-      if (capability_id == "builtin.collab.session.state.query")
-      {
-        aw::engine::runtime::CapabilityRegistry registry;
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
-        {
-          callback->Failure(404, resolve_err.c_str());
-          return;
-        }
-        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
-        {
-          return;
-        }
-        const auto input = params.value("input", nlohmann::json::object());
-        const auto session_id = input.value("session_id", std::string());
-        nlohmann::json state_payload;
-        std::string query_err;
-        if (!integrations::BuildCollabSessionStatePayload(session_id, &state_payload, &query_err))
-        {
-          callback->Failure(query_err == "session not found" ? 404 : 400,
-                            query_err.empty() ? "capability.query: collab session query failed"
-                                              : query_err.c_str());
-          return;
-        }
-        SuccessEnvelope(callback,
-                        "query",
-                        "capability.query",
-                        nlohmann::json{
-                            {"ok", true},
-                            {"capability_id", capability_id},
-                            {"input", input},
-                            {"result", state_payload},
-                        },
-                        nlohmann::json{{"capability_id", capability_id}, {"session_id", session_id}},
-                        nlohmann::json{{"entity_type", "collab_session"}, {"entity_id", session_id}},
-                        nlohmann::json{
-                            {"source_method", "capability.query"},
-                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-                        },
-                        correlation_id,
-                        std::nullopt,
-                        "qry",
-                        trace_id);
-        return;
       }
 
       callback->Failure(501, "capability.query not implemented for capability");
