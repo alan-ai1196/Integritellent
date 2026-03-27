@@ -980,16 +980,6 @@ namespace aw
       return true;
     }
 
-    if (method == "workspace.getLayoutState")
-    {
-      nlohmann::json resp;
-      resp["ok"] = true;
-      resp["layout"] = deps.build_workspace_layout_state ? deps.build_workspace_layout_state()
-                                                         : nlohmann::json::object();
-      callback->Success(resp.dump());
-      return true;
-    }
-
     if (method == "workspace.listSchemas")
     {
       if (!worker)

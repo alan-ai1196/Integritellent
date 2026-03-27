@@ -72,6 +72,15 @@ These commands travel through the shared command plane and return `CommandEnvelo
 The following remain explicit infrastructure-scoped commands instead of capability ids:
 
 - `system.requestExit`
+- `runtime.attachPane`
+- `runtime.setPaneBounds`
+- `runtime.detachPane`
+- `runtime.navigatePane`
+- `runtime.goBack`
+- `runtime.goForward`
+- `runtime.reloadPane`
+- `runtime.stopPane`
+- `runtime.restoreScroll`
 - `runtime.cacheNow`
 - `runtime.cancelCache`
 - `shell.pickDirectory`

@@ -663,10 +663,6 @@ namespace aw
       {
         return NowIsoUtc();
       };
-      deps.build_workspace_layout_state = [main_window]()
-      {
-        return BuildWorkspaceLayoutState(*main_window);
-      };
       deps.workspace_row_to_json = [](const aw::store::WorkspaceRow &row)
       {
         return WorkspaceRowToJson(row);
@@ -3228,8 +3224,8 @@ namespace aw
       const std::string requested_pane_id = GetStrParam("pane_id");
       const std::string requested_tab_id = GetStrParam("tab_id");
 
-      if (method == "live.attach" || method == "live.detach" || method == "live.setBounds" ||
-          method == "live.navigate" || method == "shell.panes.focus")
+      if (method == "runtime.attachPane" || method == "runtime.detachPane" || method == "runtime.setPaneBounds" ||
+          method == "runtime.navigatePane" || method == "shell.panes.focus")
       {
         spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, requested_pane_id, requested_tab_id);
       }

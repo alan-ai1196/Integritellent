@@ -8,6 +8,15 @@ export type InfrastructureCommandMethod =
   | "shell.pickDirectory"
   | "shell.pickFile"
   | "shell.openPath"
+  | "runtime.attachPane"
+  | "runtime.setPaneBounds"
+  | "runtime.detachPane"
+  | "runtime.navigatePane"
+  | "runtime.goBack"
+  | "runtime.goForward"
+  | "runtime.reloadPane"
+  | "runtime.stopPane"
+  | "runtime.restoreScroll"
   | "runtime.cacheNow"
   | "runtime.cancelCache";
 

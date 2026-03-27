@@ -20,7 +20,6 @@ namespace aw
     std::function<bool(const nlohmann::json &settings, std::string *error)> write_ui_settings;
     std::function<int64_t()> now_unix_ms;
     std::function<std::string()> now_iso_utc;
-    std::function<nlohmann::json()> build_workspace_layout_state;
 
     std::function<nlohmann::json(const store::WorkspaceRow &row)> workspace_row_to_json;
     std::function<nlohmann::json(const store::BlockWithProperties &row)> block_with_props_to_json;

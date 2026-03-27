@@ -193,19 +193,6 @@ namespace aw
     const auto correlation_id = OptionalStringParam(params, "correlation_id");
     const auto trace_id = OptionalStringParam(params, "trace_id");
 
-    if (method == "openUrl")
-    {
-      const auto url = params.value("url", "");
-      if (url.empty())
-      {
-        callback->Failure(400, "openUrl: missing params.url");
-        return true;
-      }
-      main_window->LoadUrlInWebPanel(url);
-      callback->Success(nlohmann::json({{"ok", true}}).dump());
-      return true;
-    }
-
     if (method == "runtime.getLiveState")
     {
       if (!main_window || !main_window->live_manager())
@@ -248,11 +235,19 @@ namespace aw
       return true;
     }
 
-    if (method == "live.attach")
+    if (method == "runtime.attachPane")
     {
       if (!main_window || !main_window->live_manager())
       {
-        callback->Failure(500, "live.attach: live manager unavailable");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.attachPane",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "runtime.attachPane: live manager unavailable"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const auto pane_id = params.value("pane_id", "");
@@ -261,28 +256,61 @@ namespace aw
       std::string err;
       if (!ParseLiveBounds(params, &bounds, &err))
       {
-        callback->Failure(400, std::string("live.attach: ") + err);
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.attachPane",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", std::string("runtime.attachPane: ") + err}},
+            nlohmann::json{{"pane_id", pane_id}, {"tab_id", tab_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(pane_id)}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       if (!pane_id.empty() && DeletedPanes().count(pane_id))
       {
-        callback->Failure(410, "live.attach blocked: pane deleted");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.attachPane",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 410}, {"error", "runtime.attachPane blocked: pane deleted"}},
+            nlohmann::json{{"pane_id", pane_id}, {"tab_id", tab_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       if (!tab_id.empty() && DeletedTabs().count(tab_id))
       {
-        callback->Failure(410, "live.attach blocked: tab deleted");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.attachPane",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 410}, {"error", "runtime.attachPane blocked: tab deleted"}},
+            nlohmann::json{{"pane_id", pane_id}, {"tab_id", tab_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(pane_id)}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       if (!pane_id.empty() && IsDetachBlocked(pane_id))
       {
-        callback->Failure(409, "live.attach blocked: recently detached");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.attachPane",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 409}, {"error", "runtime.attachPane blocked: recently detached"}},
+            nlohmann::json{{"pane_id", pane_id}, {"tab_id", tab_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
 
       auto worker = main_window->store_worker();
       auto future = std::async(std::launch::async,
-                               [main_window, worker, pane_id, tab_id, bounds, post_to_ui = deps.post_to_ui]()
+                               [main_window, worker, pane_id, tab_id, bounds, post_to_ui = deps.post_to_ui,
+                                correlation_id, trace_id]()
                                {
         std::string resolved_env_id = "env_default";
         if (worker && !pane_id.empty()) {
@@ -310,14 +338,31 @@ namespace aw
 
         auto ui_promise = std::make_shared<std::promise<IpcResponse>>();
         auto ui_future = ui_promise->get_future();
-        post_to_ui([main_window, ui_promise, pane_id, tab_id, bounds, resolved_env_id]() mutable {
+        post_to_ui([main_window, ui_promise, pane_id, tab_id, bounds, resolved_env_id,
+                    correlation_id, trace_id]() mutable {
           IpcResponse resp;
           std::string attach_err;
           if (!main_window || !main_window->live_manager()) {
-            resp = ErrorResponse(500, "live.attach: live manager unavailable");
+            resp = BuildInfrastructureCommandEnvelopeResponse(
+                "runtime.attachPane",
+                "runtime",
+                nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "runtime.attachPane: live manager unavailable"}},
+                nlohmann::json{{"pane_id", pane_id}, {"tab_id", tab_id}},
+                nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(pane_id)}},
+                correlation_id,
+                trace_id);
           } else if (!main_window->live_manager()->Attach(
                          pane_id, tab_id, resolved_env_id, bounds, &attach_err)) {
-            resp = ErrorResponse(500, attach_err.empty() ? "live.attach failed" : attach_err);
+            resp = BuildInfrastructureCommandEnvelopeResponse(
+                "runtime.attachPane",
+                "runtime",
+                nlohmann::json{{"ok", false},
+                               {"error_code", 500},
+                               {"error", attach_err.empty() ? "runtime.attachPane failed" : attach_err}},
+                nlohmann::json{{"pane_id", pane_id}, {"tab_id", tab_id}},
+                nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(pane_id)}},
+                correlation_id,
+                trace_id);
           } else {
             nlohmann::json payload;
             payload["ok"] = true;
@@ -325,107 +370,214 @@ namespace aw
             if (state) {
               payload["state"] = LivePaneStateToJson(*state);
             }
-            resp = OkResponse(payload);
+            resp = BuildInfrastructureCommandEnvelopeResponse(
+                "runtime.attachPane",
+                "runtime",
+                std::move(payload),
+                nlohmann::json{{"pane_id", pane_id}, {"tab_id", tab_id}},
+                nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+                correlation_id,
+                trace_id);
           }
           ui_promise->set_value(std::move(resp));
         });
         return ui_future.get();
       });
       StartAsyncResponse(callback, std::move(future), IpcAsyncDeps{});
-      spdlog::info("ipc#{} SOURCE live.attach pane_id={} tab_id={}", ipc_seq, pane_id, tab_id);
+      spdlog::info("ipc#{} SOURCE runtime.attachPane pane_id={} tab_id={}", ipc_seq, pane_id, tab_id);
       return true;
     }
 
-    if (method == "live.setBounds")
+    if (method == "runtime.setPaneBounds")
     {
       if (!main_window || !main_window->live_manager())
       {
-        callback->Failure(500, "live.setBounds: live manager unavailable");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.setPaneBounds",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "runtime.setPaneBounds: live manager unavailable"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const auto pane_id = params.value("pane_id", "");
       if (pane_id.empty())
       {
-        callback->Failure(400, "live.setBounds: missing pane_id");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.setPaneBounds",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "runtime.setPaneBounds: missing pane_id"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       CefRect bounds;
       std::string err;
       if (!ParseLiveBounds(params, &bounds, &err))
       {
-        callback->Failure(400, std::string("live.setBounds: ") + err);
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.setPaneBounds",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", std::string("runtime.setPaneBounds: ") + err}},
+            nlohmann::json{{"pane_id", pane_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const bool visible = params.value("visible", true);
       if (!main_window->live_manager()->SetBounds(pane_id, bounds, visible, &err))
       {
-        callback->Failure(500, err.empty() ? "live.setBounds failed" : err);
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.setPaneBounds",
+            "runtime",
+            nlohmann::json{{"ok", false},
+                           {"error_code", 500},
+                           {"error", err.empty() ? "runtime.setPaneBounds failed" : err}},
+            nlohmann::json{{"pane_id", pane_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
-      callback->Success(nlohmann::json({{"ok", true}}).dump());
+      const auto response = BuildInfrastructureCommandEnvelopeResponse(
+          "runtime.setPaneBounds",
+          "runtime",
+          nlohmann::json{{"ok", true}},
+          nlohmann::json{{"pane_id", pane_id}},
+          nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload.c_str());
       return true;
     }
 
-    if (method == "live.detach")
+    if (method == "runtime.detachPane")
     {
       if (!main_window || !main_window->live_manager())
       {
-        callback->Failure(500, "live.detach: live manager unavailable");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.detachPane",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "runtime.detachPane: live manager unavailable"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const auto pane_id = params.value("pane_id", "");
       if (pane_id.empty())
       {
-        callback->Failure(400, "live.detach: missing pane_id");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.detachPane",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "runtime.detachPane: missing pane_id"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       std::string err;
       DetachBlockUntil()[pane_id] = Clock::now() + std::chrono::seconds(2);
       if (!main_window->live_manager()->Detach(pane_id, &err))
       {
-        callback->Failure(500, err.empty() ? "live.detach failed" : err);
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.detachPane",
+            "runtime",
+            nlohmann::json{{"ok", false},
+                           {"error_code", 500},
+                           {"error", err.empty() ? "runtime.detachPane failed" : err}},
+            nlohmann::json{{"pane_id", pane_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
-      callback->Success(nlohmann::json({{"ok", true}}).dump());
-      spdlog::info("ipc#{} SOURCE live.detach pane_id={}", ipc_seq, pane_id);
+      const auto response = BuildInfrastructureCommandEnvelopeResponse(
+          "runtime.detachPane",
+          "runtime",
+          nlohmann::json{{"ok", true}},
+          nlohmann::json{{"pane_id", pane_id}},
+          nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload.c_str());
+      spdlog::info("ipc#{} SOURCE runtime.detachPane pane_id={}", ipc_seq, pane_id);
       return true;
     }
 
-    if (method == "live.navigate" || method == "live.back" || method == "live.forward" ||
-        method == "live.reload" || method == "live.stop")
+    if (method == "runtime.navigatePane" || method == "runtime.goBack" || method == "runtime.goForward" ||
+        method == "runtime.reloadPane" || method == "runtime.stopPane")
     {
       if (!main_window || !main_window->live_manager())
       {
-        callback->Failure(500, (method + ": live manager unavailable").c_str());
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            method,
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", method + ": live manager unavailable"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const auto pane_id = params.value("pane_id", "");
       if (pane_id.empty())
       {
-        callback->Failure(400, (method + ": missing pane_id").c_str());
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            method,
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", method + ": missing pane_id"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       std::string err;
       bool ok = false;
-      if (method == "live.navigate")
+      if (method == "runtime.navigatePane")
       {
         const auto url = params.value("url", "");
         if (url.empty())
         {
-          callback->Failure(400, "live.navigate: missing url");
+          const auto response = BuildInfrastructureCommandEnvelopeResponse(
+              "runtime.navigatePane",
+              "runtime",
+              nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "runtime.navigatePane: missing url"}},
+              nlohmann::json{{"pane_id", pane_id}},
+              nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload.c_str());
           return true;
         }
         ok = main_window->live_manager()->Navigate(pane_id, url, &err);
       }
-      else if (method == "live.back")
+      else if (method == "runtime.goBack")
       {
         ok = main_window->live_manager()->Back(pane_id, &err);
       }
-      else if (method == "live.forward")
+      else if (method == "runtime.goForward")
       {
         ok = main_window->live_manager()->Forward(pane_id, &err);
       }
-      else if (method == "live.reload")
+      else if (method == "runtime.reloadPane")
       {
         ok = main_window->live_manager()->Reload(pane_id, &err);
       }
@@ -435,19 +587,45 @@ namespace aw
       }
       if (!ok)
       {
-        callback->Failure(500, err.empty() ? (method + " failed").c_str() : err.c_str());
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            method,
+            "runtime",
+            nlohmann::json{{"ok", false},
+                           {"error_code", 500},
+                           {"error", err.empty() ? (method + " failed") : err}},
+            nlohmann::json{{"pane_id", pane_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
-      callback->Success(nlohmann::json({{"ok", true}}).dump());
+      const auto response = BuildInfrastructureCommandEnvelopeResponse(
+          method,
+          "runtime",
+          nlohmann::json{{"ok", true}},
+          nlohmann::json{{"pane_id", pane_id}},
+          nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload.c_str());
       return true;
     }
 
-    if (method == "live.restoreScroll")
+    if (method == "runtime.restoreScroll")
     {
       const auto pane_id = params.value("pane_id", "");
       if (pane_id.empty())
       {
-        callback->Failure(400, "live.restoreScroll: missing pane_id");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.restoreScroll",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "runtime.restoreScroll: missing pane_id"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const auto devtools = GetLiveDevTools(main_window, pane_id);
@@ -456,14 +634,30 @@ namespace aw
                                                      : std::nullopt;
       if (!devtools || !state || !state->attached)
       {
-        callback->Failure(409, "live.restoreScroll: live pane unavailable");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.restoreScroll",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 409}, {"error", "runtime.restoreScroll: live pane unavailable"}},
+            nlohmann::json{{"pane_id", pane_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const bool has_scroll_y = params.contains("scroll_y") && params.at("scroll_y").is_number();
       const bool has_ratio = params.contains("scroll_ratio") && params.at("scroll_ratio").is_number();
       if (!has_scroll_y && !has_ratio)
       {
-        callback->Failure(400, "live.restoreScroll: missing scroll_y or scroll_ratio");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.restoreScroll",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "runtime.restoreScroll: missing scroll_y or scroll_ratio"}},
+            nlohmann::json{{"pane_id", pane_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const double scroll_y = params.value("scroll_y", 0.0);
@@ -487,17 +681,25 @@ namespace aw
       p["awaitPromise"] = true;
 
       auto done = std::make_shared<bool>(false);
-      deps.post_delayed_to_ui(timeout_ms, [callback, done]()
+      deps.post_delayed_to_ui(timeout_ms, [callback, done, pane_id, correlation_id, trace_id]()
                               {
         if (*done) {
           return;
         }
         *done = true;
-        callback->Failure(504, "live.restoreScroll timed out"); });
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.restoreScroll",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 504}, {"error", "runtime.restoreScroll timed out"}},
+            nlohmann::json{{"pane_id", pane_id}},
+            nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str()); });
 
       devtools->Execute(
           "Runtime.evaluate", p,
-          [callback, done](bool ok, const nlohmann::json &, const std::string &error)
+          [callback, done, pane_id, correlation_id, trace_id](bool ok, const nlohmann::json &, const std::string &error)
           {
             if (*done)
             {
@@ -506,10 +708,28 @@ namespace aw
             *done = true;
             if (!ok)
             {
-              callback->Failure(500, error.empty() ? "scroll restore failed" : error.c_str());
+              const auto response = BuildInfrastructureCommandEnvelopeResponse(
+                  "runtime.restoreScroll",
+                  "runtime",
+                  nlohmann::json{{"ok", false},
+                                 {"error_code", 500},
+                                 {"error", error.empty() ? "runtime.restoreScroll failed" : error}},
+                  nlohmann::json{{"pane_id", pane_id}},
+                  nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+                  correlation_id,
+                  trace_id);
+              callback->Success(response.payload.c_str());
               return;
             }
-            callback->Success(nlohmann::json({{"ok", true}, {"scrolled", true}}).dump());
+            const auto response = BuildInfrastructureCommandEnvelopeResponse(
+                "runtime.restoreScroll",
+                "runtime",
+                nlohmann::json{{"ok", true}, {"scrolled", true}},
+                nlohmann::json{{"pane_id", pane_id}},
+                nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
+                correlation_id,
+                trace_id);
+            callback->Success(response.payload.c_str());
           });
       return true;
     }

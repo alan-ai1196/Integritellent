@@ -109,7 +109,16 @@ export async function nativeCall<T = unknown>(
 
   const paneId: string | undefined = safeParams?.pane_id;
 
-  const isLive = typeof method === "string" && method.startsWith("live.");
+  const isLive =
+    method === "runtime.attachPane" ||
+    method === "runtime.setPaneBounds" ||
+    method === "runtime.detachPane" ||
+    method === "runtime.navigatePane" ||
+    method === "runtime.goBack" ||
+    method === "runtime.goForward" ||
+    method === "runtime.reloadPane" ||
+    method === "runtime.stopPane" ||
+    method === "runtime.restoreScroll";
   const isLifecycle =
     method === "shell.panes.focus";
 
