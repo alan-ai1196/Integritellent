@@ -193,6 +193,8 @@ add_executable(Integritellent WIN32
   src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_env_handler.cc
   src/app/cef/ipc_env_handler.h
+  src/app/cef/ipc_infrastructure_handler.cc
+  src/app/cef/ipc_infrastructure_handler.h
   src/app/cef/ipc_handler_support.cc
   src/app/cef/ipc_handler_support.h
   src/app/cef/ipc_settings_plugin_storage_handler.cc

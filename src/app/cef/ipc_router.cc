@@ -1,7 +1,7 @@
 #include "app/cef/ipc_router.h"
 #include "app/cef/ipc_desktop_graph_handler.h"
 #include "app/cef/ipc_env_handler.h"
-#include "app/cef/ipc_infrastructure_envelope.h"
+#include "app/cef/ipc_infrastructure_handler.h"
 #include "app/cef/ipc_live_browser_handler.h"
 #include "app/cef/ipc_share_template_handler.h"
 #include "app/cef/ipc_snapshot_handler.h"
@@ -22,15 +22,11 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <shellapi.h>
 #include <string>
 #include <thread>
 #include <utility>
 #include <unordered_map>
 #include <vector>
-
-#include <commdlg.h>
-#include <shlobj.h>
 
 #include "app/win/main_window.h"
 #include "app/workspace_layout.h"
@@ -48,18 +44,15 @@
 #include "integrations/ui_settings_schema.h"
 #include "integrations/snapshot_payload.h"
 #include "integrations/storage_governance.h"
-#include "integrations/support_bundle.h"
 #include "integrations/template_share.h"
 #include "integrations/workspace_snapshot.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
-#include "util/build_info.h"
 #include "util/app_paths.h"
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
-#include "util/runtime_paths.h"
 #include <atomic>
 #include <unordered_set>
 
@@ -173,18 +166,6 @@ namespace aw
       return url.substr(0, scheme_pos + 3) + hostport;
     }
 
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t c : u8)
-      {
-        out.push_back(static_cast<char>(c));
-      }
-      return out;
-    }
-
     std::string TrimWhitespace(std::string value)
     {
       auto is_space = [](unsigned char c)
@@ -221,17 +202,6 @@ namespace aw
     SnapshotLoadResult LoadSnapshotPayload(store::StoreApi &api,
                                            const std::string &snapshot_id);
     nlohmann::json ParseJsonOrNull(const std::optional<std::string> &value);
-
-    std::string ReadVersionString(const std::filesystem::path &exe_dir)
-    {
-      const auto version_path = exe_dir / "VERSION";
-      auto text = ReadTextFile(version_path);
-      if (!text)
-      {
-        return "";
-      }
-      return TrimWhitespace(*text);
-    }
 
     std::filesystem::path GetUiSettingsPath()
     {
@@ -605,6 +575,13 @@ namespace aw
       {
         return PaneEnvBindingRowToJson(row);
       };
+      return deps;
+    }
+
+    InfrastructureHandlerDeps MakeInfrastructureHandlerDeps(MainWindow *main_window)
+    {
+      InfrastructureHandlerDeps deps;
+      deps.main_window = main_window;
       return deps;
     }
 
@@ -3257,97 +3234,6 @@ namespace aw
         spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, requested_pane_id, requested_tab_id);
       }
 
-      const auto correlation_id = OptionalStringParam(params, "correlation_id");
-      const auto trace_id = OptionalStringParam(params, "trace_id");
-
-      if (method == "system.ping")
-      {
-        const auto response = BuildInfrastructureQueryEnvelopeResponse(
-            "system.ping",
-            "system",
-            nlohmann::json{{"ok", true},
-                           {"version", util::GetAppVersion()},
-                           {"method", "system.ping"}},
-            nlohmann::json::object(),
-            nlohmann::json{{"entity_type", "system"}, {"entity_id", "runtime"}},
-            correlation_id,
-            trace_id);
-        callback->Success(response.payload.c_str());
-        return true;
-      }
-
-      if (method == "system.getBuildInfo")
-      {
-        auto worker = main_window_->store_worker();
-        if (!worker)
-        {
-          callback->Failure(409, "store worker not ready");
-          return true;
-        }
-        const auto exe_dir = std::filesystem::path(util::GetExeDir());
-        const auto version_value = ReadVersionString(exe_dir);
-        std::error_code version_ec;
-        const bool portable_marker =
-            std::filesystem::exists(exe_dir / "VERSION", version_ec) && !version_ec;
-        const auto ui_resolution = util::GetUiRootResolution();
-        const auto templates_resolution = util::GetTemplatesDirResolution();
-        const bool portable_leakage =
-            portable_marker && ui_resolution.priority == util::UiRootPriority::kP4;
-        const std::string appdata_root = PathToUtf8(std::filesystem::path(util::GetAppDataRoot()));
-        const std::string ui_root = PathToUtf8(ui_resolution.path);
-        const std::string templates_dir = PathToUtf8(templates_resolution.path);
-        const std::string version_label =
-            version_value.empty() ? util::GetAppVersion() : version_value;
-
-        auto future = worker->Post([appdata_root, ui_root, templates_dir, portable_leakage,
-                                    version_label, correlation_id, trace_id](store::StoreApi &api)
-                                   {
-        int schema_version = 0;
-        std::string err;
-        if (!api.GetSchemaVersion(&schema_version, &err)) {
-          return ErrorResponse(500, err.empty() ? "GetSchemaVersion failed" : err);
-        }
-
-        std::vector<store::SchemaVersionRow> migrations;
-        if (!api.ListSchemaVersions(&migrations, &err)) {
-          return ErrorResponse(500, err.empty() ? "ListSchemaVersions failed" : err);
-        }
-
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["version"] = version_label;
-        resp["app_version"] = util::GetAppVersion();
-        resp["commit"] = util::GetGitCommitShort();
-        resp["build_timestamp_utc"] = util::GetBuildTimestampUtc();
-        resp["build_config"] = util::GetBuildConfig();
-        resp["cef_version"] = util::GetCefVersion();
-        resp["db_schema_version"] = schema_version;
-        resp["appdata_root"] = appdata_root;
-        resp["ui_root"] = ui_root;
-        resp["templates_dir"] = templates_dir;
-        resp["portable_ui_leakage"] = portable_leakage;
-        resp["migrations_applied"] = nlohmann::json::array();
-        for (const auto& row : migrations) {
-          resp["migrations_applied"].push_back(
-              nlohmann::json{{"version", row.version}, {"applied_at_ms", row.applied_at_ms}});
-        }
-        resp["paths"] = nlohmann::json{
-            {"workspace_root", util::GetWorkspaceRootPath().string()},
-            {"workspace_db", util::GetWorkspaceDbPath().string()},
-            {"logs_dir", util::GetLogsDirPath().string()},
-        };
-        return BuildInfrastructureQueryEnvelopeResponse(
-            "system.getBuildInfo",
-            "system",
-            std::move(resp),
-            nlohmann::json::object(),
-            nlohmann::json{{"entity_type", "build_info"}, {"entity_id", "runtime"}},
-            correlation_id,
-            trace_id); });
-        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
-        return true;
-      }
-
       if (HandleSettingsPluginStorageQuery(
               method, params, callback, MakeSettingsPluginStorageDeps()))
       {
@@ -3414,311 +3300,13 @@ namespace aw
         return true;
       }
 
-      if (method == "system.requestExit")
+      if (HandleInfrastructureQuery(
+              method,
+              params,
+              callback,
+              IpcAsyncDeps{is_query_canceled, forget_query_cancellation},
+              MakeInfrastructureHandlerDeps(main_window_)))
       {
-        if (main_window_)
-        {
-          main_window_->RequestClose();
-        }
-        const auto response = BuildInfrastructureCommandEnvelopeResponse(
-            "system.requestExit",
-            "system",
-            nlohmann::json{{"ok", true}},
-            nlohmann::json::object(),
-            nlohmann::json{{"entity_type", "system"}, {"entity_id", "runtime"}},
-            correlation_id,
-            trace_id);
-        callback->Success(response.payload.c_str());
-        return true;
-      }
-
-      if (method == "diagnostics.collectBundle")
-      {
-        integrations::SupportBundleParams opts;
-        const auto out_dir = params.value("out_dir", "");
-        if (!out_dir.empty())
-        {
-          opts.out_dir = util::Utf8ToPath(out_dir);
-        }
-        opts.include_db = params.value("include_db", false);
-        opts.include_actions_tail = params.value("include_actions_tail", true);
-        opts.include_full_actions = params.value("include_full_actions", false);
-        opts.include_snapshots = params.value("include_snapshots", false);
-        opts.redact_urls = params.value("redact_urls", true);
-        opts.actions_tail_lines = params.value("actions_tail_lines", 2000);
-        if (opts.actions_tail_lines <= 0)
-        {
-          opts.actions_tail_lines = 2000;
-        }
-
-        auto future = std::async(std::launch::async, [opts, correlation_id, trace_id]()
-                                 {
-        auto result = integrations::ExportSupportBundle(opts);
-        if (!result.ok) {
-          return BuildInfrastructureCommandEnvelopeResponse(
-              "diagnostics.collectBundle",
-              "diagnostics",
-              nlohmann::json{
-                  {"ok", false},
-                  {"error_code", 500},
-                  {"error", result.error.empty() ? "export failed" : result.error},
-              },
-              nlohmann::json::object(),
-              nlohmann::json{{"entity_type", "support_bundle"}, {"entity_id", "runtime"}},
-              correlation_id,
-              trace_id);
-        }
-        nlohmann::json resp;
-        resp["ok"] = true;
-        resp["path"] = result.bundle_path.string();
-        resp["dir"] = result.bundle_dir.string();
-        return BuildInfrastructureCommandEnvelopeResponse(
-            "diagnostics.collectBundle",
-            "diagnostics",
-            std::move(resp),
-            nlohmann::json::object(),
-            nlohmann::json{{"entity_type", "support_bundle"}, {"entity_id", "runtime"}},
-            correlation_id,
-            trace_id); });
-        StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
-        return true;
-      }
-
-      if (method == "shell.pickDirectory")
-      {
-        const auto title = params.value("title", "Select Folder");
-        std::wstring title_w = util::Utf8ToPath(title).wstring();
-        BROWSEINFOW bi{};
-        bi.lpszTitle = title_w.c_str();
-        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-        PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
-        if (!pidl)
-        {
-          const auto response = BuildInfrastructureCommandEnvelopeResponse(
-              "shell.pickDirectory",
-              "shell",
-              nlohmann::json{{"ok", true}, {"canceled", true}},
-              nlohmann::json{{"title", title}},
-              nlohmann::json{{"entity_type", "directory_picker"}, {"entity_id", nullptr}},
-              correlation_id,
-              trace_id);
-          callback->Success(response.payload.c_str());
-          return true;
-        }
-        wchar_t path_buf[MAX_PATH] = {};
-        if (!SHGetPathFromIDListW(pidl, path_buf))
-        {
-          CoTaskMemFree(pidl);
-          const auto response = BuildInfrastructureCommandEnvelopeResponse(
-              "shell.pickDirectory",
-              "shell",
-              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "shell.pickDirectory failed"}},
-              nlohmann::json{{"title", title}},
-              nlohmann::json{{"entity_type", "directory_picker"}, {"entity_id", nullptr}},
-              correlation_id,
-              trace_id);
-          callback->Success(response.payload.c_str());
-          return true;
-        }
-        CoTaskMemFree(pidl);
-        const std::filesystem::path out_path(path_buf);
-        const auto response = BuildInfrastructureCommandEnvelopeResponse(
-            "shell.pickDirectory",
-            "shell",
-            nlohmann::json{{"ok", true}, {"path", PathToUtf8(out_path)}},
-            nlohmann::json{{"title", title}},
-            nlohmann::json{{"entity_type", "directory"}, {"entity_id", PathToUtf8(out_path)}},
-            correlation_id,
-            trace_id);
-        callback->Success(response.payload.c_str());
-        return true;
-      }
-
-      if (method == "shell.pickFile")
-      {
-        const auto title = params.value("title", "Select File");
-        const auto filter_name = params.value("filter_name", "");
-        const auto filter_pattern = params.value("filter_pattern", "");
-        const std::wstring title_w = util::Utf8ToPath(title).wstring();
-        std::wstring filter;
-        if (!filter_name.empty() && !filter_pattern.empty())
-        {
-          const auto name_w = util::Utf8ToPath(filter_name).wstring();
-          const auto pattern_w = util::Utf8ToPath(filter_pattern).wstring();
-          filter.append(name_w);
-          filter.push_back(L'\0');
-          filter.append(pattern_w);
-          filter.push_back(L'\0');
-        }
-        filter.append(L"All Files");
-        filter.push_back(L'\0');
-        filter.append(L"*.*");
-        filter.push_back(L'\0');
-
-        wchar_t path_buf[MAX_PATH] = {};
-        OPENFILENAMEW ofn{};
-        ofn.lStructSize = sizeof(ofn);
-        ofn.hwndOwner = nullptr;
-        ofn.lpstrFile = path_buf;
-        ofn.nMaxFile = MAX_PATH;
-        ofn.lpstrTitle = title_w.c_str();
-        ofn.lpstrFilter = filter.c_str();
-        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER |
-                    OFN_NOCHANGEDIR;
-
-        if (!GetOpenFileNameW(&ofn))
-        {
-          const DWORD err = CommDlgExtendedError();
-          if (err == 0)
-          {
-            const auto response = BuildInfrastructureCommandEnvelopeResponse(
-                "shell.pickFile",
-                "shell",
-                nlohmann::json{{"ok", true}, {"canceled", true}},
-                nlohmann::json{{"title", title}},
-                nlohmann::json{{"entity_type", "file_picker"}, {"entity_id", nullptr}},
-                correlation_id,
-                trace_id);
-            callback->Success(response.payload.c_str());
-            return true;
-          }
-          const auto response = BuildInfrastructureCommandEnvelopeResponse(
-              "shell.pickFile",
-              "shell",
-              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "shell.pickFile failed"}},
-              nlohmann::json{{"title", title}},
-              nlohmann::json{{"entity_type", "file_picker"}, {"entity_id", nullptr}},
-              correlation_id,
-              trace_id);
-          callback->Success(response.payload.c_str());
-          return true;
-        }
-        const std::filesystem::path out_path(path_buf);
-        const auto response = BuildInfrastructureCommandEnvelopeResponse(
-            "shell.pickFile",
-            "shell",
-            nlohmann::json{{"ok", true}, {"path", PathToUtf8(out_path)}},
-            nlohmann::json{{"title", title}},
-            nlohmann::json{{"entity_type", "file"}, {"entity_id", PathToUtf8(out_path)}},
-            correlation_id,
-            trace_id);
-        callback->Success(response.payload.c_str());
-        return true;
-      }
-
-      if (method == "shell.openPath")
-      {
-        const auto path = params.value("path", "");
-        if (path.empty())
-        {
-          const auto response = BuildInfrastructureCommandEnvelopeResponse(
-              "shell.openPath",
-              "shell",
-              nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "shell.openPath: missing path"}},
-              nlohmann::json::object(),
-              nlohmann::json{{"entity_type", "filesystem_path"}, {"entity_id", nullptr}},
-              correlation_id,
-              trace_id);
-          callback->Success(response.payload.c_str());
-          return true;
-        }
-        const auto target = util::Utf8ToPath(path);
-        const auto result = ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr,
-                                          SW_SHOWNORMAL);
-        if (reinterpret_cast<intptr_t>(result) <= 32)
-        {
-          const auto response = BuildInfrastructureCommandEnvelopeResponse(
-              "shell.openPath",
-              "shell",
-              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "shell.openPath failed"}},
-              nlohmann::json::object(),
-              nlohmann::json{{"entity_type", "filesystem_path"}, {"entity_id", path}},
-              correlation_id,
-              trace_id);
-          callback->Success(response.payload.c_str());
-          return true;
-        }
-        const auto response = BuildInfrastructureCommandEnvelopeResponse(
-            "shell.openPath",
-            "shell",
-            nlohmann::json{{"ok", true}},
-            nlohmann::json::object(),
-            nlohmann::json{{"entity_type", "filesystem_path"}, {"entity_id", path}},
-            correlation_id,
-            trace_id);
-        callback->Success(response.payload.c_str());
-        return true;
-      }
-
-      if (method == "diagnostics.setSafeModeOverride")
-      {
-        const bool enabled = params.value("enabled", false);
-        main_window_->risk_policy().safe_mode_override = enabled;
-        audit::GlobalActionLog().Append(nlohmann::json{
-            {"ts", NowIsoUtc()},
-            {"level", "audit"},
-            {"kind", "safe_mode_override"},
-            {"run_id", "ui"},
-            {"origin", ""},
-            {"url", ""},
-            {"adapter_id", ""},
-            {"state_id", ""},
-            {"payload", {{"enabled", enabled}}}});
-        const auto response = BuildInfrastructureCommandEnvelopeResponse(
-            "diagnostics.setSafeModeOverride",
-            "diagnostics",
-            nlohmann::json{{"ok", true}, {"enabled", enabled}},
-            nlohmann::json::object(),
-            nlohmann::json{{"entity_type", "risk_policy"}, {"entity_id", "safe_mode_override"}},
-            correlation_id,
-            trace_id);
-        callback->Success(response.payload.c_str());
-        return true;
-      }
-
-      if (method == "diagnostics.tailLogs")
-      {
-        const int max_lines = params.value("max_lines", 200);
-        const auto filter = params.value("filter", "");
-        const auto log_path = util::GetActionsLogPath();
-
-        std::ifstream in(log_path, std::ios::in | std::ios::binary);
-        nlohmann::json items = nlohmann::json::array();
-        if (in.is_open())
-        {
-          std::string line;
-          std::vector<std::string> lines;
-          while (std::getline(in, line))
-          {
-            if (!filter.empty() && line.find(filter) == std::string::npos)
-            {
-              continue;
-            }
-            lines.push_back(line);
-          }
-          const int start = std::max(0, static_cast<int>(lines.size()) - max_lines);
-          for (int i = start; i < static_cast<int>(lines.size()); i++)
-          {
-            try
-            {
-              items.push_back(util::ParseJsonOrThrow(lines[static_cast<size_t>(i)]));
-            }
-            catch (...)
-            {
-            }
-          }
-        }
-
-        const auto response = BuildInfrastructureQueryEnvelopeResponse(
-            "diagnostics.tailLogs",
-            "diagnostics",
-            nlohmann::json{{"ok", true}, {"items", items}},
-            nlohmann::json{{"max_lines", max_lines},
-                           {"filter", filter.empty() ? nlohmann::json(nullptr) : nlohmann::json(filter)}},
-            nlohmann::json{{"entity_type", "action_log"}, {"entity_id", "global"}},
-            correlation_id,
-            trace_id);
-        callback->Success(response.payload.c_str());
         return true;
       }
 
