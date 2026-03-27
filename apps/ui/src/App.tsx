@@ -124,6 +124,7 @@ import {
 } from "./lib/pluginRegistryViewModels";
 import { PluginSettingsSection } from "./components/PluginSettingsSection";
 import { DeveloperSettingsSection } from "./components/DeveloperSettingsSection";
+import { SupportSettingsSection } from "./components/SupportSettingsSection";
 import {
   createTranslator,
 } from "./i18n";
@@ -5977,59 +5978,21 @@ export function App() {
                 </div>
               ) : null}
               {settingsSection === "Support" ? (
-                <div className="card">
-                  <div className="workspace-header">
-                    <div>Support Bundle</div>
-                    <div className="spacer" />
-                    <button onClick={() => void exportSupportBundle()} disabled={supportExporting}>
-                      {supportExporting ? "Exporting..." : "Export Support Bundle"}
-                    </button>
-                  </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Safe by default. The database is excluded unless you opt in.
-                  </div>
-                  <div className="support-options">
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={supportIncludeDb}
-                        onChange={(e) => setSupportIncludeDb(e.target.checked)}
-                      />
-                      <span>Include DB (may contain notes)</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={supportIncludeFullActions}
-                        onChange={(e) => setSupportIncludeFullActions(e.target.checked)}
-                      />
-                      <span>Include full actions.jsonl</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={supportIncludeSnapshots}
-                        onChange={(e) => setSupportIncludeSnapshots(e.target.checked)}
-                      />
-                      <span>Include snapshots</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={supportRedactUrls}
-                        onChange={(e) => setSupportRedactUrls(e.target.checked)}
-                      />
-                      <span>Redact URLs</span>
-                    </label>
-                  </div>
-                  {supportError ? <div className="muted">{supportError}</div> : null}
-                  {supportPath ? (
-                    <div className="support-result">
-                      <span className="mono support-path">{supportPath}</span>
-                      <button onClick={() => void openSupportFolder()}>Open Folder</button>
-                    </div>
-                  ) : null}
-                </div>
+                <SupportSettingsSection
+                  supportIncludeDb={supportIncludeDb}
+                  supportIncludeFullActions={supportIncludeFullActions}
+                  supportIncludeSnapshots={supportIncludeSnapshots}
+                  supportRedactUrls={supportRedactUrls}
+                  supportExporting={supportExporting}
+                  supportError={supportError}
+                  supportPath={supportPath}
+                  setSupportIncludeDb={setSupportIncludeDb}
+                  setSupportIncludeFullActions={setSupportIncludeFullActions}
+                  setSupportIncludeSnapshots={setSupportIncludeSnapshots}
+                  setSupportRedactUrls={setSupportRedactUrls}
+                  onExport={() => void exportSupportBundle()}
+                  onOpenFolder={() => void openSupportFolder()}
+                />
               ) : null}
               {settingsSection === "Share Defaults" ? (
                 <div className="card">
