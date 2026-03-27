@@ -4,6 +4,7 @@
 #include "app/cef/agent_audit_config_command.h"
 #include "app/cef/agent_replay_command.h"
 #include "app/cef/agent_state_query.h"
+#include "app/cef/capability_registry_query.h"
 #include "app/cef/event_stream_query.h"
 #include "app/cef/plugin_registry_query.h"
 #include "app/cef/plugin_registry_policy_projection.h"
@@ -1583,39 +1584,22 @@ namespace aw
     {
       const auto correlation_id = OptionalString(params, "correlation_id");
       const auto trace_id = OptionalString(params, "trace_id");
-      aw::engine::runtime::CapabilityRegistry registry;
-      std::string registry_err;
-      if (!integrations::LoadCapabilityRegistry(&registry, &registry_err))
+      const auto response = BuildCapabilityRegistryListResponse(params, deps);
+      if (!response.ok)
       {
-        callback->Failure(
-            500, registry_err.empty() ? "failed to build capability registry" : registry_err.c_str());
+        callback->Failure(response.error_code, response.error.c_str());
         return true;
       }
       nlohmann::json resp;
-      resp["ok"] = true;
-      resp["capabilities"] = nlohmann::json::array();
-      size_t hidden_count = 0;
-      for (const auto &descriptor : registry.List())
+      try
       {
-        std::string decision_err;
-        aw::engine::policy::PolicyDecision decision;
-        if (!TryEvaluatePolicySubject(
-                aw::engine::policy::MakePolicySubjectDescriptor(descriptor),
-                params,
-                deps,
-                &decision,
-                &decision_err) ||
-            !decision.allow)
-        {
-          ++hidden_count;
-          continue;
-        }
-        resp["capabilities"].push_back(
-            aw::engine::contracts::CapabilityDescriptorToJson(descriptor));
+        resp = util::ParseJsonOrThrow(response.payload);
       }
-      resp["visible_count"] = resp["capabilities"].size();
-      resp["hidden_count"] = hidden_count;
-      resp["policy_filtered"] = true;
+      catch (...)
+      {
+        callback->Failure(500, "registry.listCapabilities: invalid response payload");
+        return true;
+      }
       SuccessEnvelope(callback,
                       "query",
                       "registry.listCapabilities",
