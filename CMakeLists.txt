@@ -199,6 +199,8 @@ add_executable(Integritellent WIN32
   src/app/cef/agent_replay_command.h
   src/app/cef/agent_audit_config_command.cc
   src/app/cef/agent_audit_config_command.h
+  src/app/cef/async_builtin_capability_queries.cc
+  src/app/cef/async_builtin_capability_queries.h
   src/app/cef/async_builtin_capability_invokes.cc
   src/app/cef/async_builtin_capability_invokes.h
   src/app/cef/capability_registry_query.cc
@@ -351,6 +353,8 @@ add_executable(IntegritellentRunner
   src/app/cef/agent_replay_command.h
   src/app/cef/agent_audit_config_command.cc
   src/app/cef/agent_audit_config_command.h
+  src/app/cef/async_builtin_capability_queries.cc
+  src/app/cef/async_builtin_capability_queries.h
   src/app/cef/async_builtin_capability_invokes.cc
   src/app/cef/async_builtin_capability_invokes.h
   src/app/cef/capability_registry_query.cc

@@ -4,6 +4,7 @@
 #include "app/cef/agent_audit_config_command.h"
 #include "app/cef/agent_replay_command.h"
 #include "app/cef/agent_state_query.h"
+#include "app/cef/async_builtin_capability_queries.h"
 #include "app/cef/async_builtin_capability_invokes.h"
 #include "app/cef/capability_registry_query.h"
 #include "app/cef/capability_registry_support.h"
@@ -379,168 +380,20 @@ namespace aw
     {
       const auto correlation_id = OptionalString(params, "correlation_id");
       const auto trace_id = OptionalString(params, "trace_id");
-
-      if (capability_id == "builtin.event.stream.query")
+      AsyncBuiltinCapabilityQueryDeps async_builtin_query_deps;
+      async_builtin_query_deps.enforce_policy_decision =
+          [&](const std::string &source_method,
+              const aw::engine::contracts::CapabilityDescriptor &branch_descriptor,
+              const nlohmann::json &branch_params,
+              const CapabilityHandlerDeps &branch_deps,
+              CefRefPtr<CefMessageRouterBrowserSide::Callback> branch_callback)
       {
-        aw::engine::runtime::CapabilityRegistry registry;
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
-        {
-          callback->Failure(404, resolve_err.c_str());
-          return;
-        }
-        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
-        {
-          return;
-        }
-        const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
-        const auto input = params.value("input", nlohmann::json::object());
-        auto future = std::async(std::launch::async, [deps, input, descriptor_json, correlation_id, trace_id]()
-                                 {
-          EventStreamQueryDeps query_deps;
-          query_deps.load_ui_settings = [deps]() {
-            return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object();
-          };
-          const auto response = BuildEventStreamQueryResponse(input, query_deps);
-          if (!response.ok)
-          {
-            return response;
-          }
-          nlohmann::json envelope_json;
-          try
-          {
-            envelope_json = util::ParseJsonOrThrow(response.payload);
-          }
-          catch (...)
-          {
-            return ErrorResponse(500, "capability.query: invalid world events envelope");
-          }
-          const auto result_payload = envelope_json.contains("payload") && envelope_json.at("payload").is_object()
-                                          ? envelope_json.at("payload")
-                                          : nlohmann::json::object();
-          nlohmann::json meta = nlohmann::json{
-              {"source_method", "capability.query"},
-              {"descriptor", descriptor_json},
-          };
-          if (trace_id && !trace_id->empty()) {
-            meta["trace_id"] = *trace_id;
-          }
-          const auto capability_query_envelope = aw::engine::contracts::MakeEnvelope(
-              "query",
-              "capability.query",
-              aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
-              aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
-              nlohmann::json{{"capability_id", "builtin.event.stream.query"}},
-              nlohmann::json{{"entity_type", "capability"}, {"entity_id", "builtin.event.stream.query"}},
-              nlohmann::json{
-                  {"ok", true},
-                  {"capability_id", "builtin.event.stream.query"},
-                  {"input", input},
-                  {"result", result_payload},
-              },
-              std::move(meta),
-              correlation_id,
-              std::nullopt,
-              "qry");
-          return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_query_envelope)); });
-        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
-        return;
-      }
-
-      if (capability_id == "builtin.agent.state.query")
+        return EnforcePolicyDecision(
+            source_method, branch_descriptor, branch_params, branch_deps, branch_callback);
+      };
+      if (TryHandleAsyncBuiltinCapabilityQuery(
+              capability_id, params, callback, std::move(async_deps), deps, async_builtin_query_deps))
       {
-        auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
-        if (!worker)
-        {
-          callback->Failure(409, "store worker not ready");
-          return;
-        }
-        aw::engine::runtime::CapabilityRegistry registry;
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &registry, &descriptor, &resolve_err))
-        {
-          callback->Failure(404, resolve_err.c_str());
-          return;
-        }
-        if (!EnforcePolicyDecision("capability.query", descriptor, params, deps, callback))
-        {
-          return;
-        }
-        const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
-        const auto input = params.value("input", nlohmann::json::object());
-        const auto requested_workspace_id = input.value("workspace_id", std::string());
-        const bool requested_audit_read = input.value("audit_read", false);
-        const bool has_requested_audit_read = input.contains("audit_read");
-        auto future = worker->Post([deps,
-                                    input,
-                                    descriptor_json,
-                                    requested_workspace_id,
-                                    requested_audit_read,
-                                    has_requested_audit_read,
-                                    correlation_id,
-                                    trace_id](aw::store::StoreApi &api)
-                                   {
-          AgentStateQueryDeps query_deps;
-          query_deps.build_world_state_response = deps.build_world_state_response;
-          query_deps.load_ui_settings = [deps]() {
-            return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object();
-          };
-          query_deps.append_agent_audit = deps.append_agent_audit;
-          auto response = BuildAgentStateQueryResponse(api,
-                                                       requested_workspace_id,
-                                                       has_requested_audit_read,
-                                                       requested_audit_read,
-                                                       query_deps);
-          if (!response.ok)
-          {
-            return response;
-          }
-
-          nlohmann::json envelope_json;
-          try
-          {
-            envelope_json = util::ParseJsonOrThrow(response.payload);
-          }
-          catch (...)
-          {
-            return ErrorResponse(500, "capability.query: invalid agent state envelope");
-          }
-
-          const auto result_payload = envelope_json.contains("payload") && envelope_json.at("payload").is_object()
-                                          ? envelope_json.at("payload")
-                                          : nlohmann::json::object();
-          const auto result_meta = envelope_json.contains("meta") && envelope_json.at("meta").is_object()
-                                       ? envelope_json.at("meta")
-                                       : nlohmann::json::object();
-          nlohmann::json meta = nlohmann::json{
-              {"source_method", "capability.query"},
-              {"descriptor", descriptor_json},
-          };
-          if (trace_id && !trace_id->empty()) {
-            meta["trace_id"] = *trace_id;
-          }
-          const auto capability_query_envelope = aw::engine::contracts::MakeEnvelope(
-              "query",
-              "capability.query",
-              aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
-              aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
-              nlohmann::json{{"capability_id", "builtin.agent.state.query"}},
-              nlohmann::json{{"entity_type", "capability"}, {"entity_id", "builtin.agent.state.query"}},
-              nlohmann::json{
-                  {"ok", true},
-                  {"capability_id", "builtin.agent.state.query"},
-                  {"input", input},
-                  {"result", result_payload},
-                  {"result_meta", result_meta},
-              },
-              std::move(meta),
-              correlation_id,
-              std::nullopt,
-              "qry");
-          return OkResponse(aw::engine::contracts::EnvelopeToJson(capability_query_envelope)); });
-        StartAsyncResponse(callback, std::move(future), std::move(async_deps));
         return;
       }
 
