@@ -124,9 +124,9 @@ import { SupportSettingsSection } from "./components/SupportSettingsSection";
 import { AboutSettingsSection } from "./components/AboutSettingsSection";
 import { useAboutSupportState } from "./lib/aboutSupportState";
 import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
+import { TemplatesSection } from "./components/TemplatesSection";
 import {
   type ShareExportResponse,
-  type TemplateEntry,
   useShareTemplatesState,
 } from "./lib/shareTemplatesState";
 import {
@@ -431,12 +431,6 @@ type OfflineCacheUiState = {
   error?: string;
 };
 
-type TemplateListResponse = {
-  ok: boolean;
-  built_in?: TemplateEntry[];
-  user?: TemplateEntry[];
-};
-
 type SchemaJson = {
   schema_id?: string;
   block_type?: string;
@@ -520,17 +514,6 @@ function parseNavigablePaneRoute(raw: string) {
   }
   const normalized = normalizeUrlInput(raw);
   return parsePaneUrl(normalized);
-}
-
-function templateIncludesLabel(entry: TemplateEntry) {
-  const included = entry.included;
-  if (!included) return "none";
-  const labels: string[] = [];
-  if (included.urls) labels.push("URLs");
-  if (included.scroll) labels.push("scroll");
-  if (included.screenshot) labels.push("screenshots");
-  if (included.mhtml) labels.push("MHTML");
-  return labels.length ? labels.join(", ") : "none";
 }
 
 function parseSchemaJson(raw?: string): SchemaJson | null {
@@ -5636,118 +5619,27 @@ export function App() {
         );
       case "Templates":
         return (
-          <div className="templates-shell">
-            <div className="card templates-actions">
-              <div className="workspace-header">
-                <div>Templates</div>
-                <div className="spacer" />
-                <button
-                  onClick={() => {
-                    setActiveSection("Settings");
-                    setSettingsSection("Share Defaults");
-                  }}
-                >
-                  Export Template
-                </button>
-                <button onClick={() => void importShareTemplate()} disabled={shareImporting}>
-                  {shareImporting ? "Importing..." : "Import Template"}
-                </button>
-                <button onClick={() => void refreshTemplates()} disabled={templatesLoading}>
-                  Refresh
-                </button>
-              </div>
-              {templatesError ? <div className="muted">{templatesError}</div> : null}
-              {templatesLoading ? <div className="muted">loading...</div> : null}
-            </div>
-            <div className="templates-grid">
-              <div className="card">
-                <div className="section-title">Built-in templates</div>
-                {templatesBuiltIn.length ? (
-                  <div className="template-list">
-                    {templatesBuiltIn.map((entry) => (
-                      <div key={entry.id} className="template-card">
-                        <div className="template-title">{entry.name}</div>
-                        <div className="muted">
-                          {entry.description || "No description provided."}
-                        </div>
-                        <div className="template-meta">
-                          Tabs: <span className="mono">{entry.tab_count ?? "-"}</span> · Panes:{" "}
-                          <span className="mono">{entry.pane_count ?? "-"}</span>
-                        </div>
-                        <div className="template-meta">
-                          Includes:{" "}
-                          <span className="mono">{templateIncludesLabel(entry)}</span>
-                        </div>
-                        <div className="template-actions">
-                          <button onClick={() => void importTemplateFromList(entry.zip_path)}>
-                            Import
-                          </button>
-                          {entry.folder_path ? (
-                            <button
-                              onClick={async () => {
-                                try {
-                                  await openPath(entry.folder_path || entry.zip_path);
-                                } catch (e) {
-                                  setTemplatesError((e as Error).message);
-                                }
-                              }}
-                            >
-                              Open folder
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="muted">No built-in templates found.</div>
-                )}
-              </div>
-              <div className="card">
-                <div className="section-title">Your templates</div>
-                {templatesUser.length ? (
-                  <div className="template-list">
-                    {templatesUser.map((entry) => (
-                      <div key={entry.id} className="template-card">
-                        <div className="template-title">{entry.name}</div>
-                        <div className="muted">
-                          {entry.description || "No description provided."}
-                        </div>
-                        <div className="template-meta">
-                          Tabs: <span className="mono">{entry.tab_count ?? "-"}</span> · Panes:{" "}
-                          <span className="mono">{entry.pane_count ?? "-"}</span>
-                        </div>
-                        <div className="template-meta">
-                          Includes:{" "}
-                          <span className="mono">{templateIncludesLabel(entry)}</span>
-                        </div>
-                        <div className="template-actions">
-                          <button onClick={() => void importTemplateFromList(entry.zip_path)}>
-                            Import
-                          </button>
-                          {entry.folder_path ? (
-                            <button
-                              onClick={async () => {
-                                try {
-                                  await openPath(entry.folder_path || entry.zip_path);
-                                } catch (e) {
-                                  setTemplatesError((e as Error).message);
-                                }
-                              }}
-                            >
-                              Open folder
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="muted">No user templates yet.</div>
-                )}
-              </div>
-            </div>
-          </div>
+          <TemplatesSection
+            templatesLoading={templatesLoading}
+            templatesError={templatesError}
+            templatesBuiltIn={templatesBuiltIn}
+            templatesUser={templatesUser}
+            shareImporting={shareImporting}
+            onOpenExportSettings={() => {
+              setActiveSection("Settings");
+              setSettingsSection("Share Defaults");
+            }}
+            onRefresh={() => void refreshTemplates()}
+            onImportTemplate={() => void importShareTemplate()}
+            onImportFromList={(zipPath) => {
+              void importTemplateFromList(zipPath);
+            }}
+            onOpenTemplateFolder={(path) => {
+              void openPath(path).catch((e) => {
+                setTemplatesError((e as Error).message);
+              });
+            }}
+          />
         );
       case "Settings": {
         const info = buildInfo;
