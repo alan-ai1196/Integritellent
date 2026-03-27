@@ -17,6 +17,7 @@ type PluginPaneRegistration = {
 
 export type PluginCommandMeta = {
   command_id: string;
+  plugin_id?: string;
   title: string;
   description?: string;
   category?: string;
@@ -25,11 +26,16 @@ export type PluginCommandMeta = {
   run_mode?: string;
   required_permissions?: string[];
   audit_level?: string;
-  visibility?: string;
+  policy_tags?: string[];
+  command_kind?: string;
+  target_ref?: string;
+  side_effect_profile?: string[];
+  storage_profile?: Record<string, any>;
+  visibility_rules?: string[];
   match_text?: string;
   action?: string;
   target_url?: string;
-  capability_ref?: string;
+  source_manifest_ref?: string | null;
 };
 
 export type PluginPaneMeta = {
@@ -43,16 +49,24 @@ export type PluginPaneMeta = {
 
 export type PluginContextActionMeta = {
   action_id: string;
+  plugin_id?: string;
   surface: string;
   title: string;
+  description?: string;
   when?: string;
   required_context?: string;
   command_ref?: string;
   capability_ref?: string;
   required_permissions?: string[];
   audit_level?: string;
+  policy_tags?: string[];
+  side_effect_profile?: string[];
+  storage_profile?: Record<string, any>;
+  visibility_rules?: string[];
   action?: string;
+  target_ref?: string;
   target_url?: string;
+  source_manifest_ref?: string | null;
 };
 
 export type PluginSettingFieldMeta = {
@@ -74,15 +88,34 @@ export type PluginManifestMeta = {
   context_actions?: PluginContextActionMeta[];
   capabilities?: Array<{
     capability_id: string;
-    name: string;
+    provider_kind?: string;
+    provider_id?: string;
+    display_name: string;
     description?: string;
     category?: string;
+    required_permissions?: string[];
+    audit_level?: string;
+    policy_tags?: string[];
+    capability_refs?: string[];
+    storage_profile?: Record<string, any>;
+    source_manifest_ref?: string | null;
+    source_builtin_metadata_ref?: string | null;
   }>;
   settings?: {
-    schema_id?: string;
+    settings_id?: string;
+    plugin_id?: string;
     schema_version?: number;
     fields?: Record<string, PluginSettingFieldMeta>;
     defaults?: Record<string, any>;
+    scopes_supported?: string[];
+    sensitive_fields?: string[];
+    required_permissions_read?: string[];
+    required_permissions_write?: string[];
+    audit_level_read?: string;
+    audit_level_write?: string;
+    storage_profile?: Record<string, any>;
+    export_policy?: string;
+    policy_tags?: string[];
   };
   settings_values?: Record<string, any>;
 };
