@@ -4728,6 +4728,44 @@ namespace aw::runner
       lines.push_back("context_action_registry_lookup=ok");
       lines.push_back("settings_registry_lookup=ok");
 
+      const auto remote_command_decision = aw::engine::policy::EvaluatePolicyDecision(
+          aw::engine::policy::MakePolicySubjectDescriptor(sample_command),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "remote_user",
+              .actor_grants = std::vector<std::string>{},
+              .policy_refs_used = {"policy.plugin_registry.remote"},
+          });
+      const auto remote_context_action_decision = aw::engine::policy::EvaluatePolicyDecision(
+          aw::engine::policy::MakePolicySubjectDescriptor(sample_action),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "remote_user",
+              .actor_grants = std::vector<std::string>{},
+              .policy_refs_used = {"policy.plugin_registry.remote"},
+          });
+      const auto remote_capability_decision = aw::engine::policy::EvaluatePolicyDecision(
+          sample_capability,
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "remote_user",
+              .actor_grants = std::vector<std::string>{},
+              .policy_refs_used = {"policy.plugin_registry.remote"},
+          });
+      const auto remote_settings_read_decision = aw::engine::policy::EvaluatePolicyDecision(
+          aw::engine::policy::MakePolicySubjectDescriptor(sample->settings, "settings_read", "plugin"),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "remote_user",
+              .actor_grants = std::vector<std::string>{},
+              .policy_refs_used = {"policy.plugin_registry.remote"},
+          });
+      if (remote_command_decision.allow || remote_context_action_decision.allow ||
+          remote_capability_decision.allow || remote_settings_read_decision.allow)
+      {
+        fail("remote plugin discovery policy should hide sample plugin surfaces");
+      }
+      lines.push_back("remote_command_visibility=hidden");
+      lines.push_back("remote_context_action_visibility=hidden");
+      lines.push_back("remote_capability_visibility=hidden");
+      lines.push_back("remote_settings_read_visibility=hidden");
+
       const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
       if (!defaults.is_object())
       {

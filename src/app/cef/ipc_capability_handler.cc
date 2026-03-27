@@ -1587,9 +1587,15 @@ namespace aw
             {
               continue;
             }
+            nlohmann::json policy_summary = nlohmann::json{
+                {"commands", nlohmann::json{{"visible_count", 0}, {"hidden_count", 0}}},
+                {"context_actions", nlohmann::json{{"visible_count", 0}, {"hidden_count", 0}}},
+                {"capabilities", nlohmann::json{{"visible_count", 0}, {"hidden_count", 0}}},
+            };
             if (plugin_row.contains("commands") && plugin_row.at("commands").is_array())
             {
               nlohmann::json filtered = nlohmann::json::array();
+              size_t hidden_count = 0;
               for (const auto &command_row : plugin_row.at("commands"))
               {
                 if (!command_row.is_object())
@@ -1601,6 +1607,7 @@ namespace aw
                 std::string descriptor_err;
                 if (!integrations::ResolvePluginCommandDescriptor(plugin_id, command_id, &descriptor_row, &descriptor_err))
                 {
+                  ++hidden_count;
                   continue;
                 }
                 aw::engine::policy::PolicyDecision decision;
@@ -1613,13 +1620,18 @@ namespace aw
                     decision.allow)
                 {
                   filtered.push_back(command_row);
+                  continue;
                 }
+                ++hidden_count;
               }
               plugin_row["commands"] = filtered;
+              policy_summary["commands"]["visible_count"] = filtered.size();
+              policy_summary["commands"]["hidden_count"] = hidden_count;
             }
             if (plugin_row.contains("context_actions") && plugin_row.at("context_actions").is_array())
             {
               nlohmann::json filtered = nlohmann::json::array();
+              size_t hidden_count = 0;
               for (const auto &action_row : plugin_row.at("context_actions"))
               {
                 if (!action_row.is_object())
@@ -1631,6 +1643,7 @@ namespace aw
                 std::string descriptor_err;
                 if (!integrations::ResolvePluginContextActionDescriptor(plugin_id, action_id, &descriptor_row, &descriptor_err))
                 {
+                  ++hidden_count;
                   continue;
                 }
                 aw::engine::policy::PolicyDecision decision;
@@ -1643,9 +1656,62 @@ namespace aw
                     decision.allow)
                 {
                   filtered.push_back(action_row);
+                  continue;
                 }
+                ++hidden_count;
               }
               plugin_row["context_actions"] = filtered;
+              policy_summary["context_actions"]["visible_count"] = filtered.size();
+              policy_summary["context_actions"]["hidden_count"] = hidden_count;
+            }
+            if (plugin_row.contains("capabilities") && plugin_row.at("capabilities").is_array())
+            {
+              nlohmann::json filtered = nlohmann::json::array();
+              size_t hidden_count = 0;
+              for (const auto &capability_row : plugin_row.at("capabilities"))
+              {
+                if (!capability_row.is_object())
+                {
+                  continue;
+                }
+                const auto plugin_capability_id =
+                    capability_row.value("capability_id", std::string());
+                if (plugin_capability_id.empty())
+                {
+                  ++hidden_count;
+                  continue;
+                }
+                aw::engine::runtime::CapabilityRegistry capability_registry;
+                aw::engine::contracts::CapabilityDescriptor descriptor_row;
+                std::string descriptor_err;
+                if (!ResolveCapabilityDescriptor(
+                        plugin_capability_id,
+                        &capability_registry,
+                        &descriptor_row,
+                        &descriptor_err) ||
+                    descriptor_row.provider_kind != "plugin" ||
+                    descriptor_row.provider_id != plugin_id)
+                {
+                  ++hidden_count;
+                  continue;
+                }
+                aw::engine::policy::PolicyDecision decision;
+                if (TryEvaluatePolicySubject(
+                        aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
+                        params,
+                        deps,
+                        &decision,
+                        &descriptor_err) &&
+                    decision.allow)
+                {
+                  filtered.push_back(capability_row);
+                  continue;
+                }
+                ++hidden_count;
+              }
+              plugin_row["capabilities"] = filtered;
+              policy_summary["capabilities"]["visible_count"] = filtered.size();
+              policy_summary["capabilities"]["hidden_count"] = hidden_count;
             }
             integrations::SettingsDescriptor settings_descriptor;
             std::string settings_err;
@@ -1660,13 +1726,20 @@ namespace aw
                       params,
                       deps,
                       &settings_decision,
-                      &settings_err) ||
-                  !settings_decision.allow)
+                      &settings_err))
+              {
+                settings_decision.allow = false;
+                settings_decision.denial_reasons.push_back(
+                    settings_err.empty() ? "settings policy evaluation failed" : settings_err);
+              }
+              policy_summary["settings_read"] =
+                  aw::engine::policy::PolicyDecisionToJson(settings_decision);
+              if (!settings_decision.allow)
               {
                 plugin_row["settings_values"] = nlohmann::json::object();
-                plugin_row["settings_read_denied"] = true;
               }
             }
+            plugin_row["policy_summary"] = std::move(policy_summary);
           }
         }
         SuccessEnvelope(callback,

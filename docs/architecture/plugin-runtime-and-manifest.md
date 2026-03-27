@@ -295,6 +295,16 @@ Manifest schema 版本，而不是插件本身版本。
 在 runtime 中，context action 会规范化成正式 `ContextActionDescriptor`，
 再投影成 `PolicySubjectDescriptor(subject_kind=context_action)`。
 
+当 runtime 通过 `builtin.plugin.registry.query` 暴露插件发现结果时，
+返回给 UI 的 plugin row 必须已经过策略过滤，
+而不是原始 manifest 的未经裁剪投影。
+该查询结果可以附带 `policy_summary`，用于描述：
+
+- `commands.visible_count` / `commands.hidden_count`
+- `context_actions.visible_count` / `context_actions.hidden_count`
+- `capabilities.visible_count` / `capabilities.hidden_count`
+- `settings_read` 的 `PolicyDecision` 摘要
+
 ---
 
 ## 13. Capabilities

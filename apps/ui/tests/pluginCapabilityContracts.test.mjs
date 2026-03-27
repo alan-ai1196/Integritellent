@@ -31,7 +31,12 @@ test("queryPluginRegistry routes through builtin plugin registry capability", as
           payload: {
             ok: true,
             capability_id: "builtin.plugin.registry.query",
-            result: { plugins: [] },
+            result: {
+              plugins: [],
+              policy_summary: {
+                visible_count: 0,
+              },
+            },
           },
         };
       },
@@ -44,7 +49,12 @@ test("queryPluginRegistry routes through builtin plugin registry capability", as
 
   assert.equal(invocations[0].method, "capability.query");
   assert.equal(invocations[0].params.capability_id, "builtin.plugin.registry.query");
-  assert.deepEqual(result, { plugins: [] });
+  assert.deepEqual(result, {
+    plugins: [],
+    policy_summary: {
+      visible_count: 0,
+    },
+  });
 });
 
 test("updatePluginSettingsCapability routes through builtin plugin settings capability", async () => {

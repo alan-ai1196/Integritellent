@@ -75,6 +75,29 @@ export type PluginSettingFieldMeta = {
   ui_hints?: Record<string, any>;
 };
 
+export type PluginPolicyDecisionMeta = {
+  allow: boolean;
+  denial_reasons?: string[];
+  required_confirmations?: string[];
+  effective_permissions?: string[];
+  audit_mode?: string;
+  storage_grant?: Record<string, any>;
+  resolved_capability_refs?: string[];
+  policy_refs_used?: string[];
+};
+
+export type PluginPolicyCountMeta = {
+  visible_count?: number;
+  hidden_count?: number;
+};
+
+export type PluginPolicySummaryMeta = {
+  commands?: PluginPolicyCountMeta;
+  context_actions?: PluginPolicyCountMeta;
+  capabilities?: PluginPolicyCountMeta;
+  settings_read?: PluginPolicyDecisionMeta;
+};
+
 export type PluginManifestMeta = {
   manifest_version?: string;
   plugin_id: string;
@@ -118,6 +141,7 @@ export type PluginManifestMeta = {
     policy_tags?: string[];
   };
   settings_values?: Record<string, any>;
+  policy_summary?: PluginPolicySummaryMeta;
 };
 
 export type PluginRenderCatalog = Record<string, PluginManifestMeta>;
