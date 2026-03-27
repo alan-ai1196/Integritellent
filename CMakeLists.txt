@@ -201,6 +201,8 @@ add_executable(Integritellent WIN32
   src/app/cef/agent_audit_config_command.h
   src/app/cef/capability_registry_query.cc
   src/app/cef/capability_registry_query.h
+  src/app/cef/capability_registry_support.cc
+  src/app/cef/capability_registry_support.h
   src/app/cef/event_stream_query.cc
   src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc
@@ -341,6 +343,8 @@ add_executable(IntegritellentRunner
   src/app/cef/agent_audit_config_command.h
   src/app/cef/capability_registry_query.cc
   src/app/cef/capability_registry_query.h
+  src/app/cef/capability_registry_support.cc
+  src/app/cef/capability_registry_support.h
   src/app/cef/event_stream_query.cc
   src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc

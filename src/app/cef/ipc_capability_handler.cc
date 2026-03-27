@@ -5,6 +5,7 @@
 #include "app/cef/agent_replay_command.h"
 #include "app/cef/agent_state_query.h"
 #include "app/cef/capability_registry_query.h"
+#include "app/cef/capability_registry_support.h"
 #include "app/cef/event_stream_query.h"
 #include "app/cef/plugin_registry_query.h"
 #include "app/cef/policy_runtime_support.h"
@@ -554,41 +555,6 @@ namespace aw
         }
         return false;
       }
-      return true;
-    }
-
-    bool ResolveCapabilityDescriptor(const std::string &capability_id,
-                                     aw::engine::runtime::CapabilityRegistry *registry,
-                                     aw::engine::contracts::CapabilityDescriptor *descriptor,
-                                     std::string *error)
-    {
-      if (!registry || !descriptor)
-      {
-        if (error)
-        {
-          *error = "capability resolution output is null";
-        }
-        return false;
-      }
-      std::string registry_err;
-      if (!integrations::LoadCapabilityRegistry(registry, &registry_err))
-      {
-        if (error)
-        {
-          *error = registry_err.empty() ? "failed to build capability registry" : registry_err;
-        }
-        return false;
-      }
-      const auto found = registry->Find(capability_id);
-      if (!found)
-      {
-        if (error)
-        {
-          *error = "capability not found";
-        }
-        return false;
-      }
-      *descriptor = *found;
       return true;
     }
 

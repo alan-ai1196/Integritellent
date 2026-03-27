@@ -1,43 +1,12 @@
 #include "app/cef/plugin_registry_policy_projection.h"
 
+#include "app/cef/capability_registry_support.h"
 #include "app/cef/policy_runtime_support.h"
 #include "contracts/discovery_report.h"
 #include "integrations/plugin_runtime.h"
-#include "runtime/capability_registry.h"
 
 namespace aw
 {
-  namespace
-  {
-
-    bool ResolveCapabilityDescriptor(const std::string &capability_id,
-                                     aw::engine::runtime::CapabilityRegistry *registry,
-                                     aw::engine::contracts::CapabilityDescriptor *descriptor,
-                                     std::string *error)
-    {
-      if (!registry || !descriptor)
-      {
-        if (error)
-        {
-          *error = "capability resolution output is null";
-        }
-        return false;
-      }
-      const auto found = registry->Find(capability_id);
-      if (!found)
-      {
-        if (error)
-        {
-          *error = "capability not found";
-        }
-        return false;
-      }
-      *descriptor = *found;
-      return true;
-    }
-
-  } // namespace
-
   bool ApplyPluginRegistryPolicyProjection(nlohmann::json *result_payload,
                                            const nlohmann::json &params,
                                            const CapabilityHandlerDeps &deps,
