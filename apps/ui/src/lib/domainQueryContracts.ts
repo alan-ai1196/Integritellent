@@ -3,7 +3,8 @@ import { unwrapEnvelopePayload, type EnvelopeResponse } from "./worldContracts.t
 
 export type DomainQueryMethod =
   | "env.list"
-  | "templates.list";
+  | "templates.list"
+  | "snapshot.pane.list";
 
 export async function callDomainQuery<TPayload>(
   method: DomainQueryMethod,
@@ -19,4 +20,8 @@ export async function listEnvironments<TPayload>(): Promise<TPayload> {
 
 export async function listTemplates<TPayload>(): Promise<TPayload> {
   return callDomainQuery<TPayload>("templates.list", {});
+}
+
+export async function listPaneSnapshots<TPayload>(paneId: string): Promise<TPayload> {
+  return callDomainQuery<TPayload>("snapshot.pane.list", { pane_id: paneId });
 }

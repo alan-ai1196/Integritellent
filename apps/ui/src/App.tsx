@@ -25,7 +25,17 @@ import {
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
 import { callDomainCommand } from "./lib/domainCommandContracts";
-import { listEnvironments, listTemplates } from "./lib/domainQueryContracts";
+import { listEnvironments, listPaneSnapshots, listTemplates } from "./lib/domainQueryContracts";
+import {
+  cancelRuntimeCache,
+  collectDiagnosticsBundle,
+  openShellPath,
+  pickShellDirectory,
+  pickShellFile,
+  requestSystemExit,
+  setDiagnosticsSafeModeOverride,
+  startRuntimeCache,
+} from "./lib/infrastructureCommandContracts";
 import {
   getDiagnosticsSnapshot,
   getDiagnosticsTailLogs,
@@ -1600,7 +1610,7 @@ export function App() {
             await startOfflineCache(liveTab, "app_exit", { paneId });
           }
         } finally {
-          await nativeCall("app.requestExit", {});
+          await requestSystemExit();
         }
       })();
     },
@@ -6506,8 +6516,8 @@ export function App() {
                             <button
                               onClick={async () => {
                                 const next = !safeOverride;
-                                await nativeCall("setSafeModeOverride", { enabled: next });
-                                setSafeOverride(next);
+                                const resp = await setDiagnosticsSafeModeOverride<{ enabled?: boolean }>(next);
+                                setSafeOverride(resp.enabled ?? next);
                               }}
                             >
                               SAFE override: {safeOverride ? "ON" : "OFF"}
@@ -6612,15 +6622,12 @@ export function App() {
     setSupportExporting(true);
     setSupportError("");
     try {
-      const resp = await nativeCall<{ ok: boolean; path?: string; dir?: string }>(
-        "diagnostics.exportSupportBundle",
-        {
-          include_db: supportIncludeDb,
-          include_full_actions: supportIncludeFullActions,
-          include_snapshots: supportIncludeSnapshots,
-          redact_urls: supportRedactUrls
-        }
-      );
+      const resp = await collectDiagnosticsBundle<{ path?: string; dir?: string }>({
+        include_db: supportIncludeDb,
+        include_full_actions: supportIncludeFullActions,
+        include_snapshots: supportIncludeSnapshots,
+        redact_urls: supportRedactUrls
+      });
       setSupportPath(resp.path ?? "");
       setSupportDir(resp.dir ?? "");
     } catch (e) {
@@ -6645,7 +6652,7 @@ export function App() {
   async function pickShareFolder() {
     setShareExportError("");
     try {
-      const resp = await nativeCall<PickPathResponse>("shell.pickFolder", {
+      const resp = await pickShellDirectory<PickPathResponse>({
         title: "Select Template Export Folder"
       });
       if (resp.canceled || !resp.path) return;
@@ -6711,7 +6718,7 @@ export function App() {
     setShareImporting(true);
     setShareImportError("");
     try {
-      const pick = await nativeCall<PickPathResponse>("shell.pickFile", {
+      const pick = await pickShellFile<PickPathResponse>({
         title: "Select Integritellent Share",
         filter_name: "Integritellent Share",
         filter_pattern: "*.integrishare;*.integritellent-template.zip"
@@ -6819,7 +6826,7 @@ export function App() {
 
   async function openPath(target: string) {
     if (!target) return;
-    await nativeCall("filesystem.openPath", { path: target });
+    await openShellPath(target);
   }
 
   async function rememberDockCommand(commandId: string) {
@@ -7086,7 +7093,7 @@ export function App() {
       status: null
     });
     try {
-      const start = await nativeCall<{ ok: boolean; op_id: string }>("offline.cacheNow", {
+      const start = await startRuntimeCache<{ op_id: string }>({
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
         pane_id: paneId,
@@ -7151,7 +7158,7 @@ export function App() {
     if (!offlineCacheState?.op_id) return;
     offlineCacheRunRef.current++;
     try {
-      await nativeCall("offline.cancel", { op_id: offlineCacheState.op_id });
+      await cancelRuntimeCache(offlineCacheState.op_id);
     } catch {
       // ignore
     }
@@ -7264,16 +7271,14 @@ export function App() {
 
   async function restoreLatestPaneSnapshot(pane: WorkbenchPane) {
     try {
-      const listResp = await nativeCall<{
+      const listResp = await listPaneSnapshots<{
         ok: boolean;
         rows?: Array<{
           snapshot_id?: string;
           created_at_ms?: number;
           updated_at_ms?: number;
         }>;
-      }>("snapshot.pane.list", {
-        pane_id: pane.pane_id
-      });
+      }>(pane.pane_id);
       const rows = Array.isArray(listResp.rows) ? listResp.rows : [];
       if (!rows.length) {
         setDockNotice("No pane snapshots found for active pane.");

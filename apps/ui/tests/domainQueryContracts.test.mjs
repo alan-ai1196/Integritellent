@@ -1,7 +1,7 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 
-const { listEnvironments, listTemplates } = await import("../src/lib/domainQueryContracts.ts");
+const { listEnvironments, listPaneSnapshots, listTemplates } = await import("../src/lib/domainQueryContracts.ts");
 
 function setTestWindow(windowValue) {
   Object.defineProperty(globalThis, "window", {
@@ -64,4 +64,29 @@ test("listTemplates unwraps query envelope payload", async () => {
 
   assert.deepEqual(invocations, [{ method: "templates.list", params: {} }]);
   assert.deepEqual(result, { ok: true, built_in: [], user: [] });
+});
+
+test("listPaneSnapshots unwraps query envelope payload", async () => {
+  const invocations = [];
+  setTestWindow({
+    nativeBridge: {
+      call: async (method, params) => {
+        invocations.push({ method, params });
+        return {
+          message_type: "query",
+          payload: {
+            ok: true,
+            rows: [{ snapshot_id: "snap_1" }],
+          },
+        };
+      },
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  });
+
+  const result = await listPaneSnapshots("pane_1");
+
+  assert.deepEqual(invocations, [{ method: "snapshot.pane.list", params: { pane_id: "pane_1" } }]);
+  assert.deepEqual(result, { ok: true, rows: [{ snapshot_id: "snap_1" }] });
 });

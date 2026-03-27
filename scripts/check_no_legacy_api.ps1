@@ -4,6 +4,7 @@ param(
   [switch]$EnforceCapabilityClientPaths,
   [switch]$EnforceDomainCommandClientPaths,
   [switch]$EnforceDomainQueryClientPaths,
+  [switch]$EnforceInfrastructureCommandClientPaths,
   [switch]$EnforceInfrastructureQueryClientPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$InventoryOnly,
@@ -11,6 +12,7 @@ param(
   [switch]$InventoryCapabilityClientPaths,
   [switch]$InventoryDomainCommandClientPaths,
   [switch]$InventoryDomainQueryClientPaths,
+  [switch]$InventoryInfrastructureCommandClientPaths,
   [switch]$InventoryInfrastructureQueryClientPaths,
   [switch]$InventoryWorkspaceDomainQueryClientPaths,
   [string]$ReportPath = ""
@@ -184,6 +186,15 @@ $gatePatterns = @(
   '"workspace\.reindex"',
   '"share\.exportTemplate"',
   '"share\.importTemplate"',
+  '"app\.requestExit"',
+  '"diagnostics\.exportSupportBundle"',
+  '"shell\.pickFolder"',
+  '"filesystem\.openPath"',
+  '"shell\.openFolder"',
+  '\bmethod == "setSafeModeOverride"',
+  'nativeCall\([^\r\n]*"setSafeModeOverride"',
+  '"offline\.cacheNow"',
+  '"offline\.cancel"',
   '\bmethod == "ping"',
   'nativeCall\([^\r\n]*"ping"',
   '"app\.getBuildInfo"',
@@ -318,9 +329,28 @@ $domainCommandBypassExcludeGlobs = @(
   "!apps/ui/src/lib/domainCommandContracts.ts"
 )
 
+$infrastructureCommandBypassPatterns = @(
+  'nativeCall[^\r\n]*"system\.requestExit"',
+  'nativeCall[^\r\n]*"diagnostics\.collectBundle"',
+  'nativeCall[^\r\n]*"diagnostics\.setSafeModeOverride"',
+  'nativeCall[^\r\n]*"shell\.pickDirectory"',
+  'nativeCall[^\r\n]*"shell\.pickFile"',
+  'nativeCall[^\r\n]*"shell\.openPath"',
+  'nativeCall[^\r\n]*"runtime\.cacheNow"',
+  'nativeCall[^\r\n]*"runtime\.cancelCache"'
+)
+$infrastructureCommandBypassRoots = @("apps/ui/src")
+$infrastructureCommandBypassExcludeRegexes = @(
+  '/apps/ui/src/lib/infrastructureCommandContracts\.ts$'
+)
+$infrastructureCommandBypassExcludeGlobs = @(
+  "!apps/ui/src/lib/infrastructureCommandContracts.ts"
+)
+
 $domainQueryBypassPatterns = @(
   'nativeCall[^\r\n]*"env\.list"',
-  'nativeCall[^\r\n]*"templates\.list"'
+  'nativeCall[^\r\n]*"templates\.list"',
+  'nativeCall[^\r\n]*"snapshot\.pane\.list"'
 )
 $domainQueryBypassRoots = @("apps/ui/src")
 $domainQueryBypassExcludeRegexes = @(
@@ -567,6 +597,58 @@ if ($EnforceDomainCommandClientPaths) {
   }
 
   Write-Host "Domain command client-path gate passed."
+  exit 0
+}
+
+if ($InventoryInfrastructureCommandClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $infrastructureCommandBypassPatterns `
+    -PathRoots $infrastructureCommandBypassRoots `
+    -ExcludeRegexes $infrastructureCommandBypassExcludeRegexes `
+    -ExtraRgGlobs $infrastructureCommandBypassExcludeGlobs
+  $reportLines = @()
+  $reportLines += "infrastructure_command_client_bypass_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Direct infrastructure command client bypasses still exist in apps/ui/src."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Infrastructure command client bypass inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceInfrastructureCommandClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $infrastructureCommandBypassPatterns `
+    -PathRoots $infrastructureCommandBypassRoots `
+    -ExcludeRegexes $infrastructureCommandBypassExcludeRegexes `
+    -ExtraRgGlobs $infrastructureCommandBypassExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Direct infrastructure command client bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Infrastructure command client-path gate failed. Route explicit system/runtime/shell/diagnostics commands through apps/ui/src/lib/infrastructureCommandContracts.ts."
+  }
+
+  Write-Host "Infrastructure command client-path gate passed."
   exit 0
 }
 

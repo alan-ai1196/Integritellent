@@ -514,18 +514,36 @@ namespace aw
       return true;
     }
 
-    if (method == "offline.cacheNow")
+    if (method == "runtime.cacheNow")
     {
       const auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
       if (deps.is_storage_degraded_mode && deps.is_storage_degraded_mode(settings))
       {
-        callback->Failure(409, "offline.cacheNow blocked: storage governance degraded mode");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.cacheNow",
+            "runtime",
+            nlohmann::json{{"ok", false},
+                           {"error_code", 409},
+                           {"error", "runtime.cacheNow blocked: storage governance degraded mode"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "offline_cache_request"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       auto manager = main_window ? main_window->offline_cache_manager() : nullptr;
       if (!manager)
       {
-        callback->Failure(409, "offline.cacheNow: manager unavailable");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.cacheNow",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 409}, {"error", "runtime.cacheNow: manager unavailable"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "offline_cache_request"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const auto workspace_id = params.value("workspace_id", "");
@@ -533,7 +551,15 @@ namespace aw
       auto pane_id = params.value("pane_id", "");
       if (workspace_id.empty() || tab_id.empty())
       {
-        callback->Failure(400, "offline.cacheNow: missing workspace_id/tab_id");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.cacheNow",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "runtime.cacheNow: missing workspace_id/tab_id"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "offline_cache_request"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       if (pane_id.empty())
@@ -542,7 +568,15 @@ namespace aw
       }
       if (pane_id.empty())
       {
-        callback->Failure(409, "offline.cacheNow: pane_id unavailable");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.cacheNow",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 409}, {"error", "runtime.cacheNow: pane_id unavailable"}},
+            nlohmann::json{{"workspace_id", workspace_id}, {"tab_id", tab_id}},
+            nlohmann::json{{"entity_type", "offline_cache_request"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       aw::app::OfflineCacheRequest req;
@@ -556,26 +590,61 @@ namespace aw
       req.capture_screenshot = params.value("capture_screenshot", true);
       req.max_mhtml_mb = params.value("max_mhtml_mb", 50);
       const auto op_id = manager->Enqueue(req);
-      callback->Success(nlohmann::json({{"ok", true}, {"op_id", op_id}}).dump());
+      const auto response = BuildInfrastructureCommandEnvelopeResponse(
+          "runtime.cacheNow",
+          "runtime",
+          nlohmann::json{{"ok", true}, {"op_id", op_id}},
+          nlohmann::json{{"workspace_id", workspace_id},
+                         {"tab_id", tab_id},
+                         {"pane_id", pane_id},
+                         {"reason", req.reason}},
+          nlohmann::json{{"entity_type", "offline_cache_request"}, {"entity_id", op_id}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload.c_str());
       return true;
     }
 
-    if (method == "offline.cancel")
+    if (method == "runtime.cancelCache")
     {
       auto manager = main_window ? main_window->offline_cache_manager() : nullptr;
       if (!manager)
       {
-        callback->Failure(409, "offline.cancel: manager unavailable");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.cancelCache",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 409}, {"error", "runtime.cancelCache: manager unavailable"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "offline_cache_request"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const auto op_id = params.value("op_id", "");
       if (op_id.empty())
       {
-        callback->Failure(400, "offline.cancel: missing op_id");
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "runtime.cancelCache",
+            "runtime",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "runtime.cancelCache: missing op_id"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "offline_cache_request"}, {"entity_id", nullptr}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
       const bool canceled = manager->Cancel(op_id);
-      callback->Success(nlohmann::json({{"ok", true}, {"canceled", canceled}}).dump());
+      const auto response = BuildInfrastructureCommandEnvelopeResponse(
+          "runtime.cancelCache",
+          "runtime",
+          nlohmann::json{{"ok", true}, {"canceled", canceled}},
+          nlohmann::json::object(),
+          nlohmann::json{{"entity_type", "offline_cache_request"}, {"entity_id", op_id}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload.c_str());
       return true;
     }
 

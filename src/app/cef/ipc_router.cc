@@ -3414,17 +3414,25 @@ namespace aw
         return true;
       }
 
-      if (method == "app.requestExit")
+      if (method == "system.requestExit")
       {
         if (main_window_)
         {
           main_window_->RequestClose();
         }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "system.requestExit",
+            "system",
+            nlohmann::json{{"ok", true}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "system"}, {"entity_id", "runtime"}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
 
-      if (method == "diagnostics.exportSupportBundle")
+      if (method == "diagnostics.collectBundle")
       {
         integrations::SupportBundleParams opts;
         const auto out_dir = params.value("out_dir", "");
@@ -3443,22 +3451,40 @@ namespace aw
           opts.actions_tail_lines = 2000;
         }
 
-        auto future = std::async(std::launch::async, [opts]()
+        auto future = std::async(std::launch::async, [opts, correlation_id, trace_id]()
                                  {
         auto result = integrations::ExportSupportBundle(opts);
         if (!result.ok) {
-          return ErrorResponse(500, result.error.empty() ? "export failed" : result.error);
+          return BuildInfrastructureCommandEnvelopeResponse(
+              "diagnostics.collectBundle",
+              "diagnostics",
+              nlohmann::json{
+                  {"ok", false},
+                  {"error_code", 500},
+                  {"error", result.error.empty() ? "export failed" : result.error},
+              },
+              nlohmann::json::object(),
+              nlohmann::json{{"entity_type", "support_bundle"}, {"entity_id", "runtime"}},
+              correlation_id,
+              trace_id);
         }
         nlohmann::json resp;
         resp["ok"] = true;
         resp["path"] = result.bundle_path.string();
         resp["dir"] = result.bundle_dir.string();
-        return OkResponse(resp); });
+        return BuildInfrastructureCommandEnvelopeResponse(
+            "diagnostics.collectBundle",
+            "diagnostics",
+            std::move(resp),
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "support_bundle"}, {"entity_id", "runtime"}},
+            correlation_id,
+            trace_id); });
         StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
 
-      if (method == "shell.pickFolder")
+      if (method == "shell.pickDirectory")
       {
         const auto title = params.value("title", "Select Folder");
         std::wstring title_w = util::Utf8ToPath(title).wstring();
@@ -3468,21 +3494,43 @@ namespace aw
         PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
         if (!pidl)
         {
-          callback->Success(nlohmann::json({{"ok", true}, {"canceled", true}}).dump());
+          const auto response = BuildInfrastructureCommandEnvelopeResponse(
+              "shell.pickDirectory",
+              "shell",
+              nlohmann::json{{"ok", true}, {"canceled", true}},
+              nlohmann::json{{"title", title}},
+              nlohmann::json{{"entity_type", "directory_picker"}, {"entity_id", nullptr}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload.c_str());
           return true;
         }
         wchar_t path_buf[MAX_PATH] = {};
         if (!SHGetPathFromIDListW(pidl, path_buf))
         {
           CoTaskMemFree(pidl);
-          callback->Failure(500, "shell.pickFolder failed");
+          const auto response = BuildInfrastructureCommandEnvelopeResponse(
+              "shell.pickDirectory",
+              "shell",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "shell.pickDirectory failed"}},
+              nlohmann::json{{"title", title}},
+              nlohmann::json{{"entity_type", "directory_picker"}, {"entity_id", nullptr}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload.c_str());
           return true;
         }
         CoTaskMemFree(pidl);
         const std::filesystem::path out_path(path_buf);
-        callback->Success(nlohmann::json({{"ok", true},
-                                          {"path", PathToUtf8(out_path)}})
-                              .dump());
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "shell.pickDirectory",
+            "shell",
+            nlohmann::json{{"ok", true}, {"path", PathToUtf8(out_path)}},
+            nlohmann::json{{"title", title}},
+            nlohmann::json{{"entity_type", "directory"}, {"entity_id", PathToUtf8(out_path)}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
 
@@ -3523,25 +3571,55 @@ namespace aw
           const DWORD err = CommDlgExtendedError();
           if (err == 0)
           {
-            callback->Success(nlohmann::json({{"ok", true}, {"canceled", true}}).dump());
+            const auto response = BuildInfrastructureCommandEnvelopeResponse(
+                "shell.pickFile",
+                "shell",
+                nlohmann::json{{"ok", true}, {"canceled", true}},
+                nlohmann::json{{"title", title}},
+                nlohmann::json{{"entity_type", "file_picker"}, {"entity_id", nullptr}},
+                correlation_id,
+                trace_id);
+            callback->Success(response.payload.c_str());
             return true;
           }
-          callback->Failure(500, "shell.pickFile failed");
+          const auto response = BuildInfrastructureCommandEnvelopeResponse(
+              "shell.pickFile",
+              "shell",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "shell.pickFile failed"}},
+              nlohmann::json{{"title", title}},
+              nlohmann::json{{"entity_type", "file_picker"}, {"entity_id", nullptr}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload.c_str());
           return true;
         }
         const std::filesystem::path out_path(path_buf);
-        callback->Success(nlohmann::json({{"ok", true},
-                                          {"path", PathToUtf8(out_path)}})
-                              .dump());
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "shell.pickFile",
+            "shell",
+            nlohmann::json{{"ok", true}, {"path", PathToUtf8(out_path)}},
+            nlohmann::json{{"title", title}},
+            nlohmann::json{{"entity_type", "file"}, {"entity_id", PathToUtf8(out_path)}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
 
-      if (method == "shell.openFolder")
+      if (method == "shell.openPath")
       {
         const auto path = params.value("path", "");
         if (path.empty())
         {
-          callback->Failure(400, "shell.openFolder: missing path");
+          const auto response = BuildInfrastructureCommandEnvelopeResponse(
+              "shell.openPath",
+              "shell",
+              nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "shell.openPath: missing path"}},
+              nlohmann::json::object(),
+              nlohmann::json{{"entity_type", "filesystem_path"}, {"entity_id", nullptr}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload.c_str());
           return true;
         }
         const auto target = util::Utf8ToPath(path);
@@ -3549,34 +3627,30 @@ namespace aw
                                           SW_SHOWNORMAL);
         if (reinterpret_cast<intptr_t>(result) <= 32)
         {
-          callback->Failure(500, "shell.openFolder failed");
+          const auto response = BuildInfrastructureCommandEnvelopeResponse(
+              "shell.openPath",
+              "shell",
+              nlohmann::json{{"ok", false}, {"error_code", 500}, {"error", "shell.openPath failed"}},
+              nlohmann::json::object(),
+              nlohmann::json{{"entity_type", "filesystem_path"}, {"entity_id", path}},
+              correlation_id,
+              trace_id);
+          callback->Success(response.payload.c_str());
           return true;
         }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "shell.openPath",
+            "shell",
+            nlohmann::json{{"ok", true}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "filesystem_path"}, {"entity_id", path}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
 
-      if (method == "filesystem.openPath")
-      {
-        const auto path = params.value("path", "");
-        if (path.empty())
-        {
-          callback->Failure(400, "filesystem.openPath: missing path");
-          return true;
-        }
-        const auto target = util::Utf8ToPath(path);
-        const auto result = ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr,
-                                          SW_SHOWNORMAL);
-        if (reinterpret_cast<intptr_t>(result) <= 32)
-        {
-          callback->Failure(500, "filesystem.openPath failed");
-          return true;
-        }
-        callback->Success(nlohmann::json({{"ok", true}}).dump());
-        return true;
-      }
-
-      if (method == "setSafeModeOverride")
+      if (method == "diagnostics.setSafeModeOverride")
       {
         const bool enabled = params.value("enabled", false);
         main_window_->risk_policy().safe_mode_override = enabled;
@@ -3590,7 +3664,15 @@ namespace aw
             {"adapter_id", ""},
             {"state_id", ""},
             {"payload", {{"enabled", enabled}}}});
-        callback->Success(nlohmann::json({{"ok", true}, {"enabled", enabled}}).dump());
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "diagnostics.setSafeModeOverride",
+            "diagnostics",
+            nlohmann::json{{"ok", true}, {"enabled", enabled}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "risk_policy"}, {"entity_id", "safe_mode_override"}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
 

@@ -37,6 +37,14 @@ This checklist tracks all architecture residue that conflicts with the current a
   - [x] `workspace.moveChildBlock`
   - [x] `workspace.updateBlock`
 - [x] `workspace.deleteBlock`
+- [x] `app.requestExit`
+- [x] `diagnostics.exportSupportBundle`
+- [x] `shell.pickFolder`
+- [x] `shell.openFolder`
+- [x] `filesystem.openPath`
+- [x] `setSafeModeOverride`
+- [x] `offline.cacheNow`
+- [x] `offline.cancel`
 - [x] `ping`
 - [x] `app.getBuildInfo`
 - [x] `tailLogs`

@@ -67,6 +67,21 @@ The following remain explicit domain command names instead of capability ids:
 
 These commands travel through the shared command plane and return `CommandEnvelope` responses with shared correlation/context/target/meta fields.
 
+## Infrastructure Command Surfaces
+
+The following remain explicit infrastructure-scoped commands instead of capability ids:
+
+- `system.requestExit`
+- `runtime.cacheNow`
+- `runtime.cancelCache`
+- `shell.pickDirectory`
+- `shell.pickFile`
+- `shell.openPath`
+- `diagnostics.collectBundle`
+- `diagnostics.setSafeModeOverride`
+
+These stay out of the capability plane, but they still travel through the shared command plane and return `CommandEnvelope` responses with shared correlation/context/target/meta fields. Their envelope `meta.infra_scope` declares the scoped surface (`system`, `runtime`, `shell`, or `diagnostics`).
+
 ## Workspace Domain Query Surfaces
 
 The following remain explicit workspace-domain queries instead of capability ids:
@@ -87,6 +102,16 @@ The following remain explicit workspace-domain queries instead of capability ids
 - `workspace.getLogEventPayload`
 
 These remain first-class workspace-domain query names, but they travel through the shared query plane and return `QueryEnvelope` responses with shared correlation/context/target/meta fields.
+
+## Domain Query Surfaces
+
+The following remain explicit non-workspace domain queries instead of capability ids:
+
+- `env.list`
+- `templates.list`
+- `snapshot.pane.list`
+
+These also travel through the shared query plane and return `QueryEnvelope` responses with shared correlation/context/target/meta fields.
 
 ## Infrastructure Query Surfaces
 
