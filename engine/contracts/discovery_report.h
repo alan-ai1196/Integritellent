@@ -41,6 +41,12 @@ namespace aw::engine::contracts
 
   bool ValidateDiscoveryWarning(const DiscoveryWarning &warning, std::string *error);
   bool ValidateDiscoveryReport(const DiscoveryReport &report, std::string *error);
+  bool ParseDiscoveryWarning(const nlohmann::json &input,
+                             DiscoveryWarning *out,
+                             std::string *error);
+  bool ParseDiscoveryReport(const nlohmann::json &input,
+                            DiscoveryReport *out,
+                            std::string *error);
   nlohmann::json DiscoveryWarningToJson(const DiscoveryWarning &warning);
   nlohmann::json DiscoveryReportToJson(const DiscoveryReport &report);
   nlohmann::json BuildDiscoveryResultJson(const nlohmann::json &items,

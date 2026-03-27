@@ -36,6 +36,53 @@ namespace aw::engine::contracts
     return true;
   }
 
+  bool ParseDiscoveryWarning(const nlohmann::json &input,
+                             DiscoveryWarning *out,
+                             std::string *error)
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "discovery warning output is null";
+      }
+      return false;
+    }
+    if (!input.is_object())
+    {
+      if (error)
+      {
+        *error = "discovery warning must be object";
+      }
+      return false;
+    }
+    DiscoveryWarning warning;
+    warning.code = input.value("code", std::string());
+    warning.severity = input.value("severity", std::string("info"));
+    warning.message = input.value("message", std::string());
+    warning.count = input.value("count", 0);
+    if (input.contains("subject_refs") && input.at("subject_refs").is_array())
+    {
+      for (const auto &entry : input.at("subject_refs"))
+      {
+        if (entry.is_string())
+        {
+          warning.subject_refs.push_back(entry.get<std::string>());
+        }
+      }
+    }
+    if (input.contains("hint") && input.at("hint").is_string())
+    {
+      warning.hint = input.at("hint").get<std::string>();
+    }
+    if (!ValidateDiscoveryWarning(warning, error))
+    {
+      return false;
+    }
+    *out = std::move(warning);
+    return true;
+  }
+
   bool ValidateDiscoveryReport(const DiscoveryReport &report, std::string *error)
   {
     if (report.subject_kind.empty())
@@ -83,6 +130,74 @@ namespace aw::engine::contracts
         return false;
       }
     }
+    return true;
+  }
+
+  bool ParseDiscoveryReport(const nlohmann::json &input,
+                            DiscoveryReport *out,
+                            std::string *error)
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "discovery report output is null";
+      }
+      return false;
+    }
+    if (!input.is_object())
+    {
+      if (error)
+      {
+        *error = "discovery report must be object";
+      }
+      return false;
+    }
+    DiscoveryReport report;
+    report.subject_kind = input.value("subject_kind", std::string());
+    report.total_count = input.value("total_count", 0);
+    report.returned_count = input.value("returned_count", 0);
+    report.visible_count = input.value("visible_count", 0);
+    report.hidden_count = input.value("hidden_count", 0);
+    report.policy_filtered_count = input.value("policy_filtered_count", 0);
+    report.compatibility_filtered_count = input.value("compatibility_filtered_count", 0);
+    report.provider_filtered_count = input.value("provider_filtered_count", 0);
+    report.scope_filtered_count = input.value("scope_filtered_count", 0);
+    report.env_filtered_count = input.value("env_filtered_count", 0);
+    report.search_filtered_count = input.value("search_filtered_count", 0);
+    report.deprecated_count = input.value("deprecated_count", 0);
+    report.disabled_count = input.value("disabled_count", 0);
+    if (input.contains("warnings") && input.at("warnings").is_array())
+    {
+      for (const auto &entry : input.at("warnings"))
+      {
+        DiscoveryWarning warning;
+        if (!ParseDiscoveryWarning(entry, &warning, error))
+        {
+          return false;
+        }
+        report.warnings.push_back(std::move(warning));
+      }
+    }
+    if (input.contains("summary_tags") && input.at("summary_tags").is_array())
+    {
+      for (const auto &entry : input.at("summary_tags"))
+      {
+        if (entry.is_string())
+        {
+          report.summary_tags.push_back(entry.get<std::string>());
+        }
+      }
+    }
+    if (input.contains("subject_specific") && input.at("subject_specific").is_object())
+    {
+      report.subject_specific = input.at("subject_specific");
+    }
+    if (!ValidateDiscoveryReport(report, error))
+    {
+      return false;
+    }
+    *out = std::move(report);
     return true;
   }
 

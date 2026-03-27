@@ -39,6 +39,7 @@
 #include "app/cef/plugin_registry_query.h"
 #include "app/cef/scheme_handler.h"
 #include "contracts/action_envelope.h"
+#include "contracts/discovery_report.h"
 #include "contracts/envelope.h"
 #include "policy/policy_decision.h"
 #include "app/live_browser_manager.h"
@@ -4914,6 +4915,14 @@ namespace aw::runner
       }
       const auto local_plugin_registry_report =
           local_plugin_registry_payload.value("report", nlohmann::json::object());
+      aw::engine::contracts::DiscoveryReport local_plugin_registry_report_parsed;
+      if (!aw::engine::contracts::ParseDiscoveryReport(
+              local_plugin_registry_report,
+              &local_plugin_registry_report_parsed,
+              &err))
+      {
+        fail(err.empty() ? "failed to parse local plugin discovery report" : err);
+      }
       validate_warning_codes_unique(local_plugin_registry_report, "local plugin discovery");
       if (local_plugin_row->value("commands", nlohmann::json::array()).size() != sample->commands.size() ||
           local_plugin_row->value("context_actions", nlohmann::json::array()).size() != sample->context_actions.size() ||
@@ -4952,6 +4961,14 @@ namespace aw::runner
       }
       const auto remote_plugin_registry_report =
           remote_plugin_registry_payload.value("report", nlohmann::json::object());
+      aw::engine::contracts::DiscoveryReport remote_plugin_registry_report_parsed;
+      if (!aw::engine::contracts::ParseDiscoveryReport(
+              remote_plugin_registry_report,
+              &remote_plugin_registry_report_parsed,
+              &err))
+      {
+        fail(err.empty() ? "failed to parse remote plugin discovery report" : err);
+      }
       validate_warning_codes_unique(remote_plugin_registry_report, "remote plugin discovery");
       if (!remote_plugin_row->value("commands", nlohmann::json::array()).empty())
       {
@@ -5341,6 +5358,16 @@ namespace aw::runner
           aw::util::ParseJsonStrict(local_registry_query_response.payload);
       const auto local_registry_query_report =
           local_registry_query_payload.value("report", nlohmann::json::object());
+      std::string discovery_report_err;
+      aw::engine::contracts::DiscoveryReport local_registry_report_parsed;
+      if (!aw::engine::contracts::ParseDiscoveryReport(
+              local_registry_query_report,
+              &local_registry_report_parsed,
+              &discovery_report_err))
+      {
+        fail(discovery_report_err.empty() ? "failed to parse local capability discovery report"
+                                          : discovery_report_err);
+      }
       const auto local_registry_query_warnings =
           local_registry_query_report.value("warnings", nlohmann::json::array());
       std::unordered_set<std::string> local_warning_codes;
@@ -5384,6 +5411,15 @@ namespace aw::runner
           aw::util::ParseJsonStrict(remote_registry_query_response.payload);
       const auto remote_registry_query_report =
           remote_registry_query_payload.value("report", nlohmann::json::object());
+      aw::engine::contracts::DiscoveryReport remote_registry_report_parsed;
+      if (!aw::engine::contracts::ParseDiscoveryReport(
+              remote_registry_query_report,
+              &remote_registry_report_parsed,
+              &discovery_report_err))
+      {
+        fail(discovery_report_err.empty() ? "failed to parse remote capability discovery report"
+                                          : discovery_report_err);
+      }
       const auto remote_registry_query_warnings =
           remote_registry_query_report.value("warnings", nlohmann::json::array());
       std::unordered_set<std::string> remote_warning_codes;
