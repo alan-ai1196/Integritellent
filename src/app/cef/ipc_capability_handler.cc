@@ -8,6 +8,7 @@
 #include "app/cef/capability_registry_support.h"
 #include "app/cef/event_stream_query.h"
 #include "app/cef/plugin_registry_query.h"
+#include "app/cef/plugin_invoke_capabilities.h"
 #include "app/cef/policy_runtime_support.h"
 #include "app/cef/settings_update_capabilities.h"
 #include "app/cef/storage_gc_command.h"
@@ -165,37 +166,6 @@ namespace aw
           {"state_id", ""},
           {"payload", aw::engine::contracts::EnvelopeToJson(envelope)},
       });
-    }
-
-    bool InvokePluginCommandCapability(const nlohmann::json &input,
-                                       nlohmann::json *out,
-                                       std::string *error)
-    {
-      if (!out)
-      {
-        if (error)
-        {
-          *error = "plugin command result output is null";
-        }
-        return false;
-      }
-      const auto plugin_id = input.value("plugin_id", "");
-      const auto command_id = input.value("command_id", "");
-      if (plugin_id.empty() || command_id.empty())
-      {
-        if (error)
-        {
-          *error = "plugin_id and command_id are required";
-        }
-        return false;
-      }
-
-      return integrations::ResolvePluginCommandInvocation(
-          plugin_id,
-          command_id,
-          input,
-          out,
-          error);
     }
 
     std::vector<std::string> JsonArrayToStrings(const nlohmann::json &value)
@@ -365,42 +335,40 @@ namespace aw
       std::optional<int> error_code = std::nullopt;
       std::optional<std::string> invoke_error = std::nullopt;
 
-      if (capability_id == "builtin.plugin.settings.update")
+      PluginCapabilityInvokeDeps plugin_invoke_deps;
+      plugin_invoke_deps.enforce_policy_subject_decision =
+          [&](const std::string &source_method,
+              const aw::engine::policy::PolicySubjectDescriptor &subject,
+              const nlohmann::json &branch_params,
+              const CapabilityHandlerDeps &branch_deps,
+              CefRefPtr<CefMessageRouterBrowserSide::Callback> branch_callback)
       {
-        integrations::SettingsDescriptor settings_descriptor;
-        std::string settings_err;
-        if (!integrations::ResolvePluginSettingsDescriptor(
-                input.value("plugin_id", std::string()),
-                &settings_descriptor,
-                &settings_err))
-        {
-          error_code = 400;
-          invoke_error = settings_err.empty() ? std::optional<std::string>("plugin settings descriptor not found")
-                                              : std::optional<std::string>(settings_err);
-        }
-        else if (!EnforcePolicySubjectDecision(
-                     "capability.invoke.plugin_settings",
-                     aw::engine::policy::MakePolicySubjectDescriptor(
-                         settings_descriptor,
-                         "settings_write",
-                         input.value("scope", std::string("plugin"))),
-                     params,
-                     deps,
-                     callback))
+        return EnforcePolicySubjectDecision(
+            source_method, subject, branch_params, branch_deps, branch_callback);
+      };
+      plugin_invoke_deps.enforce_policy_decision =
+          [&](const std::string &source_method,
+              const aw::engine::contracts::CapabilityDescriptor &nested_descriptor,
+              const nlohmann::json &branch_params,
+              const CapabilityHandlerDeps &branch_deps,
+              CefRefPtr<CefMessageRouterBrowserSide::Callback> branch_callback)
+      {
+        return EnforcePolicyDecision(
+            source_method, nested_descriptor, branch_params, branch_deps, branch_callback);
+      };
+      const auto plugin_invoke_result =
+          TryHandlePluginCapabilityInvoke(
+              capability_id, input, params, callback, deps, plugin_invoke_deps);
+      if (plugin_invoke_result.handled)
+      {
+        if (plugin_invoke_result.should_return)
         {
           return;
         }
-        else
-        {
-          std::string update_err;
-          ok = UpdatePluginSettingsCapability(input, deps, &result, &update_err);
-          if (!ok)
-          {
-            error_code = 400;
-            invoke_error = update_err.empty() ? std::optional<std::string>("plugin settings update failed")
-                                              : std::optional<std::string>(update_err);
-          }
-        }
+        ok = plugin_invoke_result.ok;
+        result = plugin_invoke_result.result;
+        error_code = plugin_invoke_result.error_code;
+        invoke_error = plugin_invoke_result.invoke_error;
       }
       else if (capability_id == "builtin.ui.settings.update")
       {
@@ -411,184 +379,6 @@ namespace aw
           error_code = 400;
           invoke_error = update_err.empty() ? std::optional<std::string>("ui settings update failed")
                                             : std::optional<std::string>(update_err);
-        }
-      }
-      else if (capability_id == "builtin.plugin.command.invoke")
-      {
-        integrations::CommandDescriptor command_descriptor;
-        std::string command_err;
-        if (!integrations::ResolvePluginCommandDescriptor(
-                input.value("plugin_id", std::string()),
-                input.value("command_id", std::string()),
-                &command_descriptor,
-                &command_err))
-        {
-          error_code = 400;
-          invoke_error = command_err.empty() ? std::optional<std::string>("plugin command descriptor not found")
-                                             : std::optional<std::string>(command_err);
-        }
-        else if (!EnforcePolicySubjectDecision(
-                     "capability.invoke.plugin_command",
-                     aw::engine::policy::MakePolicySubjectDescriptor(command_descriptor),
-                     params,
-                     deps,
-                     callback))
-        {
-          return;
-        }
-        else if (command_descriptor.command_kind == "invoke_capability" &&
-                 !command_descriptor.target_ref.empty())
-        {
-          aw::engine::runtime::CapabilityRegistry nested_registry;
-          aw::engine::contracts::CapabilityDescriptor nested_descriptor;
-          std::string nested_err;
-          if (!ResolveCapabilityDescriptor(command_descriptor.target_ref,
-                                           &nested_registry,
-                                           &nested_descriptor,
-                                           &nested_err))
-          {
-            error_code = 404;
-            invoke_error = nested_err.empty() ? std::optional<std::string>("plugin command target capability not found")
-                                              : std::optional<std::string>(nested_err);
-          }
-          else if (!EnforcePolicyDecision(
-                       "capability.invoke.plugin_command.target",
-                       nested_descriptor,
-                       params,
-                       deps,
-                       callback))
-          {
-            return;
-          }
-        }
-
-        if (!invoke_error.has_value())
-        {
-          std::string invoke_cmd_err;
-          ok = InvokePluginCommandCapability(input, &result, &invoke_cmd_err);
-          if (!ok)
-          {
-            error_code = 400;
-            invoke_error = invoke_cmd_err.empty() ? std::optional<std::string>("plugin command invoke failed")
-                                                  : std::optional<std::string>(invoke_cmd_err);
-          }
-        }
-      }
-      else if (capability_id == "builtin.plugin.context_action.invoke")
-      {
-        integrations::ContextActionDescriptor action_descriptor;
-        std::string action_err;
-        if (!integrations::ResolvePluginContextActionDescriptor(
-                input.value("plugin_id", std::string()),
-                input.value("action_id", std::string()),
-                &action_descriptor,
-                &action_err))
-        {
-          error_code = 400;
-          invoke_error = action_err.empty() ? std::optional<std::string>("plugin context action descriptor not found")
-                                            : std::optional<std::string>(action_err);
-        }
-        else if (!EnforcePolicySubjectDecision(
-                     "capability.invoke.plugin_context_action",
-                     aw::engine::policy::MakePolicySubjectDescriptor(action_descriptor),
-                     params,
-                     deps,
-                     callback))
-        {
-          return;
-        }
-        else
-        {
-          if (!action_descriptor.command_ref.empty())
-          {
-            integrations::CommandDescriptor command_descriptor;
-            std::string command_err;
-            if (!integrations::ResolvePluginCommandDescriptor(
-                    action_descriptor.plugin_id,
-                    action_descriptor.command_ref,
-                    &command_descriptor,
-                    &command_err))
-            {
-              error_code = 400;
-              invoke_error = command_err.empty() ? std::optional<std::string>("plugin context action command not found")
-                                                 : std::optional<std::string>(command_err);
-            }
-            else if (!EnforcePolicySubjectDecision(
-                         "capability.invoke.plugin_context_action.command",
-                         aw::engine::policy::MakePolicySubjectDescriptor(command_descriptor),
-                         params,
-                         deps,
-                         callback))
-            {
-              return;
-            }
-            else if (command_descriptor.command_kind == "invoke_capability" &&
-                     !command_descriptor.target_ref.empty())
-            {
-              aw::engine::runtime::CapabilityRegistry nested_registry;
-              aw::engine::contracts::CapabilityDescriptor nested_descriptor;
-              std::string nested_err;
-              if (!ResolveCapabilityDescriptor(command_descriptor.target_ref,
-                                               &nested_registry,
-                                               &nested_descriptor,
-                                               &nested_err))
-              {
-                error_code = 404;
-                invoke_error = nested_err.empty() ? std::optional<std::string>("plugin context action target capability not found")
-                                                  : std::optional<std::string>(nested_err);
-              }
-              else if (!EnforcePolicyDecision(
-                           "capability.invoke.plugin_context_action.target",
-                           nested_descriptor,
-                           params,
-                           deps,
-                           callback))
-              {
-                return;
-              }
-            }
-          }
-          else if (!action_descriptor.capability_ref.empty())
-          {
-            aw::engine::runtime::CapabilityRegistry nested_registry;
-            aw::engine::contracts::CapabilityDescriptor nested_descriptor;
-            std::string nested_err;
-            if (!ResolveCapabilityDescriptor(action_descriptor.capability_ref,
-                                             &nested_registry,
-                                             &nested_descriptor,
-                                             &nested_err))
-            {
-              error_code = 404;
-              invoke_error = nested_err.empty() ? std::optional<std::string>("plugin context action target capability not found")
-                                                : std::optional<std::string>(nested_err);
-            }
-            else if (!EnforcePolicyDecision(
-                         "capability.invoke.plugin_context_action.target",
-                         nested_descriptor,
-                         params,
-                         deps,
-                         callback))
-            {
-              return;
-            }
-          }
-        }
-
-        if (!invoke_error.has_value())
-        {
-          std::string invoke_action_err;
-          ok = integrations::ResolvePluginContextActionInvocation(
-              input.value("plugin_id", std::string()),
-              input.value("action_id", std::string()),
-              input,
-              &result,
-              &invoke_action_err);
-          if (!ok)
-          {
-            error_code = 400;
-            invoke_error = invoke_action_err.empty() ? std::optional<std::string>("plugin context action invoke failed")
-                                                     : std::optional<std::string>(invoke_action_err);
-          }
         }
       }
       else if (capability_id == "builtin.collab.session.host.start")
