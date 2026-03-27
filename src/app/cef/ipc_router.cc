@@ -1,6 +1,7 @@
 #include "app/cef/ipc_router.h"
 #include "app/cef/ipc_desktop_graph_handler.h"
 #include "app/cef/ipc_env_handler.h"
+#include "app/cef/ipc_infrastructure_envelope.h"
 #include "app/cef/ipc_live_browser_handler.h"
 #include "app/cef/ipc_share_template_handler.h"
 #include "app/cef/ipc_snapshot_handler.h"
@@ -3256,16 +3257,26 @@ namespace aw
         spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, requested_pane_id, requested_tab_id);
       }
 
-      if (method == "ping")
+      const auto correlation_id = OptionalStringParam(params, "correlation_id");
+      const auto trace_id = OptionalStringParam(params, "trace_id");
+
+      if (method == "system.ping")
       {
-        nlohmann::json resp{{"ok", true},
-                            {"version", util::GetAppVersion()},
-                            {"method", method}};
-        callback->Success(resp.dump());
+        const auto response = BuildInfrastructureQueryEnvelopeResponse(
+            "system.ping",
+            "system",
+            nlohmann::json{{"ok", true},
+                           {"version", util::GetAppVersion()},
+                           {"method", "system.ping"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "system"}, {"entity_id", "runtime"}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
 
-      if (method == "app.getBuildInfo")
+      if (method == "system.getBuildInfo")
       {
         auto worker = main_window_->store_worker();
         if (!worker)
@@ -3289,7 +3300,7 @@ namespace aw
             version_value.empty() ? util::GetAppVersion() : version_value;
 
         auto future = worker->Post([appdata_root, ui_root, templates_dir, portable_leakage,
-                                    version_label](store::StoreApi &api)
+                                    version_label, correlation_id, trace_id](store::StoreApi &api)
                                    {
         int schema_version = 0;
         std::string err;
@@ -3325,7 +3336,14 @@ namespace aw
             {"workspace_db", util::GetWorkspaceDbPath().string()},
             {"logs_dir", util::GetLogsDirPath().string()},
         };
-        return OkResponse(resp); });
+        return BuildInfrastructureQueryEnvelopeResponse(
+            "system.getBuildInfo",
+            "system",
+            std::move(resp),
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "build_info"}, {"entity_id", "runtime"}},
+            correlation_id,
+            trace_id); });
         StartAsyncResponse(callback, std::move(future), is_query_canceled, forget_query_cancellation);
         return true;
       }
@@ -3576,7 +3594,7 @@ namespace aw
         return true;
       }
 
-      if (method == "tailLogs")
+      if (method == "diagnostics.tailLogs")
       {
         const int max_lines = params.value("max_lines", 200);
         const auto filter = params.value("filter", "");
@@ -3609,7 +3627,16 @@ namespace aw
           }
         }
 
-        callback->Success(nlohmann::json({{"ok", true}, {"items", items}}).dump());
+        const auto response = BuildInfrastructureQueryEnvelopeResponse(
+            "diagnostics.tailLogs",
+            "diagnostics",
+            nlohmann::json{{"ok", true}, {"items", items}},
+            nlohmann::json{{"max_lines", max_lines},
+                           {"filter", filter.empty() ? nlohmann::json(nullptr) : nlohmann::json(filter)}},
+            nlohmann::json{{"entity_type", "action_log"}, {"entity_id", "global"}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
         return true;
       }
 

@@ -26,6 +26,14 @@ import {
 } from "./lib/nativeBridge";
 import { callDomainCommand } from "./lib/domainCommandContracts";
 import { listEnvironments, listTemplates } from "./lib/domainQueryContracts";
+import {
+  getDiagnosticsSnapshot,
+  getDiagnosticsTailLogs,
+  getRuntimeLiveState,
+  getSystemBuildInfo,
+  listDiagnosticsInteractables,
+  pingSystem,
+} from "./lib/infrastructureQueryContracts";
 import { invokeCapability, queryCapability } from "./lib/capabilityContracts";
 import { callWorldAction, callWorldStateQuery } from "./lib/worldContracts";
 import {
@@ -1400,7 +1408,7 @@ export function App() {
   useEffect(() => {
     (async () => {
       try {
-        const resp = await nativeCall<{ ok: boolean; version?: string }>("ping");
+        const resp = await pingSystem<{ ok: boolean; version?: string }>();
         setNativeStatus(resp.ok ? `connected (native ${resp.version ?? "?"})` : "not ok");
       } catch (e) {
         setNativeStatus(`native unavailable: ${(e as Error).message}`);
@@ -2173,7 +2181,7 @@ export function App() {
     let alive = true;
     const tick = async () => {
       try {
-        const r = await nativeCall("tailLogs", { max_lines: 200, filter: logFilter });
+        const r = await getDiagnosticsTailLogs({ max_lines: 200, filter: logFilter });
         if (alive) setLogsJson(JSON.stringify(r, null, 2));
       } catch (e) {
         if (alive) setLogsJson(`tailLogs failed: ${(e as Error).message}`);
@@ -2645,7 +2653,7 @@ export function App() {
     try {
       const [graphResp, liveResp] = await Promise.all([
         callWorldStateQuery<VNextStateResponse>(),
-        nativeCall<LiveStateResponse>("live.getState").catch(() => ({ ok: true, states: [] })),
+        getRuntimeLiveState<LiveStateResponse>().catch(() => ({ ok: true, states: [] })),
       ]);
       const graphState = graphResp;
       if (!graphState.ok) throw new Error("Failed to load workbench state.");
@@ -6536,7 +6544,7 @@ export function App() {
                         >
                           <button
                             onClick={async () => {
-                              const r = await nativeCall("getSnapshot");
+                              const r = await getDiagnosticsSnapshot();
                               setSnapshotJson(JSON.stringify(r, null, 2));
                             }}
                           >
@@ -6544,7 +6552,7 @@ export function App() {
                           </button>
                           <button
                             onClick={async () => {
-                              const r = await nativeCall("listInteractables");
+                              const r = await listDiagnosticsInteractables();
                               setInteractablesJson(JSON.stringify(r, null, 2));
                             }}
                           >
@@ -6579,7 +6587,7 @@ export function App() {
     setBuildInfoLoading(true);
     setBuildInfoError("");
     try {
-      const resp = await nativeCall<BuildInfoResponse>("app.getBuildInfo");
+      const resp = await getSystemBuildInfo<BuildInfoResponse>();
       setBuildInfo(resp);
     } catch (e) {
       setBuildInfoError((e as Error).message);
@@ -7004,7 +7012,7 @@ export function App() {
     // Best-effort diagnostics that work even when DevTools is gated.
     let tail: any = null;
     try {
-      tail = await nativeCall<any>("tailLogs", {
+      tail = await getDiagnosticsTailLogs<any>({
         max_lines: 250,
         filter:
           kind === "freeze" ? "Freeze" : kind === "reindex" ? "Reindex" : "OfflineCache"

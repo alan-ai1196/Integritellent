@@ -88,6 +88,19 @@ The following remain explicit workspace-domain queries instead of capability ids
 
 These remain first-class workspace-domain query names, but they travel through the shared query plane and return `QueryEnvelope` responses with shared correlation/context/target/meta fields.
 
+## Infrastructure Query Surfaces
+
+The following remain explicit infrastructure-scoped queries instead of capability ids:
+
+- `system.ping`
+- `system.getBuildInfo`
+- `runtime.getLiveState`
+- `diagnostics.tailLogs`
+- `diagnostics.getSnapshot`
+- `diagnostics.listInteractables`
+
+These stay out of the capability plane, but they still travel through the shared query plane and return `QueryEnvelope` responses with shared correlation/context/target/meta fields. Their envelope `meta.infra_scope` declares the scoped surface (`system`, `runtime`, or `diagnostics`).
+
 ## Agent surfaces retained
 
 No direct `agent.*` execution entrypoints remain in the active runtime contract summary.

@@ -1,4 +1,5 @@
 #include "app/cef/ipc_live_browser_handler.h"
+#include "app/cef/ipc_infrastructure_envelope.h"
 #include "app/cef/ipc_handler_support.h"
 
 #include <algorithm>
@@ -14,7 +15,9 @@
 #include <vector>
 
 #include "app/win/main_window.h"
+#include "audit/action_log.h"
 #include "bridge/snapshot.h"
+#include "contracts/envelope.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
@@ -187,6 +190,8 @@ namespace aw
   {
     auto *main_window = deps.main_window;
     CleanupDetachBlocks(Clock::now());
+    const auto correlation_id = OptionalStringParam(params, "correlation_id");
+    const auto trace_id = OptionalStringParam(params, "trace_id");
 
     if (method == "openUrl")
     {
@@ -201,11 +206,11 @@ namespace aw
       return true;
     }
 
-    if (method == "live.getState")
+    if (method == "runtime.getLiveState")
     {
       if (!main_window || !main_window->live_manager())
       {
-        callback->Failure(500, "live.getState: live manager unavailable");
+        callback->Failure(500, "runtime.getLiveState: live manager unavailable");
         return true;
       }
       nlohmann::json resp;
@@ -216,7 +221,7 @@ namespace aw
         const auto state = main_window->live_manager()->GetState(pane_id);
         if (!state)
         {
-          callback->Failure(404, "live.getState: pane not attached");
+          callback->Failure(404, "runtime.getLiveState: pane not attached");
           return true;
         }
         resp["state"] = LivePaneStateToJson(*state);
@@ -230,7 +235,16 @@ namespace aw
           resp["states"].push_back(LivePaneStateToJson(state));
         }
       }
-      callback->Success(resp.dump());
+      const auto response = BuildInfrastructureQueryEnvelopeResponse(
+          "runtime.getLiveState",
+          "runtime",
+          std::move(resp),
+          nlohmann::json::object(),
+          nlohmann::json{{"entity_type", "live_runtime"},
+                         {"entity_id", pane_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(pane_id)}},
+          correlation_id,
+          trace_id);
+      callback->Success(response.payload.c_str());
       return true;
     }
 
@@ -565,7 +579,7 @@ namespace aw
       return true;
     }
 
-    if (method == "getSnapshot" || method == "listInteractables")
+    if (method == "diagnostics.getSnapshot" || method == "diagnostics.listInteractables")
     {
       const auto pane_id = SelectLivePaneId(main_window, params);
       const auto web = GetLiveBrowser(main_window, pane_id);
@@ -589,8 +603,8 @@ namespace aw
 
       devtools->Execute(
           "Accessibility.getFullAXTree", nlohmann::json::object(),
-          [callback, method, current_url, title](bool ok, const nlohmann::json &payload,
-                                                 const std::string &error)
+          [callback, method, current_url, title, pane_id, correlation_id, trace_id](
+              bool ok, const nlohmann::json &payload, const std::string &error)
           {
             if (!ok)
             {
@@ -605,7 +619,7 @@ namespace aw
             resp["origin"] = snapshot.origin;
             resp["title"] = snapshot.title;
             resp["ax_tree_hash"] = snapshot.ax_tree_hash;
-            if (method == "listInteractables")
+            if (method == "diagnostics.listInteractables")
             {
               resp["interactables"] = snapshot.interactables;
             }
@@ -613,7 +627,16 @@ namespace aw
             {
               resp["snapshot"] = snapshot;
             }
-            callback->Success(resp.dump());
+            const auto response = BuildInfrastructureQueryEnvelopeResponse(
+                method,
+                "diagnostics",
+                std::move(resp),
+                nlohmann::json{{"pane_id", pane_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(pane_id)}},
+                nlohmann::json{{"entity_type", "live_pane"},
+                               {"entity_id", pane_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(pane_id)}},
+                correlation_id,
+                trace_id);
+            callback->Success(response.payload.c_str());
           });
       return true;
     }

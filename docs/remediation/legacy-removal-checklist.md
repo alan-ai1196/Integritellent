@@ -36,7 +36,13 @@ This checklist tracks all architecture residue that conflicts with the current a
   - [x] `workspace.createChildBlock`
   - [x] `workspace.moveChildBlock`
   - [x] `workspace.updateBlock`
-  - [x] `workspace.deleteBlock`
+- [x] `workspace.deleteBlock`
+- [x] `ping`
+- [x] `app.getBuildInfo`
+- [x] `tailLogs`
+- [x] `live.getState`
+- [x] `getSnapshot`
+- [x] `listInteractables`
   - [x] `plugin.getSettings`
 - [x] `plugin.setSettings`
 - [x] `plugin.settings.get`

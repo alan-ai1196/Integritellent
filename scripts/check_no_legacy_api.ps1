@@ -4,12 +4,14 @@ param(
   [switch]$EnforceCapabilityClientPaths,
   [switch]$EnforceDomainCommandClientPaths,
   [switch]$EnforceDomainQueryClientPaths,
+  [switch]$EnforceInfrastructureQueryClientPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryCapabilityClientPaths,
   [switch]$InventoryDomainCommandClientPaths,
   [switch]$InventoryDomainQueryClientPaths,
+  [switch]$InventoryInfrastructureQueryClientPaths,
   [switch]$InventoryWorkspaceDomainQueryClientPaths,
   [string]$ReportPath = ""
 )
@@ -182,6 +184,16 @@ $gatePatterns = @(
   '"workspace\.reindex"',
   '"share\.exportTemplate"',
   '"share\.importTemplate"',
+  '\bmethod == "ping"',
+  'nativeCall\([^\r\n]*"ping"',
+  '"app\.getBuildInfo"',
+  '\bmethod == "tailLogs"',
+  'nativeCall\([^\r\n]*"tailLogs"',
+  '"live\.getState"',
+  '\bmethod == "getSnapshot"',
+  'nativeCall\([^\r\n]*"getSnapshot"',
+  '\bmethod == "listInteractables"',
+  'nativeCall\([^\r\n]*"listInteractables"',
   '"workspace\.createChildBlock"',
   '"workspace\.moveChildBlock"',
   '"workspace\.updateBlock"',
@@ -316,6 +328,22 @@ $domainQueryBypassExcludeRegexes = @(
 )
 $domainQueryBypassExcludeGlobs = @(
   "!apps/ui/src/lib/domainQueryContracts.ts"
+)
+
+$infrastructureQueryBypassPatterns = @(
+  'nativeCall[^\r\n]*"system\.ping"',
+  'nativeCall[^\r\n]*"system\.getBuildInfo"',
+  'nativeCall[^\r\n]*"runtime\.getLiveState"',
+  'nativeCall[^\r\n]*"diagnostics\.tailLogs"',
+  'nativeCall[^\r\n]*"diagnostics\.getSnapshot"',
+  'nativeCall[^\r\n]*"diagnostics\.listInteractables"'
+)
+$infrastructureQueryBypassRoots = @("apps/ui/src")
+$infrastructureQueryBypassExcludeRegexes = @(
+  '/apps/ui/src/lib/infrastructureQueryContracts\.ts$'
+)
+$infrastructureQueryBypassExcludeGlobs = @(
+  "!apps/ui/src/lib/infrastructureQueryContracts.ts"
 )
 
 $workspaceDomainQueryBypassPatterns = @(
@@ -591,6 +619,58 @@ if ($EnforceDomainQueryClientPaths) {
   }
 
   Write-Host "Domain query client-path gate passed."
+  exit 0
+}
+
+if ($InventoryInfrastructureQueryClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $infrastructureQueryBypassPatterns `
+    -PathRoots $infrastructureQueryBypassRoots `
+    -ExcludeRegexes $infrastructureQueryBypassExcludeRegexes `
+    -ExtraRgGlobs $infrastructureQueryBypassExcludeGlobs
+  $reportLines = @()
+  $reportLines += "infrastructure_query_client_bypass_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Direct infrastructure query client bypasses still exist in apps/ui/src."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Infrastructure query client bypass inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceInfrastructureQueryClientPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $infrastructureQueryBypassPatterns `
+    -PathRoots $infrastructureQueryBypassRoots `
+    -ExcludeRegexes $infrastructureQueryBypassExcludeRegexes `
+    -ExtraRgGlobs $infrastructureQueryBypassExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Direct infrastructure query client bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Infrastructure query client-path gate failed. Route explicit system/runtime/diagnostics queries through apps/ui/src/lib/infrastructureQueryContracts.ts."
+  }
+
+  Write-Host "Infrastructure query client-path gate passed."
   exit 0
 }
 

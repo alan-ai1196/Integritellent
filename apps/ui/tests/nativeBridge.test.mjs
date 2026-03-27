@@ -72,8 +72,8 @@ test("nativeCall forwards method and params to nativeBridge.call", async () => {
     clearTimeout: globalThis.clearTimeout,
   });
 
-  const result = await nativeCall("ping", { value: 42 });
+  const result = await nativeCall("system.ping", { value: 42 });
 
-  assert.deepEqual(invocations, [{ method: "ping", params: { value: 42 } }]);
+  assert.deepEqual(invocations, [{ method: "system.ping", params: { value: 42 } }]);
   assert.deepEqual(result, { ok: true, echoed: { value: 42 } });
 });
