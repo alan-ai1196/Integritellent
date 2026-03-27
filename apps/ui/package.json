@@ -8,7 +8,7 @@
     "prebuild": "node scripts/check-no-shadow-entry.js",
     "build": "tsc -p tsconfig.json && vite build",
     "preview": "vite preview",
-    "test:native-bridge": "node --test --experimental-strip-types --experimental-specifier-resolution=node tests/nativeBridge.test.mjs tests/nativeUiMessages.test.mjs tests/worldContracts.test.mjs tests/worldActionContracts.test.mjs tests/capabilityContracts.test.mjs tests/workspaceQueryContracts.test.mjs tests/domainCommandContracts.test.mjs tests/domainQueryContracts.test.mjs tests/infrastructureQueryContracts.test.mjs tests/infrastructureCommandContracts.test.mjs tests/liveRuntimeContracts.test.mjs",
+    "test:native-bridge": "node --test --experimental-strip-types --experimental-specifier-resolution=node tests/nativeBridge.test.mjs tests/nativeUiMessages.test.mjs tests/worldContracts.test.mjs tests/worldActionContracts.test.mjs tests/capabilityContracts.test.mjs tests/pluginCapabilityContracts.test.mjs tests/workspaceQueryContracts.test.mjs tests/domainCommandContracts.test.mjs tests/domainQueryContracts.test.mjs tests/infrastructureQueryContracts.test.mjs tests/infrastructureCommandContracts.test.mjs tests/liveRuntimeContracts.test.mjs",
     "test:url-actions": "node --test --experimental-strip-types tests/urlOpenActions.test.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test:url-routing": "node --test --experimental-strip-types tests/paneUrl.test.ts",

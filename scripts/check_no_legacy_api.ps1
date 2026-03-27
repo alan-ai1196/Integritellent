@@ -2,6 +2,7 @@ param(
   [switch]$EnforceDesktopWritePaths,
   [switch]$EnforceWorldEnvelopeClientPaths,
   [switch]$EnforceWorldActionHelperPaths,
+  [switch]$EnforcePluginCapabilityHelperPaths,
   [switch]$EnforceCapabilityClientPaths,
   [switch]$EnforceDomainCommandClientPaths,
   [switch]$EnforceDomainCommandHelperPaths,
@@ -13,6 +14,7 @@ param(
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryWorldActionHelperPaths,
+  [switch]$InventoryPluginCapabilityHelperPaths,
   [switch]$InventoryCapabilityClientPaths,
   [switch]$InventoryDomainCommandClientPaths,
   [switch]$InventoryDomainCommandHelperPaths,
@@ -308,6 +310,19 @@ $worldActionHelperExcludeGlobs = @(
   "!apps/ui/src/lib/worldActionContracts.ts"
 )
 
+$pluginCapabilityHelperPatterns = @(
+  '"builtin\.plugin\.registry\.query"',
+  '"builtin\.plugin\.settings\.update"',
+  '"builtin\.plugin\.command\.invoke"'
+)
+$pluginCapabilityHelperRoots = @("apps/ui/src")
+$pluginCapabilityHelperExcludeRegexes = @(
+  '/apps/ui/src/lib/pluginCapabilityContracts\.ts$'
+)
+$pluginCapabilityHelperExcludeGlobs = @(
+  "!apps/ui/src/lib/pluginCapabilityContracts.ts"
+)
+
 $capabilityClientBypassPatterns = @(
   '"capability\.invoke"',
   '"capability\.query"',
@@ -590,6 +605,58 @@ if ($EnforceWorldActionHelperPaths) {
   }
 
   Write-Host "World action helper gate passed."
+  exit 0
+}
+
+if ($InventoryPluginCapabilityHelperPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $pluginCapabilityHelperPatterns `
+    -PathRoots $pluginCapabilityHelperRoots `
+    -ExcludeRegexes $pluginCapabilityHelperExcludeRegexes `
+    -ExtraRgGlobs $pluginCapabilityHelperExcludeGlobs
+  $reportLines = @()
+  $reportLines += "plugin_capability_helper_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Plugin builtin capability ids still exist outside the dedicated helper."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Plugin capability helper inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforcePluginCapabilityHelperPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $pluginCapabilityHelperPatterns `
+    -PathRoots $pluginCapabilityHelperRoots `
+    -ExcludeRegexes $pluginCapabilityHelperExcludeRegexes `
+    -ExtraRgGlobs $pluginCapabilityHelperExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Plugin capability helper bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Plugin capability helper gate failed. Route builtin plugin capability ids through apps/ui/src/lib/pluginCapabilityContracts.ts."
+  }
+
+  Write-Host "Plugin capability helper gate passed."
   exit 0
 }
 

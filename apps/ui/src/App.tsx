@@ -81,7 +81,12 @@ import {
   listDiagnosticsInteractables,
   pingSystem,
 } from "./lib/infrastructureQueryContracts";
-import { invokeCapability, queryCapability } from "./lib/capabilityContracts";
+import { invokeCapability } from "./lib/capabilityContracts";
+import {
+  invokePluginCommandCapability,
+  queryPluginRegistry,
+  updatePluginSettingsCapability,
+} from "./lib/pluginCapabilityContracts";
 import { callWorldStateQuery } from "./lib/worldContracts";
 import {
   createWorldPaneNode,
@@ -1472,7 +1477,7 @@ export function App() {
 
   async function loadPluginRegistry() {
     try {
-      const resp = await queryCapability<PluginListResponse>("builtin.plugin.registry.query");
+      const resp = await queryPluginRegistry<PluginListResponse>();
       const rows = Array.isArray(resp.plugins) ? resp.plugins : [];
       setPlugins(rows);
       const nextSettings: Record<string, Record<string, any>> = {};
@@ -1503,15 +1508,9 @@ export function App() {
       }
     }));
     try {
-      const resp = await invokeCapability<PluginSettingsResponse>(
-        "builtin.plugin.settings.update",
-        {
-          plugin_id: pluginId,
-          values: {
-            [key]: value
-          }
-        }
-      );
+      const resp = await updatePluginSettingsCapability<PluginSettingsResponse>(pluginId, {
+        [key]: value
+      });
       if (resp.values && typeof resp.values === "object") {
         setPluginSettingsById((current) => ({
           ...current,
@@ -1552,16 +1551,11 @@ export function App() {
     const commandId = item.command_ref ?? item.command_id ?? "";
     if (commandId) {
       try {
-        resolved = await invokeCapability<{
+        resolved = await invokePluginCommandCapability<{
           action?: string;
           target_url?: string;
           title?: string;
-        }>("builtin.plugin.command.invoke", {
-          plugin_id: pluginId,
-          command_id: commandId,
-          pane_id: pane?.pane_id ?? null,
-          tab_id: pane?.tab_id ?? null,
-        });
+        }>(pluginId, commandId, pane?.pane_id ?? null, pane?.tab_id ?? null);
       } catch (e) {
         setDockNotice((e as Error).message);
         return;
