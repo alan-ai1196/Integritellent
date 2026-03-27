@@ -159,6 +159,12 @@ add_executable(Integritellent WIN32
   engine/policy/policy_subject_descriptor.h
   engine/runtime/capability_registry.cc
   engine/runtime/capability_registry.h
+  engine/runtime/command_registry.cc
+  engine/runtime/command_registry.h
+  engine/runtime/context_action_registry.cc
+  engine/runtime/context_action_registry.h
+  engine/runtime/settings_registry.cc
+  engine/runtime/settings_registry.h
   src/app/main.cc
   src/app/offline_cache_manager.cc
   src/app/offline_cache_manager.h
@@ -303,6 +309,12 @@ add_executable(IntegritellentRunner
   engine/policy/policy_subject_descriptor.h
   engine/runtime/capability_registry.cc
   engine/runtime/capability_registry.h
+  engine/runtime/command_registry.cc
+  engine/runtime/command_registry.h
+  engine/runtime/context_action_registry.cc
+  engine/runtime/context_action_registry.h
+  engine/runtime/settings_registry.cc
+  engine/runtime/settings_registry.h
   src/runner/main.cc
   src/app/cef/scheme_handler.cc
   src/app/operation_manager.cc

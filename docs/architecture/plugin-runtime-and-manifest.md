@@ -93,12 +93,13 @@ Plugin Runtime 至少负责：
 
 1. 发现与加载插件
 2. 校验 manifest
-3. 注册插件声明的命令、页面、设置与能力
-4. 将插件能力接入 Capability Plane
-5. 处理插件生命周期
-6. 执行 plugin policy checks
-7. 把插件调用纳入 Audit
-8. 把插件产生的数据纳入 Storage Governance
+3. 将 raw manifest 规范化成 commands / context actions / settings / capabilities 的正式 descriptors
+4. 注册插件声明的命令、页面、设置与能力
+5. 将插件能力接入 Capability Plane
+6. 处理插件生命周期
+7. 执行 plugin policy checks
+8. 把插件调用纳入 Audit
+9. 把插件产生的数据纳入 Storage Governance
 
 Plugin Runtime 不应负责：
 - 自行重定义世界模型
@@ -217,6 +218,9 @@ Manifest schema 版本，而不是插件本身版本。
 - Audit 记录
 - Policy 检查
 
+在 runtime 中，command 会规范化成正式 `CommandDescriptor`，
+再投影成 `PolicySubjectDescriptor(subject_kind=command)`。
+
 ---
 
 ## 10. Panes
@@ -288,6 +292,9 @@ Manifest schema 版本，而不是插件本身版本。
 
 这些动作本质上仍应映射回 Command / Capability，而不是独立成为另一套私有执行路径。
 
+在 runtime 中，context action 会规范化成正式 `ContextActionDescriptor`，
+再投影成 `PolicySubjectDescriptor(subject_kind=context_action)`。
+
 ---
 
 ## 13. Capabilities
@@ -313,6 +320,9 @@ Manifest schema 版本，而不是插件本身版本。
 - `agent_tool_hints`
 
 插件 capability 进入系统后，应统一进入 Capability Registry，而不是隐藏在插件内部。
+
+Capability 本体继续使用 `CapabilityDescriptor`，
+它与 command / context action / settings 这些非-capability surface 分层存在。
 
 ---
 
@@ -405,6 +415,9 @@ Storage Profile 至少要能映射到系统分类，例如：
 - `temp_cache`
 - `artifact_generation`
 - `audit_logs`
+
+对于非-capability surface，storage 约束同样会在 normalized descriptor 中保留，
+供 `PolicySubjectDescriptor` 与 `PolicyDecision` 使用。
 
 ---
 

@@ -167,6 +167,20 @@ Invocation 表示一次能力调用。
 
 ---
 
+### 4.4.1 Non-Capability Surface Descriptors
+
+Capability Plane 中并非所有 surface 都是 capability 本体。
+
+以下 surface 使用各自的正式 descriptor，而不是伪装成 capability：
+
+- `CommandDescriptor`
+- `ContextActionDescriptor`
+- `SettingsDescriptor`
+
+这些 surface 在进入策略层前，会统一投影成 `PolicySubjectDescriptor`。
+
+---
+
 ### 4.5 Capability Registry
 Registry 是能力注册表。
 

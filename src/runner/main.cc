@@ -4591,6 +4591,21 @@ namespace aw::runner
       {
         fail(err.empty() ? "LoadPluginManifests failed" : err);
       }
+      aw::engine::runtime::CommandRegistry command_registry;
+      if (!aw::integrations::LoadCommandRegistry(&command_registry, &err))
+      {
+        fail(err.empty() ? "LoadCommandRegistry failed" : err);
+      }
+      aw::engine::runtime::ContextActionRegistry context_action_registry;
+      if (!aw::integrations::LoadContextActionRegistry(&context_action_registry, &err))
+      {
+        fail(err.empty() ? "LoadContextActionRegistry failed" : err);
+      }
+      aw::engine::runtime::SettingsRegistry settings_registry;
+      if (!aw::integrations::LoadSettingsRegistry(&settings_registry, &err))
+      {
+        fail(err.empty() ? "LoadSettingsRegistry failed" : err);
+      }
       if (manifests.empty())
       {
         fail("no plugin manifests loaded");
@@ -4691,9 +4706,27 @@ namespace aw::runner
       {
         fail("sample settings normalization mismatch");
       }
+      const auto sample_command_registry = command_registry.Find(sample->plugin_id, sample_command.command_id);
+      if (!sample_command_registry || sample_command_registry->command_kind != sample_command.command_kind)
+      {
+        fail("sample command registry lookup mismatch");
+      }
+      const auto sample_action_registry = context_action_registry.Find(sample->plugin_id, sample_action.action_id);
+      if (!sample_action_registry || sample_action_registry->surface != sample_action.surface)
+      {
+        fail("sample context action registry lookup mismatch");
+      }
+      const auto sample_settings_registry = settings_registry.Find(sample->plugin_id);
+      if (!sample_settings_registry || sample_settings_registry->settings_id != sample->settings.settings_id)
+      {
+        fail("sample settings registry lookup mismatch");
+      }
       lines.push_back("sample_command_kind=" + sample_command.command_kind);
       lines.push_back("sample_context_action_surface=" + sample_action.surface);
       lines.push_back("sample_settings_audit_write=" + sample->settings.audit_level_write);
+      lines.push_back("command_registry_lookup=ok");
+      lines.push_back("context_action_registry_lookup=ok");
+      lines.push_back("settings_registry_lookup=ok");
 
       const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
       if (!defaults.is_object())

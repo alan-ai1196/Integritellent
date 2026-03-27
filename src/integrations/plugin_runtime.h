@@ -8,6 +8,9 @@
 
 #include "contracts/plugin_manifest.h"
 #include "runtime/capability_registry.h"
+#include "runtime/command_registry.h"
+#include "runtime/context_action_registry.h"
+#include "runtime/settings_registry.h"
 #include "nlohmann/json.hpp"
 
 namespace aw::integrations
@@ -29,6 +32,12 @@ namespace aw::integrations
                                   std::string *error);
   bool LoadCapabilityRegistry(engine::runtime::CapabilityRegistry *out,
                               std::string *error);
+  bool LoadCommandRegistry(engine::runtime::CommandRegistry *out,
+                           std::string *error);
+  bool LoadContextActionRegistry(engine::runtime::ContextActionRegistry *out,
+                                 std::string *error);
+  bool LoadSettingsRegistry(engine::runtime::SettingsRegistry *out,
+                            std::string *error);
   bool ResolvePluginDeclaredPermissions(const std::string &plugin_id,
                                         std::vector<std::string> *out,
                                         std::string *error);

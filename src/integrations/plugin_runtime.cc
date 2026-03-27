@@ -1378,6 +1378,39 @@ namespace aw::integrations
     return engine::runtime::BuildCapabilityRegistry(manifests, out, error);
   }
 
+  bool LoadCommandRegistry(engine::runtime::CommandRegistry *out,
+                           std::string *error)
+  {
+    std::vector<PluginManifest> manifests;
+    if (!LoadPluginManifests(&manifests, error))
+    {
+      return false;
+    }
+    return engine::runtime::BuildCommandRegistry(manifests, out, error);
+  }
+
+  bool LoadContextActionRegistry(engine::runtime::ContextActionRegistry *out,
+                                 std::string *error)
+  {
+    std::vector<PluginManifest> manifests;
+    if (!LoadPluginManifests(&manifests, error))
+    {
+      return false;
+    }
+    return engine::runtime::BuildContextActionRegistry(manifests, out, error);
+  }
+
+  bool LoadSettingsRegistry(engine::runtime::SettingsRegistry *out,
+                            std::string *error)
+  {
+    std::vector<PluginManifest> manifests;
+    if (!LoadPluginManifests(&manifests, error))
+    {
+      return false;
+    }
+    return engine::runtime::BuildSettingsRegistry(manifests, out, error);
+  }
+
   bool ResolvePluginDeclaredPermissions(const std::string &plugin_id,
                                         std::vector<std::string> *out,
                                         std::string *error)
@@ -1424,28 +1457,13 @@ namespace aw::integrations
       }
       return false;
     }
-    std::vector<PluginManifest> manifests;
-    if (!LoadPluginManifests(&manifests, error))
+    engine::runtime::CommandRegistry registry;
+    if (!LoadCommandRegistry(&registry, error))
     {
       return false;
     }
-    const auto plugin_it = std::find_if(
-        manifests.begin(), manifests.end(),
-        [&](const PluginManifest &manifest)
-        { return manifest.plugin_id == plugin_id; });
-    if (plugin_it == manifests.end())
-    {
-      if (error)
-      {
-        *error = "plugin not found";
-      }
-      return false;
-    }
-    const auto command_it = std::find_if(
-        plugin_it->commands.begin(), plugin_it->commands.end(),
-        [&](const CommandDescriptor &command)
-        { return command.command_id == command_id; });
-    if (command_it == plugin_it->commands.end())
+    const auto found = registry.Find(plugin_id, command_id);
+    if (!found)
     {
       if (error)
       {
@@ -1453,7 +1471,7 @@ namespace aw::integrations
       }
       return false;
     }
-    *out = *command_it;
+    *out = *found;
     return true;
   }
 
@@ -1470,28 +1488,13 @@ namespace aw::integrations
       }
       return false;
     }
-    std::vector<PluginManifest> manifests;
-    if (!LoadPluginManifests(&manifests, error))
+    engine::runtime::ContextActionRegistry registry;
+    if (!LoadContextActionRegistry(&registry, error))
     {
       return false;
     }
-    const auto plugin_it = std::find_if(
-        manifests.begin(), manifests.end(),
-        [&](const PluginManifest &manifest)
-        { return manifest.plugin_id == plugin_id; });
-    if (plugin_it == manifests.end())
-    {
-      if (error)
-      {
-        *error = "plugin not found";
-      }
-      return false;
-    }
-    const auto action_it = std::find_if(
-        plugin_it->context_actions.begin(), plugin_it->context_actions.end(),
-        [&](const ContextActionDescriptor &action)
-        { return action.action_id == action_id; });
-    if (action_it == plugin_it->context_actions.end())
+    const auto found = registry.Find(plugin_id, action_id);
+    if (!found)
     {
       if (error)
       {
@@ -1499,7 +1502,7 @@ namespace aw::integrations
       }
       return false;
     }
-    *out = *action_it;
+    *out = *found;
     return true;
   }
 
@@ -1515,16 +1518,13 @@ namespace aw::integrations
       }
       return false;
     }
-    std::vector<PluginManifest> manifests;
-    if (!LoadPluginManifests(&manifests, error))
+    engine::runtime::SettingsRegistry registry;
+    if (!LoadSettingsRegistry(&registry, error))
     {
       return false;
     }
-    const auto plugin_it = std::find_if(
-        manifests.begin(), manifests.end(),
-        [&](const PluginManifest &manifest)
-        { return manifest.plugin_id == plugin_id; });
-    if (plugin_it == manifests.end())
+    const auto found = registry.Find(plugin_id);
+    if (!found)
     {
       if (error)
       {
@@ -1532,7 +1532,7 @@ namespace aw::integrations
       }
       return false;
     }
-    *out = plugin_it->settings;
+    *out = *found;
     return true;
   }
 
@@ -1572,8 +1572,23 @@ namespace aw::integrations
       return false;
     }
 
+    engine::runtime::SettingsRegistry settings_registry;
+    if (!LoadSettingsRegistry(&settings_registry, error))
+    {
+      return false;
+    }
+    const auto settings_descriptor = settings_registry.Find(plugin_id);
+    if (!settings_descriptor)
+    {
+      if (error)
+      {
+        *error = "plugin not found";
+      }
+      return false;
+    }
+
     std::vector<PluginManifest> manifests;
-    if (!LoadPluginManifests(&manifests, error))
+    if (!LoadPluginRegistrySnapshot(&manifests, error))
     {
       return false;
     }
@@ -1596,8 +1611,8 @@ namespace aw::integrations
                       : integrations::BuildPluginDefaultSettings(*plugin_it);
     for (auto it = values.begin(); it != values.end(); ++it)
     {
-      const auto schema_it = plugin_it->settings.fields.find(it.key());
-      if (schema_it == plugin_it->settings.fields.end())
+        const auto schema_it = settings_descriptor->fields.find(it.key());
+        if (schema_it == settings_descriptor->fields.end())
       {
         if (error)
         {
@@ -1618,7 +1633,7 @@ namespace aw::integrations
     merged = integrations::NormalizePluginSettings(*plugin_it, merged);
 
     settings["plugin_settings"][plugin_it->plugin_id] = nlohmann::json{
-        {"schema_version", plugin_it->settings.schema_version},
+        {"schema_version", settings_descriptor->schema_version},
         {"values", merged},
     };
     std::string write_err;
@@ -1633,7 +1648,7 @@ namespace aw::integrations
 
     *out = nlohmann::json{
         {"plugin_id", plugin_it->plugin_id},
-        {"schema_version", plugin_it->settings.schema_version},
+        {"schema_version", settings_descriptor->schema_version},
         {"values", merged},
     };
     return true;
@@ -1662,38 +1677,12 @@ namespace aw::integrations
       return false;
     }
 
-    std::vector<PluginManifest> manifests;
-    if (!LoadPluginManifests(&manifests, error))
+    CommandDescriptor command_descriptor;
+    if (!ResolvePluginCommandDescriptor(plugin_id, command_id, &command_descriptor, error))
     {
       return false;
     }
-    const auto plugin_it = std::find_if(
-        manifests.begin(), manifests.end(),
-        [&](const PluginManifest &manifest)
-        { return manifest.plugin_id == plugin_id; });
-    if (plugin_it == manifests.end())
-    {
-      if (error)
-      {
-        *error = "plugin not found";
-      }
-      return false;
-    }
-
-    const auto command_it = std::find_if(
-        plugin_it->commands.begin(), plugin_it->commands.end(),
-        [&](const CommandDescriptor &command)
-        { return command.command_id == command_id; });
-    if (command_it == plugin_it->commands.end())
-    {
-      if (error)
-      {
-        *error = "plugin command not found";
-      }
-      return false;
-    }
-
-    auto target_url = command_it->target_url;
+    auto target_url = command_descriptor.target_url;
     if (input.is_object() && input.contains("pane_id") && input.at("pane_id").is_string())
     {
       const auto encoded = input.at("pane_id").get<std::string>();
@@ -1715,15 +1704,15 @@ namespace aw::integrations
       }
     }
 
-    *out = nlohmann::json{
-        {"plugin_id", plugin_it->plugin_id},
-        {"command_id", command_it->command_id},
-        {"title", command_it->title},
-        {"action", command_it->action},
+        *out = nlohmann::json{
+        {"plugin_id", command_descriptor.plugin_id},
+        {"command_id", command_descriptor.command_id},
+        {"title", command_descriptor.title},
+        {"action", command_descriptor.action},
         {"target_url", target_url},
-        {"required_permissions", command_it->required_permissions},
-        {"audit_level", command_it->audit_level},
-    };
+        {"required_permissions", command_descriptor.required_permissions},
+        {"audit_level", command_descriptor.audit_level},
+      };
     return true;
   }
 
