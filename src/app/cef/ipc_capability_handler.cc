@@ -687,26 +687,48 @@ namespace aw
       return context;
     }
 
-    bool EnforcePolicySubjectDecision(const std::string &source_method,
-                                      const aw::engine::policy::PolicySubjectDescriptor &subject,
-                                      const nlohmann::json &params,
-                                      const CapabilityHandlerDeps &deps,
-                                      CefRefPtr<CefMessageRouterBrowserSide::Callback> callback)
+    bool TryEvaluatePolicySubject(const aw::engine::policy::PolicySubjectDescriptor &subject,
+                                  const nlohmann::json &params,
+                                  const CapabilityHandlerDeps &deps,
+                                  aw::engine::policy::PolicyDecision *out,
+                                  std::string *error)
     {
-      std::string context_err;
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "policy decision output is null";
+        }
+        return false;
+      }
       auto context = BuildPolicyRuntimeContext(
           subject.provider_kind,
           subject.provider_id,
           params,
           subject.storage_profile,
           deps,
-          &context_err);
-      if (!context_err.empty())
+          error);
+      if (error && !error->empty())
       {
-        callback->Failure(500, context_err.c_str());
         return false;
       }
-      const auto decision = aw::engine::policy::EvaluatePolicyDecision(subject, context);
+      *out = aw::engine::policy::EvaluatePolicyDecision(subject, context);
+      return true;
+    }
+
+    bool EnforcePolicySubjectDecision(const std::string &source_method,
+                                      const aw::engine::policy::PolicySubjectDescriptor &subject,
+                                      const nlohmann::json &params,
+                                      const CapabilityHandlerDeps &deps,
+                                      CefRefPtr<CefMessageRouterBrowserSide::Callback> callback)
+    {
+      std::string decision_err;
+      aw::engine::policy::PolicyDecision decision;
+      if (!TryEvaluatePolicySubject(subject, params, deps, &decision, &decision_err))
+      {
+        callback->Failure(500, decision_err.c_str());
+        return false;
+      }
       audit::GlobalActionLog().Append(nlohmann::json{
           {"ts", NowIsoUtc()},
           {"level", "audit"},
@@ -884,6 +906,123 @@ namespace aw
             error_code = 400;
             invoke_error = invoke_cmd_err.empty() ? std::optional<std::string>("plugin command invoke failed")
                                                   : std::optional<std::string>(invoke_cmd_err);
+          }
+        }
+      }
+      else if (capability_id == "builtin.plugin.context_action.invoke")
+      {
+        integrations::ContextActionDescriptor action_descriptor;
+        std::string action_err;
+        if (!integrations::ResolvePluginContextActionDescriptor(
+                input.value("plugin_id", std::string()),
+                input.value("action_id", std::string()),
+                &action_descriptor,
+                &action_err))
+        {
+          error_code = 400;
+          invoke_error = action_err.empty() ? std::optional<std::string>("plugin context action descriptor not found")
+                                            : std::optional<std::string>(action_err);
+        }
+        else if (!EnforcePolicySubjectDecision(
+                     "capability.invoke.plugin_context_action",
+                     aw::engine::policy::MakePolicySubjectDescriptor(action_descriptor),
+                     params,
+                     deps,
+                     callback))
+        {
+          return;
+        }
+        else
+        {
+          if (!action_descriptor.command_ref.empty())
+          {
+            integrations::CommandDescriptor command_descriptor;
+            std::string command_err;
+            if (!integrations::ResolvePluginCommandDescriptor(
+                    action_descriptor.plugin_id,
+                    action_descriptor.command_ref,
+                    &command_descriptor,
+                    &command_err))
+            {
+              error_code = 400;
+              invoke_error = command_err.empty() ? std::optional<std::string>("plugin context action command not found")
+                                                 : std::optional<std::string>(command_err);
+            }
+            else if (!EnforcePolicySubjectDecision(
+                         "capability.invoke.plugin_context_action.command",
+                         aw::engine::policy::MakePolicySubjectDescriptor(command_descriptor),
+                         params,
+                         deps,
+                         callback))
+            {
+              return;
+            }
+            else if (command_descriptor.command_kind == "invoke_capability" &&
+                     !command_descriptor.target_ref.empty())
+            {
+              aw::engine::runtime::CapabilityRegistry nested_registry;
+              aw::engine::contracts::CapabilityDescriptor nested_descriptor;
+              std::string nested_err;
+              if (!ResolveCapabilityDescriptor(command_descriptor.target_ref,
+                                               &nested_registry,
+                                               &nested_descriptor,
+                                               &nested_err))
+              {
+                error_code = 404;
+                invoke_error = nested_err.empty() ? std::optional<std::string>("plugin context action target capability not found")
+                                                  : std::optional<std::string>(nested_err);
+              }
+              else if (!EnforcePolicyDecision(
+                           "capability.invoke.plugin_context_action.target",
+                           nested_descriptor,
+                           params,
+                           deps,
+                           callback))
+              {
+                return;
+              }
+            }
+          }
+          else if (!action_descriptor.capability_ref.empty())
+          {
+            aw::engine::runtime::CapabilityRegistry nested_registry;
+            aw::engine::contracts::CapabilityDescriptor nested_descriptor;
+            std::string nested_err;
+            if (!ResolveCapabilityDescriptor(action_descriptor.capability_ref,
+                                             &nested_registry,
+                                             &nested_descriptor,
+                                             &nested_err))
+            {
+              error_code = 404;
+              invoke_error = nested_err.empty() ? std::optional<std::string>("plugin context action target capability not found")
+                                                : std::optional<std::string>(nested_err);
+            }
+            else if (!EnforcePolicyDecision(
+                         "capability.invoke.plugin_context_action.target",
+                         nested_descriptor,
+                         params,
+                         deps,
+                         callback))
+            {
+              return;
+            }
+          }
+        }
+
+        if (!invoke_error.has_value())
+        {
+          std::string invoke_action_err;
+          ok = integrations::ResolvePluginContextActionInvocation(
+              input.value("plugin_id", std::string()),
+              input.value("action_id", std::string()),
+              input,
+              &result,
+              &invoke_action_err);
+          if (!ok)
+          {
+            error_code = 400;
+            invoke_error = invoke_action_err.empty() ? std::optional<std::string>("plugin context action invoke failed")
+                                                     : std::optional<std::string>(invoke_action_err);
           }
         }
       }
@@ -1434,6 +1573,101 @@ namespace aw
         {
           callback->Failure(500, "capability.query: invalid plugin registry response");
           return;
+        }
+        if (result_payload.contains("plugins") && result_payload.at("plugins").is_array())
+        {
+          for (auto &plugin_row : result_payload["plugins"])
+          {
+            if (!plugin_row.is_object())
+            {
+              continue;
+            }
+            const auto plugin_id = plugin_row.value("plugin_id", std::string());
+            if (plugin_id.empty())
+            {
+              continue;
+            }
+            if (plugin_row.contains("commands") && plugin_row.at("commands").is_array())
+            {
+              nlohmann::json filtered = nlohmann::json::array();
+              for (const auto &command_row : plugin_row.at("commands"))
+              {
+                if (!command_row.is_object())
+                {
+                  continue;
+                }
+                const auto command_id = command_row.value("command_id", std::string());
+                integrations::CommandDescriptor descriptor_row;
+                std::string descriptor_err;
+                if (!integrations::ResolvePluginCommandDescriptor(plugin_id, command_id, &descriptor_row, &descriptor_err))
+                {
+                  continue;
+                }
+                aw::engine::policy::PolicyDecision decision;
+                if (TryEvaluatePolicySubject(
+                        aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
+                        params,
+                        deps,
+                        &decision,
+                        &descriptor_err) &&
+                    decision.allow)
+                {
+                  filtered.push_back(command_row);
+                }
+              }
+              plugin_row["commands"] = filtered;
+            }
+            if (plugin_row.contains("context_actions") && plugin_row.at("context_actions").is_array())
+            {
+              nlohmann::json filtered = nlohmann::json::array();
+              for (const auto &action_row : plugin_row.at("context_actions"))
+              {
+                if (!action_row.is_object())
+                {
+                  continue;
+                }
+                const auto action_id = action_row.value("action_id", std::string());
+                integrations::ContextActionDescriptor descriptor_row;
+                std::string descriptor_err;
+                if (!integrations::ResolvePluginContextActionDescriptor(plugin_id, action_id, &descriptor_row, &descriptor_err))
+                {
+                  continue;
+                }
+                aw::engine::policy::PolicyDecision decision;
+                if (TryEvaluatePolicySubject(
+                        aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
+                        params,
+                        deps,
+                        &decision,
+                        &descriptor_err) &&
+                    decision.allow)
+                {
+                  filtered.push_back(action_row);
+                }
+              }
+              plugin_row["context_actions"] = filtered;
+            }
+            integrations::SettingsDescriptor settings_descriptor;
+            std::string settings_err;
+            if (integrations::ResolvePluginSettingsDescriptor(plugin_id, &settings_descriptor, &settings_err))
+            {
+              aw::engine::policy::PolicyDecision settings_decision;
+              if (!TryEvaluatePolicySubject(
+                      aw::engine::policy::MakePolicySubjectDescriptor(
+                          settings_descriptor,
+                          "settings_read",
+                          "plugin"),
+                      params,
+                      deps,
+                      &settings_decision,
+                      &settings_err) ||
+                  !settings_decision.allow)
+              {
+                plugin_row["settings_values"] = nlohmann::json::object();
+                plugin_row["settings_read_denied"] = true;
+              }
+            }
+          }
         }
         SuccessEnvelope(callback,
                         "query",

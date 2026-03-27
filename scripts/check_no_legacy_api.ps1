@@ -315,7 +315,8 @@ $worldActionHelperExcludeGlobs = @(
 $pluginCapabilityHelperPatterns = @(
   '"builtin\.plugin\.registry\.query"',
   '"builtin\.plugin\.settings\.update"',
-  '"builtin\.plugin\.command\.invoke"'
+  '"builtin\.plugin\.command\.invoke"',
+  '"builtin\.plugin\.context_action\.invoke"'
 )
 $pluginCapabilityHelperRoots = @("apps/ui/src")
 $pluginCapabilityHelperExcludeRegexes = @(

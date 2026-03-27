@@ -4975,6 +4975,7 @@ namespace aw::runner
       const auto builtin_collab_event_push = registry.Find("builtin.collab.event.push");
       const auto builtin_plugin_registry = registry.Find("builtin.plugin.registry.query");
       const auto builtin_plugin_command = registry.Find("builtin.plugin.command.invoke");
+      const auto builtin_plugin_context_action = registry.Find("builtin.plugin.context_action.invoke");
       const auto builtin_plugin_settings = registry.Find("builtin.plugin.settings.update");
       const auto builtin_snapshot = registry.Find("builtin.workspace.snapshot.create");
       const auto sample_capability = registry.Find("com.integritellent.sample.query");
@@ -4984,7 +4985,7 @@ namespace aw::runner
               !builtin_agent_action || !builtin_agent_replay || !builtin_agent_audit_config ||
             !builtin_collab_discover || !builtin_collab_state || !builtin_collab_host || !builtin_collab_pair ||
             !builtin_collab_policy || !builtin_collab_env_access || !builtin_collab_event_push ||
-            !builtin_plugin_registry || !builtin_plugin_command || !builtin_plugin_settings ||
+            !builtin_plugin_registry || !builtin_plugin_command || !builtin_plugin_context_action || !builtin_plugin_settings ||
             !builtin_snapshot || !sample_capability)
       {
         fail("expected capability descriptors missing from registry");
@@ -5040,6 +5041,7 @@ namespace aw::runner
       lines.push_back("builtin_collab_event_push_capability=" + builtin_collab_event_push->capability_id);
       lines.push_back("builtin_plugin_registry_capability=" + builtin_plugin_registry->capability_id);
       lines.push_back("builtin_plugin_command_capability=" + builtin_plugin_command->capability_id);
+      lines.push_back("builtin_plugin_context_action_capability=" + builtin_plugin_context_action->capability_id);
       lines.push_back("builtin_plugin_settings_capability=" + builtin_plugin_settings->capability_id);
       lines.push_back("sample_capability_id=" + sample_capability->capability_id);
       lines.push_back("sample_capability_provider=" + sample_capability->provider_id);

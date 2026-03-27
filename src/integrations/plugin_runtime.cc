@@ -1506,6 +1506,37 @@ namespace aw::integrations
     return true;
   }
 
+  bool ResolvePluginContextActionInvocation(const std::string &plugin_id,
+                                            const std::string &action_id,
+                                            const nlohmann::json &input,
+                                            nlohmann::json *out,
+                                            std::string *error)
+  {
+    ContextActionDescriptor descriptor;
+    if (!ResolvePluginContextActionDescriptor(plugin_id, action_id, &descriptor, error))
+    {
+      return false;
+    }
+
+    if (!descriptor.command_ref.empty())
+    {
+      return ResolvePluginCommandInvocation(plugin_id, descriptor.command_ref, input, out, error);
+    }
+    if (!descriptor.capability_ref.empty())
+    {
+      return ResolvePluginCapabilityInvocation(descriptor.capability_ref, input, out, error);
+    }
+
+    *out = nlohmann::json{
+        {"plugin_id", descriptor.plugin_id},
+        {"action_id", descriptor.action_id},
+        {"title", descriptor.title},
+        {"action", descriptor.action},
+        {"target_url", descriptor.target_url},
+    };
+    return true;
+  }
+
   bool ResolvePluginSettingsDescriptor(const std::string &plugin_id,
                                        SettingsDescriptor *out,
                                        std::string *error)

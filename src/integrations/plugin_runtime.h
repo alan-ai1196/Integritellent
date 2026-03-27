@@ -49,6 +49,11 @@ namespace aw::integrations
                                             const std::string &action_id,
                                             ContextActionDescriptor *out,
                                             std::string *error);
+  bool ResolvePluginContextActionInvocation(const std::string &plugin_id,
+                                            const std::string &action_id,
+                                            const nlohmann::json &input,
+                                            nlohmann::json *out,
+                                            std::string *error);
   bool ResolvePluginSettingsDescriptor(const std::string &plugin_id,
                                        SettingsDescriptor *out,
                                        std::string *error);

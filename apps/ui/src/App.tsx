@@ -83,6 +83,7 @@ import {
 } from "./lib/infrastructureQueryContracts";
 import { invokeCapability } from "./lib/capabilityContracts";
 import {
+  invokePluginContextActionCapability,
   invokePluginCommandCapability,
   queryPluginRegistry,
   updatePluginSettingsCapability,
@@ -1530,6 +1531,7 @@ export function App() {
   async function executePluginMenuAction(
     pluginId: string,
     item: {
+      action_id?: string;
       command_id?: string;
       command_ref?: string;
       capability_ref?: string;
@@ -1548,8 +1550,20 @@ export function App() {
       target_url: item.target_url ?? "",
       title: item.title ?? "",
     };
+    const actionId = item.action_id ?? "";
     const commandId = item.command_ref ?? item.command_id ?? "";
-    if (commandId) {
+    if (actionId) {
+      try {
+        resolved = await invokePluginContextActionCapability<{
+          action?: string;
+          target_url?: string;
+          title?: string;
+        }>(pluginId, actionId, pane?.pane_id ?? null, pane?.tab_id ?? null);
+      } catch (e) {
+        setDockNotice((e as Error).message);
+        return;
+      }
+    } else if (commandId) {
       try {
         resolved = await invokePluginCommandCapability<{
           action?: string;

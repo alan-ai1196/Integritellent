@@ -27,3 +27,17 @@ export async function invokePluginCommandCapability<TResult>(
     tab_id: tabId ?? null,
   });
 }
+
+export async function invokePluginContextActionCapability<TResult>(
+  pluginId: string,
+  actionId: string,
+  paneId?: string | null,
+  tabId?: string | null
+): Promise<TResult> {
+  return invokeCapability<TResult>("builtin.plugin.context_action.invoke", {
+    plugin_id: pluginId,
+    action_id: actionId,
+    pane_id: paneId ?? null,
+    tab_id: tabId ?? null,
+  });
+}

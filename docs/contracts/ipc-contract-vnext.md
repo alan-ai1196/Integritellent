@@ -188,6 +188,7 @@ Current builtin invocation coverage includes:
 - `builtin.collab.env.access.request`
 - `builtin.collab.event.push`
 - `builtin.plugin.command.invoke`
+- `builtin.plugin.context_action.invoke`
 - `builtin.plugin.settings.update`
 
 Successful invocations emit `capability.invoked` audit events through the shared envelope contract.
