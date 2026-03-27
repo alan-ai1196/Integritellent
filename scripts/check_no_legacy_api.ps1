@@ -3,6 +3,7 @@ param(
   [switch]$EnforceWorldEnvelopeClientPaths,
   [switch]$EnforceCapabilityClientPaths,
   [switch]$EnforceDomainCommandClientPaths,
+  [switch]$EnforceDomainCommandHelperPaths,
   [switch]$EnforceDomainQueryClientPaths,
   [switch]$EnforceInfrastructureCommandClientPaths,
   [switch]$EnforceInfrastructureQueryClientPaths,
@@ -12,6 +13,7 @@ param(
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryCapabilityClientPaths,
   [switch]$InventoryDomainCommandClientPaths,
+  [switch]$InventoryDomainCommandHelperPaths,
   [switch]$InventoryDomainQueryClientPaths,
   [switch]$InventoryInfrastructureCommandClientPaths,
   [switch]$InventoryInfrastructureQueryClientPaths,
@@ -345,6 +347,45 @@ $domainCommandBypassExcludeGlobs = @(
   "!apps/ui/src/lib/domainCommandContracts.ts"
 )
 
+$domainCommandHelperPatterns = @(
+  '"env\.create"',
+  '"env\.setDefault"',
+  '"env\.delete"',
+  '"env\.bindPane"',
+  '"workspace\.create"',
+  '"workspace\.update"',
+  '"workspace\.copy"',
+  '"workspace\.delete"',
+  '"workspace\.setDefault"',
+  '"workspace\.switch"',
+  '"shell\.tabs\.setActive"',
+  '"shell\.tabs\.reorder"',
+  '"shell\.panes\.focus"',
+  '"snapshot\.workspace\.freeze"',
+  '"snapshot\.workspace\.restore"',
+  '"snapshot\.workspace\.pin"',
+  '"snapshot\.workspace\.delete"',
+  '"snapshot\.pane\.create"',
+  '"snapshot\.pane\.restore"',
+  '"audit\.reindex"',
+  '"share\.exportTemplateSafe"',
+  '"share\.importTemplateSafe"',
+  'callDomainCommand[^\r\n]*"node\.create"',
+  'callDomainCommand[^\r\n]*"node\.move"',
+  'callDomainCommand[^\r\n]*"node\.delete"',
+  'callDomainCommand[^\r\n]*"node\.setContent"',
+  'callDomainCommand[^\r\n]*"node\.setMeta"'
+)
+$domainCommandHelperRoots = @("apps/ui/src")
+$domainCommandHelperExcludeRegexes = @(
+  '/apps/ui/src/lib/domainCommandContracts\.ts$',
+  '/apps/ui/src/lib/nativeBridge\.ts$'
+)
+$domainCommandHelperExcludeGlobs = @(
+  "!apps/ui/src/lib/domainCommandContracts.ts",
+  "!apps/ui/src/lib/nativeBridge.ts"
+)
+
 $infrastructureCommandBypassPatterns = @(
   'nativeCall[^\r\n]*"system\.requestExit"',
   'nativeCall[^\r\n]*"diagnostics\.collectBundle"',
@@ -636,6 +677,58 @@ if ($EnforceDomainCommandClientPaths) {
   }
 
   Write-Host "Domain command client-path gate passed."
+  exit 0
+}
+
+if ($InventoryDomainCommandHelperPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $domainCommandHelperPatterns `
+    -PathRoots $domainCommandHelperRoots `
+    -ExcludeRegexes $domainCommandHelperExcludeRegexes `
+    -ExtraRgGlobs $domainCommandHelperExcludeGlobs
+  $reportLines = @()
+  $reportLines += "domain_command_helper_inventory"
+  $reportLines += "generated_at=$(Get-Date -Format o)"
+  $reportLines += "match_count=$($inventoryMatches.Count)"
+  if ($inventoryMatches.Count -gt 0) {
+    $reportLines += ""
+    $reportLines += "matches:"
+    $reportLines += $inventoryMatches
+    Write-Warning "Explicit domain command strings still exist outside the dedicated helper."
+  }
+  else {
+    $reportLines += ""
+    $reportLines += "matches: none"
+    Write-Host "Domain command helper inventory is clean."
+  }
+
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    Set-Content -Path $ReportPath -Value $reportLines
+    Write-Host "Inventory report written to $ReportPath"
+  }
+  else {
+    $reportLines | Write-Host
+  }
+  exit 0
+}
+
+if ($EnforceDomainCommandHelperPaths) {
+  $inventoryMatches = Invoke-PatternSearchInPaths `
+    -Patterns $domainCommandHelperPatterns `
+    -PathRoots $domainCommandHelperRoots `
+    -ExcludeRegexes $domainCommandHelperExcludeRegexes `
+    -ExtraRgGlobs $domainCommandHelperExcludeGlobs
+  if ($inventoryMatches.Count -gt 0) {
+    Write-Host "Domain command helper bypasses found:"
+    Write-Host ($inventoryMatches -join [Environment]::NewLine)
+    throw "Domain command helper gate failed. Route explicit env/workspace/shell/snapshot/share/audit commands through apps/ui/src/lib/domainCommandContracts.ts."
+  }
+
+  Write-Host "Domain command helper gate passed."
   exit 0
 }
 

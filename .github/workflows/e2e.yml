@@ -130,6 +130,16 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1 -EnforceDomainCommandClientPaths
 
+      - name: Inventory domain command helper bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryDomainCommandHelperPaths -ReportPath out/domain_command_helper_inventory.txt
+
+      - name: Enforce domain command helper paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceDomainCommandHelperPaths
+
       - name: Inventory direct infrastructure command client bypasses
         shell: pwsh
         run: |
@@ -706,6 +716,15 @@ jobs:
           if-no-files-found: error
           path: |
             out/domain_command_client_bypass_inventory.txt
+
+      - name: Upload domain command helper inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-domain-command-helper-inventory
+          if-no-files-found: error
+          path: |
+            out/domain_command_helper_inventory.txt
 
       - name: Upload infrastructure command client bypass inventory
         if: always()

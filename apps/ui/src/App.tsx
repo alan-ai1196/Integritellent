@@ -23,7 +23,35 @@ import {
   type NativeLinkClickOpenUrlMessage,
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
-import { callDomainCommand } from "./lib/domainCommandContracts";
+import {
+  bindPaneEnvironmentCommand,
+  copyWorkspaceCommand,
+  createEnvironmentCommand,
+  createPaneSnapshotCommand,
+  createWorkspaceCommand,
+  createNodeCommand,
+  deleteEnvironmentCommand,
+  deleteNodeCommand,
+  deleteWorkspaceCommand,
+  deleteWorkspaceSnapshotCommand,
+  exportShareTemplateCommand,
+  focusShellPaneCommand,
+  freezeWorkspaceSnapshotCommand,
+  importShareTemplateCommand,
+  pinWorkspaceSnapshotCommand,
+  reindexAuditCommand,
+  reorderShellTabsCommand,
+  restorePaneSnapshotCommand,
+  restoreWorkspaceSnapshotCommand,
+  setActiveShellTabCommand,
+  setNodeContentCommand,
+  setNodeMetaCommand,
+  setDefaultEnvironmentCommand,
+  setDefaultWorkspaceCommand,
+  switchWorkspaceCommand,
+  updateWorkspaceCommand,
+  moveNodeCommand,
+} from "./lib/domainCommandContracts";
 import { listEnvironments, listPaneSnapshots, listTemplates } from "./lib/domainQueryContracts";
 import {
   cancelRuntimeCache,
@@ -2745,7 +2773,7 @@ export function App() {
       )
     );
     try {
-      await callDomainCommand("workspace.update", {
+      await updateWorkspaceCommand({
         workspace_id: workspaceId,
         ui_prefs: nextPrefs
       });
@@ -2810,9 +2838,9 @@ export function App() {
   async function bindPaneToEnvironment(paneId: string, envId: string) {
     if (!paneId || !envId) return;
     try {
-      const resp = await callDomainCommand<{ binding?: PaneEnvironmentBinding }>(
-        "env.bindPane",
-        { pane_id: paneId, env_id: envId }
+      const resp = await bindPaneEnvironmentCommand<{ binding?: PaneEnvironmentBinding }>(
+        paneId,
+        envId
       );
       if (resp?.ok && resp.binding) {
         setPaneEnvBindings((prev) => ({ ...prev, [resp.binding!.pane_id]: resp.binding!.env_id }));
@@ -2826,7 +2854,7 @@ export function App() {
 
     async function createEnvironment(name: string) {
       try {
-        await callDomainCommand("env.create", { name: name.trim() || "Environment", set_default: false });
+        await createEnvironmentCommand({ name: name.trim() || "Environment", set_default: false });
         await loadEnvState();
       } catch (e) {
         setWorkspaceActionError((e as Error).message);
@@ -2835,7 +2863,7 @@ export function App() {
 
     async function setDefaultEnvironment(envId: string) {
       try {
-        await callDomainCommand("env.setDefault", { env_id: envId });
+        await setDefaultEnvironmentCommand(envId);
         await loadEnvState();
       } catch (e) {
         setWorkspaceActionError((e as Error).message);
@@ -2850,7 +2878,7 @@ export function App() {
     );
       if (!confirmed) return;
       try {
-        await callDomainCommand("env.delete", { env_id: envId });
+        await deleteEnvironmentCommand(envId);
         await loadEnvState();
         setDockNotice("Environment deleted.");
       } catch (e) {
@@ -2875,7 +2903,7 @@ export function App() {
       if (shareOutDir) {
         params.out_dir = shareOutDir;
       }
-        const resp = await callDomainCommand<ShareExportResponse>("share.exportTemplateSafe", params);
+        const resp = await exportShareTemplateCommand<ShareExportResponse>(params);
         setShareExportDir(resp.output_dir ?? "");
       setShareZipPath(resp.zip_path ?? "");
       setShareReadmePath(resp.readme_path ?? "");
@@ -3157,8 +3185,7 @@ export function App() {
       const existingCount = workspaces.length;
       const autoName = existingCount === 0 ? "My Workspace" : `Workspace ${existingCount + 1}`;
       console.log("ui:create-workspace:calling-ipc name=", autoName);
-      const resp = await callDomainCommand<{ workspace: WorkbenchWorkspace }>(
-        "workspace.create",
+      const resp = await createWorkspaceCommand<{ workspace: WorkbenchWorkspace }>(
         {
           name: autoName,
           set_default: workspaces.length === 0
@@ -3184,10 +3211,10 @@ export function App() {
     if (name === null) return;
     setWorkspaceActionError("");
     try {
-      const resp = await callDomainCommand<{ workspace: WorkbenchWorkspace }>(
-        "workspace.update",
-        { workspace_id: workspace.workspace_id, name: name.trim() || workspace.name }
-      );
+      const resp = await updateWorkspaceCommand<{ workspace: WorkbenchWorkspace }>({
+        workspace_id: workspace.workspace_id,
+        name: name.trim() || workspace.name
+      });
       setWorkspaces((prev) =>
         prev.map((row) => (row.workspace_id === workspace.workspace_id ? resp.workspace : row))
       );
@@ -3201,10 +3228,7 @@ export function App() {
     if (name === null) return;
     setWorkspaceActionError("");
     try {
-      await callDomainCommand("workspace.copy", {
-        workspace_id: workspace.workspace_id,
-        name: name.trim()
-      });
+      await copyWorkspaceCommand(workspace.workspace_id, name.trim());
       await loadWorkbenchState();
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3215,7 +3239,7 @@ export function App() {
     if (!window.confirm(`Delete workspace "${workspace.name}"?`)) return;
     setWorkspaceActionError("");
     try {
-      await callDomainCommand("workspace.delete", { workspace_id: workspace.workspace_id });
+      await deleteWorkspaceCommand(workspace.workspace_id);
       await loadWorkbenchState();
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3226,7 +3250,7 @@ export function App() {
     if (!workspaceId) return;
     setWorkspaceActionError("");
     try {
-      await callDomainCommand("workspace.setDefault", { workspace_id: workspaceId });
+      await setDefaultWorkspaceCommand(workspaceId);
       await loadWorkbenchState();
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3251,7 +3275,7 @@ export function App() {
     setPaneIconMenu(null);
     setOfflineCacheState(null);
     try {
-      await callDomainCommand("workspace.switch", { workspace_id: workspaceId });
+      await switchWorkspaceCommand(workspaceId);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     } finally {
@@ -3520,11 +3544,11 @@ export function App() {
     if (!activeWorkspaceId) {
       // Need to create a workspace first
       try {
-        const resp = await callDomainCommand<{ workspace: WorkbenchWorkspace }>(
-          "workspace.create",
-          { name: "New workspace", set_default: workspaces.length === 0 }
-        );
-        await callDomainCommand("workspace.switch", { workspace_id: resp.workspace.workspace_id });
+        const resp = await createWorkspaceCommand<{ workspace: WorkbenchWorkspace }>({
+          name: "New workspace",
+          set_default: workspaces.length === 0
+        });
+        await switchWorkspaceCommand(resp.workspace.workspace_id);
         await loadWorkbenchState();
         // Retry with updated state
         return null;
@@ -3646,7 +3670,7 @@ export function App() {
     setActiveTabId(tabId);
     if (!activeWorkspaceId || !tabId) return;
     try {
-      await callDomainCommand("shell.tabs.setActive", { workspace_id: activeWorkspaceId, tab_id: tabId });
+      await setActiveShellTabCommand(activeWorkspaceId, tabId);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3759,7 +3783,7 @@ export function App() {
       setActiveTabId(nextTabId);
       // switch active tab in native as well
       if (nextTabId && activeWorkspaceId) {
-          void callDomainCommand("shell.tabs.setActive", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
+          void setActiveShellTabCommand(activeWorkspaceId, nextTabId).catch(
             () => { }
           );
       }
@@ -3803,7 +3827,7 @@ export function App() {
       }))
     );
     try {
-      await callDomainCommand("shell.tabs.reorder", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
+      await reorderShellTabsCommand(activeWorkspaceId, orderedIds);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -4187,7 +4211,7 @@ export function App() {
       );
     });
     try {
-      await callDomainCommand("shell.panes.focus", { workspace_id: activeWorkspaceId, pane_id: paneId });
+      await focusShellPaneCommand(activeWorkspaceId, paneId);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -6674,7 +6698,7 @@ export function App() {
       if (shareOutDir) {
         params.out_dir = shareOutDir;
       }
-        const resp = await callDomainCommand<ShareExportResponse>("share.exportTemplateSafe", params);
+      const resp = await exportShareTemplateCommand<ShareExportResponse>(params);
         setShareExportDir(resp.output_dir ?? "");
       setShareZipPath(resp.zip_path ?? "");
       setShareReadmePath(resp.readme_path ?? "");
@@ -6783,7 +6807,7 @@ export function App() {
   }
 
   async function importTemplateZip(zipPath: string, options?: ShareImportOptions) {
-      const resp = await callDomainCommand<ShareImportResponse>("share.importTemplateSafe", {
+      const resp = await importShareTemplateCommand<ShareImportResponse>({
         zip_path: zipPath,
         selected_content_types: options?.selectedContentTypes ?? [],
         workspace_conflict_policy: options?.workspaceConflictPolicy ?? "copy",
@@ -6802,7 +6826,7 @@ export function App() {
         : "Imported share."
     );
     if (resp.workspace_id) {
-      await callDomainCommand("workspace.switch", { workspace_id: resp.workspace_id });
+      await switchWorkspaceCommand(resp.workspace_id);
       await loadWorkbenchState();
       setActiveSection("Workbench");
     }
@@ -6918,15 +6942,12 @@ export function App() {
     try {
       let workspaceId = activeWorkspaceId;
       if (!workspaceId) {
-        const resp = await callDomainCommand<{ workspace: WorkbenchWorkspace }>(
-          "workspace.create",
-          {
-            name: "New workspace",
-            set_default: workspaces.length === 0
-          }
-        );
+        const resp = await createWorkspaceCommand<{ workspace: WorkbenchWorkspace }>({
+          name: "New workspace",
+          set_default: workspaces.length === 0
+        });
         workspaceId = resp.workspace.workspace_id;
-        await callDomainCommand("workspace.switch", { workspace_id: workspaceId });
+        await switchWorkspaceCommand(workspaceId);
       }
       if (!workspaceId) return;
 
@@ -6967,7 +6988,7 @@ export function App() {
         pane = await createPaneForTab(tabId, centered.x, centered.y);
         paneId = pane?.pane_id ?? "";
       } else {
-        await callDomainCommand("shell.panes.focus", { workspace_id: workspaceId, pane_id: paneId });
+        await focusShellPaneCommand(workspaceId, paneId);
       }
 
       setActiveSection("Workbench");
@@ -7193,10 +7214,9 @@ export function App() {
     setFreezeTimedOut(false);
     setFreezeLastOpId("");
     try {
-        const start = await callDomainCommand<{ op_id: string }>(
-          "snapshot.workspace.freeze",
-          snapshotNote ? { note: snapshotNote } : {}
-        );
+      const start = await freezeWorkspaceSnapshotCommand<{ op_id: string }>(
+        snapshotNote ? { note: snapshotNote } : {}
+      );
       setFreezeLastOpId(start.op_id);
       const final = await waitForOp(
         start.op_id,
@@ -7244,7 +7264,7 @@ export function App() {
 
   async function createPaneSnapshot(pane: WorkbenchPane, note = "") {
     try {
-      const resp = await callDomainCommand<{ snapshot_id?: string }>("snapshot.pane.create", {
+      const resp = await createPaneSnapshotCommand<{ snapshot_id?: string }>({
         pane_id: pane.pane_id,
         note: note || undefined
       });
@@ -7287,7 +7307,7 @@ export function App() {
         setDockNotice("No valid pane snapshot id found.");
         return;
       }
-      await callDomainCommand("snapshot.pane.restore", {
+      await restorePaneSnapshotCommand({
         pane_id: pane.pane_id,
         snapshot_id: latestId
       });
@@ -7304,7 +7324,7 @@ export function App() {
     setRestoreBusy(true);
     setRestoreError("");
     try {
-      const resp = await callDomainCommand<any>("snapshot.workspace.restore", {
+      const resp = await restoreWorkspaceSnapshotCommand<any>({
         snapshot_id: snapshotId
       });
       setRestoreResult(resp);
@@ -7348,7 +7368,7 @@ export function App() {
     if (!snapshotId) return;
     setSnapshotListError("");
     try {
-      await callDomainCommand("snapshot.workspace.pin", { snapshot_id: snapshotId, pinned });
+      await pinWorkspaceSnapshotCommand(snapshotId, pinned);
       await refreshSnapshots();
     } catch (e) {
       setSnapshotListError((e as Error).message);
@@ -7362,7 +7382,7 @@ export function App() {
     }
     setSnapshotListError("");
     try {
-      await callDomainCommand("snapshot.workspace.delete", { snapshot_id: snapshotId });
+      await deleteWorkspaceSnapshotCommand(snapshotId);
       await refreshSnapshots();
     } catch (e) {
       setSnapshotListError((e as Error).message);
@@ -7417,7 +7437,7 @@ export function App() {
     setReindexLastOpId("");
     setReindexBusy(true);
     try {
-      const start = await callDomainCommand<{ op_id: string }>("audit.reindex", {
+      const start = await reindexAuditCommand<{ op_id: string }>({
         from_beginning: reindexFromBeginning
       });
       setReindexLastOpId(start.op_id);
@@ -7476,7 +7496,7 @@ export function App() {
     if (!selectedPageId) return;
     setPageChildrenError("");
     try {
-      await callDomainCommand("node.setMeta", {
+      await setNodeMetaCommand({
         node_id: selectedPageId,
         meta: { _title: makeTextProp(pageTitle) }
       });
@@ -7507,12 +7527,12 @@ export function App() {
   async function saveChildProp(blockId: string, key: string, value: string) {
     try {
       if (key === "text" || key === "code") {
-        await callDomainCommand("node.setContent", {
+        await setNodeContentCommand({
           node_id: blockId,
           content: { [key]: makeTextProp(value) }
         });
       } else {
-        await callDomainCommand("node.setMeta", {
+        await setNodeMetaCommand({
           node_id: blockId,
           meta: { [key]: makeTextProp(value) }
         });
@@ -7563,7 +7583,7 @@ export function App() {
     }
     setPageChildrenError("");
     try {
-      await callDomainCommand("node.create", {
+      await createNodeCommand({
         parent_node_id: selectedPageId,
         node_kind: type,
         content,
@@ -7580,7 +7600,7 @@ export function App() {
     if (!selectedPageId) return;
     setPageChildrenError("");
     try {
-      await callDomainCommand("node.move", {
+      await moveNodeCommand({
         parent_node_id: selectedPageId,
         node_id: blockId,
         new_index: newIndex
@@ -7594,7 +7614,7 @@ export function App() {
   async function deleteChildBlock(blockId: string) {
     setPageChildrenError("");
     try {
-      await callDomainCommand("node.delete", { node_id: blockId, cascade: true });
+      await deleteNodeCommand({ node_id: blockId, cascade: true });
       await reloadPageChildren();
     } catch (e) {
       setPageChildrenError((e as Error).message);
