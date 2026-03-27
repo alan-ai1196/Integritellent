@@ -1,0 +1,49 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "nlohmann/json.hpp"
+
+namespace aw::engine::contracts
+{
+
+  struct DiscoveryWarning
+  {
+    std::string code;
+    std::string severity = "info";
+    std::string message;
+    int count = 0;
+    std::vector<std::string> subject_refs;
+    std::optional<std::string> hint;
+  };
+
+  struct DiscoveryReport
+  {
+    std::string subject_kind;
+    int total_count = 0;
+    int returned_count = 0;
+    int visible_count = 0;
+    int hidden_count = 0;
+    int policy_filtered_count = 0;
+    int compatibility_filtered_count = 0;
+    int provider_filtered_count = 0;
+    int scope_filtered_count = 0;
+    int env_filtered_count = 0;
+    int search_filtered_count = 0;
+    int deprecated_count = 0;
+    int disabled_count = 0;
+    std::vector<DiscoveryWarning> warnings;
+    std::vector<std::string> summary_tags;
+    nlohmann::json subject_specific = nlohmann::json::object();
+  };
+
+  bool ValidateDiscoveryWarning(const DiscoveryWarning &warning, std::string *error);
+  bool ValidateDiscoveryReport(const DiscoveryReport &report, std::string *error);
+  nlohmann::json DiscoveryWarningToJson(const DiscoveryWarning &warning);
+  nlohmann::json DiscoveryReportToJson(const DiscoveryReport &report);
+  nlohmann::json BuildDiscoveryResultJson(const nlohmann::json &items,
+                                          const DiscoveryReport &report);
+
+} // namespace aw::engine::contracts

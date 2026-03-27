@@ -154,6 +154,24 @@ test("queryCapability unwraps query envelope result", async () => {
 
 test("listCapabilities returns registry descriptors", async () => {
   const invocations = [];
+  const report = {
+    subject_kind: "capability",
+    total_count: 2,
+    returned_count: 2,
+    visible_count: 2,
+    hidden_count: 0,
+    policy_filtered_count: 0,
+    compatibility_filtered_count: 0,
+    provider_filtered_count: 0,
+    scope_filtered_count: 0,
+    env_filtered_count: 0,
+    search_filtered_count: 0,
+    deprecated_count: 0,
+    disabled_count: 0,
+    warnings: [],
+    summary_tags: [],
+    subject_specific: {},
+  };
 
   setTestWindow({
     nativeBridge: {
@@ -163,10 +181,11 @@ test("listCapabilities returns registry descriptors", async () => {
           message_type: "query",
           payload: {
             ok: true,
-            capabilities: [
+            items: [
               { capability_id: "builtin.agent.state.query" },
               { capability_id: "builtin.event.stream.query" },
             ],
+            report,
           },
         };
       },
@@ -188,10 +207,11 @@ test("listCapabilities returns registry descriptors", async () => {
   ]);
   assert.equal(typeof invocations[0].params.correlation_id, "string");
   assert.equal(typeof invocations[0].params.trace_id, "string");
-  assert.deepEqual(result, [
+  assert.deepEqual(result.items, [
     { capability_id: "builtin.agent.state.query" },
     { capability_id: "builtin.event.stream.query" },
   ]);
+  assert.deepEqual(result.report, report);
 });
 
 test("getCapability unwraps descriptor envelope", async () => {

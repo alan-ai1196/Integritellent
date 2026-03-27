@@ -141,6 +141,8 @@ add_executable(Integritellent WIN32
   engine/contracts/action_envelope.h
   engine/contracts/capability/builtin_capability_metadata.cc
   engine/contracts/capability/builtin_capability_metadata.h
+  engine/contracts/discovery_report.cc
+  engine/contracts/discovery_report.h
   engine/contracts/envelope.cc
   engine/contracts/envelope.h
   engine/contracts/capability_descriptor.cc
@@ -297,6 +299,8 @@ add_executable(IntegritellentRunner
   engine/contracts/action_envelope.h
   engine/contracts/capability/builtin_capability_metadata.cc
   engine/contracts/capability/builtin_capability_metadata.h
+  engine/contracts/discovery_report.cc
+  engine/contracts/discovery_report.h
   engine/contracts/envelope.cc
   engine/contracts/envelope.h
   engine/contracts/capability_descriptor.cc

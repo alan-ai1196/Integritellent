@@ -149,12 +149,8 @@ Active agent command/query execution now flows through capability-plane surfaces
 - `capability.query`
 
 `registry.listCapabilities` returns a query envelope for the capability registry descriptor list.
-The payload is policy-filtered for the current actor/context and includes:
-
-- `capabilities`
-- `visible_count`
-- `hidden_count`
-- `policy_filtered`
+The payload uses the shared `DiscoveryResult<T>` / `DiscoveryReport` contract from `docs/contracts/discovery-report.md`.
+For capability discovery, the returned item array is `items`.
 
 `registry.getCapability` returns a query envelope for a single capability descriptor.
 It is also subject to discovery-time policy checks; a caller that cannot discover the descriptor cannot read it through `registry.getCapability`.

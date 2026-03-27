@@ -1,10 +1,26 @@
 #include "app/cef/capability_registry_query.h"
 
 #include "app/cef/policy_runtime_support.h"
+#include "contracts/discovery_report.h"
 #include "integrations/plugin_runtime.h"
+#include <map>
 
 namespace aw
 {
+  namespace
+  {
+
+    nlohmann::json BucketsToJson(const std::map<std::string, int> &buckets)
+    {
+      nlohmann::json out = nlohmann::json::object();
+      for (const auto &[key, value] : buckets)
+      {
+        out[key] = value;
+      }
+      return out;
+    }
+
+  } // namespace
 
   IpcResponse BuildCapabilityRegistryListResponse(const nlohmann::json &params,
                                                   const CapabilityHandlerDeps &deps)
@@ -18,9 +34,12 @@ namespace aw
     }
 
     nlohmann::json resp;
-    resp["ok"] = true;
-    resp["capabilities"] = nlohmann::json::array();
+    nlohmann::json items = nlohmann::json::array();
     size_t hidden_count = 0;
+    std::map<std::string, int> provider_kind_buckets;
+    std::map<std::string, int> audit_level_buckets;
+    std::map<std::string, int> execution_mode_buckets;
+    std::map<std::string, int> side_effect_buckets;
     for (const auto &descriptor : registry.List())
     {
       std::string decision_err;
@@ -36,12 +55,52 @@ namespace aw
         ++hidden_count;
         continue;
       }
-      resp["capabilities"].push_back(
-          aw::engine::contracts::CapabilityDescriptorToJson(descriptor));
+      items.push_back(aw::engine::contracts::CapabilityDescriptorToJson(descriptor));
+      provider_kind_buckets[descriptor.provider_kind] += 1;
+      audit_level_buckets[descriptor.audit_level] += 1;
+      for (const auto &mode : descriptor.execution_modes)
+      {
+        execution_mode_buckets[mode] += 1;
+      }
+      for (const auto &effect : descriptor.side_effect_profile)
+      {
+        side_effect_buckets[effect] += 1;
+      }
     }
-    resp["visible_count"] = resp["capabilities"].size();
-    resp["hidden_count"] = hidden_count;
-    resp["policy_filtered"] = true;
+
+    aw::engine::contracts::DiscoveryReport report;
+    report.subject_kind = "capability";
+    report.total_count = static_cast<int>(registry.size());
+    report.returned_count = static_cast<int>(items.size());
+    report.visible_count = static_cast<int>(items.size());
+    report.hidden_count = static_cast<int>(hidden_count);
+    report.policy_filtered_count = static_cast<int>(hidden_count);
+    report.subject_specific = nlohmann::json{
+        {"execution_mode_buckets", BucketsToJson(execution_mode_buckets)},
+        {"side_effect_buckets", BucketsToJson(side_effect_buckets)},
+        {"provider_kind_buckets", BucketsToJson(provider_kind_buckets)},
+        {"audit_level_buckets", BucketsToJson(audit_level_buckets)},
+        {"missing_dependency_count", 0},
+        {"unavailable_due_to_policy_count", static_cast<int>(hidden_count)},
+        {"unavailable_due_to_storage_governance_count", 0},
+    };
+    if (hidden_count > 0)
+    {
+      report.summary_tags.push_back("policy_filtered");
+      report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
+          .code = "capability.policy_filtered",
+          .severity = "info",
+          .message = "Some capability descriptors were filtered by policy.",
+          .count = static_cast<int>(hidden_count),
+      });
+    }
+    std::string report_err;
+    if (!aw::engine::contracts::ValidateDiscoveryReport(report, &report_err))
+    {
+      return ErrorResponse(
+          500, report_err.empty() ? "invalid capability discovery report" : report_err);
+    }
+    resp = aw::engine::contracts::BuildDiscoveryResultJson(items, report);
     return OkResponse(resp);
   }
 

@@ -5307,11 +5307,33 @@ namespace aw::runner
       }
       const auto local_registry_query_payload =
           aw::util::ParseJsonStrict(local_registry_query_response.payload);
+      const auto local_registry_query_report =
+          local_registry_query_payload.value("report", nlohmann::json::object());
+      const auto local_registry_query_warnings =
+          local_registry_query_report.value("warnings", nlohmann::json::array());
+      std::unordered_set<std::string> local_warning_codes;
+      for (const auto &warning : local_registry_query_warnings)
+      {
+        if (!warning.is_object())
+        {
+          fail("local capability discovery warnings must be objects");
+        }
+        const auto code = warning.value("code", std::string());
+        if (code.empty() || !local_warning_codes.insert(code).second)
+        {
+          fail("local capability discovery warning codes must be unique");
+        }
+      }
       if (!local_registry_query_payload.value("ok", false) ||
-          !local_registry_query_payload.value("policy_filtered", false) ||
-          local_registry_query_payload.value("visible_count", 0) != static_cast<int>(registry.size()) ||
-          local_registry_query_payload.value("hidden_count", 0) != 0 ||
-          local_registry_query_payload.value("capabilities", nlohmann::json::array()).size() != registry.size())
+          !local_registry_query_payload.contains("items") ||
+          !local_registry_query_payload.at("items").is_array() ||
+          !local_registry_query_report.is_object() ||
+          local_registry_query_report.value("subject_kind", std::string()) != "capability" ||
+          local_registry_query_report.value("returned_count", 0) != static_cast<int>(registry.size()) ||
+          local_registry_query_report.value("visible_count", 0) != static_cast<int>(registry.size()) ||
+          local_registry_query_report.value("hidden_count", 0) != 0 ||
+          local_registry_query_report.value("policy_filtered_count", 0) != 0 ||
+          local_registry_query_payload.at("items").size() != registry.size())
       {
         fail("local_user capability registry query projection mismatch");
       }
@@ -5328,11 +5350,33 @@ namespace aw::runner
       }
       const auto remote_registry_query_payload =
           aw::util::ParseJsonStrict(remote_registry_query_response.payload);
+      const auto remote_registry_query_report =
+          remote_registry_query_payload.value("report", nlohmann::json::object());
+      const auto remote_registry_query_warnings =
+          remote_registry_query_report.value("warnings", nlohmann::json::array());
+      std::unordered_set<std::string> remote_warning_codes;
+      for (const auto &warning : remote_registry_query_warnings)
+      {
+        if (!warning.is_object())
+        {
+          fail("remote capability discovery warnings must be objects");
+        }
+        const auto code = warning.value("code", std::string());
+        if (code.empty() || !remote_warning_codes.insert(code).second)
+        {
+          fail("remote capability discovery warning codes must be unique");
+        }
+      }
       if (!remote_registry_query_payload.value("ok", false) ||
-          !remote_registry_query_payload.value("policy_filtered", false) ||
-          remote_registry_query_payload.value("visible_count", 0) != static_cast<int>(remote_visible_count) ||
-          remote_registry_query_payload.value("hidden_count", 0) != static_cast<int>(remote_hidden_count) ||
-          remote_registry_query_payload.value("capabilities", nlohmann::json::array()).size() != remote_visible_count)
+          !remote_registry_query_payload.contains("items") ||
+          !remote_registry_query_payload.at("items").is_array() ||
+          !remote_registry_query_report.is_object() ||
+          remote_registry_query_report.value("subject_kind", std::string()) != "capability" ||
+          remote_registry_query_report.value("returned_count", 0) != static_cast<int>(remote_visible_count) ||
+          remote_registry_query_report.value("visible_count", 0) != static_cast<int>(remote_visible_count) ||
+          remote_registry_query_report.value("hidden_count", 0) != static_cast<int>(remote_hidden_count) ||
+          remote_registry_query_report.value("policy_filtered_count", 0) != static_cast<int>(remote_hidden_count) ||
+          remote_registry_query_payload.at("items").size() != remote_visible_count)
       {
         fail("remote_user capability registry query projection mismatch");
       }

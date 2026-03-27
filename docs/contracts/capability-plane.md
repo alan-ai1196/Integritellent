@@ -198,6 +198,7 @@ Registry 是 Capability Plane 的索引层，不等于执行器。
 
 Registry discovery is still policy-scoped.
 `registry.listCapabilities` and `registry.getCapability` must evaluate discovery visibility for the current actor/context rather than exposing the raw full descriptor set unfiltered.
+The shared reporting contract for registry discovery is defined in `docs/contracts/discovery-report.md`.
 
 ---
 
