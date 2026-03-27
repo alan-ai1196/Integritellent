@@ -7,6 +7,9 @@ const {
   queryPluginRegistry,
   updatePluginSettingsCapability,
 } = await import("../src/lib/pluginCapabilityContracts.ts");
+const {
+  resolvePluginAction,
+} = await import("../src/lib/pluginActionResolution.ts");
 
 function setTestWindow(windowValue) {
   Object.defineProperty(globalThis, "window", {
@@ -150,4 +153,35 @@ test("invokePluginContextActionCapability routes through builtin plugin context 
   assert.equal(invocations[0].params.capability_id, "builtin.plugin.context_action.invoke");
   assert.equal(invocations[0].params.input.action_id, "action.open");
   assert.deepEqual(result, { action: "open_plugin_pane" });
+});
+
+test("resolvePluginAction routes command refs through plugin command capability", async () => {
+  const invocations = [];
+  setTestWindow({
+    nativeBridge: {
+      call: async (method, params) => {
+        invocations.push({ method, params });
+        return {
+          message_type: "command",
+          payload: {
+            ok: true,
+            capability_id: "builtin.plugin.command.invoke",
+            result: { action: "open_plugin_pane", target_url: "plugin://plugin.a/home" },
+          },
+        };
+      },
+    },
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
+  });
+
+  const result = await resolvePluginAction(
+    "plugin.a",
+    { command_ref: "cmd.open" },
+    { pane_id: "pane_1", tab_id: "tab_1" }
+  );
+
+  assert.equal(invocations[0].params.capability_id, "builtin.plugin.command.invoke");
+  assert.equal(invocations[0].params.input.command_id, "cmd.open");
+  assert.deepEqual(result, { action: "open_plugin_pane", target_url: "plugin://plugin.a/home" });
 });

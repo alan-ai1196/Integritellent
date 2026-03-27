@@ -82,10 +82,7 @@ import {
   pingSystem,
 } from "./lib/infrastructureQueryContracts";
 import { invokeCapability } from "./lib/capabilityContracts";
-import {
-  invokePluginContextActionCapability,
-  invokePluginCommandCapability,
-} from "./lib/pluginCapabilityContracts";
+import { resolvePluginAction } from "./lib/pluginActionResolution";
 import { usePluginRegistryState } from "./lib/pluginRegistryState";
 import { callWorldStateQuery } from "./lib/worldContracts";
 import {
@@ -1461,53 +1458,12 @@ export function App() {
     },
     pane?: WorkbenchPane
   ) {
-    let resolved: {
-      action?: string;
-      target_url?: string;
-      title?: string;
-    } = {
-      action: item.action ?? "open_plugin_pane",
-      target_url: item.target_url ?? "",
-      title: item.title ?? "",
-    };
-    const actionId = item.action_id ?? "";
-    const commandId = item.command_ref ?? item.command_id ?? "";
-    if (actionId) {
-      try {
-        resolved = await invokePluginContextActionCapability<{
-          action?: string;
-          target_url?: string;
-          title?: string;
-        }>(pluginId, actionId, pane?.pane_id ?? null, pane?.tab_id ?? null);
-      } catch (e) {
-        setDockNotice((e as Error).message);
-        return;
-      }
-    } else if (commandId) {
-      try {
-        resolved = await invokePluginCommandCapability<{
-          action?: string;
-          target_url?: string;
-          title?: string;
-        }>(pluginId, commandId, pane?.pane_id ?? null, pane?.tab_id ?? null);
-      } catch (e) {
-        setDockNotice((e as Error).message);
-        return;
-      }
-    } else if (item.capability_ref) {
-      try {
-        resolved = await invokeCapability<{
-          action?: string;
-          target_url?: string;
-          title?: string;
-        }>(item.capability_ref, {
-          pane_id: pane?.pane_id ?? null,
-          tab_id: pane?.tab_id ?? null,
-        });
-      } catch (e) {
-        setDockNotice((e as Error).message);
-        return;
-      }
+    let resolved;
+    try {
+      resolved = await resolvePluginAction(pluginId, item, pane ?? null);
+    } catch (e) {
+      setDockNotice((e as Error).message);
+      return;
     }
     const action = resolved.action ?? "open_plugin_pane";
     if (action !== "open_plugin_pane") {
