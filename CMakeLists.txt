@@ -195,6 +195,8 @@ add_executable(Integritellent WIN32
   src/app/cef/agent_state_query.h
   src/app/cef/agent_action_command.cc
   src/app/cef/agent_action_command.h
+  src/app/cef/agent_action_invoke_capability.cc
+  src/app/cef/agent_action_invoke_capability.h
   src/app/cef/agent_replay_command.cc
   src/app/cef/agent_replay_command.h
   src/app/cef/agent_audit_config_command.cc
@@ -349,6 +351,8 @@ add_executable(IntegritellentRunner
   src/app/cef/agent_state_query.h
   src/app/cef/agent_action_command.cc
   src/app/cef/agent_action_command.h
+  src/app/cef/agent_action_invoke_capability.cc
+  src/app/cef/agent_action_invoke_capability.h
   src/app/cef/agent_replay_command.cc
   src/app/cef/agent_replay_command.h
   src/app/cef/agent_audit_config_command.cc
