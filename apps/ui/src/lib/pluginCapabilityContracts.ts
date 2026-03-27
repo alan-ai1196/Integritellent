@@ -1,8 +1,17 @@
-import type { DiscoveryResult } from "./discoveryContracts.ts";
+import { unwrapDiscoveryResult, type DiscoveryResult } from "./discoveryContracts.ts";
 import { invokeCapability, queryCapability } from "./capabilityContracts.ts";
 
 export async function queryPluginRegistry<TItem>(): Promise<DiscoveryResult<TItem>> {
-  return queryCapability<DiscoveryResult<TItem>>("builtin.plugin.registry.query");
+  const payload = await queryCapability<any>("builtin.plugin.registry.query");
+  try {
+    return unwrapDiscoveryResult<TItem>({
+      ok: true,
+      items: payload?.items,
+      report: payload?.report,
+    });
+  } catch {
+    throw new Error("builtin.plugin.registry.query failed");
+  }
 }
 
 export async function updatePluginSettingsCapability<TResult>(

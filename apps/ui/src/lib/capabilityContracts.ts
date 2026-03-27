@@ -1,5 +1,9 @@
 import { nativeCall } from "./nativeBridge.ts";
-import type { DiscoveryReport, DiscoveryResult } from "./discoveryContracts.ts";
+import {
+  unwrapDiscoveryResult,
+  type DiscoveryReport,
+  type DiscoveryResult,
+} from "./discoveryContracts.ts";
 import { unwrapEnvelopePayload, type EnvelopeResponse } from "./worldContracts.ts";
 
 export type CapabilityDescriptor = Record<string, any>;
@@ -94,13 +98,11 @@ export async function listCapabilities(): Promise<DiscoveryResult<CapabilityDesc
     }
   );
   const payload = unwrapEnvelopePayload(response);
-  if (!payload?.ok || !Array.isArray(payload.items) || !payload.report) {
+  try {
+    return unwrapDiscoveryResult<CapabilityDescriptor>(payload);
+  } catch {
     throw new Error("registry.listCapabilities failed");
   }
-  return {
-    items: payload.items,
-    report: payload.report,
-  };
 }
 
 export async function getCapability(capabilityId: string): Promise<CapabilityDescriptor> {

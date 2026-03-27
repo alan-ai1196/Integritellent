@@ -88,6 +88,7 @@ import {
   queryPluginRegistry,
   updatePluginSettingsCapability,
 } from "./lib/pluginCapabilityContracts";
+import { formatDiscoveryWarnings } from "./lib/discoveryContracts";
 import { callWorldStateQuery } from "./lib/worldContracts";
 import {
   createWorldPaneNode,
@@ -1485,10 +1486,7 @@ export function App() {
         nextSettings[plugin.plugin_id] = values;
       }
       setPluginSettingsById(nextSettings);
-      const warningMessages = Array.isArray(resp.report?.warnings)
-        ? resp.report.warnings.map((warning) => warning.message).filter(Boolean)
-        : [];
-      setPluginWarning(warningMessages.join(" "));
+      setPluginWarning(formatDiscoveryWarnings(resp.report));
     } catch (e) {
       setPlugins([]);
       setPluginSettingsById({});

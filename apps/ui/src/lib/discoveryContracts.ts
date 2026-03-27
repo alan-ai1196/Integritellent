@@ -30,3 +30,23 @@ export type DiscoveryResult<TItem> = {
   items: TItem[];
   report: DiscoveryReport;
 };
+
+export function unwrapDiscoveryResult<TItem>(payload: any): DiscoveryResult<TItem> {
+  if (!payload?.ok || !Array.isArray(payload.items) || !payload.report) {
+    throw new Error("discovery query failed");
+  }
+  return {
+    items: payload.items as TItem[],
+    report: payload.report as DiscoveryReport,
+  };
+}
+
+export function formatDiscoveryWarnings(report: DiscoveryReport | undefined): string {
+  if (!report || !Array.isArray(report.warnings)) {
+    return "";
+  }
+  return report.warnings
+    .map((warning) => warning.message)
+    .filter((message): message is string => Boolean(message))
+    .join(" ");
+}
