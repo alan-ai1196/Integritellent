@@ -241,12 +241,6 @@ type PaneHeaderEdit =
   | { kind: "address"; pane_id: string; value: string }
   | { kind: "note"; pane_id: string; value: string };
 
-type TabTitleEdit = {
-  tab_id: string;
-  value: string;
-  original: string;
-};
-
 type PanePreviewMode = "screenshot" | "offline";
 
 type DockCommand = {
@@ -460,9 +454,6 @@ export function App() {
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
   const [paneHeaderEdit, setPaneHeaderEdit] = useState<PaneHeaderEdit>({ kind: "none" });
-  const [tabTitleEdit, setTabTitleEdit] = useState<TabTitleEdit | null>(null);
-  const tabTitleEditRef = React.useRef<TabTitleEdit | null>(null);
-  const tabTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
     null
@@ -1373,19 +1364,6 @@ export function App() {
     window.addEventListener("keydown", handleDockHotkey);
     return () => window.removeEventListener("keydown", handleDockHotkey);
   }, [dockOpen, rankedDockCommands.length]);
-
-  useEffect(() => {
-    tabTitleEditRef.current = tabTitleEdit;
-  }, [tabTitleEdit]);
-
-  useEffect(() => {
-    if (!tabTitleEdit?.tab_id) return;
-    const input = tabTitleEditInputRef.current;
-    if (input) {
-      input.focus();
-      input.select();
-    }
-  }, [tabTitleEdit?.tab_id]);
 
   useEffect(() => {
     if (!desktopNodes.length || !workbenchPanes.length) return;
@@ -3004,52 +2982,6 @@ export function App() {
   function isPaneHeaderEditing(paneId: string) {
     const edit = paneHeaderEditRef.current;
     return edit.kind !== "none" && edit.pane_id === paneId;
-  }
-
-  function clearTabTitleEdit() {
-    tabTitleEditRef.current = null;
-    setTabTitleEdit(null);
-  }
-
-  function beginTabTitleEdit(tab: WorkbenchTab) {
-    if (!tab?.tab_id) return;
-    // For tab editing, edit the URL (like pane editing)
-    const initial = tab.url_last || "";
-    const next: TabTitleEdit = {
-      tab_id: tab.tab_id,
-      value: initial,
-      original: initial
-    };
-    tabTitleEditRef.current = next;
-    setTabTitleEdit(next);
-  }
-
-  function updateTabTitleEditValue(value: string) {
-    setTabTitleEdit((prev) => {
-      if (!prev) return prev;
-      const next = { ...prev, value };
-      tabTitleEditRef.current = next;
-      return next;
-    });
-  }
-
-  async function commitTabTitleEdit() {
-    const edit = tabTitleEditRef.current;
-    if (!edit) return;
-    const normalized = normalizeUrlInput(edit.value);
-    if (!normalized || normalized === edit.original) {
-      clearTabTitleEdit();
-      return;
-    }
-    clearTabTitleEdit();
-    await updateTabUrl(edit.tab_id, normalized);
-    // If tab is live in any pane, navigate
-    for (const [paneId, state] of Object.entries(liveStatesRef.current)) {
-      if (state?.attached && state.tab_id === edit.tab_id) {
-        await navigateLive(paneId, normalized);
-        break;
-      }
-    }
   }
 
   function beginPaneAddressEdit(pane: WorkbenchPane, tab: WorkbenchTab | null) {
