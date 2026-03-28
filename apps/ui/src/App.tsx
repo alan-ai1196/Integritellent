@@ -194,6 +194,7 @@ import {
   loadWorkbenchStateWithProjection,
   markWorkspaceAutoBootstrapWithProjection,
 } from "./lib/workbenchBootstrap";
+import { useWorkbenchTabDragDrop } from "./lib/useWorkbenchTabDragDrop";
 import { useWorkbenchPaneLifecycleActions } from "./lib/useWorkbenchPaneLifecycleActions";
 import { useWorkbenchPaneHeaderEdit, type PaneHeaderEdit } from "./lib/useWorkbenchPaneHeaderEdit";
 import { useWorkbenchWorkspaceActions } from "./lib/useWorkbenchWorkspaceActions";
@@ -255,6 +256,12 @@ type OfflineCacheUiState = {
   status: OpStatusResponse | null;
   error?: string;
 };
+
+const DEFAULT_NEW_TAB_URL = "app://newtab";
+const DEFAULT_PANE_W = 420;
+const DEFAULT_PANE_H = 280;
+const TAB_DRAG_MIME = "application/x-integritellent-tab";
+const POPUP_PANE_CASCADE_OFFSET = 30;
 
 function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
@@ -448,8 +455,6 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<string>("");
   const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
   const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
-  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
-  const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
     null
@@ -1065,7 +1070,6 @@ export function App() {
 
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
   const panesRef = React.useRef<WorkbenchPane[]>([]);
-  const draggingTabIdRef = React.useRef<string | null>(null);
   const dragStateRef = React.useRef<PaneDragState | null>(null);
   const desktopPanRef = React.useRef<DesktopPanState | null>(null);
   const desktopCameraRef = React.useRef<DesktopCameraState>(desktopCamera);
@@ -2133,6 +2137,22 @@ export function App() {
     resetForWorkspaceSwitch,
   });
   const {
+    draggingTabId,
+    tabDropTargetId,
+    getDraggedTabId,
+    handleTabDragStart,
+    handleTabDragOver,
+    handleTabDrop,
+    handleTabDragEnd,
+    clearTabDragState,
+  } = useWorkbenchTabDragDrop({
+    activeWorkspaceId,
+    sortedWorkbenchTabs,
+    setWorkbenchTabs,
+    setWorkspaceActionError,
+    tabDragMime: TAB_DRAG_MIME,
+  });
+  const {
     setPaneQuickResumeEnabled,
     restorePaneFromIcon,
     minimizePane,
@@ -2461,12 +2481,6 @@ export function App() {
     }
   }
 
-  const DEFAULT_NEW_TAB_URL = "app://newtab";
-  const DEFAULT_PANE_W = 420;
-  const DEFAULT_PANE_H = 280;
-  const TAB_DRAG_MIME = "application/x-integritellent-tab";
-  const POPUP_PANE_CASCADE_OFFSET = 30;
-
   function screenToWorldPosition(screenX: number, screenY: number) {
     const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
     return {
@@ -2778,71 +2792,6 @@ export function App() {
   }
 
 
-  async function reorderTabs(sourceId: string, targetId: string) {
-    if (!activeWorkspaceId) return;
-    if (!sourceId || !targetId || sourceId === targetId) return;
-    const ordered = [...sortedWorkbenchTabs];
-    const fromIndex = ordered.findIndex((tab) => tab.tab_id === sourceId);
-    const toIndex = ordered.findIndex((tab) => tab.tab_id === targetId);
-    if (fromIndex === -1 || toIndex === -1) return;
-    const [moved] = ordered.splice(fromIndex, 1);
-    ordered.splice(toIndex, 0, moved);
-    const orderedIds = ordered.map((tab) => tab.tab_id);
-    setWorkbenchTabs(
-      ordered.map((tab, idx) => ({
-        ...tab,
-        position: idx
-      }))
-    );
-    try {
-      await reorderShellTabsCommand(activeWorkspaceId, orderedIds);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  function getDraggedTabId(event: React.DragEvent) {
-    if (draggingTabIdRef.current) return draggingTabIdRef.current;
-    try {
-      return (
-        event.dataTransfer.getData(TAB_DRAG_MIME) ||
-        event.dataTransfer.getData("text/plain")
-      );
-    } catch {
-      return "";
-    }
-  }
-
-  function handleTabDragStart(tabId: string, event: React.DragEvent) {
-    setDraggingTabId(tabId);
-    draggingTabIdRef.current = tabId;
-    event.dataTransfer.setData(TAB_DRAG_MIME, tabId);
-    event.dataTransfer.setData("text/plain", tabId);
-    event.dataTransfer.effectAllowed = "copyMove";
-  }
-
-  function handleTabDragOver(tabId: string, event: React.DragEvent) {
-    const sourceId = getDraggedTabId(event);
-    if (!sourceId || sourceId === tabId) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    setTabDropTargetId(tabId);
-  }
-
-  async function handleTabDrop(tabId: string, event: React.DragEvent) {
-    event.preventDefault();
-    const sourceId = getDraggedTabId(event);
-    if (!sourceId || sourceId === tabId) return;
-    await reorderTabs(sourceId, tabId);
-    setTabDropTargetId(null);
-  }
-
-  function handleTabDragEnd() {
-    setDraggingTabId(null);
-    setTabDropTargetId(null);
-    draggingTabIdRef.current = null;
-  }
-
   async function createPaneForTab(tabId: string, x: number, y: number) {
     if (!activeWorkspaceId || !tabId) return null;
     try {
@@ -2886,9 +2835,7 @@ export function App() {
   async function handleCanvasDrop(event: React.DragEvent) {
     event.preventDefault();
     const tabId = getDraggedTabId(event);
-    setDraggingTabId(null);
-    setTabDropTargetId(null);
-    draggingTabIdRef.current = null;
+    clearTabDragState();
     if (!tabId || !canvasRef.current) return;
     const bounds = canvasRef.current.getBoundingClientRect();
     let x = event.clientX - bounds.left - DEFAULT_PANE_W / 2;
