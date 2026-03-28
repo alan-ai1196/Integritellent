@@ -1,521 +1,222 @@
-# Integritellent World Service 演进草案
+# World Service Evolution
 
-**Status**: Draft  
-**Authors**: Integritellent  
-**Last Updated**: 2026-03-16  
+**Status**: Active draft
+**Source of Truth Inputs**:
+- `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/capability-plane.md`
+- `docs/contracts/policy-decision.md`
+- `docs/contracts/discovery-report.md`
+- `docs/architecture/plugin-runtime-and-manifest.md`
+
 **Audience**: Core maintainers, architecture contributors, runtime/service implementers
 
----
+If this document conflicts with older mixed-language service notes or shell-first assumptions, this document wins.
 
-## 1. 摘要
+## 1. Problem Statement
 
-Integritellent 当前以本地 CEF + C++20 + React 客户端作为第一代参考实现。  
-这对于基础版世界模型、桌面交互、live browser 宿主、本地 env 隔离和模板体验非常重要。
+The current repository is a local reference shell and runtime.
+That is the correct current product form.
 
-但随着产品演进，单客户端形态会逐渐暴露几个天然限制：
+But some concerns are naturally local while others are naturally shared.
+If those concerns are not separated, the shell becomes an accidental backend and future service evolution becomes a rewrite instead of an extension.
 
-- 多人协作不够稳定
-- 审计难以统一归集
-- 权限与治理难以组织级执行
-- 插件与能力难以形成全局索引
-- 组织间互联难以成立
-- 不同 shell 难以共享同一世界状态
-- 智能体编排难以脱离单机实现
+This document defines how the repository should evolve from:
 
-因此，Integritellent 需要一条明确的演进路线：  
-从“本地世界 + 本地壳层”逐步发展为“**共享世界内核 + 可替换壳层 + 世界服务（World Service）**”的体系。
+- local reference shell + local runtime
 
-本文档定义该演进方向。
+to:
 
----
+- shared world contracts
+- service-ready boundaries
+- optional world-service components
 
-## 2. 为什么需要 World Service
+without turning the current shell into a fake distributed system too early.
 
-World Service 不是“把所有东西搬到后端”，而是把那些**天然需要共享、一致、审计、治理和互联**的部分，从单机壳层中抽离出来。
+## 2. What Should Stay Local
 
-### 2.1 本地优先的优势
-当前本地客户端有天然优势：
+Some capabilities remain fundamentally shell-hosted or machine-local:
 
-- 低延迟交互
-- 本地浏览器实例
-- 本地 env / RequestContext
-- 本地 quick resume
-- 本地图形交互
-- 本地插件工具体验
+- live browser hosting and pane bounds
+- local environment/request-context binding
+- local quick-resume and offline preview orchestration
+- local shell interaction state
+- file picker and path-open host integration
+- shell focus and view composition
 
-这些能力仍然重要，不应被粗暴服务化。
+These concerns should not be prematurely moved into a world service.
 
-### 2.2 单机模式的局限
-但以下能力天然更适合由共享服务承担：
+The correct goal is not “remote everything”.
+The correct goal is “make shared concerns service-ready while preserving local ownership for local-only concerns”.
 
-- 多人协作状态同步
-- 审计日志归集
-- 组织级权限与策略
-- 模板 / 插件 / capability 全局索引
-- 运行实例编排
-- 组织间接口互联
-- 共享世界状态
-- 多壳层消费同一世界
+## 3. What Should Become Shared-Plane Ready
 
-这就是 World Service 的必要性。
+The following concerns already benefit from shared contracts and can later be backed by a world service:
 
----
+- command/query/event transport
+- capability discovery
+- policy decision inputs/results
+- audit and replay metadata
+- plugin capability and surface registries
+- collaboration discovery/session state
+- discovery reporting
+- world-state queries and world-action mutation contracts
 
-## 3. World Service 的定位
+These concerns may remain locally implemented today while still using the same future-ready contract shapes.
 
-World Service 是 Integritellent 中的**共享世界平面（Shared World Plane）**。
+That is exactly the point of the current refactor.
 
-它不是简单“后端 API”，而是一个承载以下职责的服务层：
+## 4. Current Service-Ready Seams in the Repository
 
-- 世界状态共享
-- 事件归集与广播
-- 审计归集
-- 权限决策
-- 组织边界
-- 协作会话
-- 模板/能力/插件索引
-- 工作流运行协调
-- 跨组织互联
+The repository already contains important service-ready seams:
 
-World Service 不应替代本地 shell，而应成为各 shell 共享的世界后端。
+### 4.1 Shared envelope transport
 
----
+The command/query/event paths now use one shared envelope model instead of each handler shaping custom payloads forever.
 
-## 4. 设计目标
+Relevant contracts:
 
-World Service 需要满足以下目标：
+- `engine/contracts/envelope.h`
+- `engine/contracts/action_envelope.h`
+- `docs/contracts/command-query-event-envelope.md`
 
-1. **与 UI 壳层解耦**
-2. **与世界模型强绑定**
-3. **与审计/权限/治理天然集成**
-4. **支持多客户端消费**
-5. **支持组织级和跨组织级互联**
-6. **支持人、agent、plugin 在统一协议下操作**
-7. **尽量不牺牲本地交互体验**
-8. **允许从单机模式渐进演化，而非一次性重写**
+### 4.2 Shared capability and policy model
 
----
+Capability execution no longer depends on raw manifest reads or ad hoc handler-only flags.
+It now depends on normalized descriptors plus `PolicyDecision`.
 
-## 5. 非目标
+Relevant contracts:
 
-当前阶段，World Service 不追求：
+- `engine/contracts/capability_descriptor.h`
+- `engine/policy/policy_subject_descriptor.h`
+- `engine/policy/policy_decision.h`
+- `docs/contracts/capability-plane.md`
 
-1. 一次性替代本地运行时
-2. 所有插件都必须远程执行
-3. 所有数据都必须中心化
-4. 一开始就成为完整 SaaS 平台
-5. 一开始就覆盖所有企业部署模式
+### 4.3 Shared discovery reporting
 
-它的第一使命是：**提供共享世界能力，而不是把本地客户端变成纯薄壳。**
-
----
-
-## 6. 建议的系统分层
-
-### 6.1 World Kernel
-仍然是产品本体，定义核心语义、协议和模型。
-
-### 6.2 World Service
-承载共享状态、审计、策略、协作、索引、互联和运行协调。
+Capability and plugin discovery no longer use unrelated top-level report objects.
+They use the same `DiscoveryResult<T>` / `DiscoveryReport` contract.
 
-### 6.3 Local Runtime
-客户端本地运行层，承载：
-- 本地 env
-- 本地 browser host
-- 本地缓存 / quick resume
-- 本地渲染与输入
-- 本地低延迟执行
+Relevant contracts:
 
-### 6.4 Shells
-不同交互壳层：
-- CEF desktop shell
-- Web shell
-- Unity/MR shell
-- 未来更多观察/审批/嵌入式 shell
-
----
-
-## 7. World Service 应承担的职责
-
-### 7.1 Shared World State
-管理：
-- workspace 元数据
-- graph 共享状态
-- selection / presence（若需要）
-- 共享模板引用
-- 共享策略引用
-
-注意：某些视图状态仍可保留本地。
-
-### 7.2 Event Plane
-提供统一事件总线：
+- `engine/contracts/discovery_report.h`
+- `docs/contracts/discovery-report.md`
 
-- user action event
-- agent action event
-- plugin invocation event
-- collab event
-- runtime status event
-- audit-triggered event
-- governance event
+### 4.4 Extracted handler services
 
-这将成为多客户端、多 agent、多组织互联的基础。
+The CEF layer has already started separating routing from implementation by extracting query, invoke, and policy helper services.
 
-### 7.3 Audit Plane
-统一记录与归集：
+Examples:
 
-- agent actions
-- user actions（可配置）
-- collab events（可配置）
-- policy decisions
-- capability invocations
-- import/export
-- override / approval / denial
-
-### 7.4 Policy Plane
-执行组织级策略：
+- `src/app/cef/capability_registry_query.cc`
+- `src/app/cef/capability_registry_support.cc`
+- `src/app/cef/plugin_registry_query.cc`
+- `src/app/cef/plugin_registry_policy_projection.cc`
+- `src/app/cef/policy_runtime_support.cc`
+- `src/app/cef/plugin_invoke_capabilities.cc`
+- `src/app/cef/collab_invoke_capabilities.cc`
+- `src/app/cef/async_builtin_capability_queries.cc`
+- `src/app/cef/async_builtin_capability_invokes.cc`
+- `src/app/cef/agent_action_invoke_capability.cc`
 
-- 可见性
-- 调用权限
-- env 访问策略
-- host/guest overlay 规则
-- plugin capability 限制
-- 自动执行门槛
-- 审批要求
+These are not the world service yet.
+They are the necessary decomposition step before any future service boundary can be taken seriously.
 
-### 7.5 Registry Plane
-统一索引：
+## 5. Anti-Pattern to Avoid
 
-- templates
-- plugins
-- capabilities
-- interfaces
-- shared nodes
-- organization-level connection points
+The main anti-pattern is turning the current shell into a fake service by hiding product truth in handler glue and then calling it “backend”.
 
-### 7.6 Run Orchestration
-在未来承担：
+Examples of what not to do:
 
-- workflow scheduling
-- distributed run coordination
-- human handoff routing
-- retry / timeout / escalation
-- long-running task supervision
+- invent handler-private discovery or policy semantics
+- keep raw manifest interpretation in request handlers
+- reintroduce shell-owned domain truth because a local path feels convenient
+- create a parallel “service payload” shape that differs from the local contract shape
 
-### 7.7 Interconnect Plane
-支持：
+The correct evolution path is:
 
-- 团队间接口互联
-- 组织间接口互联
-- 节点暴露与消费
-- 权限边界与审计边界控制
+1. normalize descriptors and runtime subjects
+2. unify transport
+3. unify policy and discovery contracts
+4. extract local runtime services behind those contracts
+5. only then decide which services may later be remote
 
----
-
-## 8. 本地 Runtime 继续承担的职责
+## 6. Candidate Future World-Service Responsibilities
 
-即使引入 World Service，本地 runtime 仍保留强职责：
+If and when a shared world service exists, it should focus on concerns that are naturally cross-shell, cross-machine, or organization-scoped.
 
-### 8.1 Local Env / RequestContext
-- 本地浏览器环境隔离
-- 本地 cookie/localStorage/cache/SW 语义
-- 本地 session 生命周期
+Good candidates:
 
-### 8.2 Local Browser Host
-- CEF browser 实例管理
-- pane 到 browser 实例映射
-- 最小化/关闭/恢复的本地生命周期
+- collaboration session management
+- shared audit aggregation
+- organization policy distribution
+- capability/plugin/template global indexing
+- shared world-state replication
+- run coordination where the run is not inherently machine-local
+- cross-organization interface handoff
 
-### 8.3 Local Interaction
-- camera / graph / pane / folder 操作
-- command dock
-- 输入与焦点管理
-- 本地快捷操作
+Poor candidates:
 
-### 8.4 Local Caching / Quick Resume
-- snapshot capture
-- offline preview
-- local artifacts
-- 本地暂存和恢复
+- shell mouse interactions
+- pane drag/resize state
+- local webview hosting
+- local file picker flows
+- local-only environment/request-context implementations
 
-### 8.5 Local Plugins（若允许）
-- 某些插件可以保持本地执行
-- 但必须服从统一 capability plane
+## 7. Current Refactor Guidance
 
----
+Given the current repository state, the practical service-evolution rule is:
 
-## 9. 单机到服务化的演进原则
+- keep local runtime and shell concerns local
+- make every shared semantic concern use contracts that could later survive transport relocation
 
-### 原则 1：协议先行
-在引入 World Service 前，必须先稳定：
+That means current work should continue to:
 
-- command / query / event envelope
-- capability descriptors
-- audit schema
-- template/share/snapshot schema
+- reduce `App.tsx` from orchestration mudball to composition root plus feature hooks/components
+- reduce giant CEF handlers into query/invoke/policy services
+- widen registry-driven validation
+- keep docs aligned with the active contract set instead of preserving shell-era prose
 
-否则未来服务化会变成重做。
+## 8. Relationship to the Reference Shell
 
-### 原则 2：共享语义先于共享数据库
-先统一语义，再决定哪些状态放服务端。
+The reference shell is not a temporary embarrassment.
+It is the proving ground for:
 
-### 原则 3：本地交互不退化
-引入服务层不能让图操作、pane 交互、command dock 变迟钝。
+- high-bandwidth interaction
+- envelope stability
+- policy and audit integration
+- capability and plugin runtime semantics
+- snapshot/share/environment behavior
 
-### 原则 4：服务化从审计、协作、索引开始
-最先适合服务化的通常不是所有状态，而是：
-- audit
-- collab
-- registry
-- policy
-- interconnect
-
-### 原则 5：不要让 CEF shell 成为事实服务端
-当前客户端里若存在“服务职责”，应逐步抽离，而不是继续扩大。
-
----
+Service evolution should preserve these strengths, not erase them.
 
-## 10. 建议的演进阶段
+The right question is not “when do we replace the local app with a backend?”
+The right question is “which shared concerns already have stable enough contracts to stop being shell-owned?”
 
-### Phase 0：单机世界稳定
-目标：
-- 明确 world-model-first
-- 稳定 command/query/event contracts
-- 稳定 capability plane
-- 稳定 snapshot/share/audit/governance schema
+## 9. Current Technical Debt
 
-这是服务化前提。
+The main blockers to credible service evolution are now narrower than before:
 
----
+- remaining Workbench orchestration concentration in `apps/ui/src/App.tsx`
+- remaining dispatch glue in `src/app/cef/ipc_capability_handler.cc`
+- remaining shell-projection handlers that still need structural cleanup
+- mixed-language or outdated docs that still describe earlier shell-owned behavior as if it were current truth
 
-### Phase 1：服务接口预留
-目标：
-- 定义 world service 所需 API / event protocol
-- 不一定上线完整服务，但先让本地实现也通过同一接口消费
-- 形成“服务化兼容的单机模式”
+These are concrete, bounded refactor targets.
 
-重点：
-- audit ingestion API
-- event stream API
-- registry query API
-- policy decision API（可先本地实现）
+## 10. Documentation Rule
 
----
+This file defines service evolution direction.
 
-### Phase 2：先抽 Audit + Registry + Collaboration
-目标：
-- 审计归集上服务
-- 模板/插件/capability 索引上服务
-- 协作会话与共享事件上服务
+It should not duplicate:
 
-这三个最适合先抽，因为：
-- 不会立即破坏本地低延迟交互
-- 却能明显提升组织级能力
+- envelope field semantics
+- capability plane field semantics
+- discovery report schema details
+- plugin manifest normalization rules
 
----
+Those belong in their respective source-of-truth contract documents.
 
-### Phase 3：引入 Policy / Interconnect
-目标：
-- 组织级策略决策
-- host/guest / team-to-team / org-to-org 的权限边界
-- 对外暴露抽象接口与互联入口
+This document should stay focused on one question:
 
-这一步标志产品开始从单机工具走向网络化协作系统。
-
----
-
-### Phase 4：引入 Run Orchestration
-目标：
-- 长流程调度
-- agent execution coordination
-- distributed run state
-- escalations / retries / monitoring
-
-这一步之后，World Service 才真正成为“工作世界协调器”。
-
----
-
-### Phase 5：多 Shell 成熟
-目标：
-- CEF shell 稳定
-- Web shell 作为轻量协作/观察端
-- Unity/MR shell 作为空间化交互实验端
-
-前提：World Service 和 World Kernel 协议足够稳定。
-
----
-
-## 11. 数据责任划分建议
-
-### 11.1 推荐保留本地的数据
-- 本地 browser session 细节
-- 本地 env 具体缓存
-- 本地 quick resume 重数据
-- 本地交互视图临时态
-- 本地低延迟 UI 状态
-
-### 11.2 推荐优先共享的数据
-- workspace 元数据
-- node / edge 基础语义
-- interface / capability refs
-- audit records
-- policy refs
-- template metadata
-- capability registry metadata
-- collab state
-- interconnect metadata
-
-### 11.3 可渐进共享的数据
-- run 状态
-- artifacts 索引
-- 部分 share metadata
-- plugin metadata
-- approval state
-
----
-
-## 12. 多租户与组织边界
-
-World Service 一旦承担企业场景，就必须支持边界：
-
-- personal scope
-- team scope
-- org scope
-- external scope
-
-至少需要明确：
-
-- 哪些世界是私有的
-- 哪些模板可共享
-- 哪些 capability 可组织级注册
-- 哪些接口可向外暴露
-- 哪些审计只能组织内可见
-- 哪些 host env 权限不能跨边界
-
-这部分不必在 v1 全做完，但协议和模型不能阻塞它。
-
----
-
-## 13. 与 Shell 的关系
-
-Shell 消费 World Service 时，应保持以下原则：
-
-1. Shell 只消费协议，不消费服务端私有内部模型
-2. Shell 不重写世界语义
-3. Shell 可拥有自己的视图元数据，但不能篡改共享真相
-4. Shell 允许做本地 optimistic UI，但最终应与共享世界对齐
-5. Shell 可以离线，但恢复后应可 reconcile
-
----
-
-## 14. 与插件生态的关系
-
-World Service 未来可为插件生态提供：
-
-- plugin registry
-- capability registry
-- plugin policy checks
-- plugin trust metadata
-- plugin distribution metadata
-- plugin lineage / dependency metadata
-
-但插件实际执行不必全部服务化。  
-插件执行位置可以是：
-
-- local
-- remote
-- hybrid
-
-关键不在执行位置，而在于：
-- 契约一致
-- 治理一致
-- 审计一致
-
----
-
-## 15. 与 Agent 的关系
-
-World Service 未来将显著提升 agent 生态：
-
-### 15.1 统一上下文来源
-agent 不再只依赖本地状态，而可基于共享世界运行。
-
-### 15.2 统一事件流
-agent 可订阅统一事件，而不是依赖某个壳层私有状态。
-
-### 15.3 统一审计
-agent 行为天然进入服务级审计归集。
-
-### 15.4 统一能力发现
-agent 可通过 registry 发现能力、模板和接口。
-
-### 15.5 统一协作
-多个 agent、人类节点和插件节点可以在同一共享世界中交互。
-
----
-
-## 16. 对当前仓库的落地建议
-
-基于当前代码基础，建议短期先做这些“服务化准备动作”：
-
-1. 稳定 world-model-first 边界
-2. 稳定统一 envelope
-3. 明确 capability plane
-4. 明确 audit schema
-5. 明确 share/template/snapshot schema
-6. 将协作、审计、索引逻辑从 UI 特化代码中抽离
-7. 避免继续把新能力直接堆到 CEF shell 中
-
-这些动作并不等于立刻上线 World Service，但会使未来演进成本大幅下降。
-
----
-
-## 17. 风险与误区
-
-### 17.1 过早重后端
-如果过早把所有东西搬到服务端，会损伤基础版交互体验。
-
-### 17.2 协议未稳就服务化
-会导致服务和壳层一起混乱演进，后面更难改。
-
-### 17.3 把服务层做成传统 CRUD 后端
-World Service 更接近事件/状态/策略/能力共享平面，而不是普通业务后台。
-
-### 17.4 忽视本地 runtime 的价值
-本地 env、浏览器实例、本地交互和 quick resume 永远很重要。
-
-### 17.5 把 CEF 壳层继续当本体
-这是最危险的长期陷阱。
-
----
-
-## 18. 长期图景
-
-World Service 成熟后，Integritellent 的整体形态将更像：
-
-- World Kernel：定义世界规则
-- World Service：共享世界状态与治理
-- Shells：多种进入世界的方式
-- Distros：面向不同场景的默认组合
-- Plugins：扩展能力平面
-- Agents：编译和执行意图
-- Templates：沉淀方法与结构
-- Audit/Policy：保证世界可监督、可治理
-
-这时，产品将不再只是一个桌面应用，而是一个真正的**共享数字工作世界基础设施**。
-
----
-
-## 19. 结语
-
-World Service 不是为了“后端化而后端化”，而是为了让 Integritellent 从单机交互工具成长为可共享、可治理、可互联、可多壳层消费的世界系统。
-
-它的意义在于：
-
-- 让世界状态脱离单一壳层
-- 让协作、审计和权限有真正的共享平面
-- 让插件、agent、模板和组织接口开始形成网络
-- 让未来 Web / Unity / MR shell 成为自然延伸，而不是重写产品
-
-> 本地交互是 Integritellent 的当前优势，  
-> World Service 是 Integritellent 的长期基础设施方向。  
-> 二者不是替代关系，而是共同构成同一个世界。
+what must be true in the local codebase so future shared-world service evolution does not require another semantic rewrite?

@@ -1,348 +1,200 @@
-# Integritellent 设计哲学草案
+# Design Philosophy
 
-**Status**: Draft  
-**Authors**: Integritellent  
-**Last Updated**: 2026-03-16  
+**Status**: Active draft
+**Source of Truth Inputs**:
+- `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/architecture/workflow-graph-domain-model.md`
+- `docs/contracts/capability-plane.md`
+- `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/policy-decision.md`
+- `docs/architecture/plugin-runtime-and-manifest.md`
+
 **Audience**: Core maintainers, plugin authors, shell/runtime implementers, strategy contributors
 
----
+If this document conflicts with older mixed-language philosophy notes or shell-era review language, this document wins.
 
-## 1. 摘要
+## 1. Product Thesis
 
-Integritellent 的目标，不是做一个绑定在单一 UI 技术栈上的桌面应用，也不是做一个更会说话的 AI 助手，更不是做一个传统企业流程软件的增强版。
+Integritellent is not trying to become:
 
-Integritellent 试图构建的是一个**面向人类、智能体、插件、团队与组织协作的数字工作世界**：  
-一个可以把隐性的经验、零散的操作、模糊的协作关系，逐步转化为**可视化、可执行、可量化、可复现、可共享、可审计**结构的系统。
+- a UI-bound desktop application
+- a chat-first AI wrapper
+- a traditional workflow tool with a thin plugin layer
 
-它既服务于个人，也服务于团队和企业：
+Integritellent is trying to become a structured digital work world where:
 
-- 对个人，它帮助用户把原本经验化的手动工作流外化为方法模板
-- 对团队，它帮助多个方法模板通过接口和边连接为协作结构
-- 对企业，它帮助把权限、审计、治理与合规嵌入到这些结构的底层规则中
+- human intent can be externalized into durable structures
+- agent and plugin behavior can be executed under shared policy and audit rules
+- collaboration can happen on top of explicit contracts instead of hidden shell state
+- shells can evolve without redefining the product
 
-在这个系统中，AI 不是产品本体，也不是唯一主角；  
-AI 更像是一个**意图编译器、方法补全器、流程实现器、执行助手与优化器**。  
-用户定义世界，AI 帮助把世界中的意图变成可执行结构。
+That thesis has direct engineering consequences.
+It is not branding language.
 
----
+## 2. World-Model-First
 
-## 2. 核心命题
+The system should treat the product as a world model plus runtime contracts, not as a React tree plus a set of shell callbacks.
 
-Integritellent 的核心命题是：
+In practical repository terms, the product truth should live in:
 
-> 将原本依赖经验、记忆、口头沟通和隐性协作的工作方式，转化为可视化、可量化、可复现、可共享、可审计的工作结构。
+- world-state and world-action contracts
+- capability descriptors and policy subjects
+- policy decisions and audit obligations
+- storage governance and share/snapshot semantics
+- normalized plugin descriptors
+- shared discovery and envelope contracts
 
-这里的“工作结构”，可以来自：
+The product truth should not live in:
 
-- 一个人的经验方法
-- 一个小团队的协作套路
-- 一个部门的接口和审批关系
-- 一个企业的治理规则
-- 一个智能体与插件参与的混合工作流
+- `App.tsx` local orchestration state
+- ad hoc handler-only JSON payload shaping
+- raw plugin manifest reads in shell handlers
+- per-surface reporting objects that duplicate shared contract semantics
 
-Integritellent 不是预先定义所有流程，而是提供一个**世界底座**，让用户、团队、企业和生态在其上不断构建和演化。
+This is why the current refactor keeps moving logic out of `apps/ui/src/App.tsx` and out of giant CEF handlers.
 
----
+## 3. Method Externalization
 
-## 3. 我们是什么
+The core value proposition is to convert implicit work into explicit, inspectable structure.
 
-Integritellent 是一个：
+That means the system must support transitions like:
 
-### 3.1 世界模型优先的系统
-产品本体首先是世界模型、动作协议、能力平面、审计规则和治理逻辑，而不是某个具体壳层。
+- manual browsing -> explicit pane/node state
+- remembered process -> explicit template/share structure
+- informal plugin action -> normalized command/context-action/capability descriptors
+- local interaction -> auditable command/query/event chain
 
-### 3.2 人机混合协作基座
-它既服务人，也服务智能体，并且要求二者都遵守同一套世界规则。
+Method externalization is not only a UX principle.
+It is also a contract principle:
 
-### 3.3 方法外化系统
-它帮助用户把经验性工作方式沉淀为模板、结构和可执行流程。
+- the system should prefer explicit domain commands over hidden reducer mutations
+- the system should prefer normalized descriptors over raw manifest semantics
+- the system should prefer shared discovery reports over one-off UI-only summaries
 
-### 3.4 可审计的能力网络
-它不只是连接页面，而是连接：
-- 人
-- 团队
-- 部门
-- 智能体
-- 插件
-- 外部系统
-- 抽象接口
-- 运行实例
-- 审计链路
+## 4. Human, Agent, and Plugin Symmetry
 
-### 3.5 可演化的平台
-随着智能体能力进步，系统应当被动升维，而不是依赖彻底重写产品逻辑。
+Humans, agents, plugins, and collaboration peers do not need identical UX.
+They do need shared runtime semantics.
 
----
+That is why the current contract stack distinguishes:
 
-## 4. 我们不是什么
+- `CapabilityDescriptor`
+- `CommandDescriptor`
+- `ContextActionDescriptor`
+- `SettingsDescriptor`
+- `PolicySubjectDescriptor`
+- `PolicyDecision`
 
-Integritellent 不是：
+The point is not to flatten every actor into one generic execution path.
+The point is to make different execution subjects legible to the same policy, audit, and discovery machinery.
 
-### 4.1 不是仅有聊天框的 AI 助手
-聊天可以是入口，但不能是系统的核心表达方式。  
-系统的核心表达应当是节点、边、接口、动作、能力、策略、模板与运行状态。
+This is also why:
 
-### 4.2 不是传统 BPM/OA 的换皮版本
-我们不以表单和审批页面为中心，而以世界、结构和意图编译为中心。
+- plugin commands are not fake capabilities
+- context actions are not authority grants
+- settings writes are not disguised capability invokes
 
-### 4.3 不是绑定在某个 UI 栈上的应用
-CEF 是当前参考实现，不是产品本体。  
-未来可以存在 Web、Unity、MR 等不同 shell。
+The system stays expressive by preserving semantic distinctions, then unifying policy and transport underneath.
 
-### 4.4 不是只给企业用的治理软件
-个人方法外化是本系统的重要起点，企业只是更高复杂度、更多治理约束的延伸场景。
+## 5. Semantic Domains, Unified Transport
 
-### 4.5 不是“让 AI 替代一切人”
-AI 应当增强人，而不是模糊责任边界、掩盖审批链、绕过权限与审计。
+Integritellent intentionally keeps explicit semantic prefixes:
 
----
+- `workspace.*`
+- `snapshot.*`
+- `node.*`
+- `audit.*`
+- `env.*`
+- `share.*`
+- `runtime.*`
+- `shell.*`
+- `system.*`
+- `diagnostics.*`
 
-## 5. 个人、团队与企业的统一视角
+This preserves domain meaning.
 
-Integritellent 的设计哲学，必须同时成立于个人、团队和企业三个层级。
+At the same time, transport is unified:
 
-### 5.1 对个人：把经验变成方法
-个人在使用系统时，真正获得的不是“一个任务管理器”，而是一个把隐性经验变成显性方法的工具。
+- commands return command envelopes
+- queries return query envelopes
+- events preserve the same envelope metadata model
+- migrated UI clients go through typed helper modules
 
-典型价值包括：
+This is the practical meaning of “semantic domains remain explicit while transport is unified”.
 
-- 把常用做法画出来
-- 把模糊习惯变成明确结构
-- 把经验套路保存为模板
-- 把重复性工作交给 AI 或插件
-- 把必须自己处理的部分保留给自己
-- 根据执行结果不断优化方法
+## 6. Capability Plane as Governance Plane
 
-这意味着个人用户体验的核心不是“配置流程”，而是：
+The capability plane is not just a plugin feature.
+It is the place where runtime execution becomes governable.
 
-> **方法外化（Method Externalization）**
+Current repository direction:
 
-### 5.2 对团队：把方法连成协作网络
-当多个个人方法模板开始互相连接时，系统就从“个人方法系统”升级为“团队协作网络”：
+- builtin capabilities normalize through the builtin metadata authority table
+- plugin capabilities normalize through plugin runtime descriptor loading
+- discovery routes through `DiscoveryResult<T>` / `DiscoveryReport`
+- execution routes through `PolicyDecision`
 
-- 一个人向另一人暴露抽象接口
-- 一个节点把输出交给另一个节点
-- 不同角色以权限化方式参与同一流程
-- 某些边由 AI 实现，某些边由人确认
-- 模板开始被复用、组合、分叉与共享
+This matters philosophically because Integritellent should not grow by adding more privileged side paths.
+It should grow by adding more explicit surfaces that enter shared policy and audit machinery.
 
-### 5.3 对企业：把规则嵌入到底层
-企业不是“另一套产品”，而是同一世界模型在更大规模下的治理版本。  
-企业级要求包括：
+## 7. Local-First, Not Local-Only
 
-- 权限分层
-- 接口可见性
-- 审计要求
-- 合规要求
-- 插件治理
-- 模板治理
-- 跨团队互联
-- 监督与 override 机制
+The current reference shell remains local-first for good reasons:
 
-因此，企业能力不应作为外挂叠加，而应作为系统底层规则的一部分。
+- low-latency interaction
+- local browser hosting
+- local environment binding
+- offline assets and quick resume
+- direct shell composition
 
----
+But local-first does not mean shell-owned truth.
 
-## 6. 为什么必须“像游戏一样”
+The architecture should keep a clean split:
 
-Integritellent 不是为了娱乐而“像游戏”，而是因为复杂工作世界的理想交互特性，本来就应当接近优秀游戏系统：
+- local shell owns rendering and host interaction
+- shared contracts own semantics
+- future service evolution may centralize shared world concerns without stealing local-only concerns such as pane hosting
 
-- 低摩擦
-- 即时反馈
-- 结构可见
-- 结果可逆
-- 修改便宜
-- 探索友好
-- 组合有惊喜
-- 学习依靠构建，而不依靠手册
+This is why “service-ready” does not mean “move everything into a backend”.
 
-传统工作流/企业软件的问题，不只是功能不足，而是**表达意图的成本太高**。  
-用户往往不得不：
+## 8. Replaceable Shells, Stable Contracts
 
-- 填很多表单
-- 点很多配置
-- 记很多规则
-- 猜很多系统行为
+The current repository is still the official CEF/React reference shell.
+It is not the final architecture boundary.
 
-而在 Integritellent 中，我们希望用户能通过更自然的方式表达意图：
+Engineering implication:
 
-- 放置块
-- 连接边
-- 说明边的含义
-- 让 AI 帮助把它补全为可执行流程
+- a future shell should be able to consume the same world-state, capability, envelope, and discovery contracts
+- a new shell may replace rendering, focus management, or interaction metaphors
+- a new shell may not redefine the domain model, policy semantics, or discovery reporting contract
 
-因此，“像游戏一样”不是 UI 风格偏好，而是系统设计原则。
+This is the concrete reason documentation and code cleanup matter together.
+If docs keep parallel shell-era semantics alive, code will drift back toward shell-owned truth.
 
----
+## 9. Current Refactor Reading
 
-## 7. 为什么 AI 不是主角，而是编译器
+As of the current repository state, the philosophy is no longer purely aspirational.
+It is already visible in concrete refactor moves:
 
-AI 在 Integritellent 中的价值，不在于独立占据入口，而在于帮助把世界中的模糊意图编译成可执行结构。
+- plugin, collab, and agent execution paths have been re-routed through shared capability/policy flows
+- discovery reporting has one shared contract
+- plugin surfaces normalize into formal descriptors
+- `App.tsx` has been progressively reduced by moving state, rendering, and helper logic into dedicated modules
+- mixed-language architecture docs are being replaced by English source-of-truth documents tied to the current codebase
 
-AI 应承担的角色包括：
+The biggest remaining shell-side concentration is Workbench orchestration.
+That is now a bounded decomposition problem, not a repository-wide ambiguity.
 
-### 7.1 意图采访者
-帮助用户把自己“会做但说不清”的经验梳理出来。
+## 10. Documentation Rule
 
-### 7.2 结构补全器
-把一条边、一个接口或一个模板补全为：
-- 输入
-- 输出
-- 触发条件
-- 权限要求
-- 人工确认点
-- 失败回退逻辑
-- 文档要求
-- 审计要求
+This document defines the philosophy, not every schema.
 
-### 7.3 执行助手
-在明确规则下执行可自动化的步骤，把必须人工处理的部分推给人。
+When another document needs to explain a concrete runtime shape, it should reference the contract or architecture source of truth instead of copying philosophy language into operational docs.
 
-### 7.4 优化器
-根据运行历史告诉用户：
-- 哪一步最慢
-- 哪一步最容易返工
-- 哪一步适合自动化
-- 哪一步设计不合理
+Use:
 
-因此，AI 的定位不是替代用户，而是：
+- this file for product philosophy
+- `docs/architecture/world-kernel-and-shell-architecture.md` for architecture split
+- `docs/contracts/*.md` for concrete runtime contracts
 
-> **帮助用户把意图变成系统，把经验变成模板，把模板变成执行。**
-
----
-
-## 8. 为什么插件生态是必要的
-
-Integritellent 不可能内建一切能力。  
-插件是系统能力面扩展的主要方式，但插件不能只是黑盒脚本或页面挂件。
-
-一个真正可持续的插件生态必须满足：
-
-- 插件能力可以被声明
-- 插件输入输出可以被理解
-- 插件权限可以被治理
-- 插件副作用可以被审计
-- 插件可以被 AI 正确调用
-- 插件可以成为世界中的能力节点
-- 插件可以被模板引用和组合
-
-因此，插件不只是扩展功能，而是扩展这个世界的**能力平面（Capability Plane）**。
-
----
-
-## 9. 为什么权限与审计必须在底层
-
-Integritellent 的目标不是做一个“先自动化，后治理”的系统。  
-权限、审计和治理必须从底层存在，原因包括：
-
-1. 人和 AI 都会执行动作，必须可追溯
-2. 边和接口会逐渐跨角色、跨团队、跨组织，必须可限制
-3. 插件会参与执行，必须可声明和治理
-4. 企业场景要求可监督，个人场景也需要可复盘
-5. 没有底层规则，系统只会变成一团“会动但不可控”的自动化胶水
-
-因此，Integritellent 从第一天起就应坚持：
-
-- 行为可审计
-- 能力可治理
-- 权限可定义
-- 数据可隔离
-- 规则可解释
-
----
-
-## 10. 模板是核心资产，不是附属产物
-
-在 Integritellent 中，模板不应只是“保存下来的一套配置”，而应是系统核心资产之一。
-
-模板应代表：
-
-- 一套可复用的方法结构
-- 一套可实例化运行的工作逻辑
-- 一套可共享、可 fork、可组合、可优化的方法论
-
-模板的价值来自于它兼具以下特性：
-
-- 可执行
-- 可观察
-- 可调整
-- 可度量
-- 可复盘
-- 可扩展
-- 可治理
-
-未来生态的核心，不只会是插件生态，也会是**模板生态 / 方法生态**。
-
----
-
-## 11. 生态视角：为什么我们要构建“世界”，而不是“功能集合”
-
-生态之所以能成立，不是因为功能足够多，而是因为底层抽象足够稳。
-
-Integritellent 的长期网络效应不应建立在“用户越多聊天越热闹”上，而应建立在：
-
-- 越来越多节点暴露接口
-- 越来越多模板被共享和组合
-- 越来越多插件能力进入统一能力平面
-- 越来越多团队与组织建立互联
-- 越来越多智能体能够理解并执行这套结构
-
-这意味着我们真正要保护的是：
-
-- 世界模型
-- 协议稳定性
-- 能力与权限规则
-- 审计一致性
-- 模板与分享语义
-
-这些东西一旦稳定，生态会自己长。
-
----
-
-## 12. 当前阶段的产品原则
-
-在基础版阶段，我们优先关注：
-
-### 12.1 先把世界做对
-而不是先把所有行业功能堆满。
-
-### 12.2 先把“人类操作手感”做顺
-而不是过早把一切交给 AI。
-
-### 12.3 先给 AI 工具基座
-而不是让 AI 接管整个世界。
-
-### 12.4 先把模板做成可执行结构
-而不是只做文档化知识沉淀。
-
-### 12.5 先把权限 / 审计 / 治理设计在底层
-而不是以后再补企业版能力。
-
----
-
-## 13. 对未来的判断
-
-Integritellent 的长期上限，不是成为“一个强大的桌面应用”，而是成为：
-
-- 超级个体的方法外化系统
-- 小团队的协作构建系统
-- 企业的人机混合协作基础设施
-- 多组织之间的接口化协作网络
-- 未来 MR / 多壳层数字工作世界的底座
-
-随着智能体能力增强，这个系统应当被动获得更强的自动化与组织能力，而不需要重写其核心哲学。
-
----
-
-## 14. 结语
-
-Integritellent 服务的不是单一群体，也不是单一场景。  
-它服务的是“做事方式本身”。
-
-它帮助个人把经验变成方法，帮助团队把方法变成协作，帮助企业把协作变成可治理的结构。  
-它让 AI 不再只是对话入口，而成为一种受约束、可审计、可编排的实现力量。  
-它让插件不再只是功能补丁，而成为能力平面的一部分。  
-它让流程不再只是静态图表，而成为一个可操作、可执行、可演化的世界。
-
-> Integritellent 的核心，不是“更快地完成一件事”，  
-> 而是“把原本只存在于人脑和组织惯性中的做事方式，变成一个可构造、可理解、可演化的数字世界”。
+Do not maintain parallel prose that redefines the same idea at three different abstraction levels.
