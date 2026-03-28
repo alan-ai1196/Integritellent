@@ -73,11 +73,9 @@ It must not:
 In the current repository, the reference shell is primarily:
 
 - `apps/ui/src/*`
+- `shells/cef-shell/*`
 - `src/app/cef/*`
-
-The current build-graph split required to make that shell optional is defined in:
-
-- `docs/architecture/build-graph-decoupling.md`
+- `src/app/win/*`
 
 ### 2.3 Distro
 
@@ -249,6 +247,7 @@ The following statements are true as of the current repository state:
 - `App.tsx` is materially smaller than the original audit snapshot, but Workbench orchestration is still concentrated there
 - `ipc_capability_handler.cc` is materially smaller than the original audit snapshot, but final dispatch glue still remains there
 - the semantic split is ahead of the build graph: CEF is still a hard configure/build dependency until the decoupling track lands
+- `LiveBrowserManager` and generic JSON utilities no longer expose CEF types in their public headers
 
 ## 8. Active Technical Debt
 

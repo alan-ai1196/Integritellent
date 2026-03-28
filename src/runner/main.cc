@@ -41,6 +41,7 @@
 #include "contracts/discovery_report.h"
 #include "contracts/envelope.h"
 #include "policy/policy_decision.h"
+#include "../../shells/cef-shell/cef_browser_surface.h"
 #include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
 #include "app/operation_manager.h"
@@ -12202,7 +12203,7 @@ namespace aw::runner
               "active_browser_map_present");
       require(main_window_cc.find("live_browser_id_to_pane_") != std::string::npos,
               "browser_id_map_present");
-      require(main_window_cc.find("OnBrowserDestroyed(resolved_pane_id, browser)") != std::string::npos,
+      require(main_window_cc.find("OnBrowserDestroyed(") != std::string::npos,
               "identity_close_routing_present");
       require(main_window_cc.find("TryCloseBrowser()") != std::string::npos,
               "try_close_browser_present");
@@ -14139,7 +14140,7 @@ namespace aw::runner
       std::string pane2_id;
       std::string url;
       std::string expected_title;
-      CefRect bounds;
+      shell_api::Rect bounds;
     };
 
     struct Result
@@ -14193,10 +14194,10 @@ namespace aw::runner
                                          { self->RequestShutdown(); }));
     }
 
-    CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
-                                            const std::string & /*env_id*/,
-                                            const CefRect &bounds,
-                                            std::string *error) override
+    std::shared_ptr<shell_api::IBrowserSurface> CreateLiveBrowser(const std::string &pane_id,
+                                                                  const std::string & /*env_id*/,
+                                                                  const shell_api::Rect &bounds,
+                                                                  std::string *error) override
     {
       if (!browser_harness_.hwnd() || !IsWindow(browser_harness_.hwnd()))
       {
@@ -14208,11 +14209,15 @@ namespace aw::runner
       auto existing = panes_.find(pane_id);
       if (existing != panes_.end() && existing->second.browser)
       {
-        return existing->second.browser;
+        return std::make_shared<aw::shells::cef::CefBrowserSurface>(existing->second.browser);
       }
 
       auto client = new LivePaneSelfcheckClient(this, pane_id);
-      auto browser = browser_harness_.CreateBrowserSync(bounds, client, "about:blank", error);
+      auto browser = browser_harness_.CreateBrowserSync(
+          CefRect(bounds.x, bounds.y, std::max(1, bounds.width), std::max(1, bounds.height)),
+          client,
+          "about:blank",
+          error);
       if (!browser)
       {
         if (error && error->empty())
@@ -14228,16 +14233,18 @@ namespace aw::runner
       panes_[pane_id] = entry;
       browser_id_to_pane_[browser->GetIdentifier()] = pane_id;
       active_browser_id_by_pane_[pane_id] = browser->GetIdentifier();
-      return browser;
+      return std::make_shared<aw::shells::cef::CefBrowserSurface>(browser);
     }
 
-    void CloseLiveBrowser(CefRefPtr<CefBrowser> browser) override
+    void CloseLiveBrowser(const std::shared_ptr<shell_api::IBrowserSurface> &browser) override
     {
-      if (!browser)
+      auto cef_surface = std::dynamic_pointer_cast<aw::shells::cef::CefBrowserSurface>(browser);
+      auto cef_browser = cef_surface ? cef_surface->browser() : nullptr;
+      if (!cef_browser)
       {
         return;
       }
-      const int browser_id = browser->GetIdentifier();
+      const int browser_id = cef_browser->GetIdentifier();
       auto it = browser_id_to_pane_.find(browser_id);
       if (it != browser_id_to_pane_.end())
       {
@@ -14247,38 +14254,44 @@ namespace aw::runner
       {
         for (const auto &entry : panes_)
         {
-          if (entry.second.browser == browser)
+          if (entry.second.browser == cef_browser)
           {
             closing_panes_.insert(entry.first);
             break;
           }
         }
       }
-      auto host = browser->GetHost();
+      auto host = cef_browser->GetHost();
       if (host)
       {
         host->TryCloseBrowser();
       }
     }
 
-    void SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
-                              const CefRect &bounds,
+    void SetLiveBrowserBounds(const std::shared_ptr<shell_api::IBrowserSurface> &browser,
+                              const shell_api::Rect &bounds,
                               bool visible) override
     {
-      if (!browser)
+      auto cef_surface = std::dynamic_pointer_cast<aw::shells::cef::CefBrowserSurface>(browser);
+      auto cef_browser = cef_surface ? cef_surface->browser() : nullptr;
+      if (!cef_browser)
       {
         return;
       }
-      ApplyBrowserBounds(browser, bounds, visible);
+      ApplyBrowserBounds(cef_browser,
+                         CefRect(bounds.x, bounds.y, std::max(1, bounds.width), std::max(1, bounds.height)),
+                         visible);
     }
 
-    void FocusLiveBrowser(CefRefPtr<CefBrowser> browser) override
+    void FocusLiveBrowser(const std::shared_ptr<shell_api::IBrowserSurface> &browser) override
     {
-      if (!browser)
+      auto cef_surface = std::dynamic_pointer_cast<aw::shells::cef::CefBrowserSurface>(browser);
+      auto cef_browser = cef_surface ? cef_surface->browser() : nullptr;
+      if (!cef_browser)
       {
         return;
       }
-      browser->GetHost()->SetFocus(true);
+      cef_browser->GetHost()->SetFocus(true);
     }
 
     void OnBrowserCreated(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
@@ -14318,7 +14331,9 @@ namespace aw::runner
         {
           expected = closing_panes_.erase(effective_pane_id) > 0;
           active_browser_id_by_pane_.erase(active_it);
-          live_manager_.OnBrowserDestroyed(effective_pane_id, browser);
+          live_manager_.OnBrowserDestroyed(
+              effective_pane_id,
+              browser ? browser->GetIdentifier() : 0);
           panes_.erase(effective_pane_id);
         }
         else
@@ -14358,7 +14373,7 @@ namespace aw::runner
     {
       CefRefPtr<CefBrowser> browser;
       CefRefPtr<LivePaneSelfcheckClient> client;
-      CefRect bounds{0, 0, 1, 1};
+      shell_api::Rect bounds{0, 0, 1, 1};
       bool visible = false;
     };
 
@@ -14829,7 +14844,7 @@ namespace aw::runner
     params.pane2_id = ids.pane2_id;
     params.url = file_url;
     params.expected_title = "Live Pane Selfcheck";
-    params.bounds = CefRect(0, 0, 900, 620);
+    params.bounds = shell_api::Rect{0, 0, 900, 620};
 
     LivePaneSelfcheck::Result result;
     std::shared_ptr<LivePaneSelfcheck> selfcheck;

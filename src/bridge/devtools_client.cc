@@ -1,8 +1,8 @@
 #include "bridge/devtools_client.h"
 
 #include "include/cef_parser.h"
+#include "../../shells/cef-shell/cef_json.h"
 #include "spdlog/spdlog.h"
-#include "util/json.h"
 
 namespace aw::bridge
 {
@@ -34,7 +34,7 @@ namespace aw::bridge
     const int message_id = next_message_id_++;
     pending_.emplace(message_id, std::move(cb));
 
-    auto dict = util::JsonToCefValue(params)->GetDictionary();
+    auto dict = shells::cef::JsonToCefValue(params)->GetDictionary();
     const bool sent = browser_->GetHost()->ExecuteDevToolsMethod(message_id, method, dict);
     if (!sent)
     {

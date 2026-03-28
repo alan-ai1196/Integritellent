@@ -246,6 +246,10 @@ add_executable(Integritellent WIN32
   src/app/cef/ipc_settings_plugin_storage_handler.h
   src/app/cef/scheme_handler.cc
   src/app/cef/ipc_router.cc
+  shells/cef-shell/cef_browser_surface.cc
+  shells/cef-shell/cef_browser_surface.h
+  shells/cef-shell/cef_json.cc
+  shells/cef-shell/cef_json.h
   src/bridge/devtools_client.cc
   src/bridge/devtools_client.h
   src/bridge/snapshot.cc
@@ -399,6 +403,10 @@ add_executable(IntegritellentRunner
   src/app/cef/ipc_handler_support.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
+  shells/cef-shell/cef_browser_surface.cc
+  shells/cef-shell/cef_browser_surface.h
+  shells/cef-shell/cef_json.cc
+  shells/cef-shell/cef_json.h
   src/bridge/devtools_client.cc
   src/bridge/devtools_client.h
   src/bridge/snapshot.cc

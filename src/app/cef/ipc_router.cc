@@ -31,9 +31,9 @@
 #include "app/win/main_window.h"
 #include "app/workspace_layout.h"
 #include "audit/action_log.h"
-#include "bridge/devtools_client.h"
 #include "bridge/snapshot.h"
 #include "contracts/envelope.h"
+#include "shell_api/browser_surface.h"
 #include "shell_api/devtools_host.h"
 #include "include/cef_task.h"
 #include "include/cef_command_line.h"
@@ -108,7 +108,8 @@ namespace aw
     }
 
     std::string SelectLivePaneId(MainWindow *main_window, const nlohmann::json &params);
-    CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id);
+    std::shared_ptr<shell_api::IBrowserSurface> GetLiveBrowser(MainWindow *main_window,
+                                                               const std::string &pane_id);
     std::shared_ptr<shell_api::IDevtoolsHost> GetLiveDevTools(MainWindow *main_window,
                                                               const std::string &pane_id);
     IpcResponse BuildWorldStateResponse(aw::store::StoreApi &api,
@@ -773,8 +774,7 @@ namespace aw
         const auto pane_id = SelectLivePaneId(main_window, nlohmann::json::object());
         const auto web = GetLiveBrowser(main_window, pane_id);
         const auto devtools = GetLiveDevTools(main_window, pane_id);
-        const std::string url =
-            web ? web->GetMainFrame()->GetURL().ToString() : std::string();
+        const std::string url = web ? web->GetMainUrl() : std::string();
         web_state["url"] = url;
 
         PostDelayedToUi(total_budget_ms, [self]()
@@ -971,8 +971,7 @@ namespace aw
         const auto pane_id = SelectLivePaneId(main_window, nlohmann::json::object());
         const auto web = GetLiveBrowser(main_window, pane_id);
         const auto devtools = GetLiveDevTools(main_window, pane_id);
-        const std::string url =
-            web ? web->GetMainFrame()->GetURL().ToString() : std::string();
+        const std::string url = web ? web->GetMainUrl() : std::string();
         web_state["url"] = url;
 
         if (!web || !devtools)
@@ -2964,7 +2963,7 @@ namespace aw
       return out;
     }
 
-    bool ParseLiveBounds(const nlohmann::json &params, CefRect *out, std::string *error)
+    bool ParseLiveBounds(const nlohmann::json &params, shell_api::Rect *out, std::string *error)
     {
       const nlohmann::json *source = &params;
       if (params.contains("bounds"))
@@ -3007,10 +3006,10 @@ namespace aw
         return false;
       }
 
-      *out = CefRect(static_cast<int>(std::round(*x)),
-                     static_cast<int>(std::round(*y)),
-                     static_cast<int>(std::round(*w)),
-                     static_cast<int>(std::round(*h)));
+      *out = shell_api::Rect{static_cast<int>(std::round(*x)),
+                             static_cast<int>(std::round(*y)),
+                             static_cast<int>(std::round(*w)),
+                             static_cast<int>(std::round(*h))};
       return true;
     }
 
@@ -3038,13 +3037,14 @@ namespace aw
       return "";
     }
 
-    CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id)
+    std::shared_ptr<shell_api::IBrowserSurface> GetLiveBrowser(MainWindow *main_window,
+                                                               const std::string &pane_id)
     {
       if (!main_window || !main_window->live_manager())
       {
         return nullptr;
       }
-      return main_window->live_manager()->GetBrowser(pane_id);
+      return main_window->live_manager()->GetBrowserSurface(pane_id);
     }
 
     std::shared_ptr<shell_api::IDevtoolsHost> GetLiveDevTools(MainWindow *main_window,

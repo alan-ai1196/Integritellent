@@ -17,6 +17,7 @@
 #include "integrations/snapshotter.h"
 #include "integrations/workspace_snapshot.h"
 #include "nlohmann/json.hpp"
+#include "../../../shells/cef-shell/cef_browser_surface.h"
 #include "spdlog/spdlog.h"
 #include "store/dtos.h"
 #include "store/store_worker.h"
@@ -99,6 +100,29 @@ namespace aw
       }
       const auto scheme = CefString(&parts.scheme).ToString();
       return scheme == "http" || scheme == "https";
+    }
+
+    CefRect ToCefRect(const shell_api::Rect &bounds)
+    {
+      return CefRect(bounds.x,
+                     bounds.y,
+                     std::max(1, bounds.width),
+                     std::max(1, bounds.height));
+    }
+
+    std::shared_ptr<shell_api::IBrowserSurface> AsBrowserSurface(CefRefPtr<CefBrowser> browser)
+    {
+      if (!browser)
+      {
+        return nullptr;
+      }
+      return std::make_shared<shells::cef::CefBrowserSurface>(std::move(browser));
+    }
+
+    CefRefPtr<CefBrowser> AsCefBrowser(const std::shared_ptr<shell_api::IBrowserSurface> &browser)
+    {
+      auto cef_surface = std::dynamic_pointer_cast<shells::cef::CefBrowserSurface>(browser);
+      return cef_surface ? cef_surface->browser() : nullptr;
     }
 
     nlohmann::json LivePaneStateToJson(const LivePaneState &state)
@@ -424,7 +448,9 @@ namespace aw
       {
         if (live_manager_)
         {
-          live_manager_->OnBrowserDestroyed(resolved_pane_id, browser);
+          live_manager_->OnBrowserDestroyed(
+              resolved_pane_id,
+              browser ? browser->GetIdentifier() : 0);
         }
         if (!resolved_pane_id.empty())
         {
@@ -526,10 +552,11 @@ namespace aw
     return context;
   }
 
-  CefRefPtr<CefBrowser> MainWindow::CreateLiveBrowser(const std::string &pane_id,
-                                                      const std::string &env_id,
-                                                      const CefRect &bounds,
-                                                      std::string *error)
+  std::shared_ptr<shell_api::IBrowserSurface> MainWindow::CreateLiveBrowser(
+      const std::string &pane_id,
+      const std::string &env_id,
+      const shell_api::Rect &bounds,
+      std::string *error)
   {
     if (!IsUiThread())
     {
@@ -548,9 +575,8 @@ namespace aw
     }
 
     CefWindowInfo web_info;
-    const int width = std::max(1, bounds.width);
-    const int height = std::max(1, bounds.height);
-    web_info.SetAsChild(hwnd_, CefRect(bounds.x, bounds.y, width, height));
+    const auto cef_bounds = ToCefRect(bounds);
+    web_info.SetAsChild(hwnd_, cef_bounds);
 
     CefBrowserSettings web_settings;
     auto handler = new ClientHandler(BrowserRole::kWeb, this, nullptr, pane_id);
@@ -563,12 +589,13 @@ namespace aw
     {
       *error = "CreateBrowserSync failed";
     }
-    return browser;
+    return AsBrowserSurface(browser);
   }
 
-  void MainWindow::CloseLiveBrowser(CefRefPtr<CefBrowser> browser)
+  void MainWindow::CloseLiveBrowser(const std::shared_ptr<shell_api::IBrowserSurface> &browser)
   {
-    if (!browser)
+    const auto cef_browser = AsCefBrowser(browser);
+    if (!cef_browser)
     {
       return;
     }
@@ -578,14 +605,15 @@ namespace aw
                                          { CloseLiveBrowser(browser); }));
       return;
     }
-    browser->GetHost()->CloseBrowser(false);
+    cef_browser->GetHost()->CloseBrowser(false);
   }
 
-  void MainWindow::SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
-                                        const CefRect &bounds,
+  void MainWindow::SetLiveBrowserBounds(const std::shared_ptr<shell_api::IBrowserSurface> &browser,
+                                        const shell_api::Rect &bounds,
                                         bool visible)
   {
-    if (!browser)
+    const auto cef_browser = AsCefBrowser(browser);
+    if (!cef_browser)
     {
       return;
     }
@@ -595,7 +623,7 @@ namespace aw
                                          { SetLiveBrowserBounds(browser, bounds, visible); }));
       return;
     }
-    const auto hwnd = browser->GetHost()->GetWindowHandle();
+    const auto hwnd = cef_browser->GetHost()->GetWindowHandle();
     if (!hwnd)
     {
       return;
@@ -615,9 +643,10 @@ namespace aw
     }
   }
 
-  void MainWindow::FocusLiveBrowser(CefRefPtr<CefBrowser> browser)
+  void MainWindow::FocusLiveBrowser(const std::shared_ptr<shell_api::IBrowserSurface> &browser)
   {
-    if (!browser)
+    const auto cef_browser = AsCefBrowser(browser);
+    if (!cef_browser)
     {
       return;
     }
@@ -627,7 +656,7 @@ namespace aw
                                          { FocusLiveBrowser(browser); }));
       return;
     }
-    const auto hwnd = browser->GetHost()->GetWindowHandle();
+    const auto hwnd = cef_browser->GetHost()->GetWindowHandle();
     if (!hwnd)
     {
       return;
