@@ -6,86 +6,19 @@ import {
   propNumber,
   propString,
   shortText,
-  type BlockWithProperties,
-  type IndexerStatusResponse,
-  type LogEventPayloadResponse,
-  type OpStatusResponse,
-  type QueryViewRow,
-  type RunDetailResponse,
-  type SchemaRow,
-  type ViewCursor,
-  type ViewRow,
 } from "../lib/workspaceData";
-
-type SystemBlockDetail = {
-  loading: boolean;
-  error?: string;
-  data?: BlockWithProperties;
-};
-
-type WorkspaceSectionState = {
-  shareImportBanner: string;
-  workspaceError: string;
-  workspaceSchemas: SchemaRow[];
-  workspaceViews: ViewRow[];
-  workspaceViewId: string;
-  workspaceViewName: string;
-  workspaceColumns: string[];
-  workspaceRows: QueryViewRow[];
-  workspaceNextCursor: ViewCursor | null;
-  workspacePropTypes: Record<string, string>;
-  workspaceLoading: boolean;
-  workspaceSchemaId: string;
-  workspaceSchemaName: string;
-  reindexFromBeginning: boolean;
-  reindexBusy: boolean;
-  reindexOp: OpStatusResponse | null;
-  reindexTimedOut: boolean;
-  reindexLastOpId: string;
-  indexerStatus: IndexerStatusResponse | null;
-  selectedPageId: string;
-  pageTitle: string;
-  pageChildren: BlockWithProperties[];
-  pageChildrenLoading: boolean;
-  pageChildrenError: string;
-  systemBlockExpanded: Record<string, boolean>;
-  systemBlockDetails: Record<string, SystemBlockDetail>;
-  selectedRowId: string;
-  runDetail: RunDetailResponse | null;
-  runDetailLoading: boolean;
-  runDetailError: string;
-  selectedEventId: string;
-  eventPayload: LogEventPayloadResponse | null;
-  eventPayloadLoading: boolean;
-  eventPayloadError: string;
-};
-
-type WorkspaceSectionActions = {
-  dismissShareImportBanner: () => void;
-  selectSchema: (schemaId: string) => void;
-  selectView: (viewId: string) => void;
-  setReindexFromBeginning: (checked: boolean) => void;
-  requestReindex: () => void;
-  copyReindexDiagnostics: () => void;
-  refreshWorkspaceView: () => void;
-  loadMoreWorkspaceRows: () => void;
-  selectRow: (rowId: string, schemaId: string) => void;
-  setPageTitle: (value: string) => void;
-  savePageTitle: () => void;
-  toggleSystemBlock: (blockId: string, nextExpanded: boolean) => void;
-  copyBlockId: (blockId: string) => void;
-  moveChildBlock: (blockId: string, newIndex: number) => void;
-  deleteChildBlock: (blockId: string) => void;
-  updateChildLocal: (blockId: string, key: string, value: string) => void;
-  saveChildProp: (blockId: string, key: string, value: string) => void;
-  addChildBlock: (type: "paragraph" | "code") => void;
-  loadEventPayload: (eventId: string) => void;
-  loadMoreEvents: () => void;
-};
+import type {
+  WorkspaceSectionActions,
+  WorkspaceSectionState,
+} from "../lib/workspaceSectionState";
 
 type WorkspaceSectionProps = {
-  state: WorkspaceSectionState;
-  actions: WorkspaceSectionActions;
+  state: WorkspaceSectionState & {
+    shareImportBanner: string;
+  };
+  actions: WorkspaceSectionActions & {
+    dismissShareImportBanner: () => void;
+  };
 };
 
 export function WorkspaceSection({ state, actions }: WorkspaceSectionProps) {

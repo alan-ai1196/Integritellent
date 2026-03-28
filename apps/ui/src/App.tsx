@@ -161,6 +161,7 @@ import {
   type ShareExportResponse,
   useShareTemplatesState,
 } from "./lib/shareTemplatesState";
+import { useWorkspaceSectionState } from "./lib/workspaceSectionState";
 import {
   createTranslator,
 } from "./i18n";
@@ -424,43 +425,49 @@ export function App() {
   const [snapshotRows, setSnapshotRows] = useState<QueryViewRow[]>([]);
   const [snapshotLoading, setSnapshotLoading] = useState<boolean>(false);
   const [snapshotListError, setSnapshotListError] = useState<string>("");
-  const [workspaceSchemas, setWorkspaceSchemas] = useState<SchemaRow[]>([]);
-  const [workspaceViews, setWorkspaceViews] = useState<ViewRow[]>([]);
-  const [workspaceViewId, setWorkspaceViewId] = useState<string>("");
-  const [workspaceViewName, setWorkspaceViewName] = useState<string>("Runs");
-  const [workspaceColumns, setWorkspaceColumns] = useState<string[]>([]);
-  const [workspaceRows, setWorkspaceRows] = useState<QueryViewRow[]>([]);
-  const [workspaceNextCursor, setWorkspaceNextCursor] = useState<ViewCursor | null>(null);
-  const [workspacePropTypes, setWorkspacePropTypes] = useState<Record<string, string>>({});
-  const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
-  const [workspaceError, setWorkspaceError] = useState<string>("");
-  const [workspaceSchemaId, setWorkspaceSchemaId] = useState<string>("");
-  const [workspaceSchemaName, setWorkspaceSchemaName] = useState<string>("");
-  const [reindexFromBeginning, setReindexFromBeginning] = useState<boolean>(false);
-  const [reindexBusy, setReindexBusy] = useState<boolean>(false);
-  const [reindexOp, setReindexOp] = useState<OpStatusResponse | null>(null);
-  const [reindexTimedOut, setReindexTimedOut] = useState<boolean>(false);
-  const [reindexLastOpId, setReindexLastOpId] = useState<string>("");
-  const reindexRunRef = React.useRef<number>(0);
-  const [indexerStatus, setIndexerStatus] = useState<IndexerStatusResponse | null>(null);
-  const [indexerStatusError, setIndexerStatusError] = useState<string>("");
-  const [selectedPageId, setSelectedPageId] = useState<string>("");
-  const [pageTitle, setPageTitle] = useState<string>("");
-  const [pageChildren, setPageChildren] = useState<BlockWithProperties[]>([]);
-  const [pageChildrenLoading, setPageChildrenLoading] = useState<boolean>(false);
-  const [pageChildrenError, setPageChildrenError] = useState<string>("");
-  const [systemBlockExpanded, setSystemBlockExpanded] = useState<Record<string, boolean>>({});
-  const [systemBlockDetails, setSystemBlockDetails] = useState<
-    Record<string, { loading: boolean; error?: string; data?: BlockWithProperties }>
-  >({});
-  const [selectedRowId, setSelectedRowId] = useState<string>("");
-  const [runDetail, setRunDetail] = useState<RunDetailResponse | null>(null);
-  const [runDetailLoading, setRunDetailLoading] = useState<boolean>(false);
-  const [runDetailError, setRunDetailError] = useState<string>("");
-  const [selectedEventId, setSelectedEventId] = useState<string>("");
-  const [eventPayload, setEventPayload] = useState<LogEventPayloadResponse | null>(null);
-  const [eventPayloadLoading, setEventPayloadLoading] = useState<boolean>(false);
-  const [eventPayloadError, setEventPayloadError] = useState<string>("");
+  const {
+    state: workspaceSectionState,
+    actions: workspaceSectionActions,
+  } = useWorkspaceSectionState({
+    activeSection,
+    copyDiagnostics,
+  });
+  const {
+    workspaceError,
+    workspaceSchemas,
+    workspaceViews,
+    workspaceViewId,
+    workspaceViewName,
+    workspaceColumns,
+    workspaceRows,
+    workspaceNextCursor,
+    workspacePropTypes,
+    workspaceLoading,
+    workspaceSchemaId,
+    workspaceSchemaName,
+    reindexFromBeginning,
+    reindexBusy,
+    reindexOp,
+    reindexTimedOut,
+    reindexLastOpId,
+    indexerStatus,
+    indexerStatusError,
+    selectedPageId,
+    pageTitle,
+    pageChildren,
+    pageChildrenLoading,
+    pageChildrenError,
+    systemBlockExpanded,
+    systemBlockDetails,
+    selectedRowId,
+    runDetail,
+    runDetailLoading,
+    runDetailError,
+    selectedEventId,
+    eventPayload,
+    eventPayloadLoading,
+    eventPayloadError,
+  } = workspaceSectionState;
   const {
     buildInfo,
     buildInfoLoading,
@@ -1874,196 +1881,6 @@ export function App() {
     if (activeSection !== "Templates") return;
     void refreshTemplates();
   }, [activeSection]);
-
-  useEffect(() => {
-    if (activeSection !== "Workspace") return;
-    let alive = true;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    (async () => {
-      try {
-        const schemaResp = await listWorkspaceSchemas<ListSchemasResponse>();
-        if (!alive) return;
-        const schemas = schemaResp.rows ?? [];
-        setWorkspaceSchemas(schemas);
-        let nextSchemaId = workspaceSchemaId;
-        if (!nextSchemaId || !schemas.find((row) => row.schema_id === nextSchemaId)) {
-          const defaultSchema =
-            schemas.find((row) => row.schema_id === "runs") ?? schemas[0];
-          nextSchemaId = defaultSchema?.schema_id ?? "";
-          setWorkspaceSchemaId(nextSchemaId);
-        }
-      } catch (e) {
-        if (alive) setWorkspaceError((e as Error).message);
-      } finally {
-        if (alive) setWorkspaceLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [activeSection, workspaceSchemaId]);
-
-  useEffect(() => {
-    if (activeSection !== "Workspace") return;
-    if (!workspaceSchemaId) return;
-    let alive = true;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    (async () => {
-      try {
-        const schemaRow = workspaceSchemas.find(
-          (row) => row.schema_id === workspaceSchemaId
-        );
-        setWorkspaceSchemaName(schemaRow?.name ?? workspaceSchemaId);
-        const parsedSchema = parseSchemaJson(schemaRow?.schema_json);
-        const nextTypes: Record<string, string> = {};
-        if (parsedSchema?.properties) {
-          for (const [key, value] of Object.entries(parsedSchema.properties)) {
-            if (value?.type) {
-              nextTypes[key] = value.type;
-            }
-          }
-        }
-        setWorkspacePropTypes(nextTypes);
-
-        const viewsResp = await listWorkspaceViews<ListViewsResponse>(workspaceSchemaId);
-        if (!alive) return;
-        const views = viewsResp.rows ?? [];
-        setWorkspaceViews(views);
-        let nextView =
-          views.find((row) => row.view_id === workspaceViewId) ??
-          views.find((row) => row.view_id.endsWith("_all")) ??
-          views[0];
-        if (!nextView) {
-          throw new Error("views not found");
-        }
-        setWorkspaceViewId(nextView.view_id);
-        setWorkspaceViewName(nextView.name ?? nextView.view_id);
-
-        const resp = await queryWorkspaceView<QueryViewResponse>({
-          view_id: nextView.view_id
-        });
-        if (!alive) return;
-        setWorkspaceColumns(resp.columns ?? []);
-        setWorkspaceRows(resp.rows ?? []);
-        setWorkspaceNextCursor(resp.next_cursor ?? null);
-        setSelectedRowId("");
-        setRunDetail(null);
-        setSelectedEventId("");
-        setEventPayload(null);
-        setSelectedPageId("");
-      } catch (e) {
-        if (alive) setWorkspaceError((e as Error).message);
-      } finally {
-        if (alive) setWorkspaceLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [activeSection, workspaceSchemaId, workspaceSchemas, workspaceViewId]);
-
-  useEffect(() => {
-    if (activeSection !== "Workbench" && activeSection !== "Timeline") return;
-    void refreshSnapshots();
-  }, [activeSection]);
-
-  useEffect(() => {
-    if (activeSection !== "Workbench" && activeSection !== "Workspace") return;
-    let alive = true;
-    const tick = async () => {
-      try {
-        const resp = await getWorkspaceIndexerStatus<IndexerStatusResponse>();
-        if (!alive) return;
-        setIndexerStatus(resp);
-        setIndexerStatusError("");
-      } catch (e) {
-        if (!alive) return;
-        setIndexerStatusError((e as Error).message);
-      }
-    };
-    const id = window.setInterval(tick, 1000);
-    void tick();
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [activeSection]);
-
-  useEffect(() => {
-    if (activeSection !== "Workspace") return;
-    if (workspaceSchemaId !== "pages") {
-      setPageChildren([]);
-      setPageTitle("");
-      setSelectedPageId("");
-      return;
-    }
-    if (!selectedPageId) {
-      setPageChildren([]);
-      setPageTitle("");
-      return;
-    }
-    let alive = true;
-    setPageChildrenLoading(true);
-    setPageChildrenError("");
-    const currentRow = workspaceRows.find((row) => row.block_id === selectedPageId);
-    if (currentRow) {
-      setPageTitle(
-        typeof currentRow.values?._title === "string" ? currentRow.values._title : ""
-      );
-    }
-    listWorkspaceChildren<{ ok: boolean; rows: BlockWithProperties[] }>(selectedPageId)
-      .then((resp) => {
-        if (!alive) return;
-        setPageChildren(resp.rows ?? []);
-      })
-      .catch((e) => {
-        if (alive) setPageChildrenError((e as Error).message);
-      })
-      .finally(() => {
-        if (alive) setPageChildrenLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [activeSection, workspaceSchemaId, selectedPageId, workspaceRows]);
-
-  useEffect(() => {
-    setSystemBlockExpanded({});
-    setSystemBlockDetails({});
-  }, [selectedPageId]);
-
-  useEffect(() => {
-    if (activeSection !== "Workspace") return;
-    if (workspaceSchemaId !== "runs") return;
-    if (!selectedRowId) return;
-    let alive = true;
-    setRunDetailLoading(true);
-    setRunDetailError("");
-    getWorkspaceRunDetail<RunDetailResponse>({
-      run_id: selectedRowId,
-      events_limit: 100
-    })
-      .then((resp) => {
-        if (!alive) return;
-        setRunDetail(resp);
-        setSelectedEventId("");
-        setEventPayload(null);
-        setEventPayloadError("");
-      })
-      .catch((e) => {
-        if (!alive) return;
-        setRunDetail(null);
-        setRunDetailError((e as Error).message);
-      })
-      .finally(() => {
-        if (alive) setRunDetailLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [activeSection, workspaceSchemaId, selectedRowId]);
 
   function pickTabColor() {
     const palette = [
@@ -4743,88 +4560,11 @@ export function App() {
           <WorkspaceSection
             state={{
               shareImportBanner,
-              workspaceError,
-              workspaceSchemas,
-              workspaceViews,
-              workspaceViewId,
-              workspaceViewName,
-              workspaceColumns,
-              workspaceRows,
-              workspaceNextCursor,
-              workspacePropTypes,
-              workspaceLoading,
-              workspaceSchemaId,
-              workspaceSchemaName,
-              reindexFromBeginning,
-              reindexBusy,
-              reindexOp,
-              reindexTimedOut,
-              reindexLastOpId,
-              indexerStatus,
-              selectedPageId,
-              pageTitle,
-              pageChildren,
-              pageChildrenLoading,
-              pageChildrenError,
-              systemBlockExpanded,
-              systemBlockDetails,
-              selectedRowId,
-              runDetail,
-              runDetailLoading,
-              runDetailError,
-              selectedEventId,
-              eventPayload,
-              eventPayloadLoading,
-              eventPayloadError,
+              ...workspaceSectionState,
             }}
             actions={{
               dismissShareImportBanner: () => setShareImportBanner(''),
-              selectSchema: setWorkspaceSchemaId,
-              selectView: setWorkspaceViewId,
-              setReindexFromBeginning,
-              requestReindex: () => void requestReindex(),
-              copyReindexDiagnostics: () => {
-                void (async () => {
-                  try {
-                    await copyDiagnostics('reindex', {
-                      op_id: reindexLastOpId,
-                      from_beginning: reindexFromBeginning,
-                      timed_out: reindexTimedOut,
-                      status: reindexOp,
-                    })
-                  } catch {
-                  }
-                })()
-              },
-              refreshWorkspaceView: () => void refreshWorkspaceView(),
-              loadMoreWorkspaceRows: () => void loadMoreWorkspaceRows(),
-              selectRow: (rowId, schemaId) => {
-                setSelectedRowId(rowId)
-                if (schemaId === 'pages') {
-                  setSelectedPageId(rowId)
-                } else {
-                  setSelectedPageId('')
-                }
-              },
-              setPageTitle,
-              savePageTitle: () => void savePageTitle(),
-              toggleSystemBlock: (blockId, nextExpanded) => {
-                setSystemBlockExpanded((prev) => ({
-                  ...prev,
-                  [blockId]: nextExpanded,
-                }))
-                if (nextExpanded) {
-                  void loadSystemBlock(blockId)
-                }
-              },
-              copyBlockId: (blockId) => void copyBlockId(blockId),
-              moveChildBlock: (blockId, newIndex) => void moveChildBlock(blockId, newIndex),
-              deleteChildBlock: (blockId) => void deleteChildBlock(blockId),
-              updateChildLocal,
-              saveChildProp: (blockId, key, value) => void saveChildProp(blockId, key, value),
-              addChildBlock: (type) => void addChildBlock(type),
-              loadEventPayload: (eventId) => void loadEventPayload(eventId),
-              loadMoreEvents: () => void loadMoreEvents(),
+              ...workspaceSectionActions,
             }}
           />
         );
@@ -5749,278 +5489,6 @@ export function App() {
     }
   }
 
-  async function refreshWorkspaceView(viewId?: string) {
-    const targetViewId = viewId || workspaceViewId;
-    if (!targetViewId) return;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    try {
-        const resp = await queryWorkspaceView<QueryViewResponse>({
-          view_id: targetViewId
-        });
-      setWorkspaceColumns(resp.columns ?? []);
-      setWorkspaceRows(resp.rows ?? []);
-      setWorkspaceNextCursor(resp.next_cursor ?? null);
-      setSelectedRowId("");
-      setSelectedPageId("");
-      setRunDetail(null);
-    } catch (e) {
-      setWorkspaceError((e as Error).message);
-    } finally {
-      setWorkspaceLoading(false);
-    }
-  }
-
-  async function loadMoreWorkspaceRows() {
-    if (!workspaceViewId || !workspaceNextCursor) return;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    try {
-        const resp = await queryWorkspaceView<QueryViewResponse>({
-          view_id: workspaceViewId,
-          cursor: workspaceNextCursor
-        });
-      setWorkspaceRows((prev) => [...prev, ...(resp.rows ?? [])]);
-      setWorkspaceNextCursor(resp.next_cursor ?? null);
-    } catch (e) {
-      setWorkspaceError((e as Error).message);
-    } finally {
-      setWorkspaceLoading(false);
-    }
-  }
-
-  async function requestReindex() {
-    const runToken = ++reindexRunRef.current;
-    setWorkspaceError("");
-    setReindexOp(null);
-    setReindexTimedOut(false);
-    setReindexLastOpId("");
-    setReindexBusy(true);
-    try {
-      const start = await reindexAuditCommand<{ op_id: string }>({
-        from_beginning: reindexFromBeginning
-      });
-      setReindexLastOpId(start.op_id);
-      const final = await waitForOp(
-        start.op_id,
-        (st) => {
-          if (reindexRunRef.current === runToken) {
-            setReindexOp(st);
-          }
-        },
-        {
-          timeoutMs: 30_000,
-          pollMs: 250,
-          shouldAbort: () => reindexRunRef.current !== runToken
-        }
-      );
-      if (final.state !== "success") {
-        const msg = final.error || final.message || "Reindex failed";
-        throw new Error(msg);
-      }
-    } catch (e) {
-      if (e instanceof OpTimedOutError) {
-        setReindexTimedOut(true);
-        setWorkspaceError(
-          "Reindex is taking longer than expected. You can keep using the app, retry, or copy diagnostics."
-        );
-      } else if (e instanceof OpCancelledError) {
-        // ignore
-      } else {
-        setWorkspaceError((e as Error).message);
-      }
-    } finally {
-      if (reindexRunRef.current === runToken) {
-        setReindexBusy(false);
-      }
-    }
-  }
-
-  async function reloadPageChildren() {
-    if (!selectedPageId) return;
-    setPageChildrenLoading(true);
-    setPageChildrenError("");
-    try {
-        const resp = await listWorkspaceChildren<{ ok: boolean; rows: BlockWithProperties[] }>(
-          selectedPageId
-        );
-      setPageChildren(resp.rows ?? []);
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    } finally {
-      setPageChildrenLoading(false);
-    }
-  }
-
-  async function savePageTitle() {
-    if (!selectedPageId) return;
-    setPageChildrenError("");
-    try {
-      await setNodeMetaCommand({
-        node_id: selectedPageId,
-        meta: { _title: makeTextProp(pageTitle) }
-      });
-      setWorkspaceRows((prev) =>
-        prev.map((row) =>
-          row.block_id === selectedPageId
-            ? { ...row, values: { ...row.values, _title: pageTitle } }
-            : row
-        )
-      );
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  function updateChildLocal(blockId: string, key: string, value: string) {
-    setPageChildren((prev) =>
-      prev.map((child) => {
-        if (child.block.id !== blockId) return child;
-        return {
-          ...child,
-          properties: { ...child.properties, [key]: makeTextProp(value) }
-        };
-      })
-    );
-  }
-
-  async function saveChildProp(blockId: string, key: string, value: string) {
-    try {
-      if (key === "text" || key === "code") {
-        await setNodeContentCommand({
-          node_id: blockId,
-          content: { [key]: makeTextProp(value) }
-        });
-      } else {
-        await setNodeMetaCommand({
-          node_id: blockId,
-          meta: { [key]: makeTextProp(value) }
-        });
-      }
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  async function copyBlockId(blockId: string) {
-    try {
-      await navigator.clipboard.writeText(blockId);
-    } catch {
-    }
-  }
-
-  async function loadSystemBlock(blockId: string) {
-    if (systemBlockDetails[blockId]?.loading || systemBlockDetails[blockId]?.data) {
-      return;
-    }
-    setSystemBlockDetails((prev) => ({
-      ...prev,
-      [blockId]: { loading: true }
-    }));
-    try {
-        const resp = await getWorkspaceBlock<BlockDetailResponse>(blockId);
-      setSystemBlockDetails((prev) => ({
-        ...prev,
-        [blockId]: { loading: false, data: { block: resp.block, properties: resp.properties } }
-      }));
-    } catch (e) {
-      setSystemBlockDetails((prev) => ({
-        ...prev,
-        [blockId]: { loading: false, error: (e as Error).message }
-      }));
-    }
-  }
-
-  async function addChildBlock(type: "paragraph" | "code") {
-    if (!selectedPageId) return;
-    const content: Record<string, PropertyValue> = {};
-    const meta: Record<string, PropertyValue> = {};
-    if (type === "paragraph") {
-      content.text = makeTextProp("");
-    } else {
-      meta.language = makeTextProp("plaintext");
-      content.code = makeTextProp("");
-    }
-    setPageChildrenError("");
-    try {
-      await createNodeCommand({
-        parent_node_id: selectedPageId,
-        node_kind: type,
-        content,
-        meta,
-        insert_index: pageChildren.length
-      });
-      await reloadPageChildren();
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  async function moveChildBlock(blockId: string, newIndex: number) {
-    if (!selectedPageId) return;
-    setPageChildrenError("");
-    try {
-      await moveNodeCommand({
-        parent_node_id: selectedPageId,
-        node_id: blockId,
-        new_index: newIndex
-      });
-      await reloadPageChildren();
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  async function deleteChildBlock(blockId: string) {
-    setPageChildrenError("");
-    try {
-      await deleteNodeCommand({ node_id: blockId, cascade: true });
-      await reloadPageChildren();
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  async function loadMoreEvents() {
-    if (!selectedRowId || !runDetail?.events_next_cursor) return;
-    setRunDetailLoading(true);
-    setRunDetailError("");
-    try {
-        const resp = await getWorkspaceRunDetail<RunDetailResponse>({
-          run_id: selectedRowId,
-          events_limit: 100,
-          events_cursor: runDetail.events_next_cursor
-      });
-      setRunDetail((prev) => {
-        if (!prev) return resp;
-        return {
-          ...prev,
-          events: [...prev.events, ...(resp.events ?? [])],
-          events_next_cursor: resp.events_next_cursor ?? null
-        };
-      });
-    } catch (e) {
-      setRunDetailError((e as Error).message);
-    } finally {
-      setRunDetailLoading(false);
-    }
-  }
-
-  async function loadEventPayload(eventId: string) {
-    setSelectedEventId(eventId);
-    setEventPayloadLoading(true);
-    setEventPayloadError("");
-    try {
-        const resp = await getWorkspaceLogEventPayload<LogEventPayloadResponse>(eventId);
-      setEventPayload(resp);
-    } catch (e) {
-      setEventPayload(null);
-      setEventPayloadError((e as Error).message);
-    } finally {
-      setEventPayloadLoading(false);
-    }
-  }
-
   const contentClassName =
     activeSection === "Workbench" ? "content workbench-content" : "content";
 
@@ -6181,5 +5649,8 @@ export function App() {
     </div>
   );
 }
+
+
+
 
 
