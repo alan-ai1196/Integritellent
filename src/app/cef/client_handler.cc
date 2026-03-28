@@ -3,11 +3,14 @@
 #include <string>
 
 #include "app/cef/ipc_router.h"
+#include "app/cef/message_names.h"
 #include "app/win/main_window.h"
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"
+#include "include/cef_process_message.h"
 #include "include/cef_request.h"
 #include "spdlog/spdlog.h"
+#include "util/json.h"
 
 namespace aw
 {
@@ -50,64 +53,23 @@ namespace aw
       return true;
     }
 
-    bool ParseLinkCaptureUrl(const std::string &url,
-                             std::string *href,
-                             std::string *anchor_text)
+    const char *TerminationStatusName(ClientHandler::TerminationStatus status)
     {
-      CefURLParts parts;
-      if (!CefParseURL(url, parts))
+      switch (status)
       {
-        return false;
+      case TS_ABNORMAL_TERMINATION:
+        return "abnormal_termination";
+      case TS_PROCESS_WAS_KILLED:
+        return "process_was_killed";
+      case TS_PROCESS_CRASHED:
+        return "process_crashed";
+      case TS_PROCESS_OOM:
+        return "process_oom";
+      default:
+        return "unknown";
       }
-      const auto scheme = CefString(&parts.scheme).ToString();
-      if (scheme != "integritellent-link")
-      {
-        return false;
-      }
-
-      std::string parsed_href;
-      std::string parsed_text;
-      const auto query = CefString(&parts.query).ToString();
-      size_t cursor = 0;
-      while (cursor <= query.size())
-      {
-        const size_t amp = query.find('&', cursor);
-        const std::string pair = query.substr(
-            cursor, amp == std::string::npos ? std::string::npos : amp - cursor);
-        const size_t eq = pair.find('=');
-        std::string key = pair.substr(0, eq);
-        std::string value = eq == std::string::npos ? "" : pair.substr(eq + 1);
-        key = CefURIDecode(key, false, UU_NONE).ToString();
-        value = CefURIDecode(value, false, UU_NONE).ToString();
-        if (key == "href")
-        {
-          parsed_href = value;
-        }
-        else if (key == "text")
-        {
-          parsed_text = value;
-        }
-        if (amp == std::string::npos)
-        {
-          break;
-        }
-        cursor = amp + 1;
-      }
-
-      if (parsed_href.empty())
-      {
-        return false;
-      }
-      if (href)
-      {
-        *href = parsed_href;
-      }
-      if (anchor_text)
-      {
-        *anchor_text = parsed_text;
-      }
-      return true;
     }
+
   } // namespace
 
   ClientHandler::ClientHandler(BrowserRole role,
@@ -124,6 +86,26 @@ namespace aw
                                                CefProcessId source_process,
                                                CefRefPtr<CefProcessMessage> message)
   {
+    if (role_ == BrowserRole::kWeb && message && message->GetName() == cefipc::kLinkClickMessageName)
+    {
+      const auto args = message->GetArgumentList();
+      const auto payload_text = args ? args->GetString(0).ToString() : std::string();
+      try
+      {
+        const auto payload = util::ParseJsonOrThrow(payload_text);
+        const auto href = payload.value("href", std::string());
+        const auto anchor_text = payload.value("text", std::string());
+        if (main_window_ && !href.empty())
+        {
+          main_window_->OnLinkClickRequested(pane_id_, href, anchor_text, "js_injected");
+        }
+      }
+      catch (const std::exception &e)
+      {
+        spdlog::warn("Link click payload parse failed pane_id={} err={}", pane_id_, e.what());
+      }
+      return true;
+    }
     if (ipc_router_)
     {
       return ipc_router_->router()->OnProcessMessageReceived(browser, frame, source_process,
@@ -188,6 +170,16 @@ namespace aw
     }
   }
 
+  bool ClientHandler::DoClose(CefRefPtr<CefBrowser> browser)
+  {
+    const auto browser_id = browser ? browser->GetIdentifier() : -1;
+    spdlog::info("DoClose role={} browser_id={} pane_id={}",
+                 role_ == BrowserRole::kUi ? "ui" : "web",
+                 browser_id,
+                 pane_id_);
+    return false;
+  }
+
   void ClientHandler::OnBeforeClose(CefRefPtr<CefBrowser> browser)
   {
     if (main_window_)
@@ -205,6 +197,11 @@ namespace aw
                                                 int /*error_code*/,
                                                 const CefString & /*error_string*/)
   {
+    spdlog::warn("Render process terminated role={} browser_id={} pane_id={} status={}",
+                 role_ == BrowserRole::kUi ? "ui" : "web",
+                 browser ? browser->GetIdentifier() : -1,
+                 pane_id_,
+                 TerminationStatusName(status));
     if (ipc_router_)
     {
       ipc_router_->router()->OnRenderProcessTerminated(browser);
@@ -242,18 +239,6 @@ namespace aw
     if (role_ == BrowserRole::kWeb && frame && frame->IsMain() && request)
     {
       const auto next_url = request->GetURL().ToString();
-      std::string captured_href;
-      std::string captured_anchor;
-      if (ParseLinkCaptureUrl(next_url, &captured_href, &captured_anchor))
-      {
-        if (main_window_ && !captured_href.empty())
-        {
-          main_window_->OnLinkClickRequested(
-              pane_id_, captured_href, captured_anchor, "js_injected");
-        }
-        return true;
-      }
-
       const auto transition = static_cast<cef_transition_type_t>(
           request->GetTransitionType() & TT_SOURCE_MASK);
       if (user_gesture && transition == TT_LINK && IsHttpUrl(next_url))
@@ -335,8 +320,11 @@ namespace aw
     {
       return;
     }
-    spdlog::warn("Load error (role={}): {} url={}",
-                 role_ == BrowserRole::kUi ? "ui" : "web", errorText.ToString(),
+    spdlog::warn("Load error role={} browser_id={} pane_id={} error={} url={}",
+                 role_ == BrowserRole::kUi ? "ui" : "web",
+                 browser ? browser->GetIdentifier() : -1,
+                 pane_id_,
+                 errorText.ToString(),
                  failedUrl.ToString());
   }
 

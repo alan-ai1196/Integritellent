@@ -1,0 +1,284 @@
+# World Kernel and Shell Architecture
+
+**Status**: Active draft
+**Source of Truth**:
+- `docs/philosophy/design-philosophy.md`
+- `docs/architecture/workflow-graph-domain-model.md`
+- `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/ipc-contract-vnext.md`
+- `docs/contracts/capability-plane.md`
+- `docs/architecture/plugin-runtime-and-manifest.md`
+
+**Audience**: Core maintainers, plugin authors, runtime implementers, future shell authors
+
+If this document conflicts with older mixed-language drafts or historical audit notes, this document wins.
+
+## 1. Purpose
+
+Integritellent is not defined by the current CEF + React desktop shell.
+It is defined by a world-kernel-first contract stack:
+
+- world-state and world-action contracts
+- command/query/event envelopes
+- capability descriptors and policy decisions
+- storage governance, audit, share, snapshot, and environment semantics
+- plugin, agent, and collaboration runtime contracts
+
+The current desktop application is the first official reference shell.
+It is important, but it is not the product truth.
+
+## 2. Architectural Split
+
+### 2.1 World Kernel
+
+The world kernel owns product truth.
+It defines:
+
+- domain objects such as node, edge, interface, capability, run, artifact, audit record, and policy
+- authoritative state transitions
+- command, query, and event shapes
+- policy and governance rules
+- storage classes and lifecycle rules
+- share/snapshot/import/export semantics
+- capability registration and discovery semantics
+
+In the current repository, kernel-facing contracts and policy are represented primarily by:
+
+- `engine/contracts/*`
+- `engine/policy/*`
+- `engine/runtime/*`
+- `docs/contracts/*`
+- `docs/architecture/workflow-graph-domain-model.md`
+
+### 2.2 Shell
+
+The shell owns interaction, rendering, and host integration.
+It may:
+
+- render the current world state
+- manage pane layout, shell tabs, and shell focus
+- host live browser surfaces and internal panes
+- translate user input into explicit domain commands or capability invocations
+- expose shell-only infrastructure commands such as file pickers or devtools toggles
+
+It must not:
+
+- redefine domain truth
+- create parallel policy rules
+- invent shell-only capability semantics
+- create shell-specific discovery contracts when a shared registry contract exists
+- persist hidden product truth that cannot be reconstructed from world/kernel/runtime inputs
+
+In the current repository, the reference shell is primarily:
+
+- `apps/ui/src/*`
+- `src/app/cef/*`
+
+### 2.3 Distro
+
+A distro packages defaults on top of the kernel + shell split.
+It may select:
+
+- default plugins
+- default templates
+- default policies
+- default shell routes and settings
+- default environment/governance presets
+
+A distro must not redefine kernel semantics.
+
+## 3. Current Repository Mapping
+
+### 3.1 Shared Contracts and Policy
+
+The current refactor has already moved several core responsibilities out of shell-local ad hoc code:
+
+- `CapabilityDescriptor` is the formal runtime carrier for builtin and plugin capability metadata.
+- `PolicySubjectDescriptor` and `PolicyDecision` define the runtime policy input/result model.
+- `DiscoveryResult<T>` / `DiscoveryReport` / `DiscoveryWarning` define the shared discovery reporting model.
+- command/query/event helper modules in the UI now unwrap the shared envelope contracts instead of letting `App.tsx` shape payloads ad hoc.
+
+The current source-of-truth files are:
+
+- `engine/contracts/capability_descriptor.h`
+- `engine/contracts/discovery_report.h`
+- `engine/policy/policy_subject_descriptor.h`
+- `engine/policy/policy_decision.h`
+- `docs/contracts/capability-plane.md`
+- `docs/contracts/discovery-report.md`
+- `docs/contracts/command-query-event-envelope.md`
+
+### 3.2 Native Shell Dispatch
+
+The CEF layer is moving from a giant handler model to a service/discovery/invoke split.
+Current notable extraction points include:
+
+- `src/app/cef/capability_registry_query.cc`
+- `src/app/cef/capability_registry_support.cc`
+- `src/app/cef/plugin_registry_query.cc`
+- `src/app/cef/plugin_registry_policy_projection.cc`
+- `src/app/cef/policy_runtime_support.cc`
+- `src/app/cef/settings_update_capabilities.cc`
+- `src/app/cef/plugin_invoke_capabilities.cc`
+- `src/app/cef/collab_invoke_capabilities.cc`
+- `src/app/cef/sync_capability_queries.cc`
+- `src/app/cef/async_builtin_capability_queries.cc`
+- `src/app/cef/async_builtin_capability_invokes.cc`
+- `src/app/cef/agent_action_invoke_capability.cc`
+
+This means `ipc_capability_handler.cc` is now much closer to a dispatch shell than it was during the earlier audit phase.
+It still coordinates routing, envelope bridging, and final glue, but it no longer owns every capability implementation inline.
+
+### 3.3 React Shell Decomposition
+
+`apps/ui/src/App.tsx` is still the main shell composition root, but it is no longer the single location for every cross-domain concern.
+The current decomposition already includes:
+
+- plugin registry state: `apps/ui/src/lib/pluginRegistryState.ts`
+- plugin discovery view-model derivation: `apps/ui/src/lib/pluginRegistryViewModels.ts`
+- plugin action resolution: `apps/ui/src/lib/pluginActionResolution.ts`
+- about/support state: `apps/ui/src/lib/aboutSupportState.ts`
+- share/template state: `apps/ui/src/lib/shareTemplatesState.ts`
+- workspace data contracts: `apps/ui/src/lib/workspaceData.ts`
+- workspace explorer state/effects/actions: `apps/ui/src/lib/workspaceSectionState.ts`
+- shared operation polling: `apps/ui/src/lib/operationPolling.ts`
+- extracted settings/workspace/template UI surfaces under `apps/ui/src/components/*`
+
+The remaining large React shell concern is the Workbench/orchestration cluster:
+
+- pane lifecycle
+- live pane attach/detach/navigation
+- shell tab/pane projection
+- canvas dragging, docking, and focus orchestration
+- environment binding for panes
+- workbench bootstrap and workspace switching flow
+
+That remaining cluster is shell orchestration, not product truth.
+It should continue moving into dedicated hooks and sections.
+
+## 4. Shell-Owned State vs Kernel-Owned Truth
+
+### 4.1 Allowed Shell-Owned State
+
+The shell may own transient, interaction-specific state such as:
+
+- active settings tab
+- dock query text and keyboard selection
+- current drag target
+- temporary pane header edits
+- canvas camera and pan/zoom interaction state
+- open/closed UI overlays and menus
+
+This state is allowed because it is purely about current interaction, not product truth.
+
+### 4.2 Forbidden Shell-Owned Truth
+
+The shell must not become the hidden owner of:
+
+- workspace graph truth
+- capability permission rules
+- descriptor normalization rules
+- discovery reporting schema
+- snapshot/share/schema semantics
+- plugin policy enforcement logic
+
+If a shell feature needs these semantics, it must consume them through the shared contracts or runtime services.
+
+## 5. Command, Query, Event, and Capability Boundaries
+
+The current repository intentionally uses two unification rules:
+
+### 5.1 Semantic domains remain explicit
+
+Commands and queries keep domain prefixes:
+
+- `workspace.*`
+- `snapshot.*`
+- `node.*`
+- `audit.*`
+- `env.*`
+- `share.*`
+- `runtime.*`
+- `shell.*`
+- `system.*`
+- `diagnostics.*`
+
+This avoids flattening the product into vague generic entity commands.
+
+### 5.2 Transport and policy are unified
+
+Even though semantic domains remain explicit, execution paths converge through:
+
+- command/query/event envelopes
+- typed UI helper modules
+- policy checks for capability-backed and plugin-backed surfaces
+- shared discovery reporting
+- shared audit and storage-governance hooks where applicable
+
+The shell therefore keeps semantic clarity without reintroducing parallel transport or reporting contracts.
+
+## 6. Multi-Shell Compatibility Rule
+
+A future web shell, Unity shell, MR shell, or diagnostic shell must be able to consume the same kernel contracts.
+That does not require identical interaction models.
+It does require:
+
+- the same world-state and world-action semantics
+- the same capability descriptors and policy decisions
+- the same discovery reporting contract
+- the same snapshot/share/environment semantics
+- the same command/query/event envelopes
+
+A new shell may replace rendering and input.
+It may not fork the product truth.
+
+## 7. Current Refactor Status
+
+The following statements are true as of the current repository state:
+
+- capability discovery and plugin discovery share one `DiscoveryReport` contract
+- plugin capabilities, commands, context actions, and settings normalize into runtime descriptors before policy evaluation
+- capability invocation routes through shared `PolicyDecision`
+- legacy `desktop.*` write paths are removed from active runtime flows
+- UI helper modules now own most migrated command/query/capability client paths
+- `App.tsx` is materially smaller than the original audit snapshot, but Workbench orchestration is still concentrated there
+- `ipc_capability_handler.cc` is materially smaller than the original audit snapshot, but final dispatch glue still remains there
+
+## 8. Active Technical Debt
+
+The main shell-side debt is now concentrated in a few places rather than spread everywhere:
+
+- `apps/ui/src/App.tsx`
+  - remaining Workbench orchestration cluster
+- `src/app/cef/ipc_capability_handler.cc`
+  - remaining dispatch glue and registration shell for extracted services
+- `src/app/cef/ipc_workspace_handler.cc`
+  - shell projection commands still carry final shell-specific tab/pane controls
+- `src/app/cef/ipc_snapshot_handler.cc`
+  - shell snapshot route remains a dedicated shell handler even though its contract surface is much cleaner than before
+
+That is a tractable problem set.
+It is no longer the broad legacy sprawl documented in the older audit snapshot.
+
+## 9. Migration Rules
+
+When introducing new behavior:
+
+1. decide whether the change is kernel truth, shell orchestration, or distro defaulting
+2. if it is kernel truth, define it in contracts/runtime/policy first
+3. if it is shell orchestration, keep it reconstructible from contract inputs
+4. if it is discovery or capability related, reuse `DiscoveryReport`, `CapabilityDescriptor`, `PolicySubjectDescriptor`, and `PolicyDecision`
+5. if documentation duplicates an active contract, the schema or contract document wins and the duplicate doc should be reduced to a pointer
+
+## 10. Documentation Policy
+
+This file is the architectural source of truth for the world-kernel vs shell split.
+
+The following documents should reference it instead of re-explaining the same boundary in parallel prose:
+
+- `docs/remediation/spec-to-code-mapping.md`
+- `docs/remediation/refactor-roadmap.md`
+- `docs/contracts/ipc-contract-vnext.md`
+- `docs/architecture/plugin-runtime-and-manifest.md`
+
+Historical review documents may remain for context, but they must be marked as historical snapshots and must not override this document.

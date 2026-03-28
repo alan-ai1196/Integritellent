@@ -2,12 +2,9 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   applySearchEngineTemplate,
   buildNavigationQuery,
-  DEFAULT_MAX_QUERY_CHARS,
-  DEFAULT_SEARCH_ENGINE_URL_TEMPLATE,
   isLikelyUrlInput,
   rankDockMatches,
   SEARCH_ENGINE_PRESETS,
-  type LinkOpenMode,
 } from "./dock/commandDock";
 import {
   createDesktopCamera,
@@ -22,192 +19,187 @@ import {
   type HitIcon,
   type HitPane,
 } from "./desktop/hitTest";
-import { nativeCall } from "./lib/nativeBridge";
+import {
+  type NativeLinkClickOpenUrlMessage,
+  type NativeLiveStateChangedMessage,
+} from "./lib/nativeBridge";
+import {
+  bindPaneEnvironmentCommand,
+  copyWorkspaceCommand,
+  createEnvironmentCommand,
+  createPaneSnapshotCommand,
+  createWorkspaceCommand,
+  createNodeCommand,
+  deleteEnvironmentCommand,
+  deleteNodeCommand,
+  deleteWorkspaceCommand,
+  deleteWorkspaceSnapshotCommand,
+  exportShareTemplateCommand,
+  focusShellPaneCommand,
+  freezeWorkspaceSnapshotCommand,
+  importShareTemplateCommand,
+  pinWorkspaceSnapshotCommand,
+  reindexAuditCommand,
+  reorderShellTabsCommand,
+  restorePaneSnapshotCommand,
+  restoreWorkspaceSnapshotCommand,
+  setActiveShellTabCommand,
+  setNodeContentCommand,
+  setNodeMetaCommand,
+  setDefaultEnvironmentCommand,
+  setDefaultWorkspaceCommand,
+  switchWorkspaceCommand,
+  updateWorkspaceCommand,
+  moveNodeCommand,
+} from "./lib/domainCommandContracts";
+import { listEnvironments, listPaneSnapshots } from "./lib/domainQueryContracts";
+import {
+  cancelRuntimeCache,
+  openShellPath,
+  requestSystemExit,
+  setDiagnosticsSafeModeOverride,
+  startRuntimeCache,
+} from "./lib/infrastructureCommandContracts";
+import {
+  attachRuntimePane,
+  detachRuntimePane,
+  goBackRuntimePane,
+  goForwardRuntimePane,
+  navigateRuntimePane,
+  reloadRuntimePane,
+  restoreRuntimeScroll,
+  setRuntimePaneBounds,
+} from "./lib/liveRuntimeContracts";
+import {
+  getDiagnosticsSnapshot,
+  getDiagnosticsTailLogs,
+  getRuntimeLiveState,
+  listDiagnosticsInteractables,
+  pingSystem,
+} from "./lib/infrastructureQueryContracts";
+import { invokeCapability } from "./lib/capabilityContracts";
+import { buildInternalPaneContext } from "./lib/internalPaneContextBuilder";
+import { resolvePluginAction } from "./lib/pluginActionResolution";
+import { usePluginRegistryState } from "./lib/pluginRegistryState";
+import { callWorldStateQuery } from "./lib/worldContracts";
+import {
+  createWorldPaneNode,
+  createWorldReferenceEdge,
+  deleteWorldNode,
+  updateWorldEdge,
+  updateWorldNode,
+} from "./lib/worldActionContracts";
+import {
+  getWorkspaceBlock,
+  getWorkspaceIndexerStatus,
+  getWorkspaceLogEventPayload,
+  getWorkspaceOpStatus,
+  getWorkspaceRunDetail,
+  listWorkspaceChildren,
+  listWorkspaceSchemas,
+  listWorkspaceViews,
+  queryWorkspaceView,
+} from "./lib/workspaceQueryContracts";
+import {
+  buildPreviewEntries,
+  columnLabel,
+  formatTs,
+  formatViewValue,
+  makeTextProp,
+  parseSchemaJson,
+  propNumber,
+  propString,
+  shortText,
+  type BlockDetailResponse,
+  type BlockWithProperties,
+  type IndexerStatusResponse,
+  type ListSchemasResponse,
+  type ListViewsResponse,
+  type LogEventPayloadResponse,
+  type OpStatusResponse,
+  type PropertyValue,
+  type QueryViewResponse,
+  type QueryViewRow,
+  type RunDetailResponse,
+  type SchemaRow,
+  type ViewCursor,
+  type ViewRow,
+} from "./lib/workspaceData";
+import { useDesktopGraphState } from "./lib/desktopGraphState";
+import { useLivePaneState } from "./lib/livePaneState";
+import { useNativeUiMessages } from "./lib/nativeUiMessages";
+import {
+  OpCancelledError,
+  OpTimedOutError,
+  sleep,
+  waitForOp as pollWorkspaceOp,
+} from "./lib/operationPolling";
+import { useUiSettingsState, type RenderBackend } from "./lib/uiSettingsState";
+import { runUrlOpenAction } from "./lib/urlOpenActions";
+import { buildWorkbenchPaneViewModel } from "./lib/workbenchPaneViewModel";
+import {
+  buildPaneAutoLiveDisabledFromNodes,
+  buildWorkbenchProjection,
+  getOfflineArtifacts,
+  hasOfflineMhtml,
+  offlinePreviewUrl,
+  offlineUnavailableReason,
+  workbenchPaneFromDesktopNode,
+  workbenchTabFromDesktopNode,
+  type DesktopEdge,
+  type DesktopNode,
+  type EnvironmentRow,
+  type EnvStateResponse,
+  type LivePaneState,
+  type LiveStateResponse,
+  type PaneEnvironmentBinding,
+  type VNextStateResponse,
+  type WorkbenchPane,
+  type WorkbenchTab,
+  type WorkbenchWorkspace,
+} from "./lib/workbenchShell";
 import { renderInternalPane } from "./routing/internalPages";
 import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
 import {
   buildPluginPaneUrl,
   renderPluginPane,
   type PluginManifestMeta,
-  type PluginMenuItemMeta,
+  type PluginContextActionMeta,
 } from "./routing/pluginRegistry";
 import {
+  buildPluginCatalog,
+  buildPluginContextItems,
+  buildPluginDockCommandSpecs,
+  buildPluginToolbarItems,
+} from "./lib/pluginRegistryViewModels";
+import { PluginSettingsSection } from "./components/PluginSettingsSection";
+import { DeveloperSettingsSection } from "./components/DeveloperSettingsSection";
+import { SupportSettingsSection } from "./components/SupportSettingsSection";
+import { AboutSettingsSection } from "./components/AboutSettingsSection";
+import { useAboutSupportState } from "./lib/aboutSupportState";
+import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
+import { TemplatesSection } from "./components/TemplatesSection";
+import { WorkbenchPaneBody } from "./components/WorkbenchPaneBody";
+import { WorkbenchPaneFrame } from "./components/WorkbenchPaneFrame";
+import { WorkbenchPaneHeader } from "./components/WorkbenchPaneHeader";
+import { WorkbenchPaneIconMenu } from "./components/WorkbenchPaneIconMenu";
+import { WorkbenchSection } from "./components/WorkbenchSection";
+import { WorkspaceSection } from "./components/WorkspaceSection";
+import {
+  type ShareExportResponse,
+  useShareTemplatesState,
+} from "./lib/shareTemplatesState";
+import { useWorkbenchWorkspaceActions } from "./lib/useWorkbenchWorkspaceActions";
+import { useEnvironmentBindingsState } from "./lib/useEnvironmentBindingsState";
+import { useWorkspaceSectionState } from "./lib/workspaceSectionState";
+import {
   createTranslator,
-  DEFAULT_LOCALE,
-  normalizeLocale,
-  SUPPORTED_LOCALES,
-  type AppLocale,
 } from "./i18n";
 import "./styles/app.css";
 
 type SectionKey = "Workbench" | "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
 
-type ViewCursor = { updated_at: number; id: string };
-type EventCursor = { ts_ms: number; event_id: string };
-
-type SchemaRow = {
-  schema_id: string;
-  name: string | null;
-  schema_json: string;
-};
-
-type ViewRow = {
-  view_id: string;
-  schema_id: string;
-  name: string | null;
-  view_type: string;
-  view_json: string;
-};
-
-type PropertyValue = { value_type: string; value_json: string };
-type Block = {
-  id: string;
-  type: string;
-  parent_id: string | null;
-  created_at_ms: number;
-  updated_at_ms: number;
-};
-type BlockWithProperties = { block: Block; properties: Record<string, PropertyValue> };
-type BlockDetailResponse = {
-  ok: boolean;
-  block: Block;
-  properties: Record<string, PropertyValue>;
-  updated_at: number;
-};
-
-type LogEventRow = {
-  event_id: string;
-  source: string;
-  file_path: string;
-  file_offset: number;
-  byte_len: number;
-  payload_hash: string;
-  ts_ms: number;
-  event_type: string;
-  run_id: string | null;
-  event_seq: number | null;
-  summary: string | null;
-};
-
-type QueryViewRow = {
-  block_id: string;
-  updated_at: number;
-  values: Record<string, any>;
-};
-
-type ListSchemasResponse = {
-  ok: boolean;
-  rows: SchemaRow[];
-};
-
-type ListViewsResponse = {
-  ok: boolean;
-  rows: ViewRow[];
-};
-
-type QueryViewResponse = {
-  ok: boolean;
-  schema_id: string;
-  columns: string[];
-  rows: QueryViewRow[];
-  next_cursor?: ViewCursor | null;
-};
-
-type RunDetailResponse = {
-  ok: boolean;
-  run: BlockWithProperties;
-  rebuilds: BlockWithProperties[];
-  events: LogEventRow[];
-  events_next_cursor?: EventCursor | null;
-};
-
-type LogEventPayloadResponse = {
-  ok: boolean;
-  meta: LogEventRow;
-  payload: any;
-};
-
-type IndexerStatusResponse = {
-  ok: boolean;
-  state: string;
-  last_index_time: number;
-  last_offset: number;
-  last_error: string;
-};
-
-type OpStatusResponse = {
-  ok: boolean;
-  op_id: string;
-  kind: string;
-  state: "pending" | "running" | "success" | "failed" | string;
-  started_at_ms: number;
-  updated_at_ms: number;
-  ended_at_ms: number;
-  message?: string;
-  details?: any;
-  error_code?: number;
-  error?: string;
-};
-
 type PickPathResponse = { ok: boolean; path?: string; canceled?: boolean };
-
-type ShareDefaults = {
-  include_urls: boolean;
-  include_scroll: boolean;
-  include_screenshot: boolean;
-  include_mhtml: boolean;
-};
-
-type TemplateIncludes = {
-  urls: boolean;
-  scroll: boolean;
-  screenshot: boolean;
-  mhtml: boolean;
-};
-
-type ShareExportResponse = {
-  ok: boolean;
-  output_dir?: string;
-  zip_path?: string;
-  readme_path?: string;
-  share_card_path?: string;
-  share_card_text?: string;
-};
-
-type ShareImportResponse = {
-  ok: boolean;
-  workspace_id?: string;
-  workspace_root?: string;
-  imported_content_types?: string[];
-  env_conflict_policy_applied?: string;
-};
-
-type ShareImportOptions = {
-  selectedContentTypes: string[];
-  workspaceConflictPolicy: "copy" | "overwrite";
-  envConflictPolicy: "copy";
-};
-
-type BuildInfoResponse = {
-  ok: boolean;
-  version?: string;
-  app_version: string;
-  commit: string;
-  build_timestamp_utc: string;
-  build_config: string;
-  cef_version: string;
-  db_schema_version: number;
-  appdata_root?: string;
-  ui_root?: string;
-  templates_dir?: string;
-  portable_ui_leakage?: boolean;
-  migrations_applied?: { version: number; applied_at_ms: number }[];
-  paths?: {
-    workspace_root?: string;
-    workspace_db?: string;
-    logs_dir?: string;
-  };
-};
 
 type SettingsSection =
   | "About"
@@ -216,131 +208,6 @@ type SettingsSection =
   | "Privacy"
   | "Developer"
   | "Plugins";
-
-type WorkbenchWorkspace = {
-  workspace_id: string;
-  name: string;
-  created_at_ms: number;
-  updated_at_ms: number;
-  last_opened_at_ms: number;
-  is_default: boolean;
-  layout_version?: string | null;
-  ui_prefs?: Record<string, any> | null;
-};
-
-type WorkbenchTab = {
-  tab_id: string;
-  workspace_id: string;
-  title_last: string;
-  url_last: string;
-  color: string;
-  resume_state: string;
-  last_scroll?: Record<string, any> | null;
-  offline_artifacts?: Record<string, any> | null;
-  position: number;
-};
-
-type WorkbenchPane = {
-  pane_id: string;
-  workspace_id: string;
-  tab_id: string;
-  note?: string | null;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  z_index: number;
-  is_focused: boolean;
-};
-
-type DesktopEdge = {
-  edge_id: string;
-  workspace_id: string;
-  from_node_id: string;
-  to_node_id: string;
-  relation_type: string;
-  label?: string | null;
-  source_url?: string | null;
-  source_anchor_text?: string | null;
-  weakened: boolean;
-  broken: boolean;
-  created_at_ms: number;
-  updated_at_ms: number;
-};
-
-type EnvironmentRow = {
-  env_id: string;
-  name: string;
-  is_default: boolean;
-  metadata?: Record<string, any> | null;
-  created_at_ms: number;
-  updated_at_ms: number;
-};
-
-type PaneEnvironmentBinding = {
-  pane_id: string;
-  env_id: string;
-  created_at_ms: number;
-  updated_at_ms: number;
-};
-
-type EnvStateResponse = {
-  ok: boolean;
-  default_env_id?: string | null;
-  environments?: EnvironmentRow[];
-  pane_env_bindings?: PaneEnvironmentBinding[];
-};
-
-type DesktopNode = {
-  node_id: string;
-  workspace_id: string;
-  node_type: string;
-  state: string;
-  title?: string | null;
-  url?: string | null;
-  note?: string | null;
-  color?: string | null;
-  quick_resume_enabled?: boolean;
-  resume_state?: string | null;
-  last_scroll?: Record<string, any> | null;
-  offline_artifacts?: Record<string, any> | null;
-  parent_node_id?: string | null;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  z_index: number;
-  is_focused: boolean;
-  source_tab_id?: string | null;
-  created_at_ms: number;
-  updated_at_ms: number;
-};
-
-type VNextStateResponse = {
-  ok: boolean;
-  workspace_id?: string;
-  nodes?: DesktopNode[];
-  edges?: DesktopEdge[];
-};
-
-type LivePaneState = {
-  attached: boolean;
-  pane_id: string | null;
-  tab_id: string | null;
-  url: string;
-  title: string;
-  can_back: boolean;
-  can_forward: boolean;
-  loading: boolean;
-  attached_count: number;
-  attach_generation: number;
-};
-
-type LiveStateResponse = {
-  ok: boolean;
-  state?: LivePaneState;
-  states?: LivePaneState[];
-};
 
 type PaneDragState = {
   pane_id: string;
@@ -375,103 +242,6 @@ type TabTitleEdit = {
   original: string;
 };
 
-type WorkbenchStateResponse = {
-  ok: boolean;
-  workspaces?: WorkbenchWorkspace[];
-  workspace?: WorkbenchWorkspace | null;
-  active_workspace_id?: string | null;
-  tabs?: WorkbenchTab[];
-  panes?: WorkbenchPane[];
-  active_tab_id?: string | null;
-  live?: LivePaneState[] | null;
-};
-
-type RenderBackend = "auto" | "gl" | "d3d11" | "d3d11on12";
-
-function isRenderBackend(value: any): value is RenderBackend {
-  return (
-    value === "auto" ||
-    value === "gl" ||
-    value === "d3d11" ||
-    value === "d3d11on12"
-  );
-}
-
-type UiSettingsResponse = {
-  ok: boolean;
-  settings_schema_version?: number;
-  locale?: string;
-  supported_locales?: string[];
-  developer_mode?: boolean;
-  dev_ui_forced?: boolean;
-  offline_cache_max_mhtml_mb?: number;
-  share_defaults?: ShareDefaults;
-  share_sensitive_prompt_ack?: boolean;
-  search_engine_url_template?: string;
-  max_query_chars?: number;
-  link_open_mode?: LinkOpenMode;
-  dock_mru?: string[];
-
-  // Graphics / rendering
-  render_backend?: RenderBackend;            // persisted preference
-  render_auto_fallback?: boolean;            // persisted toggle
-  render_effective?: string;                 // effective backend this run
-  render_recommended?: string;               // what native thinks is best on this machine
-  render_dx12_available?: boolean;           // capability probe
-  render_fallback_applied?: boolean;         // whether fallback happened
-  render_fallback_reason?: string;           // why fallback happened
-  storage_governance?: StorageGovernanceSettings;
-  storage_usage?: StorageUsageState;
-};
-
-type StorageGovernanceSettings = {
-  global_limit_bytes?: number;
-  gc_interval_hours?: number;
-  silent_gc?: boolean;
-  degraded_mode?: boolean;
-  limits?: Record<string, number>;
-  scopes?: Record<string, number>;
-};
-
-type StorageUsageState = {
-  total_bytes?: number;
-  categories?: Record<string, number>;
-};
-
-type StorageGcCandidate = {
-  category: string;
-  path: string;
-  bytes: number;
-};
-
-type StorageGovernanceResponse = {
-  ok: boolean;
-  storage_governance?: StorageGovernanceSettings;
-  usage?: StorageUsageState;
-  over_quota?: boolean;
-  bytes_to_free?: number;
-  degraded_mode?: boolean;
-  candidates?: StorageGcCandidate[];
-  applied?: boolean;
-  ignored?: boolean;
-  deleted_entries?: number;
-  freed_bytes?: number;
-};
-
-type PluginListResponse = {
-  ok: boolean;
-  warning?: string;
-  plugins?: PluginManifestMeta[];
-};
-
-type PluginSettingsResponse = {
-  ok: boolean;
-  plugin_id: string;
-  schema_version: number;
-  values?: Record<string, any>;
-};
-
-
 type PanePreviewMode = "screenshot" | "offline";
 
 type DockCommand = {
@@ -490,42 +260,6 @@ type OfflineCacheUiState = {
   error?: string;
 };
 
-type TemplateEntry = {
-  id: string;
-  name: string;
-  description?: string;
-  tab_count?: number;
-  pane_count?: number;
-  included?: TemplateIncludes;
-  zip_path: string;
-  folder_path?: string;
-  readme_path?: string;
-  share_card_path?: string;
-  source: "built_in" | "user";
-};
-
-type TemplateListResponse = {
-  ok: boolean;
-  built_in?: TemplateEntry[];
-  user?: TemplateEntry[];
-};
-
-type SchemaJson = {
-  schema_id?: string;
-  block_type?: string;
-  title_key?: string;
-  properties?: Record<string, { type?: string }>;
-};
-
-function parseValueJson(valueJson?: string) {
-  if (!valueJson) return null;
-  try {
-    return JSON.parse(valueJson);
-  } catch {
-    return null;
-  }
-}
-
 function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -537,24 +271,6 @@ function formatBytes(value: number): string {
   }
   const rounded = size >= 10 || idx === 0 ? size.toFixed(0) : size.toFixed(1);
   return `${rounded} ${units[idx]}`;
-}
-
-function propString(props: Record<string, PropertyValue>, key: string) {
-  const raw = props[key]?.value_json;
-  const parsed = parseValueJson(raw);
-  return typeof parsed === "string" ? parsed : "";
-}
-
-function propNumber(props: Record<string, PropertyValue>, key: string) {
-  const raw = props[key]?.value_json;
-  const parsed = parseValueJson(raw);
-  return typeof parsed === "number" ? parsed : null;
-}
-
-function formatTs(ms?: number | null) {
-  if (!ms) return "";
-  const d = new Date(ms);
-  return d.toLocaleString();
 }
 
 function formatRelativeMinutes(ms?: number | null) {
@@ -570,11 +286,6 @@ function formatRelativeMinutes(ms?: number | null) {
   const diffDay = Math.floor(diffHour / 24);
   if (diffDay === 1) return "1 day ago";
   return `${diffDay} days ago`;
-}
-
-function shortText(value: string, max = 32) {
-  if (value.length <= max) return value;
-  return `${value.slice(0, max - 3)}...`;
 }
 
 function normalizeUrlInput(raw: string) {
@@ -595,131 +306,9 @@ function parseNavigablePaneRoute(raw: string) {
   return parsePaneUrl(normalized);
 }
 
-function templateIncludesLabel(entry: TemplateEntry) {
-  const included = entry.included;
-  if (!included) return "none";
-  const labels: string[] = [];
-  if (included.urls) labels.push("URLs");
-  if (included.scroll) labels.push("scroll");
-  if (included.screenshot) labels.push("screenshots");
-  if (included.mhtml) labels.push("MHTML");
-  return labels.length ? labels.join(", ") : "none";
-}
-
-function parseSchemaJson(raw?: string): SchemaJson | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as SchemaJson;
-  } catch {
-    return null;
-  }
-}
-
-function columnLabel(key: string) {
-  switch (key) {
-    case "_title":
-      return "Title";
-    case "_status":
-      return "Status";
-    case "_origin":
-      return "Origin";
-    case "_url":
-      return "URL";
-    case "_started_at":
-      return "Started";
-    case "_ended_at":
-      return "Ended";
-    default:
-      return key.startsWith("_") ? key.slice(1) : key;
-  }
-}
-
-const systemPreviewKeys = [
-  "_title",
-  "_status",
-  "_reason",
-  "_error",
-  "_origin",
-  "_url",
-  "_started_at",
-  "_ended_at"
-] as const;
-
-function formatPreviewValue(key: string, props: Record<string, PropertyValue>) {
-  const raw = props[key]?.value_json;
-  const parsed = parseValueJson(raw);
-  if (parsed === null || parsed === undefined) return null;
-  if ((key === "_started_at" || key === "_ended_at") && typeof parsed === "number") {
-    return formatTs(parsed);
-  }
-  if (typeof parsed === "string") {
-    return parsed.length ? shortText(parsed, 80) : "(empty)";
-  }
-  if (typeof parsed === "number" || typeof parsed === "boolean") {
-    return String(parsed);
-  }
-  return shortText(JSON.stringify(parsed), 80);
-}
-
-function buildPreviewEntries(props: Record<string, PropertyValue>) {
-  const entries: { key: string; label: string; value: string }[] = [];
-  for (const key of systemPreviewKeys) {
-    const value = formatPreviewValue(key, props);
-    if (value === null) continue;
-    entries.push({ key, label: columnLabel(key), value });
-  }
-  return entries;
-}
-
-function formatViewValue(value: any, valueType?: string) {
-  if (value === null || value === undefined) return "-";
-  if (valueType === "timestamp" && typeof value === "number") {
-    return formatTs(value);
-  }
-  if (typeof value === "string") {
-    return shortText(value, 36);
-  }
-  if (typeof value === "number") {
-    return value.toString();
-  }
-  return shortText(JSON.stringify(value), 36);
-}
-
-function makeTextProp(value: string): PropertyValue {
-  return { value_type: "text", value_json: JSON.stringify(value ?? "") };
-}
-
-function buildAboutText(info?: BuildInfoResponse | null) {
-  if (!info) return "";
-  const migrations =
-    info.migrations_applied?.map((row) => row.version).join(", ") ?? "";
-  const paths = info.paths ?? {};
-  const version = info.version || info.app_version || "";
-  const lines = [
-    `version: ${version}`,
-    `app_version: ${info.app_version || ""}`,
-    `commit: ${info.commit || ""}`,
-    `build_timestamp_utc: ${info.build_timestamp_utc || ""}`,
-    `build_config: ${info.build_config || ""}`,
-    `cef_version: ${info.cef_version || ""}`,
-    `db_schema_version: ${info.db_schema_version ?? ""}`,
-    `migrations_applied: ${migrations || "-"}`,
-    `appdata_root: ${info.appdata_root ?? ""}`,
-    `ui_root: ${info.ui_root ?? ""}`,
-    `templates_dir: ${info.templates_dir ?? ""}`,
-    `portable_ui_leakage: ${info.portable_ui_leakage ? "true" : "false"}`,
-    `workspace_root: ${paths.workspace_root ?? ""}`,
-    `workspace_db: ${paths.workspace_db ?? ""}`,
-    `logs_dir: ${paths.logs_dir ?? ""}`
-  ];
-  return lines.join("\n");
-}
-
 export function App() {
   const [activeSection, setActiveSection] = useState<SectionKey>("Workbench");
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("About");
-  const [developerMode, setDeveloperMode] = useState<boolean>(false);
-  const [developerModeForced, setDeveloperModeForced] = useState<boolean>(false);
   const [url, setUrl] = useState("https://example.com");
   const [nativeStatus, setNativeStatus] = useState<string>("connecting…");
   const [snapshotJson, setSnapshotJson] = useState<string>("");
@@ -739,87 +328,109 @@ export function App() {
   const [snapshotRows, setSnapshotRows] = useState<QueryViewRow[]>([]);
   const [snapshotLoading, setSnapshotLoading] = useState<boolean>(false);
   const [snapshotListError, setSnapshotListError] = useState<string>("");
-  const [workspaceSchemas, setWorkspaceSchemas] = useState<SchemaRow[]>([]);
-  const [workspaceViews, setWorkspaceViews] = useState<ViewRow[]>([]);
-  const [workspaceViewId, setWorkspaceViewId] = useState<string>("");
-  const [workspaceViewName, setWorkspaceViewName] = useState<string>("Runs");
-  const [workspaceColumns, setWorkspaceColumns] = useState<string[]>([]);
-  const [workspaceRows, setWorkspaceRows] = useState<QueryViewRow[]>([]);
-  const [workspaceNextCursor, setWorkspaceNextCursor] = useState<ViewCursor | null>(null);
-  const [workspacePropTypes, setWorkspacePropTypes] = useState<Record<string, string>>({});
-  const [workspaceLoading, setWorkspaceLoading] = useState<boolean>(false);
-  const [workspaceError, setWorkspaceError] = useState<string>("");
-  const [workspaceSchemaId, setWorkspaceSchemaId] = useState<string>("");
-  const [workspaceSchemaName, setWorkspaceSchemaName] = useState<string>("");
-  const [reindexFromBeginning, setReindexFromBeginning] = useState<boolean>(false);
-  const [reindexBusy, setReindexBusy] = useState<boolean>(false);
-  const [reindexOp, setReindexOp] = useState<OpStatusResponse | null>(null);
-  const [reindexTimedOut, setReindexTimedOut] = useState<boolean>(false);
-  const [reindexLastOpId, setReindexLastOpId] = useState<string>("");
-  const reindexRunRef = React.useRef<number>(0);
-  const [indexerStatus, setIndexerStatus] = useState<IndexerStatusResponse | null>(null);
-  const [indexerStatusError, setIndexerStatusError] = useState<string>("");
-  const [selectedPageId, setSelectedPageId] = useState<string>("");
-  const [pageTitle, setPageTitle] = useState<string>("");
-  const [pageChildren, setPageChildren] = useState<BlockWithProperties[]>([]);
-  const [pageChildrenLoading, setPageChildrenLoading] = useState<boolean>(false);
-  const [pageChildrenError, setPageChildrenError] = useState<string>("");
-  const [systemBlockExpanded, setSystemBlockExpanded] = useState<Record<string, boolean>>({});
-  const [systemBlockDetails, setSystemBlockDetails] = useState<
-    Record<string, { loading: boolean; error?: string; data?: BlockWithProperties }>
-  >({});
-  const [selectedRowId, setSelectedRowId] = useState<string>("");
-  const [runDetail, setRunDetail] = useState<RunDetailResponse | null>(null);
-  const [runDetailLoading, setRunDetailLoading] = useState<boolean>(false);
-  const [runDetailError, setRunDetailError] = useState<string>("");
-  const [selectedEventId, setSelectedEventId] = useState<string>("");
-  const [eventPayload, setEventPayload] = useState<LogEventPayloadResponse | null>(null);
-  const [eventPayloadLoading, setEventPayloadLoading] = useState<boolean>(false);
-  const [eventPayloadError, setEventPayloadError] = useState<string>("");
-  const [buildInfo, setBuildInfo] = useState<BuildInfoResponse | null>(null);
-  const [buildInfoLoading, setBuildInfoLoading] = useState<boolean>(false);
-  const [buildInfoError, setBuildInfoError] = useState<string>("");
-  const [buildInfoCopied, setBuildInfoCopied] = useState<string>("");
-  const [supportIncludeDb, setSupportIncludeDb] = useState<boolean>(false);
-  const [supportIncludeFullActions, setSupportIncludeFullActions] =
-    useState<boolean>(false);
-  const [supportIncludeSnapshots, setSupportIncludeSnapshots] =
-    useState<boolean>(false);
-  const [supportRedactUrls, setSupportRedactUrls] = useState<boolean>(true);
-  const [supportExporting, setSupportExporting] = useState<boolean>(false);
-  const [supportError, setSupportError] = useState<string>("");
-  const [supportPath, setSupportPath] = useState<string>("");
-  const [supportDir, setSupportDir] = useState<string>("");
-  const [shareName, setShareName] = useState<string>("Integritellent Template");
-  const [shareDescription, setShareDescription] = useState<string>("");
-  const [shareOutDir, setShareOutDir] = useState<string>("");
-  const [shareExportDir, setShareExportDir] = useState<string>("");
-  const [shareZipPath, setShareZipPath] = useState<string>("");
-  const [shareReadmePath, setShareReadmePath] = useState<string>("");
-  const [shareShareCardPath, setShareShareCardPath] = useState<string>("");
-  const [shareCardText, setShareCardText] = useState<string>("");
-  const [shareExporting, setShareExporting] = useState<boolean>(false);
-  const [shareExportError, setShareExportError] = useState<string>("");
-  const [shareImporting, setShareImporting] = useState<boolean>(false);
-  const [shareImportError, setShareImportError] = useState<string>("");
-  const [shareImportBanner, setShareImportBanner] = useState<string>("");
-  const [shareIncludeUrls, setShareIncludeUrls] = useState<boolean>(false);
-  const [shareIncludeScroll, setShareIncludeScroll] = useState<boolean>(false);
-  const [shareIncludeScreenshot, setShareIncludeScreenshot] = useState<boolean>(false);
-  const [shareIncludeMhtml, setShareIncludeMhtml] = useState<boolean>(false);
-  const [shareSensitivePromptAck, setShareSensitivePromptAck] = useState<boolean>(false);
-  const [shareSensitivePromptOpen, setShareSensitivePromptOpen] =
-    useState<boolean>(false);
-  const [shareSensitivePromptDontAsk, setShareSensitivePromptDontAsk] =
-    useState<boolean>(false);
-  const [sharePendingToggle, setSharePendingToggle] = useState<{
-    key: keyof ShareDefaults;
-    value: boolean;
-  } | null>(null);
-  const [templatesBuiltIn, setTemplatesBuiltIn] = useState<TemplateEntry[]>([]);
-  const [templatesUser, setTemplatesUser] = useState<TemplateEntry[]>([]);
-  const [templatesLoading, setTemplatesLoading] = useState<boolean>(false);
-  const [templatesError, setTemplatesError] = useState<string>("");
+  const {
+    state: workspaceSectionState,
+    actions: workspaceSectionActions,
+  } = useWorkspaceSectionState({
+    activeSection,
+    copyDiagnostics,
+  });
+  const {
+    workspaceError,
+    workspaceSchemas,
+    workspaceViews,
+    workspaceViewId,
+    workspaceViewName,
+    workspaceColumns,
+    workspaceRows,
+    workspaceNextCursor,
+    workspacePropTypes,
+    workspaceLoading,
+    workspaceSchemaId,
+    workspaceSchemaName,
+    reindexFromBeginning,
+    reindexBusy,
+    reindexOp,
+    reindexTimedOut,
+    reindexLastOpId,
+    indexerStatus,
+    indexerStatusError,
+    selectedPageId,
+    pageTitle,
+    pageChildren,
+    pageChildrenLoading,
+    pageChildrenError,
+    systemBlockExpanded,
+    systemBlockDetails,
+    selectedRowId,
+    runDetail,
+    runDetailLoading,
+    runDetailError,
+    selectedEventId,
+    eventPayload,
+    eventPayloadLoading,
+    eventPayloadError,
+  } = workspaceSectionState;
+  const {
+    buildInfo,
+    buildInfoLoading,
+    buildInfoError,
+    buildInfoCopied,
+    supportIncludeDb,
+    supportIncludeFullActions,
+    supportIncludeSnapshots,
+    supportRedactUrls,
+    supportExporting,
+    supportError,
+    supportPath,
+    supportDir,
+    setSupportIncludeDb,
+    setSupportIncludeFullActions,
+    setSupportIncludeSnapshots,
+    setSupportRedactUrls,
+    refreshBuildInfo,
+    copyBuildInfo,
+    exportSupportBundle,
+    openSupportFolder,
+  } = useAboutSupportState();
+  const {
+    shareName,
+    setShareName,
+    shareDescription,
+    setShareDescription,
+    shareOutDir,
+    shareExportDir,
+    shareZipPath,
+    shareReadmePath,
+    shareShareCardPath,
+    shareCardText,
+    shareExporting,
+    shareExportError,
+    setShareExportError,
+    shareImporting,
+    shareImportError,
+    shareImportBanner,
+    templatesBuiltIn,
+    templatesUser,
+    templatesLoading,
+    templatesError,
+    setTemplatesError,
+    setShareImportBanner,
+    applyShareExportResponse,
+    pickShareFolder,
+    exportShareTemplate,
+    openShareFolder,
+    copyShareMessage,
+    importShareTemplate,
+    importTemplateFromList,
+    refreshTemplates,
+  } = useShareTemplatesState({
+    onImportedWorkspace: async (workspaceId) => {
+      await switchWorkspaceCommand(workspaceId);
+      await loadWorkbenchState();
+      setActiveSection("Workbench");
+    },
+  });
   const [lastRestoreAt, setLastRestoreAt] = useState<number | null>(null);
   const [lastRestoreId, setLastRestoreId] = useState<string>("");
   const [workbenchLoading, setWorkbenchLoading] = useState<boolean>(false);
@@ -828,16 +439,10 @@ export function App() {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>("");
   const [workbenchTabs, setWorkbenchTabs] = useState<WorkbenchTab[]>([]);
   const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
-  const [desktopNodes, setDesktopNodes] = useState<DesktopNode[]>([]);
-  const [desktopEdges, setDesktopEdges] = useState<DesktopEdge[]>([]);
-  const [environments, setEnvironments] = useState<EnvironmentRow[]>([]);
-  const [defaultEnvId, setDefaultEnvId] = useState<string>("env_default");
-  const [paneEnvBindings, setPaneEnvBindings] = useState<Record<string, string>>({});
   const [desktopCamera, setDesktopCamera] = useState<DesktopCameraState>(() =>
     createDesktopCamera()
   );
   const [desktopPanActive, setDesktopPanActive] = useState<boolean>(false);
-  const [paneAutoLiveDisabled, setPaneAutoLiveDisabled] = useState<Record<string, boolean>>({});
   const [paneIconMenu, setPaneIconMenu] = useState<{
     paneId: string;
     state: "minimized" | "closed";
@@ -853,50 +458,128 @@ export function App() {
   const [tabTitleEdit, setTabTitleEdit] = useState<TabTitleEdit | null>(null);
   const tabTitleEditRef = React.useRef<TabTitleEdit | null>(null);
   const tabTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
-  const [liveStates, setLiveStates] = useState<Record<string, LivePaneState>>({});
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
     null
   );
-  const [offlineCacheMaxMb, setOfflineCacheMaxMb] = useState<number>(50);
-  const [offlineCacheMaxMbDraft, setOfflineCacheMaxMbDraft] =
-    useState<string>("50");
-  // Graphics / rendering settings (persisted) + runtime status
-  const [renderBackend, setRenderBackend] = useState<RenderBackend>("auto");
-  const [renderAutoFallback, setRenderAutoFallback] = useState<boolean>(true);
-  const [renderEffective, setRenderEffective] = useState<string>("");
-  const [renderRecommended, setRenderRecommended] = useState<string>("");
-  const [renderDx12Available, setRenderDx12Available] = useState<boolean | null>(null);
-  const [renderFallbackApplied, setRenderFallbackApplied] = useState<boolean>(false);
-  const [renderFallbackReason, setRenderFallbackReason] = useState<string>("");
-  const [renderRestartNeeded, setRenderRestartNeeded] = useState<boolean>(false);
-  const [settingsSchemaVersion, setSettingsSchemaVersion] = useState<number>(0);
-  const [uiLocale, setUiLocale] = useState<AppLocale>(DEFAULT_LOCALE);
-  const [supportedLocales, setSupportedLocales] = useState<AppLocale[]>([...SUPPORTED_LOCALES]);
-  const [localeRestartNeeded, setLocaleRestartNeeded] = useState<boolean>(false);
-  const [searchEngineUrlTemplate, setSearchEngineUrlTemplate] = useState<string>(
-    DEFAULT_SEARCH_ENGINE_URL_TEMPLATE
-  );
-  const [maxQueryChars, setMaxQueryChars] = useState<number>(DEFAULT_MAX_QUERY_CHARS);
-  const [linkOpenMode, setLinkOpenMode] = useState<LinkOpenMode>("child");
-  const [dockMru, setDockMru] = useState<string[]>([]);
   const [dockOpen, setDockOpen] = useState<boolean>(false);
   const [dockQuery, setDockQuery] = useState<string>("");
   const [dockActiveIndex, setDockActiveIndex] = useState<number>(0);
   const [dockNotice, setDockNotice] = useState<string>("");
   const [dockTruncateNoticeShown, setDockTruncateNoticeShown] = useState<boolean>(false);
-  const [plugins, setPlugins] = useState<PluginManifestMeta[]>([]);
-  const [pluginSettingsById, setPluginSettingsById] =
-    useState<Record<string, Record<string, any>>>({});
-  const [pluginWarning, setPluginWarning] = useState<string>("");
-  const [storageGovernance, setStorageGovernance] = useState<StorageGovernanceSettings | null>(null);
-  const [storageUsage, setStorageUsage] = useState<StorageUsageState | null>(null);
-  const [storageCandidates, setStorageCandidates] = useState<StorageGcCandidate[]>([]);
-  const [storageOverQuota, setStorageOverQuota] = useState<boolean>(false);
-  const [storageBusy, setStorageBusy] = useState<boolean>(false);
-  const [storageError, setStorageError] = useState<string>("");
-  const [storageGlobalLimitMbDraft, setStorageGlobalLimitMbDraft] = useState<string>("2048");
-  const [storageGcIntervalHoursDraft, setStorageGcIntervalHoursDraft] = useState<string>("24");
+  const {
+    environments,
+    defaultEnvId,
+    paneEnvBindings,
+    loadEnvState,
+    effectiveDefaultEnvId,
+    bindPaneToEnvironment,
+    createEnvironment,
+    setDefaultEnvironment,
+    deleteEnvironment,
+    exportEnvironmentMetadataShare,
+  } = useEnvironmentBindingsState({
+    activeWorkspaceId,
+    shareOutDir,
+    applyShareExportResponse,
+    setShareExportError,
+    onActionError: setWorkspaceActionError,
+    onNotice: setDockNotice,
+  });
+  const {
+    plugins,
+    pluginSettingsById,
+    pluginWarning,
+    loadPluginRegistry,
+    updatePluginSetting,
+    setPluginWarning,
+  } = usePluginRegistryState();
+
+  const {
+    shareIncludeUrls,
+    shareIncludeScroll,
+    shareIncludeScreenshot,
+    shareIncludeMhtml,
+    shareSensitivePromptOpen,
+    shareSensitivePromptDontAsk,
+    setShareSensitivePromptDontAsk,
+    offlineCacheMaxMb,
+    offlineCacheMaxMbDraft,
+    setOfflineCacheMaxMbDraft,
+    renderBackend,
+    renderAutoFallback,
+    renderEffective,
+    renderRecommended,
+    renderDx12Available,
+    renderFallbackApplied,
+    renderFallbackReason,
+    renderRestartNeeded,
+    settingsSchemaVersion,
+    uiLocale,
+    supportedLocales,
+    localeRestartNeeded,
+    searchEngineUrlTemplate,
+    maxQueryChars,
+    linkOpenMode,
+    dockMru,
+    storageGovernance,
+    storageUsage,
+    storageCandidates,
+    storageOverQuota,
+    storageBusy,
+    storageError,
+    storageGlobalLimitMbDraft,
+    setStorageGlobalLimitMbDraft,
+    storageGcIntervalHoursDraft,
+    setStorageGcIntervalHoursDraft,
+    loadUiSettings,
+    updateDeveloperMode,
+    updateLocaleSetting,
+    updateSearchEngineUrlTemplate,
+    updateMaxQueryCharsSetting,
+    updateLinkOpenModeSetting,
+    persistDockMru,
+    refreshStorageGovernance,
+    applyStorageGovernanceSettings,
+    runStorageGc,
+    updateOfflineCacheMaxMb,
+    updateRenderBackend,
+    updateRenderAutoFallback,
+    requestShareToggle,
+    confirmShareSensitivePrompt,
+    developerMode,
+    developerModeForced,
+  } = useUiSettingsState();
+
+  const {
+    desktopNodes,
+    setDesktopNodes,
+    desktopEdges,
+    setDesktopEdges,
+    paneAutoLiveDisabled,
+    setPaneAutoLiveDisabled,
+    mergeDesktopNode,
+    mergeDesktopEdge,
+    findDesktopNodeForPane,
+    loadDesktopGraphState,
+  } = useDesktopGraphState<DesktopNode, DesktopEdge, WorkbenchPane>();
+
+  const {
+    liveStates,
+    setLiveStates,
+    liveStatesRef,
+    liveScrollRestoreRef,
+    liveAttachPendingRef,
+    liveBoundsPendingRef,
+    liveBoundsInFlightRef,
+    liveBoundsLastSentKeyRef,
+    liveBoundsRafRef,
+    normalizeLiveStates,
+    upsertLiveStateLocal,
+    clearLiveStateLocal,
+    applyLiveStateMessage,
+  } = useLivePaneState<LivePaneState>();
+
   const t = useMemo(() => createTranslator(uiLocale), [uiLocale]);
 
   const [panePreviewModes, setPanePreviewModes] = useState<
@@ -992,6 +675,41 @@ export function App() {
       (row): row is { pane: WorkbenchPane; state: "minimized" | "closed" } =>
         Boolean(row)
     );
+  const workbenchIconItems = useMemo(
+    () =>
+      iconWorkbenchPanes.map(({ pane, state }) => {
+        const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
+        const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
+        const title =
+          typeof pane.note === "string" && pane.note.trim()
+            ? pane.note
+            : tab?.title_last || tab?.url_last || "Pane";
+        return {
+          key: `icon_${pane.pane_id}`,
+          className: `pane-icon ${state}`,
+          style: {
+            left: paneScreen.x,
+            top: paneScreen.y,
+            zIndex: pane.z_index + 2000,
+          },
+          title,
+          label: title,
+          onClick: () => {
+            void restorePaneFromIcon(pane, state);
+          },
+          onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
+            event.preventDefault();
+            setPaneIconMenu({
+              paneId: pane.pane_id,
+              state,
+              x: event.clientX,
+              y: event.clientY,
+            });
+          },
+        };
+      }),
+    [iconWorkbenchPanes, workbenchTabs, desktopCamera]
+  );
   const hitTestIcons: HitIcon[] = useMemo(
     () =>
       iconWorkbenchPanes.map(({ pane }) => {
@@ -1094,39 +812,20 @@ export function App() {
     : undefined;
   const activePaneIsOfflinePreview =
     Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
-  const pluginCatalog: Record<string, PluginManifestMeta> = {};
-  for (const plugin of plugins) {
-    if (!plugin?.plugin_id) continue;
-    pluginCatalog[plugin.plugin_id] = {
-      ...plugin,
-      settings: pluginSettingsById[plugin.plugin_id] ?? plugin.settings ?? {}
-    };
-  }
-  const pluginToolbarItems = plugins.flatMap((plugin) =>
-    (plugin.toolbar ?? []).map((item) => ({
-      pluginId: plugin.plugin_id,
-      pluginName: plugin.name,
-      item
-    }))
-  );
-  const pluginContextItems = plugins.flatMap((plugin) =>
-    (plugin.context_menu ?? []).map((item) => ({
-      pluginId: plugin.plugin_id,
-      pluginName: plugin.name,
-      item
-    }))
-  );
-  const pluginDockCommands: DockCommand[] = plugins.flatMap((plugin) =>
-    (plugin.commands ?? []).map((command) => ({
-      id: `plugin-command:${plugin.plugin_id}:${command.id}`,
-      label: command.label || command.id,
+  const pluginCatalog = buildPluginCatalog(plugins, pluginSettingsById);
+  const pluginToolbarItems = buildPluginToolbarItems(plugins);
+  const pluginContextItems = buildPluginContextItems(plugins);
+  const pluginDockCommands: DockCommand[] = buildPluginDockCommandSpecs(plugins).map(
+    ({ pluginId, pluginName, command }) => ({
+      id: `plugin-command:${pluginId}:${command.command_id}`,
+      label: command.title || command.command_id,
       matchText:
         command.match_text ||
-        `${plugin.name} ${command.label || command.id}`.toLowerCase(),
+        `${pluginName} ${command.title || command.command_id}`.toLowerCase(),
       run: async () => {
-        await executePluginMenuAction(plugin.plugin_id, command);
+        await executePluginMenuAction(pluginId, command);
       },
-    }))
+    })
   );
   const dockCommands: DockCommand[] = [
     {
@@ -1388,20 +1087,11 @@ export function App() {
   const dockInputRef = React.useRef<HTMLInputElement | null>(null);
   const paneHeaderClickTimerRef = React.useRef<number | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
-  const liveScrollRestoreRef = React.useRef<Record<string, number>>({});
-  const liveAttachPendingRef = React.useRef<Set<string>>(new Set());
-  const liveBoundsPendingRef = React.useRef<Set<string>>(new Set());
-  const liveBoundsRafRef = React.useRef<number | null>(null);
-  const liveStatesRef = React.useRef<Record<string, LivePaneState>>({});
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
   const emptyWorkspaceBootstrapInFlightRef = React.useRef<Set<string>>(new Set());
   // Guardrails against ghost re-attachment during pane/tab deletion.
   const closingPanesRef = React.useRef<Set<string>>(new Set());
   const closingTabsRef = React.useRef<Set<string>>(new Set());
-
-  // Reduce setBounds spam / overlapping inflight calls.
-  const liveBoundsInFlightRef = React.useRef<Set<string>>(new Set());
-  const liveBoundsLastSentKeyRef = React.useRef<Record<string, string>>({});
 
   const queueDesktopCameraUpdate = React.useCallback(
     (updater: (prev: DesktopCameraState) => DesktopCameraState) => {
@@ -1439,7 +1129,7 @@ export function App() {
   useEffect(() => {
     (async () => {
       try {
-        const resp = await nativeCall<{ ok: boolean; version?: string }>("ping");
+        const resp = await pingSystem<{ ok: boolean; version?: string }>();
         setNativeStatus(resp.ok ? `connected (native ${resp.version ?? "?"})` : "not ok");
       } catch (e) {
         setNativeStatus(`native unavailable: ${(e as Error).message}`);
@@ -1447,202 +1137,32 @@ export function App() {
     })();
   }, []);
 
-  async function loadUiSettings() {
-    try {
-      const resp = await nativeCall<UiSettingsResponse>("app.getUiSettings");
-
-      const forced = Boolean(resp.dev_ui_forced);
-      setDeveloperMode(Boolean(resp.developer_mode) || forced);
-      setDeveloperModeForced(forced);
-      if (typeof resp.settings_schema_version === "number") {
-        setSettingsSchemaVersion(Math.max(0, Math.floor(resp.settings_schema_version)));
-      } else {
-        setSettingsSchemaVersion(0);
-      }
-      if (Array.isArray(resp.supported_locales)) {
-        const normalized = Array.from(
-          new Set(
-            resp.supported_locales
-              .filter((item): item is string => typeof item === "string")
-              .map((item) => normalizeLocale(item))
-          )
-        );
-        setSupportedLocales(normalized.length ? normalized : [...SUPPORTED_LOCALES]);
-      } else {
-        setSupportedLocales([...SUPPORTED_LOCALES]);
-      }
-      setUiLocale(normalizeLocale(resp.locale));
-      setLocaleRestartNeeded(false);
-
-      if (typeof resp.offline_cache_max_mhtml_mb === "number") {
-        setOfflineCacheMaxMb(resp.offline_cache_max_mhtml_mb);
-        setOfflineCacheMaxMbDraft(String(resp.offline_cache_max_mhtml_mb));
-      }
-
-      if (resp.share_defaults) {
-        setShareIncludeUrls(Boolean(resp.share_defaults.include_urls));
-        setShareIncludeScroll(Boolean(resp.share_defaults.include_scroll));
-        setShareIncludeScreenshot(Boolean(resp.share_defaults.include_screenshot));
-        setShareIncludeMhtml(Boolean(resp.share_defaults.include_mhtml));
-      }
-      setShareSensitivePromptAck(Boolean(resp.share_sensitive_prompt_ack));
-      if (typeof resp.search_engine_url_template === "string" && resp.search_engine_url_template.trim()) {
-        setSearchEngineUrlTemplate(resp.search_engine_url_template);
-      } else {
-        setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
-      }
-      if (typeof resp.max_query_chars === "number") {
-        const nextCap = Math.max(64, Math.min(4096, Math.floor(resp.max_query_chars)));
-        setMaxQueryChars(nextCap);
-      } else {
-        setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
-      }
-      if (resp.link_open_mode === "here" || resp.link_open_mode === "child") {
-        setLinkOpenMode(resp.link_open_mode);
-      } else {
-        setLinkOpenMode("child");
-      }
-      if (Array.isArray(resp.dock_mru)) {
-        setDockMru(
-          resp.dock_mru.filter((item): item is string => typeof item === "string")
-        );
-      } else {
-        setDockMru([]);
-      }
-
-      // ---- Graphics / rendering ----
-      if (isRenderBackend(resp.render_backend)) {
-        setRenderBackend(resp.render_backend);
-      }
-      if (typeof resp.render_auto_fallback === "boolean") {
-        setRenderAutoFallback(resp.render_auto_fallback);
-      }
-      if (typeof resp.render_effective === "string") {
-        setRenderEffective(resp.render_effective);
-      }
-      if (typeof resp.render_recommended === "string") {
-        setRenderRecommended(resp.render_recommended);
-      }
-      if (typeof resp.render_dx12_available === "boolean") {
-        setRenderDx12Available(resp.render_dx12_available);
-      } else {
-        setRenderDx12Available(null);
-      }
-      if (typeof resp.render_fallback_applied === "boolean") {
-        setRenderFallbackApplied(resp.render_fallback_applied);
-      } else {
-        setRenderFallbackApplied(false);
-      }
-      if (typeof resp.render_fallback_reason === "string") {
-        setRenderFallbackReason(resp.render_fallback_reason);
-      } else {
-        setRenderFallbackReason("");
-      }
-
-      if (resp.storage_governance && typeof resp.storage_governance === "object") {
-        setStorageGovernance(resp.storage_governance);
-        if (typeof resp.storage_governance.global_limit_bytes === "number") {
-          setStorageGlobalLimitMbDraft(
-            String(Math.max(1, Math.floor(resp.storage_governance.global_limit_bytes / (1024 * 1024))))
-          );
-        }
-        if (typeof resp.storage_governance.gc_interval_hours === "number") {
-          setStorageGcIntervalHoursDraft(String(resp.storage_governance.gc_interval_hours));
-        }
-      } else {
-        setStorageGovernance(null);
-      }
-      if (resp.storage_usage && typeof resp.storage_usage === "object") {
-        setStorageUsage(resp.storage_usage);
-      } else {
-        setStorageUsage(null);
-      }
-
-      // loaded from native => not “pending restart”
-      setRenderRestartNeeded(false);
-    } catch {
-      setDeveloperMode(false);
-      setDeveloperModeForced(false);
-      setSettingsSchemaVersion(0);
-      setUiLocale(DEFAULT_LOCALE);
-      setSupportedLocales([...SUPPORTED_LOCALES]);
-      setLocaleRestartNeeded(false);
-      setSearchEngineUrlTemplate(DEFAULT_SEARCH_ENGINE_URL_TEMPLATE);
-      setMaxQueryChars(DEFAULT_MAX_QUERY_CHARS);
-      setLinkOpenMode("child");
-      setDockMru([]);
-      setStorageGovernance(null);
-      setStorageUsage(null);
-      setStorageCandidates([]);
-      setStorageOverQuota(false);
-      setStorageError("");
-    }
-  }
-
-  async function loadPluginRegistry() {
-    try {
-      const resp = await nativeCall<PluginListResponse>("plugin.list");
-      const rows = Array.isArray(resp.plugins) ? resp.plugins : [];
-      setPlugins(rows);
-      const nextSettings: Record<string, Record<string, any>> = {};
-      for (const plugin of rows) {
-        if (!plugin?.plugin_id) continue;
-        const values =
-          plugin.settings && typeof plugin.settings === "object" ? plugin.settings : {};
-        nextSettings[plugin.plugin_id] = values;
-      }
-      setPluginSettingsById(nextSettings);
-      setPluginWarning(typeof resp.warning === "string" ? resp.warning : "");
-    } catch (e) {
-      setPlugins([]);
-      setPluginSettingsById({});
-      setPluginWarning((e as Error).message);
-    }
-  }
-
-  async function updatePluginSetting(pluginId: string, key: string, value: any) {
-    const prev = pluginSettingsById[pluginId] ?? {};
-    setPluginSettingsById((current) => ({
-      ...current,
-      [pluginId]: {
-        ...prev,
-        [key]: value
-      }
-    }));
-    try {
-      const resp = await nativeCall<PluginSettingsResponse>("plugin.setSettings", {
-        plugin_id: pluginId,
-        values: {
-          [key]: value
-        }
-      });
-      if (resp.values && typeof resp.values === "object") {
-        setPluginSettingsById((current) => ({
-          ...current,
-          [pluginId]: resp.values ?? {}
-        }));
-      }
-      setPluginWarning("");
-    } catch (e) {
-      setPluginSettingsById((current) => ({
-        ...current,
-        [pluginId]: prev
-      }));
-      setPluginWarning((e as Error).message);
-    }
-  }
-
   async function executePluginMenuAction(
     pluginId: string,
-    item: { action?: string; target_url?: string; label?: string },
+    item: {
+      action_id?: string;
+      command_id?: string;
+      command_ref?: string;
+      capability_ref?: string;
+      action?: string;
+      target_url?: string;
+      title?: string;
+    },
     pane?: WorkbenchPane
   ) {
-    const action = item.action ?? "open_plugin_pane";
+    let resolved;
+    try {
+      resolved = await resolvePluginAction(pluginId, item, pane ?? null);
+    } catch (e) {
+      setDockNotice((e as Error).message);
+      return;
+    }
+    const action = resolved.action ?? "open_plugin_pane";
     if (action !== "open_plugin_pane") {
       setDockNotice(`Unsupported plugin action: ${action}`);
       return;
     }
-    let targetUrl = (item.target_url ?? "").trim();
+    let targetUrl = (resolved.target_url ?? "").trim();
     if (!targetUrl) {
       targetUrl = buildPluginPaneUrl(pluginId, "home");
     }
@@ -1677,102 +1197,70 @@ export function App() {
     void loadDesktopGraphState(activeWorkspaceId);
   }, [activeWorkspaceId]);
 
-  useEffect(() => {
-    const handleExitCache = (event: CustomEvent) => {
-      const detail = event?.detail as { tab_id?: string; pane_id?: string } | undefined;
-      const paneId = typeof detail?.pane_id === "string" ? detail?.pane_id : "";
-      const tabId = typeof detail?.tab_id === "string" ? detail?.tab_id : "";
+  function handleUrlOpenAction(action: {
+    source: "popup" | "link-click" | "external";
+    url?: string;
+    openerPaneId?: string;
+    anchorText?: string;
+  }) {
+    void runUrlOpenAction(action, {
+      linkOpenMode,
+      findPaneById: (paneId) =>
+        panesRef.current.find((pane) => pane.pane_id === paneId) ??
+        workbenchPanes.find((pane) => pane.pane_id === paneId) ??
+        null,
+      openInCurrentPane: openPopupInCurrentPane,
+      createTab: createTabFromPopup,
+      createReferenceEdge: createDesktopReferenceEdge,
+      openExternalUrl: openUrlFromExternal,
+    });
+  }
+
+  useNativeUiMessages({
+    onAppExitCache: (message) => {
+      const detail = message.payload;
+      const paneId = typeof detail?.pane_id === "string" ? detail.pane_id : "";
+      const tabId = typeof detail?.tab_id === "string" ? detail.tab_id : "";
       const liveTab = tabId
         ? workbenchTabs.find((row) => row.tab_id === tabId)
         : null;
-      (async () => {
+      void (async () => {
         try {
           if (paneId && liveTab) {
             await startOfflineCache(liveTab, "app_exit", { paneId });
           }
         } finally {
-          await nativeCall("app.requestExit", {});
+          await requestSystemExit();
         }
       })();
-    };
-    window.addEventListener("app-exit-cache", handleExitCache as EventListener);
-    return () => {
-      window.removeEventListener("app-exit-cache", handleExitCache as EventListener);
-    };
-  }, [workbenchTabs]);
-
-  // Handle popup interception from native (target=_blank, window.open, etc.)
-  useEffect(() => {
-    const handlePopupOpenUrl = async (event: Event) => {
-      const customEvent = event as CustomEvent<{
-        url?: string;
-        opener_pane_id?: string;
-        disposition?: string;
-        user_gesture?: boolean;
-      }>;
-      const { url, opener_pane_id } = customEvent.detail || {};
-      if (!url || typeof url !== "string" || !url.trim()) return;
-      console.debug("ui:popup-open-url", customEvent.detail);
-      if (linkOpenMode === "here" && opener_pane_id) {
-        await openPopupInCurrentPane(url.trim(), opener_pane_id);
-        return;
-      }
-      // Default mode: create a child pane for popup URLs.
-      const openerPane =
-        panesRef.current.find((pane) => pane.pane_id === opener_pane_id) ??
-        workbenchPanes.find((pane) => pane.pane_id === opener_pane_id) ??
-        null;
-      const created = await createTabFromPopup(url.trim(), opener_pane_id);
-      if (created && openerPane) {
-        await createDesktopReferenceEdge(openerPane, created.pane, url.trim(), "");
-      }
-    };
-    window.addEventListener("popup-open-url", handlePopupOpenUrl);
-    return () => {
-      window.removeEventListener("popup-open-url", handlePopupOpenUrl);
-    };
-  }, [activeWorkspaceId, workbenchPanes, workbenchTabs, linkOpenMode]);
-
-  useEffect(() => {
-    const handleLinkClickOpenUrl = async (event: Event) => {
-      const customEvent = event as CustomEvent<{
-        url?: string;
-        opener_pane_id?: string;
-        anchor_text?: string;
-        source?: string;
-      }>;
-      const detail = customEvent.detail || {};
-      const targetUrl = typeof detail.url === "string" ? detail.url.trim() : "";
-      if (!targetUrl) return;
-      const openerPaneId =
-        typeof detail.opener_pane_id === "string" ? detail.opener_pane_id : "";
-      const anchorText =
-        typeof detail.anchor_text === "string" ? detail.anchor_text.trim() : "";
-
-      if (linkOpenMode === "here" && openerPaneId) {
-        await openPopupInCurrentPane(targetUrl, openerPaneId);
-        return;
-      }
-
-      const openerPane =
-        panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
-        workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
-        null;
-      const created = await createTabFromPopup(targetUrl, openerPaneId || undefined);
-      if (created && openerPane) {
-        await createDesktopReferenceEdge(
-          openerPane,
-          created.pane,
-          targetUrl,
-          anchorText
-        );
-      }
-    };
-    window.addEventListener("link-click-open-url", handleLinkClickOpenUrl);
-    return () => {
-      window.removeEventListener("link-click-open-url", handleLinkClickOpenUrl);
-    };
-  }, [linkOpenMode, workbenchPanes, workbenchTabs, desktopNodes, desktopEdges]);
+    },
+    onPopupOpenUrl: (message) => {
+      const detail = message.payload;
+      handleUrlOpenAction({
+        source: "popup",
+        url: detail.url,
+        openerPaneId: detail.opener_pane_id,
+      });
+    },
+    onLinkClickOpenUrl: (message) => {
+      const detail = message.payload as NativeLinkClickOpenUrlMessage["payload"];
+      handleUrlOpenAction({
+        source: "link-click",
+        url: detail.url,
+        openerPaneId: detail.opener_pane_id,
+        anchorText: detail.anchor_text,
+      });
+    },
+    onExternalOpenUrl: (message) => {
+      handleUrlOpenAction({
+        source: "external",
+        url: message.payload?.url,
+      });
+    },
+    onLiveStateChanged: (message) => {
+      applyLiveStateMessage(message as NativeLiveStateChangedMessage);
+    },
+  });
 
   useEffect(() => {
     if (!paneIconMenu) return;
@@ -1782,42 +1270,6 @@ export function App() {
       window.removeEventListener("mousedown", handleDown);
     };
   }, [paneIconMenu]);
-
-  useEffect(() => {
-    const drainQueue = () => {
-      const queue = (window as any).__externalOpenUrlQueue;
-      if (!Array.isArray(queue) || queue.length === 0) return;
-      const pending = queue.splice(0, queue.length);
-      for (const entry of pending) {
-        const url = entry && typeof entry.url === "string" ? entry.url : "";
-        if (url.trim()) {
-          void openUrlFromExternal(url);
-        }
-      }
-    };
-    drainQueue();
-    const handleExternalOpenUrl = () => {
-      drainQueue();
-    };
-    window.addEventListener("external-open-url", handleExternalOpenUrl as EventListener);
-    return () => {
-      window.removeEventListener("external-open-url", handleExternalOpenUrl as EventListener);
-    };
-  }, [activeTabId, activeWorkspaceId, workbenchPanes, workspaces.length]);
-
-  useEffect(() => {
-    let alive = true;
-    const tick = async () => {
-      if (!alive) return;
-      await refreshLiveState({ silent: true });
-    };
-    const id = window.setInterval(tick, 800);
-    void tick();
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, []);
 
   useEffect(() => {
     panesRef.current = workbenchPanes;
@@ -2349,7 +1801,7 @@ export function App() {
       } else if (scrollRatio !== null) {
         params.scroll_ratio = scrollRatio;
       }
-      void callLive("live.restoreScroll", params, { timeoutMs: 3500, silent: true });
+      void runLiveCommand(restoreRuntimeScroll(params, { timeoutMs: 3500 }), { silent: true });
     }
   }, [liveStates, workbenchTabs]);
 
@@ -2359,7 +1811,7 @@ export function App() {
     let alive = true;
     const tick = async () => {
       try {
-        const r = await nativeCall("tailLogs", { max_lines: 200, filter: logFilter });
+        const r = await getDiagnosticsTailLogs({ max_lines: 200, filter: logFilter });
         if (alive) setLogsJson(JSON.stringify(r, null, 2));
       } catch (e) {
         if (alive) setLogsJson(`tailLogs failed: ${(e as Error).message}`);
@@ -2384,200 +1836,6 @@ export function App() {
     void refreshTemplates();
   }, [activeSection]);
 
-  useEffect(() => {
-    if (activeSection !== "Workspace") return;
-    let alive = true;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    (async () => {
-      try {
-        const schemaResp = await nativeCall<ListSchemasResponse>("workspace.listSchemas", {});
-        if (!alive) return;
-        const schemas = schemaResp.rows ?? [];
-        setWorkspaceSchemas(schemas);
-        let nextSchemaId = workspaceSchemaId;
-        if (!nextSchemaId || !schemas.find((row) => row.schema_id === nextSchemaId)) {
-          const defaultSchema =
-            schemas.find((row) => row.schema_id === "runs") ?? schemas[0];
-          nextSchemaId = defaultSchema?.schema_id ?? "";
-          setWorkspaceSchemaId(nextSchemaId);
-        }
-      } catch (e) {
-        if (alive) setWorkspaceError((e as Error).message);
-      } finally {
-        if (alive) setWorkspaceLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [activeSection, workspaceSchemaId]);
-
-  useEffect(() => {
-    if (activeSection !== "Workspace") return;
-    if (!workspaceSchemaId) return;
-    let alive = true;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    (async () => {
-      try {
-        const schemaRow = workspaceSchemas.find(
-          (row) => row.schema_id === workspaceSchemaId
-        );
-        setWorkspaceSchemaName(schemaRow?.name ?? workspaceSchemaId);
-        const parsedSchema = parseSchemaJson(schemaRow?.schema_json);
-        const nextTypes: Record<string, string> = {};
-        if (parsedSchema?.properties) {
-          for (const [key, value] of Object.entries(parsedSchema.properties)) {
-            if (value?.type) {
-              nextTypes[key] = value.type;
-            }
-          }
-        }
-        setWorkspacePropTypes(nextTypes);
-
-        const viewsResp = await nativeCall<ListViewsResponse>("workspace.listViews", {
-          schema_id: workspaceSchemaId
-        });
-        if (!alive) return;
-        const views = viewsResp.rows ?? [];
-        setWorkspaceViews(views);
-        let nextView =
-          views.find((row) => row.view_id === workspaceViewId) ??
-          views.find((row) => row.view_id.endsWith("_all")) ??
-          views[0];
-        if (!nextView) {
-          throw new Error("views not found");
-        }
-        setWorkspaceViewId(nextView.view_id);
-        setWorkspaceViewName(nextView.name ?? nextView.view_id);
-
-        const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
-          view_id: nextView.view_id
-        });
-        if (!alive) return;
-        setWorkspaceColumns(resp.columns ?? []);
-        setWorkspaceRows(resp.rows ?? []);
-        setWorkspaceNextCursor(resp.next_cursor ?? null);
-        setSelectedRowId("");
-        setRunDetail(null);
-        setSelectedEventId("");
-        setEventPayload(null);
-        setSelectedPageId("");
-      } catch (e) {
-        if (alive) setWorkspaceError((e as Error).message);
-      } finally {
-        if (alive) setWorkspaceLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [activeSection, workspaceSchemaId, workspaceSchemas, workspaceViewId]);
-
-  useEffect(() => {
-    if (activeSection !== "Workbench" && activeSection !== "Timeline") return;
-    void refreshSnapshots();
-  }, [activeSection]);
-
-  useEffect(() => {
-    if (activeSection !== "Workbench" && activeSection !== "Workspace") return;
-    let alive = true;
-    const tick = async () => {
-      try {
-        const resp = await nativeCall<IndexerStatusResponse>("workspace.getIndexerStatus", {});
-        if (!alive) return;
-        setIndexerStatus(resp);
-        setIndexerStatusError("");
-      } catch (e) {
-        if (!alive) return;
-        setIndexerStatusError((e as Error).message);
-      }
-    };
-    const id = window.setInterval(tick, 1000);
-    void tick();
-    return () => {
-      alive = false;
-      window.clearInterval(id);
-    };
-  }, [activeSection]);
-
-  useEffect(() => {
-    if (activeSection !== "Workspace") return;
-    if (workspaceSchemaId !== "pages") {
-      setPageChildren([]);
-      setPageTitle("");
-      setSelectedPageId("");
-      return;
-    }
-    if (!selectedPageId) {
-      setPageChildren([]);
-      setPageTitle("");
-      return;
-    }
-    let alive = true;
-    setPageChildrenLoading(true);
-    setPageChildrenError("");
-    const currentRow = workspaceRows.find((row) => row.block_id === selectedPageId);
-    if (currentRow) {
-      setPageTitle(
-        typeof currentRow.values?._title === "string" ? currentRow.values._title : ""
-      );
-    }
-    nativeCall<{ ok: boolean; rows: BlockWithProperties[] }>("workspace.listChildren", {
-      parent_id: selectedPageId
-    })
-      .then((resp) => {
-        if (!alive) return;
-        setPageChildren(resp.rows ?? []);
-      })
-      .catch((e) => {
-        if (alive) setPageChildrenError((e as Error).message);
-      })
-      .finally(() => {
-        if (alive) setPageChildrenLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [activeSection, workspaceSchemaId, selectedPageId, workspaceRows]);
-
-  useEffect(() => {
-    setSystemBlockExpanded({});
-    setSystemBlockDetails({});
-  }, [selectedPageId]);
-
-  useEffect(() => {
-    if (activeSection !== "Workspace") return;
-    if (workspaceSchemaId !== "runs") return;
-    if (!selectedRowId) return;
-    let alive = true;
-    setRunDetailLoading(true);
-    setRunDetailError("");
-    nativeCall<RunDetailResponse>("workspace.getRunDetail", {
-      run_id: selectedRowId,
-      events_limit: 100
-    })
-      .then((resp) => {
-        if (!alive) return;
-        setRunDetail(resp);
-        setSelectedEventId("");
-        setEventPayload(null);
-        setEventPayloadError("");
-      })
-      .catch((e) => {
-        if (!alive) return;
-        setRunDetail(null);
-        setRunDetailError((e as Error).message);
-      })
-      .finally(() => {
-        if (alive) setRunDetailLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [activeSection, workspaceSchemaId, selectedRowId]);
-
   function pickTabColor() {
     const palette = [
       "#0f766e",
@@ -2592,175 +1850,136 @@ export function App() {
     return palette[workbenchTabs.length % palette.length];
   }
 
-  function normalizeLiveState(state?: LivePaneState | null): LivePaneState {
+  function generateClientTabId() {
+    if (globalThis.crypto?.randomUUID) {
+      return globalThis.crypto.randomUUID();
+    }
+    return `tab_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+  }
+
+  function nextPaneZIndex() {
+    const paneZ = workbenchPanes.map((pane) => pane.z_index);
+    const nodeZ = desktopNodes
+      .filter((node) => node.node_type === "pane")
+      .map((node) => node.z_index);
+    return Math.max(-1, ...paneZ, ...nodeZ) + 1;
+  }
+
+  async function createNodeBackedPaneForTab(options: {
+    workspaceId: string;
+    tabId: string;
+    title: string;
+    url: string;
+    color: string;
+    resumeState: string;
+    note?: string | null;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    isFocused: boolean;
+    position: number;
+    lastScroll?: Record<string, any> | null;
+    offlineArtifacts?: Record<string, any> | null;
+    quickResumeEnabled?: boolean;
+  }): Promise<{ tab: WorkbenchTab; pane: WorkbenchPane; node: DesktopNode }> {
+    const result = await createWorldPaneNode<{ node?: DesktopNode }>({
+      workspace_id: options.workspaceId,
+      node_type: "pane",
+      state: "open",
+      title: options.title || null,
+      url: options.url || null,
+      note: options.note ?? null,
+      color: options.color || null,
+      quick_resume_enabled: Boolean(options.quickResumeEnabled),
+      resume_state: options.resumeState || "unloaded",
+      last_scroll: options.lastScroll ?? null,
+      offline_artifacts: options.offlineArtifacts ?? null,
+      parent_node_id: null,
+      x: options.x,
+      y: options.y,
+      w: options.w,
+      h: options.h,
+      z_index: nextPaneZIndex(),
+      is_focused: options.isFocused,
+      source_tab_id: options.tabId,
+    });
+    if (!result.node) {
+      throw new Error("Failed to create desktop node.");
+    }
+    mergeDesktopNode(result.node);
     return {
-      attached: Boolean(state?.attached),
-      pane_id: state?.pane_id ?? null,
-      tab_id: state?.tab_id ?? null,
-      url: state?.url ?? "",
-      title: state?.title ?? "",
-      can_back: Boolean(state?.can_back),
-      can_forward: Boolean(state?.can_forward),
-      loading: Boolean(state?.loading),
-      attached_count: state?.attached_count ?? 0,
-      attach_generation: state?.attach_generation ?? 0
+      tab: workbenchTabFromDesktopNode(result.node, options.position),
+      pane: workbenchPaneFromDesktopNode(result.node),
+      node: result.node,
     };
   }
 
-  function normalizeLiveStates(states?: LivePaneState[] | null) {
-    const next: Record<string, LivePaneState> = {};
-    if (!states) return next;
-    for (const entry of states) {
-      const normalized = normalizeLiveState(entry);
-      if (!normalized.pane_id) continue;
-      next[normalized.pane_id] = normalized;
+  function findDesktopNodesForTab(tabId: string) {
+    return desktopNodes.filter(
+      (node) =>
+        node.node_type === "pane" &&
+        (node.source_tab_id === tabId || node.node_id === tabId)
+    );
+  }
+
+  async function updateDesktopNode(
+    nodeId: string,
+    patch: Record<string, any>
+  ): Promise<DesktopNode> {
+    const result = await updateWorldNode<{ node?: DesktopNode }>(nodeId, patch);
+    if (!result.node) {
+      throw new Error(`Failed to update desktop node ${nodeId}.`);
     }
-    return next;
+    mergeDesktopNode(result.node);
+    return result.node;
   }
 
-  function getOfflineArtifacts(tab?: WorkbenchTab | null) {
-    if (!tab || !tab.offline_artifacts || typeof tab.offline_artifacts !== "object") {
-      return null;
-    }
-    return tab.offline_artifacts as Record<string, any>;
+  async function updateDesktopNodesForTab(tabId: string, patch: Record<string, any>) {
+    const nodes = findDesktopNodesForTab(tabId);
+    if (!nodes.length) return;
+    await Promise.all(nodes.map((node) => updateDesktopNode(node.node_id, patch)));
   }
 
-  function hasOfflineMhtml(tab?: WorkbenchTab | null) {
-    const artifacts = getOfflineArtifacts(tab);
-    return Boolean(artifacts && typeof artifacts.mhtml_relpath === "string");
-  }
-
-  function getEffectiveResumeState(tab?: WorkbenchTab | null) {
-    if (!tab) return "unloaded";
-    const state = tab.resume_state || "unloaded";
-    if (state.startsWith("live_")) {
-      if (!liveTabIds.has(tab.tab_id)) {
-        return hasOfflineMhtml(tab) ? "offline_ready" : "unloaded";
-      }
-    }
-    return state;
-  }
-
-  function offlineAssetUrl(workspaceId: string, relpath: string) {
-    const trimmed = relpath.replace(/^\/+/, "");
-    return `app://offline/${workspaceId}/${trimmed}`;
-  }
-
-  function offlinePreviewUrl(workspaceId: string, tab: WorkbenchTab) {
-    const scroll = tab.last_scroll && typeof tab.last_scroll === "object" ? tab.last_scroll : null;
-    const scrollY = typeof scroll?.y === "number" ? scroll.y : null;
-    const scrollRatio = typeof scroll?.ratio === "number" ? scroll.ratio : null;
-    const params: string[] = [];
-    if (scrollY !== null) {
-      params.push(`y=${scrollY}`);
-    } else if (scrollRatio !== null) {
-      params.push(`ratio=${scrollRatio}`);
-    }
-    const qs = params.length ? `?${params.join("&")}` : "";
-    return `app://offline/${workspaceId}/preview/${tab.tab_id}${qs}`;
-  }
-
-  function offlineUnavailableReason(tab?: WorkbenchTab | null) {
-    const artifacts = getOfflineArtifacts(tab);
-    if (!artifacts) return "";
-    const code =
-      typeof artifacts.last_error_code === "string" ? artifacts.last_error_code : "";
-    const message =
-      typeof artifacts.last_error_message === "string" ? artifacts.last_error_message : "";
-    if (code && message) return `${code}: ${message}`;
-    return code || message;
-  }
-
-  async function loadDesktopGraphState(
-    workspaceId: string
-  ): Promise<{ nodes: DesktopNode[]; edges: DesktopEdge[] }> {
-    if (!workspaceId) {
-      setDesktopNodes([]);
-      setDesktopEdges([]);
-      return { nodes: [], edges: [] };
-    }
-    try {
-      const resp = await nativeCall<VNextStateResponse>("vnext.getState", {
-        workspace_id: workspaceId,
-      });
-      if (!resp.ok) {
-        setDesktopNodes([]);
-        setDesktopEdges([]);
-        return { nodes: [], edges: [] };
-      }
-      const nodes = (resp.nodes ?? []).filter(
-        (node) => node.workspace_id === workspaceId
-      );
-      const edges = (resp.edges ?? []).filter(
-        (edge) => edge.workspace_id === workspaceId
-      );
-      const disabled: Record<string, boolean> = {};
-      for (const node of nodes) {
-        if (node.node_type !== "pane") continue;
-        if (node.state === "closed" || node.quick_resume_enabled) {
-          disabled[node.node_id] = true;
-          if (node.source_tab_id) {
-            disabled[node.source_tab_id] = true;
-          }
-        }
-      }
-      setDesktopNodes(nodes);
-      setDesktopEdges(edges);
-      setPaneAutoLiveDisabled(disabled);
-      return { nodes, edges };
-    } catch {
-      // vnext graph is optional during dual-stack window; keep UI usable.
-      setDesktopNodes([]);
-      setDesktopEdges([]);
-      setPaneAutoLiveDisabled({});
-      return { nodes: [], edges: [] };
-    }
+  async function deleteDesktopNode(nodeId: string) {
+    await deleteWorldNode<Record<string, unknown>>(nodeId);
   }
 
   async function loadWorkbenchState() {
     setWorkbenchLoading(true);
     setWorkbenchError("");
     try {
-      const resp = await nativeCall<WorkbenchStateResponse>("desktop.getState");
-      if (!resp.ok) throw new Error("Failed to load workbench state.");
-      const nextWorkspaceId = resp.active_workspace_id ?? "";
-      const nextTabs = resp.tabs ?? [];
-      const nextPanes = resp.panes ?? [];
-      setWorkspaces(resp.workspaces ?? []);
+      const [graphResp, liveResp] = await Promise.all([
+        callWorldStateQuery<VNextStateResponse>(),
+        getRuntimeLiveState<LiveStateResponse>().catch(() => ({ ok: true, states: [] })),
+      ]);
+      const graphState = graphResp;
+      if (!graphState.ok) throw new Error("Failed to load workbench state.");
+
+      const nextWorkspaceId = graphState.workspace_id ?? "";
+      const nextWorkspaces = graphState.workspaces ?? [];
+      const nextNodes = graphState.nodes ?? [];
+      const nextEdges = graphState.edges ?? [];
+      const projection = buildWorkbenchProjection(nextWorkspaceId, nextNodes, nextWorkspaces);
+
+      setWorkspaces(nextWorkspaces);
       setActiveWorkspaceId(nextWorkspaceId);
-      setWorkbenchTabs(nextTabs);
-      setWorkbenchPanes(nextPanes);
-      setActiveTabId(resp.active_tab_id ?? "");
-      setLiveStates(normalizeLiveStates(resp.live ?? null));
-      const graph = await loadDesktopGraphState(nextWorkspaceId);
+      setWorkbenchTabs(projection.tabs);
+      setWorkbenchPanes(projection.panes);
+      setActiveTabId(projection.activeTabId);
+      setDesktopNodes(nextNodes);
+      setDesktopEdges(nextEdges);
+      setPaneAutoLiveDisabled(buildPaneAutoLiveDisabledFromNodes(nextNodes));
+      const liveStateRows = Array.isArray(liveResp.states)
+        ? liveResp.states
+        : (("state" in liveResp) && liveResp.state ? [liveResp.state] : []);
+      setLiveStates(normalizeLiveStates(liveStateRows));
       await loadEnvState();
-      await ensureWorkspaceEntryPoint(nextWorkspaceId, nextPanes, graph.nodes);
+      await ensureWorkspaceEntryPoint(nextWorkspaceId, projection.panes, nextNodes);
     } catch (e) {
       setWorkbenchError((e as Error).message);
     } finally {
       setWorkbenchLoading(false);
-    }
-  }
-
-  async function loadEnvState() {
-    try {
-      const resp = await nativeCall<EnvStateResponse>("env.list");
-      if (!resp.ok) return;
-      const envs = resp.environments ?? [];
-      const bindings = resp.pane_env_bindings ?? [];
-      const map: Record<string, string> = {};
-      for (const row of bindings) {
-        if (row.pane_id && row.env_id) {
-          map[row.pane_id] = row.env_id;
-        }
-      }
-      setEnvironments(envs);
-      setPaneEnvBindings(map);
-      const fallbackDefault =
-        envs.find((env) => env.is_default)?.env_id || envs[0]?.env_id || "env_default";
-      setDefaultEnvId(resp.default_env_id || fallbackDefault);
-    } catch {
-      // env.list may be unavailable before migration lands.
     }
   }
 
@@ -2783,7 +2002,7 @@ export function App() {
       )
     );
     try {
-      await nativeCall("workspace.update", {
+      await updateWorkspaceCommand({
         workspace_id: workspaceId,
         ui_prefs: nextPrefs
       });
@@ -2811,23 +2030,21 @@ export function App() {
     emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId);
     try {
       const centered = centeredPaneWorldPosition();
-      const tabResp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
-        workspace_id: workspaceId,
-        title_last: "New Pane",
-        url_last: DEFAULT_NEW_TAB_URL,
+      const { pane } = await createNodeBackedPaneForTab({
+        workspaceId,
+        tabId: generateClientTabId(),
+        title: "New Pane",
+        url: DEFAULT_NEW_TAB_URL,
         color: pickTabColor(),
-        resume_state: "unloaded"
-      });
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-        workspace_id: workspaceId,
-        tab_id: tabResp.tab.tab_id,
+        resumeState: "unloaded",
         x: centered.x,
         y: centered.y,
         w: DEFAULT_PANE_W,
         h: DEFAULT_PANE_H,
-        is_focused: true
+        isFocused: true,
+        position: 0,
       });
-      await bindPaneToEnvironment(paneResp.pane.pane_id, effectiveDefaultEnvId());
+      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
       await markWorkspaceAutoBootstrap(workspaceId);
       setDockNotice("Workspace was empty. Added a New Pane entry point.");
       await loadWorkbenchState();
@@ -2838,95 +2055,6 @@ export function App() {
     }
   }
 
-  function effectiveDefaultEnvId() {
-    return (
-      defaultEnvId ||
-      environments.find((env) => env.is_default)?.env_id ||
-      environments[0]?.env_id ||
-      "env_default"
-    );
-  }
-
-  async function bindPaneToEnvironment(paneId: string, envId: string) {
-    if (!paneId || !envId) return;
-    try {
-      const resp = await nativeCall<{ ok: boolean; binding?: PaneEnvironmentBinding }>(
-        "env.bindPane",
-        { pane_id: paneId, env_id: envId }
-      );
-      if (resp?.ok && resp.binding) {
-        setPaneEnvBindings((prev) => ({ ...prev, [resp.binding!.pane_id]: resp.binding!.env_id }));
-      } else {
-        setPaneEnvBindings((prev) => ({ ...prev, [paneId]: envId }));
-      }
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function createEnvironment(name: string) {
-    try {
-      await nativeCall("env.create", { name: name.trim() || "Environment", set_default: false });
-      await loadEnvState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function setDefaultEnvironment(envId: string) {
-    try {
-      await nativeCall("env.setDefault", { env_id: envId });
-      await loadEnvState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function deleteEnvironment(envId: string) {
-    if (!envId) return;
-    const target = environments.find((row) => row.env_id === envId) ?? null;
-    const confirmed = window.confirm(
-      `Delete environment \"${target?.name || envId}\"?\nThis rebinds affected panes to another environment and cannot be undone.`
-    );
-    if (!confirmed) return;
-    try {
-      await nativeCall("env.delete", { env_id: envId });
-      await loadEnvState();
-      setDockNotice("Environment deleted.");
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function exportEnvironmentMetadataShare() {
-    try {
-      if (!activeWorkspaceId) {
-        throw new Error("Select a workspace before exporting share.");
-      }
-      const params: Record<string, any> = {
-        workspace_id: activeWorkspaceId,
-        name: "Environment Share",
-        description: "Environment metadata export",
-        include_urls: false,
-        include_scroll: false,
-        include_screenshot: false,
-        include_mhtml: false
-      };
-      if (shareOutDir) {
-        params.out_dir = shareOutDir;
-      }
-      const resp = await nativeCall<ShareExportResponse>("share.exportTemplateSafe", params);
-      setShareExportDir(resp.output_dir ?? "");
-      setShareZipPath(resp.zip_path ?? "");
-      setShareReadmePath(resp.readme_path ?? "");
-      setShareShareCardPath(resp.share_card_path ?? "");
-      setShareCardText(resp.share_card_text ?? "");
-      setDockNotice("Share exported. You can import it from Import Share...");
-    } catch (e) {
-      setShareExportError((e as Error).message);
-    }
-  }
-
   async function openUrlInEnvironment(envId: string, targetUrl: string) {
     const created = await createTabFromPopup(targetUrl || DEFAULT_NEW_TAB_URL);
     if (created) {
@@ -2934,75 +2062,25 @@ export function App() {
       const route = parseNavigablePaneRoute(created.tab.url_last);
       if (isWebPaneRoute(route)) {
         await attachLive(created.pane, { url: created.tab.url_last, silent: true });
-        await refreshLiveState({ silent: true });
       }
     }
   }
 
-  function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-    return new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        reject(new Error(`${label} timed out after ${timeoutMs}ms`));
-      }, timeoutMs);
-      promise
-        .then((value) => {
-          window.clearTimeout(timer);
-          resolve(value);
-        })
-        .catch((err) => {
-          window.clearTimeout(timer);
-          reject(err);
-        });
-    });
-  }
-
-  async function callLive<T>(
-    method: string,
-    params?: any,
-    opts?: { timeoutMs?: number; silent?: boolean }
+  async function runLiveCommand<T extends Record<string, any>>(
+    promise: Promise<T>,
+    opts?: { silent?: boolean }
   ): Promise<T | null> {
-    const timeoutMs = opts?.timeoutMs ?? 5000;
     try {
-      const resp = await withTimeout(nativeCall<T>(method, params), timeoutMs, method);
+      const resp = await promise;
       if (!opts?.silent) {
         setLiveError("");
       }
       return resp;
     } catch (e) {
       if (!opts?.silent) {
-        setLiveError(`${method} failed: ${(e as Error).message}`);
+        setLiveError((e as Error).message);
       }
       return null;
-    }
-  }
-
-  async function callLiveForPane<T>(
-    paneId: string,
-    method: string,
-    params?: any,
-    opts?: { timeoutMs?: number; silent?: boolean }
-  ): Promise<T | null> {
-    return callLive<T>(method, { pane_id: paneId, ...(params ?? {}) }, opts);
-  }
-
-  async function refreshLiveState(opts?: { silent?: boolean }) {
-    const resp = await callLive<LiveStateResponse>("live.getState", {}, {
-      timeoutMs: 2000,
-      silent: opts?.silent ?? false
-    });
-    if (!resp) {
-      if (!opts?.silent) {
-        setLiveStates({});
-      }
-      return;
-    }
-    if (resp.states) {
-      setLiveStates(normalizeLiveStates(resp.states));
-    } else if (resp.state && resp.state.pane_id) {
-      setLiveStates((prev) => ({
-        ...prev,
-        [resp.state!.pane_id as string]: normalizeLiveState(resp.state)
-      }));
     }
   }
 
@@ -3044,12 +2122,13 @@ export function App() {
 
     liveBoundsInFlightRef.current.add(paneId);
     try {
-      await callLive(
-        "live.setBounds",
-        { pane_id: paneId, bounds },
-        { timeoutMs: 2000, silent: true }
+      const resp = await runLiveCommand(
+        setRuntimePaneBounds({ pane_id: paneId, bounds }, { timeoutMs: 2000 }),
+        { silent: true }
       );
-      liveBoundsLastSentKeyRef.current[paneId] = key;
+      if (resp) {
+        liveBoundsLastSentKeyRef.current[paneId] = key;
+      }
     } finally {
       liveBoundsInFlightRef.current.delete(paneId);
     }
@@ -3072,7 +2151,7 @@ export function App() {
   function queueAllLiveBoundsSync() {
     for (const [paneId, state] of Object.entries(liveStatesRef.current)) {
       if (state?.attached) {
-        if (closingPanesRef.current.has(paneId)) return;
+        if (closingPanesRef.current.has(paneId)) continue;
         queueLiveBoundsSync(paneId);
       }
     }
@@ -3087,6 +2166,43 @@ export function App() {
     }
     return null;
   }
+
+  const resetForWorkspaceSwitch = React.useCallback(
+    (workspaceId: string) => {
+      setActiveWorkspaceId(workspaceId);
+      setActiveTabId("");
+      setWorkbenchTabs([]);
+      setWorkbenchPanes([]);
+      setDesktopNodes([]);
+      setDesktopEdges([]);
+      setPanePreviewModes({});
+      setPaneAutoLiveDisabled({});
+      setPaneIconMenu(null);
+      setOfflineCacheState(null);
+    },
+    [setDesktopEdges, setDesktopNodes, setPaneAutoLiveDisabled]
+  );
+
+  const {
+    createWorkspace,
+    renameWorkspace,
+    copyWorkspace,
+    deleteWorkspace,
+    setDefaultWorkspace,
+    switchWorkspace,
+  } = useWorkbenchWorkspaceActions({
+    activeWorkspaceId,
+    workspaces,
+    workspaceCreating,
+    liveStatesCount: Object.keys(liveStates).length,
+    setWorkspaces,
+    setWorkspaceCreating,
+    setWorkspaceActionError,
+    loadWorkbenchState,
+    maybeCacheLiveTab,
+    detachAllLive,
+    resetForWorkspaceSwitch,
+  });
 
   async function attachLive(pane: WorkbenchPane, opts?: { url?: string; silent?: boolean }) {
     if (!pane?.pane_id || !pane?.tab_id) return;
@@ -3105,17 +2221,19 @@ export function App() {
       }
       return;
     }
-    const resp = await callLive<LiveStateResponse>("live.attach", {
-      pane_id: pane.pane_id,
-      tab_id: pane.tab_id,
-      bounds
-    });
+    const resp = await runLiveCommand<LiveStateResponse>(
+      attachRuntimePane<LiveStateResponse>(
+        {
+          pane_id: pane.pane_id,
+          tab_id: pane.tab_id,
+          bounds
+        },
+        { timeoutMs: 5000 }
+      )
+    );
     if (!resp) return;
     if (resp.state?.pane_id) {
-      setLiveStates((prev) => ({
-        ...prev,
-        [resp.state!.pane_id as string]: normalizeLiveState(resp.state)
-      }));
+      upsertLiveStateLocal(resp.state);
     }
     setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "screenshot" }));
     setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
@@ -3136,12 +2254,20 @@ export function App() {
     }
     if (targetUrl && isWebPaneRoute(route)) {
       console.debug("ui:attach-live:navigate url=", route.normalized);
-      await callLive(
-        "live.navigate",
-        { pane_id: pane.pane_id, url: route.normalized },
-        { timeoutMs: 5000, silent: true }
+      const navigateResp = await runLiveCommand(
+        navigateRuntimePane(pane.pane_id, route.normalized, { timeoutMs: 5000 }),
+        { silent: true }
       );
-      await refreshLiveState({ silent: true });
+      if (navigateResp) {
+        upsertLiveStateLocal({
+          ...(liveStatesRef.current[pane.pane_id] ?? resp.state ?? null),
+          attached: true,
+          pane_id: pane.pane_id,
+          tab_id: pane.tab_id,
+          url: route.normalized,
+          loading: true,
+        } as LivePaneState);
+      }
     }
     console.debug("ui:attach-live:done");
   }
@@ -3173,8 +2299,11 @@ export function App() {
         await startOfflineCache(tab, "live_detach", { paneId });
       }
     }
-    await callLive("live.detach", { pane_id: paneId });
-    await refreshLiveState({ silent: true });
+    const detached = await runLiveCommand(detachRuntimePane(paneId));
+    if (!detached) {
+      return;
+    }
+    clearLiveStateLocal(paneId);
     if (prevState?.tab_id) {
       const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
       const artifacts = getOfflineArtifacts(tab);
@@ -3208,136 +2337,16 @@ export function App() {
       setLiveError("Live pane is not attached for this pane.");
       return;
     }
-    const resp = await callLive<{ ok: boolean }>("live.navigate", {
-      pane_id: paneId,
-      url: route.normalized
-    });
+    const resp = await runLiveCommand<{ ok: boolean }>(navigateRuntimePane(paneId, route.normalized));
     if (!resp) return;
-    await refreshLiveState({ silent: true });
-  }
-
-  async function createWorkspace() {
-    console.log("ui:create-workspace:click");
-    if (workspaceCreating) {
-      console.log("ui:create-workspace:already-creating");
-      return;
-    }
-    setWorkspaceCreating(true);
-    setWorkspaceActionError("");
-    try {
-      // Auto-generate workspace name
-      const existingCount = workspaces.length;
-      const autoName = existingCount === 0 ? "My Workspace" : `Workspace ${existingCount + 1}`;
-      console.log("ui:create-workspace:calling-ipc name=", autoName);
-      const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
-        "workspace.create",
-        {
-          name: autoName,
-          set_default: workspaces.length === 0
-        },
-        { timeoutMs: 15000 }
-      );
-      console.log("ui:create-workspace:ipc-success workspace_id=", resp.workspace?.workspace_id);
-      const workspace = resp.workspace;
-      setWorkspaces((prev) => [...prev, workspace]);
-      await switchWorkspace(workspace.workspace_id);
-      console.log("ui:create-workspace:switched");
-    } catch (e) {
-      const errMsg = (e as Error).message || "Failed to create workspace";
-      console.error("ui:create-workspace:error", errMsg);
-      setWorkspaceActionError(errMsg);
-    } finally {
-      setWorkspaceCreating(false);
-    }
-  }
-
-  async function renameWorkspace(workspace: WorkbenchWorkspace) {
-    const name = window.prompt("Rename workspace", workspace.name);
-    if (name === null) return;
-    setWorkspaceActionError("");
-    try {
-      const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
-        "workspace.update",
-        { workspace_id: workspace.workspace_id, name: name.trim() || workspace.name }
-      );
-      setWorkspaces((prev) =>
-        prev.map((row) => (row.workspace_id === workspace.workspace_id ? resp.workspace : row))
-      );
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function copyWorkspace(workspace: WorkbenchWorkspace) {
-    const name = window.prompt("Copy workspace as", `Copy of ${workspace.name}`);
-    if (name === null) return;
-    setWorkspaceActionError("");
-    try {
-      await nativeCall("workspace.copy", {
-        workspace_id: workspace.workspace_id,
-        name: name.trim()
-      });
-      await loadWorkbenchState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function deleteWorkspace(workspace: WorkbenchWorkspace) {
-    if (!window.confirm(`Delete workspace "${workspace.name}"?`)) return;
-    setWorkspaceActionError("");
-    try {
-      await nativeCall("workspace.delete", { workspace_id: workspace.workspace_id });
-      await loadWorkbenchState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function setDefaultWorkspace(workspaceId: string) {
-    if (!workspaceId) return;
-    setWorkspaceActionError("");
-    try {
-      await nativeCall("workspace.setDefault", { workspace_id: workspaceId });
-      await loadWorkbenchState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function switchWorkspace(workspaceId: string) {
-    if (!workspaceId || workspaceId === activeWorkspaceId) return;
-    setWorkspaceActionError("");
-    if (Object.keys(liveStates).length) {
-      await maybeCacheLiveTab("workspace_switch");
-      await detachAllLive({ skipCache: true });
-    }
-    setActiveWorkspaceId(workspaceId);
-    setActiveTabId("");
-    setWorkbenchTabs([]);
-    setWorkbenchPanes([]);
-    setDesktopNodes([]);
-    setDesktopEdges([]);
-    setPanePreviewModes({});
-    setPaneAutoLiveDisabled({});
-    setPaneIconMenu(null);
-    setOfflineCacheState(null);
-    try {
-      await nativeCall("workspace.switch", { workspace_id: workspaceId });
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    } finally {
-      await loadWorkbenchState();
-    }
-  }
-
-  function findDesktopNodeForPane(pane: WorkbenchPane): DesktopNode | null {
-    for (const node of desktopNodes) {
-      if (node.node_type !== "pane") continue;
-      if (node.node_id === pane.pane_id) return node;
-      if (node.source_tab_id && node.source_tab_id === pane.tab_id) return node;
-    }
-    return null;
+    upsertLiveStateLocal({
+      ...(state ?? null),
+      pane_id: paneId,
+      tab_id: state.tab_id,
+      attached: true,
+      url: route.normalized,
+      loading: true,
+    } as LivePaneState);
   }
 
   function isPaneQuickResumeEnabled(pane: WorkbenchPane): boolean {
@@ -3351,40 +2360,19 @@ export function App() {
     return isPaneQuickResumeEnabled(pane);
   }
 
-  function mergeDesktopNode(row: DesktopNode) {
-    setDesktopNodes((prev) => {
-      const byId = new Map(prev.map((node) => [node.node_id, node]));
-      byId.set(row.node_id, row);
-      return Array.from(byId.values()).sort((a, b) => a.z_index - b.z_index);
-    });
-  }
-
-  function mergeDesktopEdge(row: DesktopEdge) {
-    setDesktopEdges((prev) => {
-      const byId = new Map(prev.map((edge) => [edge.edge_id, edge]));
-      byId.set(row.edge_id, row);
-      return Array.from(byId.values()).sort((a, b) => a.created_at_ms - b.created_at_ms);
-    });
-  }
-
   async function updateDesktopEdge(edgeId: string, patch: Partial<DesktopEdge>) {
     const existing = desktopEdges.find((edge) => edge.edge_id === edgeId);
     if (!existing) return;
-    const action: Record<string, any> = {
-      type: "edge.update",
-      edge_id: edgeId,
-    };
+    const action: Record<string, any> = {};
     if (patch.label !== undefined) action.label = patch.label;
     if (patch.source_url !== undefined) action.source_url = patch.source_url;
     if (patch.source_anchor_text !== undefined) action.source_anchor_text = patch.source_anchor_text;
     if (patch.weakened !== undefined) action.weakened = patch.weakened;
     if (patch.broken !== undefined) action.broken = patch.broken;
     try {
-      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("vnext.applyAction", {
-        action,
-      });
-      if (resp?.ok && resp.edge) {
-        mergeDesktopEdge(resp.edge);
+      const result = await updateWorldEdge<{ edge?: DesktopEdge }>(edgeId, action);
+      if (result.edge) {
+        mergeDesktopEdge(result.edge);
       } else {
         mergeDesktopEdge({
           ...existing,
@@ -3417,22 +2405,19 @@ export function App() {
 
     const label = (anchorText || sourceUrl).trim();
     try {
-      const resp = await nativeCall<{ ok: boolean; edge?: DesktopEdge }>("vnext.applyAction", {
-        action: {
-          type: "edge.create",
-          workspace_id: activeWorkspaceId,
-          from_node_id: fromNode.node_id,
-          to_node_id: toNode.node_id,
-          relation_type: "reference",
-          label,
-          source_url: sourceUrl,
-          source_anchor_text: anchorText || null,
-          weakened: false,
-          broken: false,
-        },
+      const result = await createWorldReferenceEdge<{ edge?: DesktopEdge }>({
+        workspace_id: activeWorkspaceId,
+        from_node_id: fromNode.node_id,
+        to_node_id: toNode.node_id,
+        relation_type: "reference",
+        label,
+        source_url: sourceUrl,
+        source_anchor_text: anchorText || null,
+        weakened: false,
+        broken: false,
       });
-      if (resp?.ok && resp.edge) {
-        mergeDesktopEdge(resp.edge);
+      if (result.edge) {
+        mergeDesktopEdge(result.edge);
       }
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3474,7 +2459,6 @@ export function App() {
     if (!activeWorkspaceId) return null;
 
     const action: Record<string, any> = {
-      type: "node.create",
       workspace_id: activeWorkspaceId,
       node_type: "pane",
       state: "open",
@@ -3494,13 +2478,10 @@ export function App() {
       z_index: pane.z_index,
       is_focused: pane.is_focused,
     };
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>(
-      "vnext.applyAction",
-      { action }
-    );
-    if (!resp?.ok || !resp.node) return null;
-    mergeDesktopNode(resp.node);
-    return resp.node;
+    const result = await createWorldPaneNode<{ node?: DesktopNode }>(action);
+    if (!result.node) return null;
+    mergeDesktopNode(result.node);
+    return result.node;
   }
 
   async function setPaneLifecycleState(
@@ -3510,24 +2491,17 @@ export function App() {
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
     const node = await ensureDesktopNodeForPane(pane, tab);
     if (!node) return;
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>(
-      "vnext.applyAction",
-      {
-        action: {
-          type: "node.update",
-          node_id: node.node_id,
-          state: nextState,
-          x: pane.x,
-          y: pane.y,
-          w: pane.w,
-          h: pane.h,
-          z_index: pane.z_index,
-          is_focused: pane.is_focused,
-        },
-      }
-    );
-    if (resp?.ok && resp.node) {
-      mergeDesktopNode(resp.node);
+    const result = await updateWorldNode<{ node?: DesktopNode }>(node.node_id, {
+      state: nextState,
+      x: pane.x,
+      y: pane.y,
+      w: pane.w,
+      h: pane.h,
+      z_index: pane.z_index,
+      is_focused: pane.is_focused,
+    });
+    if (result.node) {
+      mergeDesktopNode(result.node);
     }
   }
 
@@ -3535,15 +2509,11 @@ export function App() {
     const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
     const node = await ensureDesktopNodeForPane(pane, tab);
     if (!node) return;
-    const resp = await nativeCall<{ ok: boolean; node?: DesktopNode }>("vnext.applyAction", {
-      action: {
-        type: "node.update",
-        node_id: node.node_id,
-        quick_resume_enabled: enabled,
-      },
+    const result = await updateWorldNode<{ node?: DesktopNode }>(node.node_id, {
+      quick_resume_enabled: enabled,
     });
-    if (resp?.ok && resp.node) {
-      mergeDesktopNode(resp.node);
+    if (result.node) {
+      mergeDesktopNode(result.node);
     } else {
       mergeDesktopNode({ ...node, quick_resume_enabled: enabled, updated_at_ms: Date.now() });
     }
@@ -3631,11 +2601,11 @@ export function App() {
     if (!activeWorkspaceId) {
       // Need to create a workspace first
       try {
-        const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
-          "workspace.create",
-          { name: "New workspace", set_default: workspaces.length === 0 }
-        );
-        await nativeCall("workspace.switch", { workspace_id: resp.workspace.workspace_id });
+        const resp = await createWorkspaceCommand<{ workspace: WorkbenchWorkspace }>({
+          name: "New workspace",
+          set_default: workspaces.length === 0
+        });
+        await switchWorkspaceCommand(resp.workspace.workspace_id);
         await loadWorkbenchState();
         // Retry with updated state
         return null;
@@ -3648,17 +2618,7 @@ export function App() {
     try {
       const route = parseNavigablePaneRoute(url);
       const isWebTarget = isWebPaneRoute(route);
-      // Create tab with the popup URL
-      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
-        workspace_id: activeWorkspaceId,
-        title_last: "New Pane",
-        url_last: url,
-        color: pickTabColor(),
-        resume_state: isWebTarget ? "live_loading" : "unloaded"
-      });
-      const tab = resp.tab;
-      console.debug("ui:create-tab-from-popup:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
-      setWorkbenchTabs((prev) => [...prev, tab]);
+      const tabId = generateClientTabId();
 
       // Compute pane position near the opener pane (cascaded offset)
       let x = desktopCameraRef.current.x + 40;
@@ -3679,16 +2639,22 @@ export function App() {
         y = centered.y;
       }
 
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-        workspace_id: activeWorkspaceId,
-        tab_id: tab.tab_id,
+      const { tab, pane } = await createNodeBackedPaneForTab({
+        workspaceId: activeWorkspaceId,
+        tabId,
+        title: "New Pane",
+        url,
+        color: pickTabColor(),
+        resumeState: isWebTarget ? "live_loading" : "unloaded",
         x,
         y,
         w: DEFAULT_PANE_W,
         h: DEFAULT_PANE_H,
-        is_focused: true
+        isFocused: true,
+        position: workbenchTabs.length,
       });
-      const pane = paneResp.pane;
+      console.debug("ui:create-tab-from-popup:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
+      setWorkbenchTabs((prev) => [...prev, tab]);
       console.debug("ui:create-tab-from-popup:pane-created pane_id=", pane.pane_id);
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
@@ -3720,31 +2686,27 @@ export function App() {
     }
     setWorkspaceActionError("");
     try {
-      const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
-        workspace_id: activeWorkspaceId,
-        title_last: "New Pane",
-        url_last: DEFAULT_NEW_TAB_URL,
-        color: pickTabColor(),
-        resume_state: "unloaded"
-      });
-      const tab = resp.tab;
-      console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
-      setWorkbenchTabs((prev) => [...prev, tab]);
-
       // Auto-create pane for the new entry at centered viewport coordinates.
       const centered = centeredPaneWorldPosition();
       const x = centered.x;
       const y = centered.y;
-      const paneResp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-        workspace_id: activeWorkspaceId,
-        tab_id: tab.tab_id,
+      const tabId = generateClientTabId();
+      const { tab, pane } = await createNodeBackedPaneForTab({
+        workspaceId: activeWorkspaceId,
+        tabId,
+        title: "New Pane",
+        url: DEFAULT_NEW_TAB_URL,
+        color: pickTabColor(),
+        resumeState: "unloaded",
         x,
         y,
         w: DEFAULT_PANE_W,
         h: DEFAULT_PANE_H,
-        is_focused: true
+        isFocused: true,
+        position: workbenchTabs.length,
       });
-      const pane = paneResp.pane;
+      console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
+      setWorkbenchTabs((prev) => [...prev, tab]);
       console.debug("ui:create-tab:pane-created pane_id=", pane.pane_id);
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
@@ -3765,7 +2727,7 @@ export function App() {
     setActiveTabId(tabId);
     if (!activeWorkspaceId || !tabId) return;
     try {
-      await nativeCall("desktop.setActiveTab", { workspace_id: activeWorkspaceId, tab_id: tabId });
+      await setActiveShellTabCommand(activeWorkspaceId, tabId);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3782,7 +2744,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, url_last: nextUrl } : tab))
     );
     try {
-      await nativeCall("desktop.updateTab", { tab_id: tabId, url_last: nextUrl });
+      await updateDesktopNodesForTab(tabId, { url: nextUrl });
       await reconcileEdgeDriftForTab(tabId, nextUrl);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
@@ -3795,7 +2757,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, title_last: nextTitle } : tab))
     );
     try {
-      await nativeCall("desktop.updateTab", { tab_id: tabId, title_last: nextTitle });
+      await updateDesktopNodesForTab(tabId, { title: nextTitle });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3807,7 +2769,7 @@ export function App() {
       prev.map((tab) => (tab.tab_id === tabId ? { ...tab, resume_state: resumeState } : tab))
     );
     try {
-      await nativeCall("desktop.updateTab", { tab_id: tabId, resume_state: resumeState });
+      await updateDesktopNodesForTab(tabId, { resume_state: resumeState });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3823,9 +2785,8 @@ export function App() {
 
     const wasActive = activeTabId === tabId;
     const panesToDelete = workbenchPanes.filter((p) => p.tab_id === tabId);
-    const paneNodeIdsToDelete = panesToDelete
-      .map((pane) => findDesktopNodeForPane(pane)?.node_id)
-      .filter((nodeId): nodeId is string => Boolean(nodeId));
+    const tabNodesToDelete = findDesktopNodesForTab(tabId);
+    const tabNodeIdsToDelete = tabNodesToDelete.map((node) => node.node_id);
 
     // choose next active tab if needed
     const nextTab = workbenchTabs.find((t) => t.tab_id !== tabId);
@@ -3872,38 +2833,34 @@ export function App() {
       return next;
     });
     setDesktopNodes((prev) =>
-      prev.filter((row) => !paneNodeIdsToDelete.includes(row.node_id))
+      prev.filter((row) => !tabNodeIdsToDelete.includes(row.node_id))
     );
 
     if (wasActive) {
       setActiveTabId(nextTabId);
       // switch active tab in native as well
       if (nextTabId && activeWorkspaceId) {
-        void nativeCall("desktop.setActiveTab", { workspace_id: activeWorkspaceId, tab_id: nextTabId }).catch(
-          () => { }
-        );
+          void setActiveShellTabCommand(activeWorkspaceId, nextTabId).catch(
+            () => { }
+          );
       }
     }
 
     // 3) finally, call native to delete panes and tab
     try {
-      for (const nodeId of paneNodeIdsToDelete) {
+      await Promise.all(
+        panesToDelete.map((pane) =>
+          liveStatesRef.current[pane.pane_id]?.attached
+            ? runLiveCommand(detachRuntimePane(pane.pane_id, { timeoutMs: 2000 }), { silent: true }).catch(() => null)
+            : Promise.resolve(null)
+        )
+      );
+      for (const nodeId of tabNodeIdsToDelete) {
         await markNodeEdgesBroken(nodeId);
       }
       await Promise.all(
-        panesToDelete.map((p) => nativeCall("desktop.deletePane", { pane_id: p.pane_id }).catch(() => { }))
+        tabNodeIdsToDelete.map((nodeId) => deleteDesktopNode(nodeId).catch(() => { }))
       );
-      await Promise.all(
-        paneNodeIdsToDelete.map((nodeId) =>
-          nativeCall("vnext.applyAction", {
-            action: {
-              type: "node.delete",
-              node_id: nodeId,
-            },
-          }).catch(() => { })
-        )
-      );
-      await nativeCall("desktop.deleteTab", { tab_id: tabId });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3927,7 +2884,7 @@ export function App() {
       }))
     );
     try {
-      await nativeCall("desktop.reorderTabs", { workspace_id: activeWorkspaceId, tab_ids: orderedIds });
+      await reorderShellTabsCommand(activeWorkspaceId, orderedIds);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -3976,27 +2933,35 @@ export function App() {
   }
 
   async function createPaneForTab(tabId: string, x: number, y: number) {
-    if (!activeWorkspaceId || !tabId) return;
+    if (!activeWorkspaceId || !tabId) return null;
     try {
       // Panes are layout instances; multiple panes can point at the same tab.
-      const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-        workspace_id: activeWorkspaceId,
-        tab_id: tabId,
+      const tab = workbenchTabs.find((row) => row.tab_id === tabId) ?? null;
+      const { pane } = await createNodeBackedPaneForTab({
+        workspaceId: activeWorkspaceId,
+        tabId,
+        title: tab?.title_last || "New Pane",
+        url: tab?.url_last || DEFAULT_NEW_TAB_URL,
+        color: tab?.color || pickTabColor(),
+        resumeState: tab?.resume_state || "unloaded",
+        lastScroll: tab?.last_scroll || null,
+        offlineArtifacts: tab?.offline_artifacts || null,
         x,
         y,
         w: DEFAULT_PANE_W,
         h: DEFAULT_PANE_H,
-        is_focused: true
+        isFocused: true,
+        position: tab?.position ?? 0,
       });
-      const pane = resp.pane;
       setWorkbenchPanes((prev) => [...prev, pane]);
       setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
       await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
       await focusPane(pane.pane_id);
-      const tab = workbenchTabs.find((row) => row.tab_id === tabId);
       await ensureLiveForPane(pane, { url: tab?.url_last });
+      return pane;
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
+      return null;
     }
   }
 
@@ -4202,7 +3167,7 @@ export function App() {
       prev.map((pane) => (pane.pane_id === paneId ? { ...pane, note } : pane))
     );
     try {
-      await nativeCall("desktop.updatePane", { pane_id: paneId, note });
+      await updateDesktopNode(paneId, { note });
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -4276,8 +3241,7 @@ export function App() {
 
   async function persistPaneLayout(pane: WorkbenchPane) {
     try {
-      await nativeCall("desktop.updatePane", {
-        pane_id: pane.pane_id,
+      await updateDesktopNode(pane.pane_id, {
         x: pane.x,
         y: pane.y,
         w: pane.w,
@@ -4304,7 +3268,7 @@ export function App() {
       );
     });
     try {
-      await nativeCall("desktop.focusPane", { workspace_id: activeWorkspaceId, pane_id: paneId });
+      await focusShellPaneCommand(activeWorkspaceId, paneId);
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
@@ -4318,6 +3282,18 @@ export function App() {
     }
     const pane = panesRef.current.find((item) => item.pane_id === paneId) || null;
     const node = pane ? findDesktopNodeForPane(pane) : null;
+    const hadPreviewMode = Object.prototype.hasOwnProperty.call(panePreviewModes, paneId);
+    const prevPreviewMode = panePreviewModes[paneId];
+    const hadLiveState = Object.prototype.hasOwnProperty.call(liveStates, paneId);
+    const prevLiveState = liveStates[paneId];
+    const hadMaximized = Object.prototype.hasOwnProperty.call(maximizedPanes, paneId);
+    const prevMaximized = maximizedPanes[paneId];
+    const hadAutoLiveDisabled = Object.prototype.hasOwnProperty.call(
+      paneAutoLiveDisabled,
+      paneId
+    );
+    const prevAutoLiveDisabled = paneAutoLiveDisabled[paneId];
+    let paneDeleted = false;
 
     // 1)first marking as closing，block ensure/attach/bounds
     closingPanesRef.current.add(paneId);
@@ -4357,21 +3333,41 @@ export function App() {
 
     // 4) finally call native to delete
     try {
+      if (liveStatesRef.current[paneId]?.attached) {
+        await runLiveCommand(detachRuntimePane(paneId, { timeoutMs: 2000 }), { silent: true });
+      }
       if (node) {
         await markNodeEdgesBroken(node.node_id);
       }
-      await nativeCall("desktop.deletePane", { pane_id: paneId });
+      await deleteDesktopNode(paneId);
+      paneDeleted = true;
       if (node) {
-        await nativeCall("vnext.applyAction", {
-          action: {
-            type: "node.delete",
-            node_id: node.node_id,
-          },
-        });
+        setDesktopNodes((prev) => prev.filter((row) => row.node_id !== node?.node_id));
       }
-      setDesktopNodes((prev) => prev.filter((row) => row.node_id !== node?.node_id));
     } catch (e) {
       setWorkspaceActionError((e as Error).message);
+      if (!paneDeleted && pane) {
+        setWorkbenchPanes((prev) => {
+          if (prev.some((row) => row.pane_id === pane.pane_id)) {
+            return prev;
+          }
+          return [...prev, pane].sort((a, b) => a.z_index - b.z_index);
+        });
+        if (hadPreviewMode) {
+          setPanePreviewModes((prev) => ({ ...prev, [paneId]: prevPreviewMode }));
+        }
+        if (hadLiveState) {
+          setLiveStates((prev) => ({ ...prev, [paneId]: prevLiveState }));
+        }
+        if (hadMaximized) {
+          setMaximizedPanes((prev) => ({ ...prev, [paneId]: prevMaximized }));
+        }
+        if (hadAutoLiveDisabled) {
+          setPaneAutoLiveDisabled((prev) => ({ ...prev, [paneId]: prevAutoLiveDisabled }));
+        }
+      }
+    } finally {
+      closingPanesRef.current.delete(paneId);
     }
   }
 
@@ -4382,11 +3378,17 @@ export function App() {
     await setPaneLifecycleState(pane, "minimized");
     const state = liveStatesRef.current[pane.pane_id];
     if (state?.attached) {
-      await callLive("live.setBounds", {
-        pane_id: pane.pane_id,
-        bounds: { x: 0, y: 0, w: 1, h: 1 },
-        visible: false,
-      }, { silent: true, timeoutMs: 1200 });
+      await runLiveCommand(
+        setRuntimePaneBounds(
+          {
+            pane_id: pane.pane_id,
+            bounds: { x: 0, y: 0, w: 1, h: 1 },
+            visible: false,
+          },
+          { timeoutMs: 1200 }
+        ),
+        { silent: true }
+      );
     }
   }
 
@@ -4440,622 +3442,327 @@ export function App() {
       case "Workbench": {
         const hasWorkspace = Boolean(activeWorkspaceId);
         return (
-          <div className="workbench-shell">
-            {workbenchLoading ? (
-              <div className="workbench-banner">Loading workbench...</div>
-            ) : null}
-            {workbenchError ? (
-              <div className="workbench-banner error">{workbenchError}</div>
-            ) : null}
-            {liveError ? <div className="workbench-banner error">{liveError}</div> : null}
-            {!hasWorkspace ? (
-              <div className="workbench-empty">
-                <div className="workbench-empty-title">Create your first workspace</div>
-                <div className="muted">
-                  Workspaces store tabs, panes, and offline cache state.
-                </div>
-                <button
-                  onClick={() => void createWorkspace()}
-                  disabled={workspaceCreating}
-                >
-                  {workspaceCreating ? "Creating..." : "Create workspace"}
-                </button>
-                {workspaceActionError ? (
-                  <div className="muted" style={{ marginTop: 8, color: "#ef4444" }}>
-                    {workspaceActionError}
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <div
-                className={`workbench-canvas ${draggingTabId ? "dragging" : ""} ${desktopPanActive ? "panning" : ""}`}
-                ref={canvasRef}
-                onDragOver={handleCanvasDragOver}
-                onDrop={(event) => void handleCanvasDrop(event)}
-                onMouseDown={handleCanvasMouseDown}
-                onWheel={handleCanvasWheel}
-              >
-                {renderableDesktopEdges.length ? (
-                  <svg className="desktop-edge-layer" aria-hidden="true">
-                    {renderableDesktopEdges.map((edge) => (
-                      <g
-                        key={edge.id}
-                        className={`desktop-edge ${edge.weakened ? "weakened" : ""} ${edge.broken ? "broken" : ""}`}
-                      >
-                        <title>{edge.timeTitle}</title>
-                        <line
-                          x1={edge.from.x}
-                          y1={edge.from.y}
-                          x2={edge.to.x}
-                          y2={edge.to.y}
-                        />
-                        {edge.label ? (
-                          <text
-                            x={(edge.from.x + edge.to.x) * 0.5}
-                            y={(edge.from.y + edge.to.y) * 0.5}
-                          >
-                            {edge.timeLabel ? `${edge.label} · ${edge.timeLabel}` : edge.label}
-                          </text>
-                        ) : null}
-                      </g>
-                    ))}
-                  </svg>
-                ) : null}
-                {iconWorkbenchPanes.map(({ pane, state }) => {
-                  const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
-                  const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
-                  const title = (typeof pane.note === "string" && pane.note.trim())
-                    ? pane.note
-                    : tab?.title_last || tab?.url_last || "Pane";
-                  return (
-                    <button
-                      key={`icon_${pane.pane_id}`}
-                      className={`pane-icon ${state}`}
-                      style={{ left: paneScreen.x, top: paneScreen.y, zIndex: pane.z_index + 2000 }}
-                      title={title}
-                      onClick={() => void restorePaneFromIcon(pane, state)}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        setPaneIconMenu({
-                          paneId: pane.pane_id,
-                          state,
-                          x: event.clientX,
-                          y: event.clientY,
-                        });
-                      }}
-                    >
-                      <span className="pane-icon-title">{title}</span>
-                    </button>
-                  );
-                })}
+          <WorkbenchSection
+            workbenchLoading={workbenchLoading}
+            workbenchError={workbenchError}
+            liveError={liveError}
+            hasWorkspace={hasWorkspace}
+            workspaceCreating={workspaceCreating}
+            workspaceActionError={workspaceActionError}
+            draggingTabId={draggingTabId}
+            desktopPanActive={desktopPanActive}
+            canvasRef={canvasRef}
+            renderableDesktopEdges={renderableDesktopEdges}
+            iconPaneItems={workbenchIconItems}
+            showCanvasEmptyState={!openWorkbenchPanes.length && !iconWorkbenchPanes.length}
+            onCreateWorkspace={() => void createWorkspace()}
+            onCanvasDragOver={handleCanvasDragOver}
+            onCanvasDrop={(event) => void handleCanvasDrop(event)}
+            onCanvasMouseDown={handleCanvasMouseDown}
+            onCanvasWheel={handleCanvasWheel}
+            canvasChildren={
+              <>
                 {openWorkbenchPanes.map((pane) => {
                   const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
                   const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
-                  const resumeState = getEffectiveResumeState(tab);
                   const paneLive = liveStates[pane.pane_id] ?? null;
-                  const isLivePane = Boolean(paneLive?.attached);
-                  const isMaximized = Boolean(maximizedPanes[pane.pane_id]);
-                  const canBack = Boolean(paneLive?.attached && paneLive.can_back);
-                  const canForward = Boolean(paneLive?.attached && paneLive.can_forward);
-                  const canReload = Boolean(paneLive?.attached);
-                  const backTitle = !paneLive?.attached
-                    ? "Back disabled: pane is not live."
-                    : canBack
-                      ? "Back"
-                      : "No back history.";
-                  const forwardTitle = !paneLive?.attached
-                    ? "Forward disabled: pane is not live."
-                    : canForward
-                      ? "Forward"
-                      : "No forward history.";
-                  const reloadTitle = !paneLive?.attached
-                    ? "Reload disabled: pane is not live."
-                    : "Reload";
-                  const artifacts = getOfflineArtifacts(tab);
-                  const route = parseNavigablePaneRoute(tab?.url_last || "");
-                  const isWebRoute = isWebPaneRoute(route);
-                  const isInternalRoute = route.kind === "internal";
-                  const isPluginRoute = route.kind === "plugin";
-                  const screenshotRel =
-                    artifacts && typeof artifacts.screenshot_relpath === "string"
-                      ? artifacts.screenshot_relpath
-                      : "";
-                  const screenshotUrl =
-                    screenshotRel && activeWorkspaceId
-                      ? offlineAssetUrl(activeWorkspaceId, screenshotRel)
-                      : "";
-                  const canOfflinePreview =
-                    isWebRoute &&
-                    resumeState === "offline_ready" &&
-                    artifacts &&
-                    typeof artifacts.mhtml_relpath === "string";
                   const previewMode = panePreviewModes[pane.pane_id] ?? "screenshot";
-                  const showOfflinePreview =
-                    Boolean(canOfflinePreview) &&
-                    previewMode === "offline" &&
-                    !isLivePane &&
-                    Boolean(activeWorkspaceId);
-                  const paneNote = typeof pane.note === "string" ? pane.note : "";
-                  const routeTitle =
-                    route.kind === "internal"
-                      ? `app://${route.page}`
-                      : route.kind === "plugin"
-                        ? `plugin://${route.pluginId}`
-                        : "Untitled tab";
-                  const paneTitleText = tab?.title_last || routeTitle;
-                  const paneDisplayName =
-                    paneNote.trim().length > 0 ? paneNote : paneTitleText;
-                  const isAddressEditing =
-                    paneHeaderEdit.kind === "address" && paneHeaderEdit.pane_id === pane.pane_id;
-                  const isNoteEditing =
-                    paneHeaderEdit.kind === "note" && paneHeaderEdit.pane_id === pane.pane_id;
-                  const isHeaderEditing = isAddressEditing || isNoteEditing;
                   const quickResumeEnabled = isPaneQuickResumeEnabled(pane);
-                  const quickResumeTitle = quickResumeEnabled
-                    ? "Quick Resume enabled (click to disable)"
-                    : "Quick Resume disabled (click to enable)";
-                  const showLiveAttach = isWebRoute && !isLivePane;
-                  const showPreviewToggle = Boolean(canOfflinePreview) && !isLivePane;
-                  const previewToggleTitle = showOfflinePreview
-                    ? "Show screenshot"
-                    : "Offline preview";
+                  const paneView = buildWorkbenchPaneViewModel({
+                    pane,
+                    tab,
+                    liveState: paneLive,
+                    liveTabIds,
+                    activeWorkspaceId,
+                    previewMode,
+                    quickResumeEnabled,
+                    isMaximized: Boolean(maximizedPanes[pane.pane_id]),
+                    headerEditKind: paneHeaderEdit.kind,
+                    headerEditPaneId:
+                      paneHeaderEdit.kind === "none" ? undefined : paneHeaderEdit.pane_id,
+                  });
+                  const internalPaneContext =
+                    paneView.isInternalRoute && paneView.route.kind === "internal"
+                      ? buildInternalPaneContext({
+                          paneId: pane.pane_id,
+                          tabId: pane.tab_id,
+                          route: paneView.route,
+                          workspaces,
+                          activeWorkspaceId,
+                          environments,
+                          paneEnvId: paneEnvBindings[pane.pane_id] || defaultEnvId,
+                          searchEngineUrlTemplate,
+                          searchEnginePresets: SEARCH_ENGINE_PRESETS,
+                          maxQueryChars,
+                          linkOpenMode,
+                          uiLocale,
+                          supportedLocales,
+                          settingsSchemaVersion,
+                          dockMru,
+                          onSwitchWorkspace: (workspaceId) => {
+                            void switchWorkspace(workspaceId);
+                          },
+                          onCreateWorkspace: () => {
+                            void createWorkspace();
+                          },
+                          onCreateEnvironment: (name) => {
+                            void createEnvironment(name);
+                          },
+                          onSetDefaultEnvironment: (envId) => {
+                            void setDefaultEnvironment(envId);
+                          },
+                          onDeleteEnvironment: (envId) => {
+                            void deleteEnvironment(envId);
+                          },
+                          onBindPaneEnvironment: (paneId, envId) => {
+                            void bindPaneToEnvironment(paneId, envId);
+                          },
+                          onOpenUrlInEnvironment: (envId, targetUrl) => {
+                            void openUrlInEnvironment(envId, targetUrl);
+                          },
+                          onExportShare: () => {
+                            void exportEnvironmentMetadataShare();
+                          },
+                          onImportShare: () => {
+                            void importShareTemplate();
+                          },
+                          onUpdateSearchEngineTemplate: (value) => {
+                            void updateSearchEngineUrlTemplate(value);
+                          },
+                          onUpdateMaxQueryChars: (value) => {
+                            void updateMaxQueryCharsSetting(value);
+                          },
+                          onUpdateLinkOpenMode: (value) => {
+                            void updateLinkOpenModeSetting(value);
+                          },
+                          onUpdateLocale: (value) => {
+                            void updateLocaleSetting(value);
+                          },
+                          onSubmitNewtabQuery: (paneId, query) => {
+                            void runNewtabQuery(paneId, query);
+                          },
+                          onRunMruCommand: (commandId) => {
+                            void runDockCommandById(commandId);
+                          },
+                          onOpenNewPaneInEnvironment: () => {
+                            void createTabFromPopup(
+                              `app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`,
+                              pane.pane_id
+                            );
+                          },
+                        })
+                      : null;
+                  const pluginPaneContext =
+                    paneView.isPluginRoute && paneView.route.kind === "plugin"
+                      ? {
+                          paneId: pane.pane_id,
+                          tabId: pane.tab_id,
+                          route: paneView.route,
+                        }
+                      : null;
                   return (
-                    <div
+                    <WorkbenchPaneFrame
                       key={pane.pane_id}
-                      className={`pane ${pane.is_focused ? "focused" : ""} ${isLivePane ? "live" : ""
-                        }`}
-                      style={{
-                        left: paneScreen.x,
-                        top: paneScreen.y,
-                        width: pane.w,
-                        height: pane.h,
-                        zIndex: pane.z_index
+                      paneId={pane.pane_id}
+                      className={`pane ${pane.is_focused ? "focused" : ""} ${
+                        paneView.isLivePane ? "live" : ""
+                      }`}
+                      left={paneScreen.x}
+                      top={paneScreen.y}
+                      width={pane.w}
+                      height={pane.h}
+                      zIndex={pane.z_index}
+                      onFocus={() => {
+                        void focusPane(pane.pane_id);
                       }}
-                      data-pane-id={pane.pane_id}
-                      onMouseDown={() => void focusPane(pane.pane_id)}
-                    >
-                      <div
-                        className={`pane-header ${isHeaderEditing ? "editing" : ""}`}
-                        onMouseDown={(event) => handlePaneHeaderMouseDown(event, pane)}
-                      >
-                        {isAddressEditing ? (
-                          <div className="pane-address-line">
-                            <input
-                              ref={paneHeaderEditInputRef}
-                              className="pane-address-input"
-                              value={
-                                paneHeaderEdit.kind === "address" ? paneHeaderEdit.value : ""
+                      header={
+                        <WorkbenchPaneHeader
+                          className={`pane-header ${paneView.isHeaderEditing ? "editing" : ""}`}
+                          paneColor={tab?.color || "#94a3b8"}
+                          paneDisplayName={paneView.paneDisplayName}
+                          isAddressEditing={paneView.isAddressEditing}
+                          isNoteEditing={paneView.isNoteEditing}
+                          addressValue={
+                            paneHeaderEdit.kind === "address" ? paneHeaderEdit.value : ""
+                          }
+                          noteValue={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
+                          inputRef={paneHeaderEditInputRef}
+                          backTitle={paneView.backTitle}
+                          forwardTitle={paneView.forwardTitle}
+                          reloadTitle={paneView.reloadTitle}
+                          canBack={paneView.canBack}
+                          canForward={paneView.canForward}
+                          canReload={paneView.canReload}
+                          showPluginToolbarAction={pluginToolbarItems.length > 0}
+                          pluginToolbarTitle={
+                            pluginToolbarItems[0]?.item.title || "Plugin Action"
+                          }
+                          showQuickResumeToggle={paneView.isWebRoute}
+                          quickResumeEnabled={quickResumeEnabled}
+                          quickResumeTitle={paneView.quickResumeTitle}
+                          showLiveAttach={paneView.showLiveAttach}
+                          showPreviewToggle={paneView.showPreviewToggle}
+                          previewToggleTitle={paneView.previewToggleTitle}
+                          isMaximized={paneView.isMaximized}
+                          onHeaderMouseDown={(event) => handlePaneHeaderMouseDown(event, pane)}
+                          onAddressValueChange={updatePaneHeaderEditValue}
+                          onNoteValueChange={updatePaneHeaderEditValue}
+                          onCommitAddressEdit={() => {
+                            void commitPaneAddressEdit();
+                          }}
+                          onCommitNoteEdit={() => {
+                            void commitPaneNoteEdit();
+                          }}
+                          onClearEdit={clearPaneHeaderEdit}
+                          onTitleClick={(event) => handlePaneTitleClick(event, pane, tab)}
+                          onTitleDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
+                          onBack={() => {
+                            void focusPane(pane.pane_id);
+                            void runLiveCommand(
+                              goBackRuntimePane(pane.pane_id, { timeoutMs: 2000 }),
+                              {
+                                silent: true,
                               }
-                              onChange={(event) => updatePaneHeaderEditValue(event.target.value)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter") {
-                                  event.preventDefault();
-                                  void commitPaneAddressEdit();
-                                } else if (event.key === "Escape") {
-                                  event.preventDefault();
-                                  clearPaneHeaderEdit();
-                                }
-                              }}
-                              onBlur={() => {
-                                // Blur submits to match address editing behavior elsewhere in the app.
-                                void commitPaneAddressEdit();
-                              }}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              spellCheck={false}
-                              aria-label="Enter address"
-                              placeholder="https://example.com"
-                            />
-                          </div>
-                        ) : null}
-                        {!isAddressEditing ? (
-                          <div className="pane-header-left">
-                          <span
-                            className="pane-color"
-                            style={{ background: tab?.color || "#94a3b8" }}
-                          />
-                          {isNoteEditing ? (
-                            <input
-                              ref={paneHeaderEditInputRef}
-                              className="pane-note-input"
-                              value={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
-                              onChange={(event) => updatePaneHeaderEditValue(event.target.value)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter") {
-                                  event.preventDefault();
-                                  void commitPaneNoteEdit();
-                                } else if (event.key === "Escape") {
-                                  event.preventDefault();
-                                  clearPaneHeaderEdit();
-                                }
-                              }}
-                              onBlur={() => {
-                                void commitPaneNoteEdit();
-                              }}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              spellCheck={false}
-                              aria-label="Edit pane note"
-                              placeholder="Add note"
-                            />
-                          ) : (
-                            <span
-                              className="pane-title"
-                              onClick={(event) => handlePaneTitleClick(event, pane, tab)}
-                              onDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
-                              title={paneDisplayName}
-                            >
-                              {paneDisplayName}
-                            </span>
-                          )}
-                          </div>
-                        ) : null}
-                        {!isAddressEditing ? (
-                          <div className="pane-header-center">
-                          <span className="pane-nav-wrap" title={backTitle}>
-                            <button
-                              className="pane-nav-button"
-                              aria-label="Back"
-                              disabled={!canBack}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (!canBack) return;
-                                void focusPane(pane.pane_id);
-                                void callLiveForPane(pane.pane_id, "live.back", {}, { timeoutMs: 2000 });
-                              }}
-                            >
-                              <span className="pane-nav-icon" aria-hidden="true">&#8592;</span>
-                            </button>
-                          </span>
-                          <span className="pane-nav-wrap" title={forwardTitle}>
-                            <button
-                              className="pane-nav-button"
-                              aria-label="Forward"
-                              disabled={!canForward}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (!canForward) return;
-                                void focusPane(pane.pane_id);
-                                void callLiveForPane(pane.pane_id, "live.forward", {}, { timeoutMs: 2000 });
-                              }}
-                            >
-                              <span className="pane-nav-icon" aria-hidden="true">&#8594;</span>
-                            </button>
-                          </span>
-                          <span className="pane-nav-wrap" title={reloadTitle}>
-                            <button
-                              className="pane-nav-button"
-                              aria-label="Reload"
-                              disabled={!canReload}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (!canReload) return;
-                                void focusPane(pane.pane_id);
-                                void callLiveForPane(pane.pane_id, "live.reload", {}, { timeoutMs: 2000 });
-                              }}
-                            >
-                              <span className="pane-nav-icon" aria-hidden="true">&#8635;</span>
-                            </button>
-                          </span>
-                          </div>
-                        ) : null}
-                        {!isAddressEditing ? (
-                          <div className="pane-header-right">
-                          {pluginToolbarItems.length ? (
-                            <button
-                              className="pane-control-button"
-                              aria-label="Plugin toolbar action"
-                              title={pluginToolbarItems[0].item.label || "Plugin Action"}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                const first = pluginToolbarItems[0];
-                                void executePluginMenuAction(first.pluginId, first.item, pane);
-                              }}
-                            >
-                              <span className="pane-control-icon" aria-hidden="true">PLG</span>
-                            </button>
-                          ) : null}
-                          {isWebRoute ? (
-                            <button
-                              className={`pane-control-button ${quickResumeEnabled ? "active" : ""}`}
-                              aria-label="Toggle Quick Resume"
-                              title={quickResumeTitle}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void focusPane(pane.pane_id);
-                                void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
-                              }}
-                            >
-                              <span className="pane-control-icon" aria-hidden="true">QR</span>
-                            </button>
-                          ) : null}
-                          {showLiveAttach ? (
-                            <button
-                              className="pane-control-button"
-                              aria-label="Live view"
-                              title="Live view"
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void focusPane(pane.pane_id);
-                                void attachLive(pane);
-                              }}
-                            >
-                              <span className="pane-control-icon" aria-hidden="true">&#9654;</span>
-                            </button>
-                          ) : null}
-                          {showPreviewToggle ? (
-                            <button
-                              className="pane-control-button"
-                              aria-label={previewToggleTitle}
-                              title={previewToggleTitle}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void focusPane(pane.pane_id);
-                                setPanePreviewModes((prev) => ({
-                                  ...prev,
-                                  [pane.pane_id]:
-                                    previewMode === "offline" ? "screenshot" : "offline"
-                                }));
-                              }}
-                            >
-                              <span className="pane-control-icon" aria-hidden="true">&#9729;</span>
-                            </button>
-                          ) : null}
-                          <button
-                            className="pane-control-button"
-                            aria-label="Minimize"
-                            title="Minimize"
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void minimizePane(pane);
-                            }}
-                          >
-                            <span className="pane-control-icon" aria-hidden="true">&#8211;</span>
-                          </button>
-                          <button
-                            className="pane-control-button"
-                            aria-label={isMaximized ? "Restore" : "Maximize"}
-                            title={isMaximized ? "Restore" : "Maximize"}
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void toggleMaximizePane(pane);
-                            }}
-                          >
-                            {isMaximized ? (
-                              <span className="pane-control-icon" aria-hidden="true">&#9632;</span>
-                            ) : (
-                              <span className="pane-control-icon" aria-hidden="true">&#9633;</span>
-                            )}
-                          </button>
-                          <button
-                            className="pane-control-button close"
-                            aria-label="Close pane"
-                            title="Close pane"
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              void closePaneToIcon(pane);
-                            }}
-                          >
-                            <span className="pane-control-icon" aria-hidden="true">&#10005;</span>
-                          </button>
-                        </div>
-                        ) : null}
-                      </div>
-                      <div
-                        className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${isLivePane ? "live-active" : ""}`}
-                        onClick={() => {
-                          if (canOfflinePreview && !isLivePane) {
+                            );
+                          }}
+                          onForward={() => {
+                            void focusPane(pane.pane_id);
+                            void runLiveCommand(
+                              goForwardRuntimePane(pane.pane_id, { timeoutMs: 2000 }),
+                              {
+                                silent: true,
+                              }
+                            );
+                          }}
+                          onReload={() => {
+                            void focusPane(pane.pane_id);
+                            void runLiveCommand(
+                              reloadRuntimePane(pane.pane_id, { timeoutMs: 2000 }),
+                              {
+                                silent: true,
+                              }
+                            );
+                          }}
+                          onPluginToolbarAction={() => {
+                            const first = pluginToolbarItems[0];
+                            if (!first) return;
+                            void executePluginMenuAction(first.pluginId, first.item, pane);
+                          }}
+                          onToggleQuickResume={() => {
+                            void focusPane(pane.pane_id);
+                            void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
+                          }}
+                          onAttachLive={() => {
+                            void focusPane(pane.pane_id);
+                            void attachLive(pane);
+                          }}
+                          onTogglePreview={() => {
+                            void focusPane(pane.pane_id);
                             setPanePreviewModes((prev) => ({
                               ...prev,
-                              [pane.pane_id]: "offline"
+                              [pane.pane_id]:
+                                previewMode === "offline" ? "screenshot" : "offline",
                             }));
+                          }}
+                          onMinimize={() => {
+                            void minimizePane(pane);
+                          }}
+                          onToggleMaximize={() => {
+                            void toggleMaximizePane(pane);
+                          }}
+                          onClose={() => {
+                            void closePaneToIcon(pane);
+                          }}
+                        />
+                      }
+                      body={
+                        <WorkbenchPaneBody
+                          className={`pane-body ${paneView.showOfflinePreview ? "offline-preview" : ""} ${
+                            paneView.isLivePane ? "live-active" : ""
+                          }`}
+                          isLivePane={paneView.isLivePane}
+                          showOfflinePreview={Boolean(
+                            paneView.showOfflinePreview && tab && activeWorkspaceId
+                          )}
+                          screenshotUrl={paneView.screenshotUrl}
+                          offlinePreviewSrc={
+                            paneView.showOfflinePreview && tab && activeWorkspaceId
+                              ? offlinePreviewUrl(activeWorkspaceId, tab)
+                              : ""
                           }
-                        }}
-                      >
-                        {/* When live is attached, don't render screenshot/preview underneath - native browser overlays this area */}
-                        {isLivePane ? null : isInternalRoute && route.kind === "internal" ? (
-                          renderInternalPane({
-                            paneId: pane.pane_id,
-                            tabId: pane.tab_id,
-                            route,
-                            workspaces: workspaces.map((workspace) => ({
-                              workspace_id: workspace.workspace_id,
-                              name: workspace.name,
-                              is_default: workspace.is_default,
-                            })),
-                            activeWorkspaceId,
-                            onSwitchWorkspace: (workspaceId) => {
-                              void switchWorkspace(workspaceId);
-                            },
-                            onCreateWorkspace: () => {
-                              void createWorkspace();
-                            },
-                            environments: environments.map((env) => ({
-                              env_id: env.env_id,
-                              name: env.name,
-                              is_default: env.is_default,
-                            })),
-                            paneEnvId: paneEnvBindings[pane.pane_id] || defaultEnvId,
-                            onCreateEnvironment: (name) => {
-                              void createEnvironment(name);
-                            },
-                            onSetDefaultEnvironment: (envId) => {
-                              void setDefaultEnvironment(envId);
-                            },
-                            onDeleteEnvironment: (envId) => {
-                              void deleteEnvironment(envId);
-                            },
-                            onBindPaneEnvironment: (paneId, envId) => {
-                              void bindPaneToEnvironment(paneId, envId);
-                            },
-                            onOpenUrlInEnvironment: (envId, targetUrl) => {
-                              void openUrlInEnvironment(envId, targetUrl);
-                            },
-                            onExportShare: () => {
-                              void exportEnvironmentMetadataShare();
-                            },
-                            onImportShare: () => {
-                              void importShareTemplate();
-                            },
-                            uiSettings: {
-                              search_engine_url_template: searchEngineUrlTemplate,
-                              search_engine_presets: [...SEARCH_ENGINE_PRESETS],
-                              max_query_chars: maxQueryChars,
-                              link_open_mode: linkOpenMode,
-                              locale: uiLocale,
-                              supported_locales: supportedLocales,
-                              settings_schema_version: settingsSchemaVersion
-                            },
-                            newtab: {
-                              mru_commands: dockMru
-                            },
-                            onUpdateSearchEngineTemplate: (value) => {
-                              void updateSearchEngineUrlTemplate(value);
-                            },
-                            onUpdateMaxQueryChars: (value) => {
-                              void updateMaxQueryCharsSetting(value);
-                            },
-                            onUpdateLinkOpenMode: (value) => {
-                              void updateLinkOpenModeSetting(value);
-                            },
-                            onUpdateLocale: (value) => {
-                              void updateLocaleSetting(value);
-                            },
-                            onSubmitNewtabQuery: (paneId, query) => {
-                              void runNewtabQuery(paneId, query);
-                            },
-                            onRunMruCommand: (commandId) => {
-                              void runDockCommandById(commandId);
-                            },
-                            onOpenNewPaneInEnvironment: () => {
-                              void createTabFromPopup(
-                                `app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`,
-                                pane.pane_id
-                              );
+                          offlinePreviewTitle={
+                            tab ? `Offline preview ${tab.tab_id}` : "Offline preview"
+                          }
+                          internalContext={internalPaneContext}
+                          pluginContext={pluginPaneContext}
+                          pluginCatalog={pluginCatalog}
+                          translate={t}
+                          onActivateOfflinePreview={() => {
+                            if (paneView.canOfflinePreview && !paneView.isLivePane) {
+                              setPanePreviewModes((prev) => ({
+                                ...prev,
+                                [pane.pane_id]: "offline",
+                              }));
                             }
-                          })
-                        ) : isPluginRoute && route.kind === "plugin" ? (
-                          renderPluginPane({
-                            paneId: pane.pane_id,
-                            tabId: pane.tab_id,
-                            route,
-                          }, pluginCatalog, t)
-                        ) : showOfflinePreview && tab && activeWorkspaceId ? (
-                          <>
-                            <iframe
-                              className="pane-offline-frame"
-                              title={`Offline preview ${tab.tab_id}`}
-                              src={offlinePreviewUrl(activeWorkspaceId, tab)}
-                            />
-                            <div className="pane-offline-banner">
-                              <span>Offline preview</span>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            {screenshotUrl ? (
-                              <img
-                                className="pane-screenshot"
-                                src={screenshotUrl}
-                                alt="Offline screenshot"
-                              />
-                            ) : (
-                              <div className="pane-empty muted">No preview yet</div>
-                            )}
-                          </>
-                        )}
-                      </div>
-                      <div
-                        className="pane-resize"
-                        onMouseDown={(event) => startPaneDrag(event, pane, "resize")}
-                      />
-                    </div>
+                          }}
+                        />
+                      }
+                      onResizeMouseDown={(event) => startPaneDrag(event, pane, "resize")}
+                    />
                   );
                 })}
                 {paneIconMenu ? (
-                  <div
-                    className="pane-icon-menu"
-                    style={{ left: paneIconMenu.x, top: paneIconMenu.y }}
-                    onMouseDown={(event) => event.stopPropagation()}
-                    onMouseLeave={() => setPaneIconMenu(null)}
-                  >
-                    <button
-                      onClick={() => {
-                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                        if (target) {
-                          void restorePaneFromIcon(target, paneIconMenu.state, false);
-                        }
-                      }}
-                    >
-                      Open
-                    </button>
-                    <button
-                      onClick={() => {
-                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                        if (target) {
-                          void restorePaneFromIcon(target, paneIconMenu.state, true);
-                        }
-                      }}
-                    >
-                      Open Here
-                    </button>
-                    {pluginContextItems.map(({ pluginId, item }) => (
-                      <button
-                        key={`plugin-context-${pluginId}-${item.id}`}
-                        onClick={() => {
-                          const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                          if (target) {
-                            void executePluginMenuAction(pluginId, item, target);
-                          }
-                          setPaneIconMenu(null);
-                        }}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                    <button
-                      onClick={() => {
-                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                        if (target) {
-                          void closePaneToIcon(target);
-                        }
-                      }}
-                    >
-                      Delete
-                    </button>
-                    <button
-                      className="danger"
-                      onClick={() => {
-                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                        if (target) {
-                          void deletePane(target.pane_id);
-                        }
-                        setPaneIconMenu(null);
-                      }}
-                    >
-                      Permanently Delete
-                    </button>
-                  </div>
+                  <WorkbenchPaneIconMenu
+                    menu={paneIconMenu}
+                    pluginContextItems={pluginContextItems}
+                    onOpen={() => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void restorePaneFromIcon(target, paneIconMenu.state, false);
+                      }
+                    }}
+                    onOpenHere={() => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void restorePaneFromIcon(target, paneIconMenu.state, true);
+                      }
+                    }}
+                    onPluginAction={(pluginId, item) => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void executePluginMenuAction(pluginId, item, target);
+                      }
+                      setPaneIconMenu(null);
+                    }}
+                    onDelete={() => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void closePaneToIcon(target);
+                      }
+                    }}
+                    onPermanentDelete={() => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void deletePane(target.pane_id);
+                      }
+                      setPaneIconMenu(null);
+                    }}
+                    onClose={() => setPaneIconMenu(null)}
+                  />
                 ) : null}
-                {!openWorkbenchPanes.length && !iconWorkbenchPanes.length ? (
-                  <div className="workbench-empty canvas-empty">
-                    <div className="workbench-empty-title">Drag a tab into the canvas</div>
-                    <div className="muted">
-                      Click a tab to restore its pane or drop to create a new one.
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </div>
+              </>
+            }
+          />
         );
       }
       case "Home": {
@@ -5187,575 +3894,17 @@ export function App() {
         );
       }
       case "Workspace": {
-        const runProps = runDetail?.run?.properties ?? {};
-        const runTitle = runDetail ? propString(runProps, "_title") || runDetail.run.block.id : "";
-        const runStatus = runDetail ? propString(runProps, "_status") : "";
-        const runOrigin = runDetail ? propString(runProps, "_origin") : "";
-        const runUrl = runDetail ? propString(runProps, "_url") : "";
-        const runStarted = runDetail ? propNumber(runProps, "_started_at") : null;
-        const runEnded = runDetail ? propNumber(runProps, "_ended_at") : null;
-        const rowColumns = workspaceColumns.length ? workspaceColumns : ["_title"];
-        const rowGridStyle = {
-          gridTemplateColumns: `repeat(${rowColumns.length}, minmax(0, 1fr))`
-        };
-        const selectedRow =
-          selectedRowId && workspaceRows.length
-            ? workspaceRows.find((row) => row.block_id === selectedRowId)
-            : null;
-
         return (
-          <div className="workspace-shell">
-            <div className="card workspace-nav-panel">
-              <div className="section-title">Schemas</div>
-              {workspaceError ? <div className="muted">{workspaceError}</div> : null}
-              <div className="workspace-nav-list">
-                {workspaceSchemas.map((schema) => (
-                  <button
-                    key={schema.schema_id}
-                    className={`workspace-nav-item ${workspaceSchemaId === schema.schema_id ? "active" : ""
-                      }`}
-                    onClick={() => setWorkspaceSchemaId(schema.schema_id)}
-                  >
-                    <div className="workspace-nav-title">{schema.name ?? schema.schema_id}</div>
-                    <div className="muted">{schema.schema_id}</div>
-                  </button>
-                ))}
-                {!workspaceSchemas.length && workspaceLoading ? (
-                  <div className="muted">loading...</div>
-                ) : null}
-              </div>
-              <div className="divider" />
-              <div className="section-title">Views</div>
-              <div className="workspace-nav-list">
-                {workspaceViews.map((view) => (
-                  <button
-                    key={view.view_id}
-                    className={`workspace-nav-item ${workspaceViewId === view.view_id ? "active" : ""
-                      }`}
-                    onClick={() => setWorkspaceViewId(view.view_id)}
-                  >
-                    <div className="workspace-nav-title">{view.name ?? view.view_id}</div>
-                    <div className="muted">{view.view_type}</div>
-                  </button>
-                ))}
-                {!workspaceViews.length && workspaceLoading ? (
-                  <div className="muted">loading...</div>
-                ) : null}
-              </div>
-            </div>
-            <div className="workspace-main">
-              {shareImportBanner ? (
-                <div className="info-banner">
-                  <span>{shareImportBanner}</span>
-                  <button onClick={() => setShareImportBanner("")}>Dismiss</button>
-                </div>
-              ) : null}
-              <div className="card workspace-table">
-                <div className="workspace-header">
-                  <div>{workspaceSchemaName || "Workspace"}</div>
-                  <span className="muted">{workspaceViewName}</span>
-                  <div className="spacer" />
-                  {workspaceSchemaId === "runs" ? (
-                    <>
-                      <label className="checkbox">
-                        <input
-                          type="checkbox"
-                          checked={reindexFromBeginning}
-                          onChange={(e) => setReindexFromBeginning(e.target.checked)}
-                        />
-                        <span>from beginning</span>
-                      </label>
-                      <button
-                        onClick={() => void requestReindex()}
-                        disabled={workspaceLoading || reindexBusy}
-                      >
-                        {reindexBusy ? "Reindexing..." : "Reindex logs"}
-                      </button>
-                    </>
-                  ) : null}
-                  <button onClick={() => void refreshWorkspaceView()} disabled={workspaceLoading}>
-                    Refresh
-                  </button>
-                  {workspaceNextCursor ? (
-                    <button
-                      onClick={() => void loadMoreWorkspaceRows()}
-                      disabled={workspaceLoading}
-                    >
-                      Load more
-                    </button>
-                  ) : null}
-                </div>
-                {workspaceLoading ? <div className="muted">loading...</div> : null}
-                {workspaceError ? <div className="muted">{workspaceError}</div> : null}
-                {workspaceSchemaId === "runs" ? (
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    <div>
-                      Indexer: <span className="mono">{indexerStatus?.state || "-"}</span>
-                      {typeof indexerStatus?.last_offset === "number"
-                        ? ` · offset ${indexerStatus.last_offset}`
-                        : ""}
-                      {indexerStatus?.last_error ? ` · ${indexerStatus.last_error}` : ""}
-                    </div>
-                    {reindexOp ? (
-                      <div>
-                        Reindex op: <span className="mono">{reindexOp.state}</span>
-                        {reindexOp.message ? ` · ${reindexOp.message}` : ""}
-                        <button
-                          style={{ marginLeft: 8 }}
-                          onClick={async () => {
-                            try {
-                              await copyDiagnostics("reindex", {
-                                op_id: reindexLastOpId,
-                                from_beginning: reindexFromBeginning,
-                                timed_out: reindexTimedOut,
-                                status: reindexOp
-                              });
-                            } catch {
-                            }
-                          }}
-                        >
-                          Copy diagnostics
-                        </button>
-                        {reindexTimedOut ? (
-                          <button
-                            style={{ marginLeft: 8 }}
-                            onClick={() => void requestReindex()}
-                            disabled={workspaceLoading || reindexBusy}
-                          >
-                            Retry
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-                <div className="runs-table">
-                  <div className="runs-row runs-header" style={rowGridStyle}>
-                    {rowColumns.map((column) => (
-                      <div key={column} className="cell">
-                        {columnLabel(column)}
-                      </div>
-                    ))}
-                  </div>
-                  {workspaceRows.map((row) => (
-                    <div
-                      key={row.block_id}
-                      className={`runs-row ${selectedRowId === row.block_id ? "active" : ""}`}
-                      style={rowGridStyle}
-                      onClick={() => {
-                        setSelectedRowId(row.block_id);
-                        if (workspaceSchemaId === "pages") {
-                          setSelectedPageId(row.block_id);
-                        } else {
-                          setSelectedPageId("");
-                        }
-                      }}
-                    >
-                      {rowColumns.map((column) => {
-                        const rawValue = row.values?.[column];
-                        const value =
-                          column === "_title" && (rawValue === null || rawValue === undefined)
-                            ? row.block_id
-                            : rawValue;
-                        return (
-                          <div key={`${row.block_id}_${column}`} className="cell">
-                            {formatViewValue(value, workspacePropTypes[column])}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-                {!workspaceRows.length && !workspaceLoading ? (
-                  <div className="muted" style={{ marginTop: 8 }}>
-                    No rows yet.
-                  </div>
-                ) : null}
-              </div>
-              <div className="card workspace-detail">
-                <div className="workspace-header">
-                  <div>Detail</div>
-                  <div className="spacer" />
-                  {selectedRowId ? (
-                    <span className="mono">{shortText(selectedRowId, 18)}</span>
-                  ) : null}
-                </div>
-                {!selectedRowId ? (
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Select a row to view details.
-                  </div>
-                ) : null}
-                {selectedRowId && workspaceSchemaId === "runs" ? (
-                  <>
-                    {runDetailLoading ? <div className="muted">loading...</div> : null}
-                    {runDetailError ? <div className="muted">{runDetailError}</div> : null}
-                    {runDetail ? (
-                      <>
-                        <div className="detail-section">
-                          <div className="section-title">Run</div>
-                          <div className="kv-grid">
-                            <div className="kv">
-                              <span className="muted">Title</span>
-                              <span>{runTitle || "-"}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Status</span>
-                              <span>{runStatus || "-"}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Origin</span>
-                              <span>{runOrigin || "-"}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">URL</span>
-                              <span>{shortText(runUrl || "-", 40)}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Started</span>
-                              <span>{formatTs(runStarted)}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Ended</span>
-                              <span>{formatTs(runEnded)}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Updated</span>
-                              <span>{formatTs(runDetail.run.block.updated_at_ms)}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {runDetail.rebuilds.length ? (
-                          <div className="detail-section">
-                            <div className="section-title">Rebuilds</div>
-                            <div className="rebuild-list">
-                              {runDetail.rebuilds.map((rebuild) => {
-                                const props = rebuild.properties ?? {};
-                                const title = propString(props, "_title") || rebuild.block.id;
-                                const status = propString(props, "_status");
-                                const reason = propString(props, "_reason");
-                                const patch = propString(props, "_patch_summary");
-                                return (
-                                  <div key={rebuild.block.id} className="rebuild-card">
-                                    <div className="rebuild-title">{shortText(title, 48)}</div>
-                                    <div className="muted">status: {status || "-"}</div>
-                                    {reason ? (
-                                      <div className="muted">
-                                        reason: {shortText(reason, 60)}
-                                      </div>
-                                    ) : null}
-                                    {patch ? (
-                                      <div className="muted">
-                                        patch: {shortText(patch, 60)}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ) : null}
-
-                        <div className="detail-section">
-                          <div className="section-title">Events</div>
-                          <div className="events-table">
-                            <div className="events-row events-header">
-                              <div className="cell">Time</div>
-                              <div className="cell">Type</div>
-                              <div className="cell">Summary</div>
-                            </div>
-                            {runDetail.events.map((event) => (
-                              <div
-                                key={event.event_id}
-                                className={`events-row ${selectedEventId === event.event_id ? "active" : ""
-                                  }`}
-                                onClick={() => void loadEventPayload(event.event_id)}
-                              >
-                                <div className="cell">{formatTs(event.ts_ms)}</div>
-                                <div className="cell">{event.event_type}</div>
-                                <div className="cell">
-                                  {shortText(event.summary || event.event_type, 64)}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                          {runDetail.events_next_cursor ? (
-                            <button
-                              style={{ marginTop: 8 }}
-                              onClick={() => void loadMoreEvents()}
-                              disabled={runDetailLoading}
-                            >
-                              Load more events
-                            </button>
-                          ) : null}
-                        </div>
-
-                        <div className="detail-section">
-                          <div className="section-title">Payload</div>
-                          {eventPayloadLoading ? <div className="muted">loading...</div> : null}
-                          {eventPayloadError ? (
-                            <div className="muted">{eventPayloadError}</div>
-                          ) : null}
-                          {eventPayload ? (
-                            <pre className="mono payload-box">
-                              {JSON.stringify(eventPayload.payload, null, 2)}
-                            </pre>
-                          ) : (
-                            <div className="muted">Select an event to load payload.</div>
-                          )}
-                        </div>
-                      </>
-                    ) : null}
-                  </>
-                ) : null}
-                {selectedRowId && workspaceSchemaId === "pages" ? (
-                  <>
-                    <div className="detail-section">
-                      <div className="section-title">Page editor</div>
-                      {!selectedPageId ? (
-                        <div className="muted" style={{ marginTop: 6 }}>
-                          Select a page to edit.
-                        </div>
-                      ) : null}
-                      {selectedPageId ? (
-                        <>
-                          <input
-                            className="page-title-input"
-                            value={pageTitle}
-                            onChange={(e) => setPageTitle(e.target.value)}
-                            onBlur={() => void savePageTitle()}
-                            placeholder="Untitled"
-                          />
-                          {pageChildrenError ? (
-                            <div className="muted">{pageChildrenError}</div>
-                          ) : null}
-                          {pageChildrenLoading ? <div className="muted">loading...</div> : null}
-                          <div className="page-blocks">
-                            {pageChildren.map((child, index) => {
-                              const props = child.properties ?? {};
-                              const isParagraph = child.block.type === "paragraph";
-                              const isCode = child.block.type === "code";
-                              const isSystem = !isParagraph && !isCode;
-                              const textValue = propString(props, "text");
-                              const codeValue = propString(props, "code");
-                              const langValue = propString(props, "language");
-                              const systemDetail = systemBlockDetails[child.block.id];
-                              const previewProps = systemDetail?.data?.properties ?? props;
-                              const previewEntries = isSystem
-                                ? buildPreviewEntries(previewProps)
-                                : [];
-                              const isExpanded = systemBlockExpanded[child.block.id] ?? false;
-                              return (
-                                <div
-                                  key={child.block.id}
-                                  className={`page-block ${isSystem ? "system-block" : ""}`}
-                                >
-                                  {isSystem ? (
-                                    <>
-                                      <div className="block-header">
-                                        <span className="system-block-title">
-                                          System block: {child.block.type}
-                                        </span>
-                                        <div className="spacer" />
-                                        <button
-                                          onClick={() => {
-                                            const nextExpanded = !isExpanded;
-                                            setSystemBlockExpanded((prev) => ({
-                                              ...prev,
-                                              [child.block.id]: nextExpanded
-                                            }));
-                                            if (nextExpanded) {
-                                              void loadSystemBlock(child.block.id);
-                                            }
-                                          }}
-                                        >
-                                          {isExpanded ? "Hide JSON" : "View JSON"}
-                                        </button>
-                                      </div>
-                                      <div className="system-block-body">
-                                        <div className="system-block-id">
-                                          <span className="muted">block_id</span>
-                                          <span className="mono">{child.block.id}</span>
-                                          <button
-                                            className="system-block-copy"
-                                            onClick={() => void copyBlockId(child.block.id)}
-                                          >
-                                            Copy
-                                          </button>
-                                        </div>
-                                        <div className="system-block-preview">
-                                          <div className="muted">Preview</div>
-                                          {previewEntries.length ? (
-                                            previewEntries.map((entry) => (
-                                              <div
-                                                key={`${child.block.id}_${entry.key}`}
-                                                className="system-block-kv"
-                                              >
-                                                <span className="muted">{entry.label}</span>
-                                                <span>{entry.value}</span>
-                                              </div>
-                                            ))
-                                          ) : (
-                                            <div className="muted">(no preview properties)</div>
-                                          )}
-                                        </div>
-                                        {isExpanded ? (
-                                          <div className="system-block-json">
-                                            {systemDetail?.loading
-                                              ? "loading..."
-                                              : systemDetail?.error
-                                                ? systemDetail.error
-                                                : systemDetail?.data
-                                                  ? JSON.stringify(
-                                                    systemDetail.data.properties ?? {},
-                                                    null,
-                                                    2
-                                                  )
-                                                  : "(no data)"}
-                                          </div>
-                                        ) : null}
-                                      </div>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <div className="block-header">
-                                        <span className="muted">{child.block.type}</span>
-                                        <div className="spacer" />
-                                        <button
-                                          onClick={() =>
-                                            void moveChildBlock(child.block.id, index - 1)
-                                          }
-                                          disabled={index === 0 || pageChildrenLoading}
-                                        >
-                                          Up
-                                        </button>
-                                        <button
-                                          onClick={() =>
-                                            void moveChildBlock(child.block.id, index + 1)
-                                          }
-                                          disabled={
-                                            index >= pageChildren.length - 1 || pageChildrenLoading
-                                          }
-                                        >
-                                          Down
-                                        </button>
-                                        <button
-                                          onClick={() => void deleteChildBlock(child.block.id)}
-                                          disabled={pageChildrenLoading}
-                                        >
-                                          Delete
-                                        </button>
-                                      </div>
-                                      {isParagraph ? (
-                                        <textarea
-                                          className="page-textarea"
-                                          value={textValue}
-                                          onChange={(e) =>
-                                            updateChildLocal(
-                                              child.block.id,
-                                              "text",
-                                              e.target.value
-                                            )
-                                          }
-                                          onBlur={(e) =>
-                                            void saveChildProp(
-                                              child.block.id,
-                                              "text",
-                                              e.target.value
-                                            )
-                                          }
-                                          placeholder="Write a paragraph..."
-                                        />
-                                      ) : null}
-                                      {isCode ? (
-                                        <>
-                                          <input
-                                            className="page-code-lang"
-                                            value={langValue}
-                                            onChange={(e) =>
-                                              updateChildLocal(
-                                                child.block.id,
-                                                "language",
-                                                e.target.value
-                                              )
-                                            }
-                                            onBlur={(e) =>
-                                              void saveChildProp(
-                                                child.block.id,
-                                                "language",
-                                                e.target.value
-                                              )
-                                            }
-                                            placeholder="language"
-                                          />
-                                          <textarea
-                                            className="page-code"
-                                            value={codeValue}
-                                            onChange={(e) =>
-                                              updateChildLocal(
-                                                child.block.id,
-                                                "code",
-                                                e.target.value
-                                              )
-                                            }
-                                            onBlur={(e) =>
-                                              void saveChildProp(
-                                                child.block.id,
-                                                "code",
-                                                e.target.value
-                                              )
-                                            }
-                                            placeholder="Code..."
-                                          />
-                                        </>
-                                      ) : null}
-                                    </>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <div className="page-actions">
-                            <button
-                              onClick={() => void addChildBlock("paragraph")}
-                              disabled={pageChildrenLoading}
-                            >
-                              Add paragraph
-                            </button>
-                            <button
-                              onClick={() => void addChildBlock("code")}
-                              disabled={pageChildrenLoading}
-                            >
-                              Add code
-                            </button>
-                          </div>
-                        </>
-                      ) : null}
-                    </div>
-                  </>
-                ) : null}
-                {selectedRowId &&
-                  workspaceSchemaId !== "runs" &&
-                  workspaceSchemaId !== "pages" ? (
-                  <div className="detail-section">
-                    <div className="section-title">Row detail</div>
-                    {selectedRow?.values ? (
-                      <div className="kv-grid">
-                        {Object.entries(selectedRow.values).map(([key, value]) => (
-                          <div key={key} className="kv">
-                            <span className="muted">{columnLabel(key)}</span>
-                            <span>{formatViewValue(value, workspacePropTypes[key])}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="muted">No detail values available.</div>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </div>
+          <WorkspaceSection
+            state={{
+              shareImportBanner,
+              ...workspaceSectionState,
+            }}
+            actions={{
+              dismissShareImportBanner: () => setShareImportBanner(''),
+              ...workspaceSectionActions,
+            }}
+          />
         );
       }
       case "Timeline":
@@ -5870,118 +4019,27 @@ export function App() {
         );
       case "Templates":
         return (
-          <div className="templates-shell">
-            <div className="card templates-actions">
-              <div className="workspace-header">
-                <div>Templates</div>
-                <div className="spacer" />
-                <button
-                  onClick={() => {
-                    setActiveSection("Settings");
-                    setSettingsSection("Share Defaults");
-                  }}
-                >
-                  Export Template
-                </button>
-                <button onClick={() => void importShareTemplate()} disabled={shareImporting}>
-                  {shareImporting ? "Importing..." : "Import Template"}
-                </button>
-                <button onClick={() => void refreshTemplates()} disabled={templatesLoading}>
-                  Refresh
-                </button>
-              </div>
-              {templatesError ? <div className="muted">{templatesError}</div> : null}
-              {templatesLoading ? <div className="muted">loading...</div> : null}
-            </div>
-            <div className="templates-grid">
-              <div className="card">
-                <div className="section-title">Built-in templates</div>
-                {templatesBuiltIn.length ? (
-                  <div className="template-list">
-                    {templatesBuiltIn.map((entry) => (
-                      <div key={entry.id} className="template-card">
-                        <div className="template-title">{entry.name}</div>
-                        <div className="muted">
-                          {entry.description || "No description provided."}
-                        </div>
-                        <div className="template-meta">
-                          Tabs: <span className="mono">{entry.tab_count ?? "-"}</span> · Panes:{" "}
-                          <span className="mono">{entry.pane_count ?? "-"}</span>
-                        </div>
-                        <div className="template-meta">
-                          Includes:{" "}
-                          <span className="mono">{templateIncludesLabel(entry)}</span>
-                        </div>
-                        <div className="template-actions">
-                          <button onClick={() => void importTemplateFromList(entry.zip_path)}>
-                            Import
-                          </button>
-                          {entry.folder_path ? (
-                            <button
-                              onClick={async () => {
-                                try {
-                                  await openPath(entry.folder_path || entry.zip_path);
-                                } catch (e) {
-                                  setTemplatesError((e as Error).message);
-                                }
-                              }}
-                            >
-                              Open folder
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="muted">No built-in templates found.</div>
-                )}
-              </div>
-              <div className="card">
-                <div className="section-title">Your templates</div>
-                {templatesUser.length ? (
-                  <div className="template-list">
-                    {templatesUser.map((entry) => (
-                      <div key={entry.id} className="template-card">
-                        <div className="template-title">{entry.name}</div>
-                        <div className="muted">
-                          {entry.description || "No description provided."}
-                        </div>
-                        <div className="template-meta">
-                          Tabs: <span className="mono">{entry.tab_count ?? "-"}</span> · Panes:{" "}
-                          <span className="mono">{entry.pane_count ?? "-"}</span>
-                        </div>
-                        <div className="template-meta">
-                          Includes:{" "}
-                          <span className="mono">{templateIncludesLabel(entry)}</span>
-                        </div>
-                        <div className="template-actions">
-                          <button onClick={() => void importTemplateFromList(entry.zip_path)}>
-                            Import
-                          </button>
-                          {entry.folder_path ? (
-                            <button
-                              onClick={async () => {
-                                try {
-                                  await openPath(entry.folder_path || entry.zip_path);
-                                } catch (e) {
-                                  setTemplatesError((e as Error).message);
-                                }
-                              }}
-                            >
-                              Open folder
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="muted">No user templates yet.</div>
-                )}
-              </div>
-            </div>
-          </div>
+          <TemplatesSection
+            templatesLoading={templatesLoading}
+            templatesError={templatesError}
+            templatesBuiltIn={templatesBuiltIn}
+            templatesUser={templatesUser}
+            shareImporting={shareImporting}
+            onOpenExportSettings={() => {
+              setActiveSection("Settings");
+              setSettingsSection("Share Defaults");
+            }}
+            onRefresh={() => void refreshTemplates()}
+            onImportTemplate={() => void importShareTemplate()}
+            onImportFromList={(zipPath) => {
+              void importTemplateFromList(zipPath);
+            }}
+            onOpenTemplateFolder={(path) => {
+              void openPath(path).catch((e) => {
+                setTemplatesError((e as Error).message);
+              });
+            }}
+          />
         );
       case "Settings": {
         const info = buildInfo;
@@ -6031,279 +4089,82 @@ export function App() {
             </div>
             <div className="settings-content">
               {settingsSection === "About" ? (
-                <div className="card">
-                  <div className="workspace-header">
-                    <div>About</div>
-                    <div className="spacer" />
-                    <button
-                      onClick={() => {
-                        void refreshBuildInfo();
-                        void loadUiSettings();
-                      }}
-                      disabled={buildInfoLoading}
-                    >
-                      Refresh
-                    </button>
-                  </div>
-                  {buildInfoError ? <div className="muted">{buildInfoError}</div> : null}
-                  {buildInfoLoading ? <div className="muted">loading...</div> : null}
-                  {info?.portable_ui_leakage ? (
-                    <div className="warning-banner">
-                      <div className="warning-title">Portable UI leakage detected</div>
-                      <div>
-                        This portable build resolved the UI from a repo/dev path. Packaging
-                        should fail if this persists.
-                      </div>
-                    </div>
-                  ) : null}
-                  {info ? (
-                    <div className="about-table">
-                      {aboutRows.map((row) => (
-                        <div key={row.label} className="about-row">
-                          <span className="muted">{row.label}</span>
-                          <span className="mono about-value">{row.value || "-"}</span>
-                        </div>
-                      ))}
-
-                      {/* Render: show effective + allow switching preferred backend */}
-                      <div className="about-row">
-                        <span className="muted">Render</span>
-                        <span
-                          className="about-value"
-                          style={{
-                            display: "flex",
-                            justifyContent: "flex-end",
-                            alignItems: "center",
-                            gap: 10,
-                            flexWrap: "wrap"
-                          }}
-                        >
-                          <span className="mono" title="Effective backend for this run">
-                            {renderEffective || "-"}
-                          </span>
-
-                          <select
-                            value={renderBackend}
-                            onChange={(e) => void updateRenderBackend(e.target.value as RenderBackend)}
-                            title="Preferred backend (takes effect after restart)"
-                            style={{ width: 220 }}
-                          >
-                            <option value="auto">auto</option>
-                            <option value="d3d11on12">d3d11on12</option>
-                            <option value="gl">gl</option>
-                            <option value="d3d11">d3d11</option>
-                          </select>
-
-                          <span className="muted" style={{ whiteSpace: "nowrap" }}>
-                            {renderRestartNeeded ? "Saved. Restart to apply." : "Restart required"}
-                          </span>
-                        </span>
-                      </div>
-                      <div className="about-row">
-                        <span className="muted">
-                          {t("settings.locale.label", "Language")}
-                        </span>
-                        <span
-                          className="about-value"
-                          style={{
-                            display: "flex",
-                            justifyContent: "flex-end",
-                            alignItems: "center",
-                            gap: 10,
-                            flexWrap: "wrap"
-                          }}
-                        >
-                          <select
-                            value={uiLocale}
-                            onChange={(e) => void updateLocaleSetting(e.target.value)}
-                            title={t(
-                              "settings.locale.description",
-                              "UI language (requires restart)"
-                            )}
-                            style={{ width: 220 }}
-                          >
-                            {supportedLocales.map((locale) => (
-                              <option key={locale} value={locale}>
-                                {locale}
-                              </option>
-                            ))}
-                          </select>
-                          <span className="muted" style={{ whiteSpace: "nowrap" }}>
-                            {localeRestartNeeded
-                              ? t(
-                                "settings.locale.restart_required",
-                                "Saved. Restart to apply."
-                              )
-                              : t("settings.locale.restart_hint", "Restart required")}
-                          </span>
-                        </span>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <div className="about-actions">
-                    <button onClick={() => void copyBuildInfo()} disabled={!info}>
-                      Copy Info
-                    </button>
-                    {buildInfoCopied ? <span className="muted">{buildInfoCopied}</span> : null}
-                  </div>
-                </div>
+                <AboutSettingsSection
+                  aboutRows={aboutRows}
+                  buildInfoError={buildInfoError}
+                  buildInfoLoading={buildInfoLoading}
+                  portableUiLeakage={Boolean(info?.portable_ui_leakage)}
+                  renderEffective={renderEffective}
+                  renderBackend={renderBackend}
+                  renderRestartNeeded={renderRestartNeeded}
+                  uiLocale={uiLocale}
+                  supportedLocales={supportedLocales}
+                  localeRestartNeeded={localeRestartNeeded}
+                  buildInfoCopied={buildInfoCopied}
+                  onRefresh={() => {
+                    void refreshBuildInfo();
+                    void loadUiSettings();
+                  }}
+                  onCopy={() => {
+                    void copyBuildInfo();
+                  }}
+                  updateRenderBackend={(value) => {
+                    void updateRenderBackend(value);
+                  }}
+                  updateLocaleSetting={(value) => {
+                    void updateLocaleSetting(value);
+                  }}
+                  translate={t}
+                />
               ) : null}
               {settingsSection === "Support" ? (
-                <div className="card">
-                  <div className="workspace-header">
-                    <div>Support Bundle</div>
-                    <div className="spacer" />
-                    <button onClick={() => void exportSupportBundle()} disabled={supportExporting}>
-                      {supportExporting ? "Exporting..." : "Export Support Bundle"}
-                    </button>
-                  </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Safe by default. The database is excluded unless you opt in.
-                  </div>
-                  <div className="support-options">
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={supportIncludeDb}
-                        onChange={(e) => setSupportIncludeDb(e.target.checked)}
-                      />
-                      <span>Include DB (may contain notes)</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={supportIncludeFullActions}
-                        onChange={(e) => setSupportIncludeFullActions(e.target.checked)}
-                      />
-                      <span>Include full actions.jsonl</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={supportIncludeSnapshots}
-                        onChange={(e) => setSupportIncludeSnapshots(e.target.checked)}
-                      />
-                      <span>Include snapshots</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={supportRedactUrls}
-                        onChange={(e) => setSupportRedactUrls(e.target.checked)}
-                      />
-                      <span>Redact URLs</span>
-                    </label>
-                  </div>
-                  {supportError ? <div className="muted">{supportError}</div> : null}
-                  {supportPath ? (
-                    <div className="support-result">
-                      <span className="mono support-path">{supportPath}</span>
-                      <button onClick={() => void openSupportFolder()}>Open Folder</button>
-                    </div>
-                  ) : null}
-                </div>
+                <SupportSettingsSection
+                  supportIncludeDb={supportIncludeDb}
+                  supportIncludeFullActions={supportIncludeFullActions}
+                  supportIncludeSnapshots={supportIncludeSnapshots}
+                  supportRedactUrls={supportRedactUrls}
+                  supportExporting={supportExporting}
+                  supportError={supportError}
+                  supportPath={supportPath}
+                  setSupportIncludeDb={setSupportIncludeDb}
+                  setSupportIncludeFullActions={setSupportIncludeFullActions}
+                  setSupportIncludeSnapshots={setSupportIncludeSnapshots}
+                  setSupportRedactUrls={setSupportRedactUrls}
+                  onExport={() => void exportSupportBundle()}
+                  onOpenFolder={() => void openSupportFolder()}
+                />
               ) : null}
               {settingsSection === "Share Defaults" ? (
-                <div className="card">
-                  <div className="workspace-header">
-                    <div>Share Defaults</div>
-                    <div className="spacer" />
-                    <button onClick={() => void exportShareTemplate()} disabled={shareExporting}>
-                      {shareExporting ? "Exporting..." : "Export Template"}
-                    </button>
-                  </div>
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Export Workbench canvas state. Sensitive fields default OFF and are remembered.
-                  </div>
-                  <div className="share-form">
-                    <label className="share-field">
-                      <span className="muted">Template name</span>
-                      <input
-                        className="share-input"
-                        value={shareName}
-                        onChange={(e) => setShareName(e.target.value)}
-                        placeholder="Template name"
-                      />
-                    </label>
-                    <label className="share-field">
-                      <span className="muted">Description (optional)</span>
-                      <textarea
-                        className="share-textarea"
-                        value={shareDescription}
-                        onChange={(e) => setShareDescription(e.target.value)}
-                        placeholder="Short description"
-                        rows={3}
-                      />
-                    </label>
-                  </div>
-                  <div className="share-options">
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={shareIncludeUrls}
-                        onChange={(e) => requestShareToggle("include_urls", e.target.checked)}
-                      />
-                      <span>Include URLs (sanitized)</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={shareIncludeScroll}
-                        onChange={(e) =>
-                          requestShareToggle("include_scroll", e.target.checked)
-                        }
-                      />
-                      <span>Include scroll restore</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={shareIncludeScreenshot}
-                        onChange={(e) =>
-                          requestShareToggle("include_screenshot", e.target.checked)
-                        }
-                      />
-                      <span>Include screenshots</span>
-                    </label>
-                    <label className="checkbox">
-                      <input
-                        type="checkbox"
-                        checked={shareIncludeMhtml}
-                        onChange={(e) =>
-                          requestShareToggle("include_mhtml", e.target.checked)
-                        }
-                      />
-                      <span>Include MHTML offline preview</span>
-                    </label>
-                  </div>
-                  <div className="share-actions">
-                    <button onClick={() => void pickShareFolder()}>Choose Folder</button>
-                    {shareOutDir ? (
-                      <span className="mono share-path">{shareOutDir}</span>
-                    ) : (
-                      <span className="muted">Using default output folder.</span>
-                    )}
-                  </div>
-                  {shareExportError ? <div className="muted">{shareExportError}</div> : null}
-                  {shareZipPath ? (
-                    <div className="share-result">
-                      <span className="mono share-path">{shareZipPath}</span>
-                      <button onClick={() => void openShareFolder()}>Open Folder</button>
-                      <button onClick={() => void copyShareMessage()} disabled={!shareCardText}>
-                        Copy Share Message
-                      </button>
-                    </div>
-                  ) : null}
-                  <div className="share-divider" />
-                  <div className="share-import">
-                    <div className="share-section-title">Import Template</div>
-                    <button onClick={() => void importShareTemplate()} disabled={shareImporting}>
-                      {shareImporting ? "Importing..." : "Import Template..."}
-                    </button>
-                    {shareImportError ? <div className="muted">{shareImportError}</div> : null}
-                  </div>
-                </div>
+                <ShareDefaultsSettingsSection
+                  shareName={shareName}
+                  shareDescription={shareDescription}
+                  shareIncludeUrls={shareIncludeUrls}
+                  shareIncludeScroll={shareIncludeScroll}
+                  shareIncludeScreenshot={shareIncludeScreenshot}
+                  shareIncludeMhtml={shareIncludeMhtml}
+                  shareOutDir={shareOutDir}
+                  shareExporting={shareExporting}
+                  shareExportError={shareExportError}
+                  shareZipPath={shareZipPath}
+                  shareCardText={shareCardText}
+                  shareImporting={shareImporting}
+                  shareImportError={shareImportError}
+                  setShareName={setShareName}
+                  setShareDescription={setShareDescription}
+                  requestShareToggle={requestShareToggle}
+                  onPickFolder={() => void pickShareFolder()}
+                  onExport={() =>
+                    void exportShareTemplate(activeWorkspaceId, {
+                      urls: shareIncludeUrls,
+                      scroll: shareIncludeScroll,
+                      screenshot: shareIncludeScreenshot,
+                      mhtml: shareIncludeMhtml,
+                    })
+                  }
+                  onOpenFolder={() => void openShareFolder()}
+                  onCopyShareMessage={() => void copyShareMessage()}
+                  onImport={() => void importShareTemplate()}
+                />
               ) : null}
               {settingsSection === "Privacy" ? (
                 <div className="settings-stack">
@@ -6417,237 +4278,45 @@ export function App() {
                 </div>
               ) : null}
               {settingsSection === "Plugins" ? (
-                <div className="settings-stack">
-                  <div className="card">
-                    <div className="workspace-header">
-                      <div>Plugins</div>
-                      <div className="spacer" />
-                      <button onClick={() => void loadPluginRegistry()}>Refresh</button>
-                    </div>
-                    {pluginWarning ? (
-                      <div className="muted" style={{ marginTop: 8 }}>{pluginWarning}</div>
-                    ) : null}
-                    {plugins.length ? (
-                      <div className="template-list" style={{ marginTop: 12 }}>
-                        {plugins.map((plugin) => {
-                          const properties = plugin.settings_schema?.properties ?? {};
-                          const values = pluginSettingsById[plugin.plugin_id] ?? plugin.settings ?? {};
-                          return (
-                            <div key={plugin.plugin_id} className="template-card">
-                              <div className="template-title">{plugin.name}</div>
-                              <div className="muted">{plugin.plugin_id} · v{plugin.version}</div>
-                              <div className="template-meta">
-                                Commands: {(plugin.commands ?? []).length} · Panes: {(plugin.panes ?? []).length}
-                              </div>
-                              {Object.entries(properties).map(([key, field]) => {
-                                const value = values[key] ?? field.default ?? "";
-                                if (field.type === "boolean") {
-                                  return (
-                                    <label key={`${plugin.plugin_id}-${key}`} className="checkbox" style={{ marginTop: 8 }}>
-                                      <input
-                                        type="checkbox"
-                                        checked={Boolean(value)}
-                                        onChange={(event) =>
-                                          void updatePluginSetting(plugin.plugin_id, key, event.target.checked)
-                                        }
-                                      />
-                                      <span>{key}</span>
-                                    </label>
-                                  );
-                                }
-                                if (field.type === "number" || field.type === "integer") {
-                                  return (
-                                    <label key={`${plugin.plugin_id}-${key}`} className="share-field" style={{ marginTop: 8 }}>
-                                      <span className="muted">{key}</span>
-                                      <input
-                                        type="number"
-                                        value={String(value)}
-                                        onChange={(event) => {
-                                          const raw = event.target.value;
-                                          const parsed =
-                                            field.type === "integer" ? parseInt(raw, 10) : parseFloat(raw);
-                                          if (Number.isFinite(parsed)) {
-                                            void updatePluginSetting(plugin.plugin_id, key, parsed);
-                                          }
-                                        }}
-                                      />
-                                    </label>
-                                  );
-                                }
-                                return (
-                                  <label key={`${plugin.plugin_id}-${key}`} className="share-field" style={{ marginTop: 8 }}>
-                                    <span className="muted">{key}</span>
-                                    <input
-                                      value={String(value)}
-                                      onChange={(event) =>
-                                        void updatePluginSetting(plugin.plugin_id, key, event.target.value)
-                                      }
-                                    />
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <div className="muted" style={{ marginTop: 8 }}>
-                        {t("plugin.none_loaded", "No plugins loaded. Place plugin manifests under")}{" "}
-                        <span className="mono">plugins/</span>.
-                      </div>
-                    )}
-                  </div>
-                </div>
+                <PluginSettingsSection
+                  plugins={plugins}
+                  pluginSettingsById={pluginSettingsById}
+                  pluginWarning={pluginWarning}
+                  onRefresh={() => void loadPluginRegistry()}
+                  onUpdateSetting={(pluginId, key, value) => {
+                    void updatePluginSetting(pluginId, key, value);
+                  }}
+                  translate={t}
+                />
               ) : null}
               {settingsSection === "Developer" ? (
-                <div className="settings-stack">
-                  <div className="card">
-                    <div className="workspace-header">
-                      <div>Developer mode</div>
-                      <div className="spacer" />
-                      {developerModeForced ? (
-                        <span className="muted">--dev-ui</span>
-                      ) : null}
-                    </div>
-                    <div className="muted" style={{ marginTop: 6 }}>
-                      Enable developer tools and diagnostics panels.
-                    </div>
-                    <label className="checkbox" style={{ marginTop: 12 }}>
-                      <input
-                        type="checkbox"
-                        checked={effectiveDeveloperMode}
-                        onChange={(e) => void updateDeveloperMode(e.target.checked)}
-                        disabled={developerModeForced}
-                      />
-                      <span>Developer Mode</span>
-                    </label>
-                    {developerModeForced ? (
-                      <div className="muted" style={{ marginTop: 6 }}>
-                        Forced via <span className="mono">--dev-ui</span>.
-                      </div>
-                    ) : null}
-                  </div>
-                  {effectiveDeveloperMode ? (
-                    <>
-                      <div className="card">
-                        <div className="workspace-header">
-                          <div>Offline cache</div>
-                        </div>
-                        <div className="muted" style={{ marginTop: 6 }}>
-                          Max MHTML size in MB. Larger pages store screenshots only.
-                        </div>
-                        <div className="field-row" style={{ marginTop: 10 }}>
-                          <input
-                            type="number"
-                            min={1}
-                            value={offlineCacheMaxMbDraft}
-                            onChange={(e) => setOfflineCacheMaxMbDraft(e.target.value)}
-                          />
-                          <button
-                            onClick={() => {
-                              const parsed = parseInt(offlineCacheMaxMbDraft, 10);
-                              if (Number.isFinite(parsed)) {
-                                void updateOfflineCacheMaxMb(parsed);
-                              }
-                            }}
-                          >
-                            Apply
-                          </button>
-                        </div>
-                      </div>
-                      <div className="card">
-                        <div className="workspace-header">
-                          <div>Developer controls</div>
-                          <div className="spacer" />
-                          {developerModeForced ? (
-                            <span className="muted">--dev-ui</span>
-                          ) : null}
-                        </div>
-                        <div className="dev-actions">
-                          <label className="field">
-                            <span className="muted">Open URL</span>
-                            <div className="field-row">
-                              <input
-                                value={url}
-                                onChange={(e) => setUrl(e.target.value)}
-                                placeholder="https://example.com"
-                              />
-                              <button onClick={() => openUrl(url)} disabled={!url.trim()}>
-                                Open URL
-                              </button>
-                            </div>
-                          </label>
-                          <div className="dev-buttons">
-                            <button
-                              onClick={async () => {
-                                const next = !safeOverride;
-                                await nativeCall("setSafeModeOverride", { enabled: next });
-                                setSafeOverride(next);
-                              }}
-                            >
-                              SAFE override: {safeOverride ? "ON" : "OFF"}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                      <div className="card">
-                        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                          <div>ActionLog tail</div>
-                          <input
-                            style={{ flex: 1 }}
-                            value={logFilter}
-                            onChange={(e) => setLogFilter(e.target.value)}
-                            placeholder="filter substring (optional)"
-                          />
-                        </div>
-                        {logsJson ? (
-                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                            {logsJson}
-                          </pre>
-                        ) : (
-                          <div className="muted" style={{ marginTop: 6 }}>
-                            waiting...
-                          </div>
-                        )}
-                      </div>
-                      <div className="card">
-                        <div className="workspace-header">
-                          <div>WebPanel snapshot</div>
-                        </div>
-                        <div
-                          style={{ display: "flex", gap: 8, marginTop: 10, flexWrap: "wrap" }}
-                        >
-                          <button
-                            onClick={async () => {
-                              const r = await nativeCall("getSnapshot");
-                              setSnapshotJson(JSON.stringify(r, null, 2));
-                            }}
-                          >
-                            getSnapshot
-                          </button>
-                          <button
-                            onClick={async () => {
-                              const r = await nativeCall("listInteractables");
-                              setInteractablesJson(JSON.stringify(r, null, 2));
-                            }}
-                          >
-                            listInteractables
-                          </button>
-                        </div>
-                        {snapshotJson ? (
-                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                            {snapshotJson}
-                          </pre>
-                        ) : null}
-                        {interactablesJson ? (
-                          <pre className="mono" style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>
-                            {interactablesJson}
-                          </pre>
-                        ) : null}
-                      </div>
-                    </>
-                  ) : null}
-                </div>
+                <DeveloperSettingsSection
+                  effectiveDeveloperMode={effectiveDeveloperMode}
+                  developerModeForced={developerModeForced}
+                  offlineCacheMaxMbDraft={offlineCacheMaxMbDraft}
+                  url={url}
+                  safeOverride={safeOverride}
+                  logFilter={logFilter}
+                  logsJson={logsJson}
+                  snapshotJson={snapshotJson}
+                  interactablesJson={interactablesJson}
+                  setOfflineCacheMaxMbDraft={setOfflineCacheMaxMbDraft}
+                  updateOfflineCacheMaxMb={(value) => {
+                    void updateOfflineCacheMaxMb(value);
+                  }}
+                  updateDeveloperMode={(value) => {
+                    void updateDeveloperMode(value);
+                  }}
+                  setUrl={setUrl}
+                  openUrl={openUrl}
+                  setDiagnosticsSafeModeOverride={setDiagnosticsSafeModeOverride}
+                  setSafeOverride={setSafeOverride}
+                  setLogFilter={setLogFilter}
+                  getDiagnosticsSnapshot={getDiagnosticsSnapshot}
+                  setSnapshotJson={setSnapshotJson}
+                  listDiagnosticsInteractables={listDiagnosticsInteractables}
+                  setInteractablesJson={setInteractablesJson}
+                />
               ) : null}
             </div>
           </div>
@@ -6658,375 +4327,9 @@ export function App() {
     }
   })();
 
-  async function refreshBuildInfo() {
-    setBuildInfoLoading(true);
-    setBuildInfoError("");
-    try {
-      const resp = await nativeCall<BuildInfoResponse>("app.getBuildInfo");
-      setBuildInfo(resp);
-    } catch (e) {
-      setBuildInfoError((e as Error).message);
-    } finally {
-      setBuildInfoLoading(false);
-    }
-  }
-
-  async function copyBuildInfo() {
-    const text = buildAboutText(buildInfo);
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setBuildInfoCopied("Copied.");
-    } catch {
-      setBuildInfoCopied("Copy failed.");
-    }
-    window.setTimeout(() => setBuildInfoCopied(""), 1500);
-  }
-
-  async function exportSupportBundle() {
-    setSupportExporting(true);
-    setSupportError("");
-    try {
-      const resp = await nativeCall<{ ok: boolean; path?: string; dir?: string }>(
-        "diagnostics.exportSupportBundle",
-        {
-          include_db: supportIncludeDb,
-          include_full_actions: supportIncludeFullActions,
-          include_snapshots: supportIncludeSnapshots,
-          redact_urls: supportRedactUrls
-        }
-      );
-      setSupportPath(resp.path ?? "");
-      setSupportDir(resp.dir ?? "");
-    } catch (e) {
-      setSupportError((e as Error).message);
-    } finally {
-      setSupportExporting(false);
-    }
-  }
-
-  async function openSupportFolder() {
-    const target = supportDir || supportPath;
-    if (!target) return;
-    const lastSlash = Math.max(target.lastIndexOf("\\"), target.lastIndexOf("/"));
-    const folder = supportDir || (lastSlash > 0 ? target.slice(0, lastSlash) : target);
-    try {
-      await openPath(folder);
-    } catch (e) {
-      setSupportError((e as Error).message);
-    }
-  }
-
-  async function pickShareFolder() {
-    setShareExportError("");
-    try {
-      const resp = await nativeCall<PickPathResponse>("shell.pickFolder", {
-        title: "Select Template Export Folder"
-      });
-      if (resp.canceled || !resp.path) return;
-      setShareOutDir(resp.path);
-    } catch (e) {
-      setShareExportError((e as Error).message);
-    }
-  }
-
-  async function exportShareTemplate() {
-    setShareExporting(true);
-    setShareExportError("");
-    try {
-      if (!activeWorkspaceId) {
-        throw new Error("Select a workspace to export.");
-      }
-      const params: Record<string, any> = {
-        workspace_id: activeWorkspaceId,
-        name: shareName,
-        description: shareDescription,
-        include_urls: shareIncludeUrls,
-        include_scroll: shareIncludeScroll,
-        include_screenshot: shareIncludeScreenshot,
-        include_mhtml: shareIncludeMhtml
-      };
-      if (shareOutDir) {
-        params.out_dir = shareOutDir;
-      }
-      const resp = await nativeCall<ShareExportResponse>("share.exportTemplateSafe", params);
-      setShareExportDir(resp.output_dir ?? "");
-      setShareZipPath(resp.zip_path ?? "");
-      setShareReadmePath(resp.readme_path ?? "");
-      setShareShareCardPath(resp.share_card_path ?? "");
-      setShareCardText(resp.share_card_text ?? "");
-    } catch (e) {
-      setShareExportError((e as Error).message);
-    } finally {
-      setShareExporting(false);
-    }
-  }
-
-  async function openShareFolder() {
-    const target = shareExportDir || shareOutDir || shareZipPath;
-    if (!target) return;
-    const lastSlash = Math.max(target.lastIndexOf("\\"), target.lastIndexOf("/"));
-    const folder = lastSlash > 0 ? target.slice(0, lastSlash) : target;
-    try {
-      await openPath(folder);
-    } catch (e) {
-      setShareExportError((e as Error).message);
-    }
-  }
-
-  async function copyShareMessage() {
-    if (!shareCardText) return;
-    try {
-      await navigator.clipboard.writeText(shareCardText);
-    } catch {
-    }
-  }
-
-  async function importShareTemplate() {
-    setShareImporting(true);
-    setShareImportError("");
-    try {
-      const pick = await nativeCall<PickPathResponse>("shell.pickFile", {
-        title: "Select Integritellent Share",
-        filter_name: "Integritellent Share",
-        filter_pattern: "*.integrishare;*.integritellent-template.zip"
-      });
-      if (pick.canceled || !pick.path) {
-        return;
-      }
-      const importWorkspaceLayout = window.confirm(
-        "Import workspace layout?\nOK = import workspace layout\nCancel = skip workspace layout"
-      );
-      const importEnvMetadata = window.confirm(
-        "Import environment metadata?\nOK = import env metadata\nCancel = skip env metadata"
-      );
-      let importOfflineAssets = false;
-      let importWorkspaceSnapshots = false;
-      let importPaneSnapshots = false;
-      if (importWorkspaceLayout) {
-        importOfflineAssets = window.confirm(
-          "Import offline assets (MHTML/screenshots) with workspace layout?\nOK = import\nCancel = skip"
-        );
-        importWorkspaceSnapshots = window.confirm(
-          "Import workspace snapshots?\nOK = import\nCancel = skip"
-        );
-        importPaneSnapshots = window.confirm(
-          "Import pane snapshots?\nOK = import\nCancel = skip"
-        );
-      }
-
-      const selectedContentTypes: string[] = [];
-      if (importWorkspaceLayout) selectedContentTypes.push("workspace_layout");
-      if (importEnvMetadata) selectedContentTypes.push("env_metadata");
-      if (importOfflineAssets) selectedContentTypes.push("offline_assets");
-      if (importWorkspaceSnapshots) selectedContentTypes.push("snapshots_workspace");
-      if (importPaneSnapshots) selectedContentTypes.push("snapshots_pane");
-
-      if (!selectedContentTypes.length) {
-        setShareImportError("Import canceled: no content type selected.");
-        return;
-      }
-
-      const workspaceConflictPolicy: "copy" | "overwrite" = importWorkspaceLayout &&
-          window.confirm(
-            "Workspace name conflict policy:\nOK = overwrite existing workspace with same name\nCancel = import as new copy"
-          )
-        ? "overwrite"
-        : "copy";
-      let envConflictPolicy: "copy" = "copy";
-      if (importEnvMetadata) {
-        const continueImport = window.confirm(
-          "Environment conflicts are imported as NEW COPY by default.\nExisting environments are never overwritten in v1.\n\nContinue?"
-        );
-        if (!continueImport) {
-          setShareImportError("Import canceled before environment conflict handling.");
-          return;
-        }
-        envConflictPolicy = "copy";
-      }
-
-      await importTemplateZip(pick.path, {
-        selectedContentTypes,
-        workspaceConflictPolicy,
-        envConflictPolicy
-      });
-    } catch (e) {
-      setShareImportError((e as Error).message);
-    } finally {
-      setShareImporting(false);
-    }
-  }
-
-  async function importTemplateZip(zipPath: string, options?: ShareImportOptions) {
-    const resp = await nativeCall<ShareImportResponse>("share.importTemplateSafe", {
-      zip_path: zipPath,
-      selected_content_types: options?.selectedContentTypes ?? [],
-      workspace_conflict_policy: options?.workspaceConflictPolicy ?? "copy",
-      env_conflict_policy: "copy"
-    });
-    const importedTypes = Array.isArray(resp.imported_content_types)
-      ? resp.imported_content_types
-      : [];
-    const envPolicy =
-      typeof resp.env_conflict_policy_applied === "string"
-        ? resp.env_conflict_policy_applied
-        : "copy";
-    setShareImportBanner(
-      importedTypes.length
-        ? `Imported share contents: ${importedTypes.join(", ")} (env conflicts: ${envPolicy})`
-        : "Imported share."
-    );
-    if (resp.workspace_id) {
-      await nativeCall("workspace.switch", { workspace_id: resp.workspace_id });
-      await loadWorkbenchState();
-      setActiveSection("Workbench");
-    }
-  }
-
-  async function importTemplateFromList(zipPath: string) {
-    setTemplatesError("");
-    try {
-      await importTemplateZip(zipPath);
-    } catch (e) {
-      setTemplatesError((e as Error).message);
-    }
-  }
-
   async function openPath(target: string) {
     if (!target) return;
-    await nativeCall("filesystem.openPath", { path: target });
-  }
-
-  async function updateDeveloperMode(nextEnabled: boolean) {
-    const prev = developerMode;
-    setDeveloperMode(nextEnabled);
-    try {
-      await nativeCall("app.setUiSettings", { developer_mode: nextEnabled });
-    } catch {
-      setDeveloperMode(prev);
-    }
-  }
-
-  async function updateLocaleSetting(nextLocaleValue: string) {
-    const nextLocale = normalizeLocale(nextLocaleValue);
-    if (nextLocale === uiLocale) return;
-    const prevLocale = uiLocale;
-    const prevSchemaVersion = settingsSchemaVersion;
-    setUiLocale(nextLocale);
-    setLocaleRestartNeeded(true);
-    try {
-      const resp = await nativeCall<UiSettingsResponse>("app.setUiSettings", {
-        locale: nextLocale
-      });
-      const normalized = normalizeLocale(
-        typeof resp.locale === "string" ? resp.locale : nextLocale
-      );
-      setUiLocale(normalized);
-      if (typeof resp.settings_schema_version === "number") {
-        setSettingsSchemaVersion(Math.max(0, Math.floor(resp.settings_schema_version)));
-      }
-    } catch {
-      setUiLocale(prevLocale);
-      setSettingsSchemaVersion(prevSchemaVersion);
-      setLocaleRestartNeeded(false);
-    }
-  }
-
-  async function updateSearchEngineUrlTemplate(nextTemplate: string) {
-    const sanitized = nextTemplate.trim() || DEFAULT_SEARCH_ENGINE_URL_TEMPLATE;
-    const prev = searchEngineUrlTemplate;
-    setSearchEngineUrlTemplate(sanitized);
-    try {
-      await nativeCall("app.setUiSettings", { search_engine_url_template: sanitized });
-    } catch {
-      setSearchEngineUrlTemplate(prev);
-    }
-  }
-
-  async function updateMaxQueryCharsSetting(nextCap: number) {
-    const prev = maxQueryChars;
-    const sanitized = Math.max(64, Math.min(4096, Math.floor(nextCap)));
-    setMaxQueryChars(sanitized);
-    try {
-      await nativeCall("app.setUiSettings", { max_query_chars: sanitized });
-    } catch {
-      setMaxQueryChars(prev);
-    }
-  }
-
-  async function updateLinkOpenModeSetting(nextMode: LinkOpenMode) {
-    const mode: LinkOpenMode = nextMode === "here" ? "here" : "child";
-    const prev = linkOpenMode;
-    setLinkOpenMode(mode);
-    try {
-      await nativeCall("app.setUiSettings", { link_open_mode: mode });
-    } catch {
-      setLinkOpenMode(prev);
-    }
-  }
-
-  async function persistDockMru(next: string[]) {
-    const normalized = Array.from(new Set(next.filter((item) => item && item.trim().length > 0)))
-      .slice(0, 40);
-    setDockMru(normalized);
-    try {
-      await nativeCall("app.setUiSettings", { dock_mru: normalized });
-    } catch {
-      // Ignore persistence failures; the in-memory MRU still improves ranking this session.
-    }
-  }
-
-  async function refreshStorageGovernance() {
-    try {
-      const resp = await nativeCall<StorageGovernanceResponse>("storage.getGovernance");
-      if (resp.storage_governance) {
-        setStorageGovernance(resp.storage_governance);
-      }
-      if (resp.usage) {
-        setStorageUsage(resp.usage);
-      }
-      setStorageOverQuota(Boolean(resp.over_quota));
-      setStorageCandidates(Array.isArray(resp.candidates) ? resp.candidates : []);
-    } catch (e) {
-      setStorageError((e as Error).message);
-    }
-  }
-
-  async function applyStorageGovernanceSettings() {
-    setStorageBusy(true);
-    setStorageError("");
-    try {
-      const globalLimitMb = Math.max(1, parseInt(storageGlobalLimitMbDraft || "0", 10) || 2048);
-      const gcIntervalHours = Math.max(1, parseInt(storageGcIntervalHoursDraft || "0", 10) || 24);
-      const next: StorageGovernanceSettings = {
-        ...(storageGovernance ?? {}),
-        global_limit_bytes: globalLimitMb * 1024 * 1024,
-        gc_interval_hours: gcIntervalHours
-      };
-      await nativeCall("app.setUiSettings", { storage_governance: next });
-      await refreshStorageGovernance();
-    } catch (e) {
-      setStorageError((e as Error).message);
-    } finally {
-      setStorageBusy(false);
-    }
-  }
-
-  async function runStorageGc(approve: boolean, ignore: boolean) {
-    setStorageBusy(true);
-    setStorageError("");
-    try {
-      await nativeCall<StorageGovernanceResponse>("storage.runGc", {
-        approve,
-        ignore
-      });
-      await refreshStorageGovernance();
-      await loadUiSettings();
-    } catch (e) {
-      setStorageError((e as Error).message);
-    } finally {
-      setStorageBusy(false);
-    }
+    await openShellPath(target);
   }
 
   async function rememberDockCommand(commandId: string) {
@@ -7100,119 +4403,6 @@ export function App() {
     closeDockPanel();
   }
 
-  async function updateOfflineCacheMaxMb(nextValue: number) {
-    const prev = offlineCacheMaxMb;
-    const sanitized = Math.max(1, nextValue);
-    setOfflineCacheMaxMb(sanitized);
-    setOfflineCacheMaxMbDraft(String(sanitized));
-    try {
-      await nativeCall("app.setUiSettings", {
-        offline_cache_max_mhtml_mb: sanitized
-      });
-    } catch {
-      setOfflineCacheMaxMb(prev);
-      setOfflineCacheMaxMbDraft(String(prev));
-    }
-  }
-
-  function currentShareDefaults(): ShareDefaults {
-    return {
-      include_urls: shareIncludeUrls,
-      include_scroll: shareIncludeScroll,
-      include_screenshot: shareIncludeScreenshot,
-      include_mhtml: shareIncludeMhtml
-    };
-  }
-  async function updateRenderBackend(next: RenderBackend) {
-    const prev = renderBackend;
-    setRenderBackend(next);
-    setRenderRestartNeeded(true);
-    try {
-      await nativeCall("app.setUiSettings", { render_backend: next });
-    } catch {
-      setRenderBackend(prev);
-      setRenderRestartNeeded(false);
-    }
-  }
-
-  async function updateRenderAutoFallback(next: boolean) {
-    const prev = renderAutoFallback;
-    setRenderAutoFallback(next);
-    setRenderRestartNeeded(true);
-    try {
-      await nativeCall("app.setUiSettings", { render_auto_fallback: next });
-    } catch {
-      setRenderAutoFallback(prev);
-      setRenderRestartNeeded(false);
-    }
-  }
-
-  async function applyShareDefaults(next: ShareDefaults) {
-    const prev = currentShareDefaults();
-    setShareIncludeUrls(next.include_urls);
-    setShareIncludeScroll(next.include_scroll);
-    setShareIncludeScreenshot(next.include_screenshot);
-    setShareIncludeMhtml(next.include_mhtml);
-    try {
-      await nativeCall("app.setUiSettings", { share_defaults: next });
-    } catch {
-      setShareIncludeUrls(prev.include_urls);
-      setShareIncludeScroll(prev.include_scroll);
-      setShareIncludeScreenshot(prev.include_screenshot);
-      setShareIncludeMhtml(prev.include_mhtml);
-    }
-  }
-
-  async function updateShareSensitiveAck(next: boolean) {
-    const prev = shareSensitivePromptAck;
-    setShareSensitivePromptAck(next);
-    try {
-      await nativeCall("app.setUiSettings", { share_sensitive_prompt_ack: next });
-    } catch {
-      setShareSensitivePromptAck(prev);
-    }
-  }
-
-  function requestShareToggle(key: keyof ShareDefaults, value: boolean) {
-    if (value && !shareSensitivePromptAck) {
-      setSharePendingToggle({ key, value });
-      setShareSensitivePromptOpen(true);
-      return;
-    }
-    const next = { ...currentShareDefaults(), [key]: value };
-    void applyShareDefaults(next as ShareDefaults);
-  }
-
-  async function confirmShareSensitivePrompt(confirmed: boolean) {
-    const pending = sharePendingToggle;
-    setSharePendingToggle(null);
-    setShareSensitivePromptOpen(false);
-    if (!confirmed || !pending) {
-      setShareSensitivePromptDontAsk(false);
-      return;
-    }
-    const next = { ...currentShareDefaults(), [pending.key]: pending.value };
-    await applyShareDefaults(next as ShareDefaults);
-    if (shareSensitivePromptDontAsk) {
-      await updateShareSensitiveAck(true);
-    }
-    setShareSensitivePromptDontAsk(false);
-  }
-
-  async function refreshTemplates() {
-    setTemplatesLoading(true);
-    setTemplatesError("");
-    try {
-      const resp = await nativeCall<TemplateListResponse>("templates.list");
-      setTemplatesBuiltIn(resp.built_in ?? []);
-      setTemplatesUser(resp.user ?? []);
-    } catch (e) {
-      setTemplatesError((e as Error).message);
-    } finally {
-      setTemplatesLoading(false);
-    }
-  }
-
   async function openUrl(nextUrl: string) {
     await openUrlFromExternal(nextUrl);
   }
@@ -7224,86 +4414,65 @@ export function App() {
     try {
       let workspaceId = activeWorkspaceId;
       if (!workspaceId) {
-        const resp = await nativeCall<{ ok: boolean; workspace: WorkbenchWorkspace }>(
-          "workspace.create",
-          {
-            name: "New workspace",
-            set_default: workspaces.length === 0
-          }
-        );
+        const resp = await createWorkspaceCommand<{ workspace: WorkbenchWorkspace }>({
+          name: "New workspace",
+          set_default: workspaces.length === 0
+        });
         workspaceId = resp.workspace.workspace_id;
-        await nativeCall("workspace.switch", { workspace_id: workspaceId });
+        await switchWorkspaceCommand(workspaceId);
       }
       if (!workspaceId) return;
 
       let tabId = activeTabId;
+      let pane: WorkbenchPane | null = null;
       if (!tabId) {
-        const resp = await nativeCall<{ ok: boolean; tab: WorkbenchTab }>("desktop.createTab", {
-          workspace_id: workspaceId,
-          title_last: "New tab",
-          url_last: url,
+        const centered = centeredPaneWorldPosition();
+        const created = await createNodeBackedPaneForTab({
+          workspaceId,
+          tabId: generateClientTabId(),
+          title: "New tab",
+          url,
           color: pickTabColor(),
-          resume_state: "live_loading"
+          resumeState: "live_loading",
+          x: centered.x,
+          y: centered.y,
+          w: DEFAULT_PANE_W,
+          h: DEFAULT_PANE_H,
+          isFocused: true,
+          position: workbenchTabs.length,
         });
-        tabId = resp.tab.tab_id;
+        tabId = created.tab.tab_id;
+        pane = created.pane;
+        setWorkbenchTabs((prev) => [...prev, created.tab]);
+        setWorkbenchPanes((prev) => [...prev, created.pane]);
+        setPaneAutoLiveDisabled((prev) => ({ ...prev, [created.pane.pane_id]: false }));
+        await bindPaneToEnvironment(created.pane.pane_id, effectiveDefaultEnvId());
       } else {
-        await nativeCall("desktop.updateTab", { tab_id: tabId, url_last: url });
+        await updateTabUrl(tabId, url);
       }
       if (!tabId) return;
 
-      await nativeCall("desktop.setActiveTab", { workspace_id: workspaceId, tab_id: tabId });
+      await setActiveTabRaw(tabId);
 
-      let paneId = workbenchPanes.find((pane) => pane.tab_id === tabId)?.pane_id;
+      let paneId = pane?.pane_id ?? workbenchPanes.find((row) => row.tab_id === tabId)?.pane_id;
       if (!paneId) {
         const centered = centeredPaneWorldPosition();
-        const x = centered.x;
-        const y = centered.y;
-        const resp = await nativeCall<{ ok: boolean; pane: WorkbenchPane }>("desktop.createPane", {
-          workspace_id: workspaceId,
-          tab_id: tabId,
-          x,
-          y,
-          w: DEFAULT_PANE_W,
-          h: DEFAULT_PANE_H,
-          is_focused: true
-        });
-        paneId = resp.pane.pane_id;
-        await bindPaneToEnvironment(paneId, effectiveDefaultEnvId());
+        pane = await createPaneForTab(tabId, centered.x, centered.y);
+        paneId = pane?.pane_id ?? "";
       } else {
-        await nativeCall("desktop.focusPane", { workspace_id: workspaceId, pane_id: paneId });
+        await focusShellPaneCommand(workspaceId, paneId);
       }
 
-      await loadWorkbenchState();
       setActiveSection("Workbench");
       await sleep(120);
       if (paneId) {
-        const pane = { pane_id: paneId, tab_id: tabId } as WorkbenchPane;
-        await attachLive(pane, { url });
+        const targetPane = pane ?? panesRef.current.find((row) => row.pane_id === paneId) ?? null;
+        if (targetPane) {
+          await attachLive(targetPane, { url });
+        }
       }
     } catch (e) {
       setLiveError((e as Error).message);
-    }
-  }
-
-  function sleep(ms: number) {
-    return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-  }
-
-  class OpCancelledError extends Error {
-    constructor() {
-      super("Operation cancelled");
-      this.name = "OpCancelledError";
-    }
-  }
-
-  class OpTimedOutError extends Error {
-    opId: string;
-    lastStatus: OpStatusResponse | null;
-    constructor(opId: string, lastStatus: OpStatusResponse | null, msg?: string) {
-      super(msg || `Operation timed out (op_id=${opId})`);
-      this.name = "OpTimedOutError";
-      this.opId = opId;
-      this.lastStatus = lastStatus;
     }
   }
 
@@ -7314,7 +4483,7 @@ export function App() {
     // Best-effort diagnostics that work even when DevTools is gated.
     let tail: any = null;
     try {
-      tail = await nativeCall<any>("tailLogs", {
+      tail = await getDiagnosticsTailLogs<any>({
         max_lines: 250,
         filter:
           kind === "freeze" ? "Freeze" : kind === "reindex" ? "Reindex" : "OfflineCache"
@@ -7342,24 +4511,12 @@ export function App() {
       shouldAbort?: () => boolean;
     }
   ): Promise<OpStatusResponse> {
-    const timeoutMs = opts?.timeoutMs ?? 30_000;
-    const pollMs = opts?.pollMs ?? 250;
-    const shouldAbort = opts?.shouldAbort;
-    const deadline = Date.now() + timeoutMs;
-    let last: OpStatusResponse | null = null;
-    while (Date.now() < deadline) {
-      if (shouldAbort && shouldAbort()) {
-        throw new OpCancelledError();
-      }
-      const st = await nativeCall<OpStatusResponse>("workspace.getOpStatus", { op_id: opId });
-      last = st;
-      onUpdate(st);
-      if (st.state === "success" || st.state === "failed") {
-        return st;
-      }
-      await sleep(pollMs);
-    }
-    throw new OpTimedOutError(opId, last);
+    return pollWorkspaceOp(
+      opId,
+      onUpdate,
+      (statusOpId) => getWorkspaceOpStatus<OpStatusResponse>(statusOpId),
+      opts
+    );
   }
 
   async function startOfflineCache(
@@ -7388,7 +4545,7 @@ export function App() {
       status: null
     });
     try {
-      const start = await nativeCall<{ ok: boolean; op_id: string }>("offline.cacheNow", {
+      const start = await startRuntimeCache<{ op_id: string }>({
         workspace_id: activeWorkspaceId,
         tab_id: tab.tab_id,
         pane_id: paneId,
@@ -7453,7 +4610,7 @@ export function App() {
     if (!offlineCacheState?.op_id) return;
     offlineCacheRunRef.current++;
     try {
-      await nativeCall("offline.cancel", { op_id: offlineCacheState.op_id });
+      await cancelRuntimeCache(offlineCacheState.op_id);
     } catch {
       // ignore
     }
@@ -7495,8 +4652,7 @@ export function App() {
     setFreezeTimedOut(false);
     setFreezeLastOpId("");
     try {
-      const start = await nativeCall<{ ok: boolean; op_id: string }>(
-        "workspace.freezeNow",
+      const start = await freezeWorkspaceSnapshotCommand<{ op_id: string }>(
         snapshotNote ? { note: snapshotNote } : {}
       );
       setFreezeLastOpId(start.op_id);
@@ -7546,7 +4702,7 @@ export function App() {
 
   async function createPaneSnapshot(pane: WorkbenchPane, note = "") {
     try {
-      const resp = await nativeCall<{ ok: boolean; snapshot_id?: string }>("desktop.createPaneSnapshot", {
+      const resp = await createPaneSnapshotCommand<{ snapshot_id?: string }>({
         pane_id: pane.pane_id,
         note: note || undefined
       });
@@ -7566,16 +4722,14 @@ export function App() {
 
   async function restoreLatestPaneSnapshot(pane: WorkbenchPane) {
     try {
-      const listResp = await nativeCall<{
+      const listResp = await listPaneSnapshots<{
         ok: boolean;
         rows?: Array<{
           snapshot_id?: string;
           created_at_ms?: number;
           updated_at_ms?: number;
         }>;
-      }>("desktop.listPaneSnapshots", {
-        pane_id: pane.pane_id
-      });
+      }>(pane.pane_id);
       const rows = Array.isArray(listResp.rows) ? listResp.rows : [];
       if (!rows.length) {
         setDockNotice("No pane snapshots found for active pane.");
@@ -7591,7 +4745,7 @@ export function App() {
         setDockNotice("No valid pane snapshot id found.");
         return;
       }
-      await nativeCall("desktop.restorePaneSnapshot", {
+      await restorePaneSnapshotCommand({
         pane_id: pane.pane_id,
         snapshot_id: latestId
       });
@@ -7608,7 +4762,7 @@ export function App() {
     setRestoreBusy(true);
     setRestoreError("");
     try {
-      const resp = await nativeCall<any>("workspace.restoreSnapshot", {
+      const resp = await restoreWorkspaceSnapshotCommand<any>({
         snapshot_id: snapshotId
       });
       setRestoreResult(resp);
@@ -7626,10 +4780,10 @@ export function App() {
     setSnapshotLoading(true);
     setSnapshotListError("");
     try {
-      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
-        view_id: "snapshots_all",
-        workspace_id: workspaceRootId
-      });
+        const resp = await queryWorkspaceView<QueryViewResponse>({
+          view_id: "snapshots_all",
+          workspace_id: workspaceRootId
+        });
       const rows = resp.rows ?? [];
       setSnapshotRows(rows);
       let latestId = "";
@@ -7652,7 +4806,7 @@ export function App() {
     if (!snapshotId) return;
     setSnapshotListError("");
     try {
-      await nativeCall("workspace.pinSnapshot", { snapshot_id: snapshotId, pinned });
+      await pinWorkspaceSnapshotCommand(snapshotId, pinned);
       await refreshSnapshots();
     } catch (e) {
       setSnapshotListError((e as Error).message);
@@ -7666,281 +4820,10 @@ export function App() {
     }
     setSnapshotListError("");
     try {
-      await nativeCall("workspace.deleteSnapshot", { snapshot_id: snapshotId });
+      await deleteWorkspaceSnapshotCommand(snapshotId);
       await refreshSnapshots();
     } catch (e) {
       setSnapshotListError((e as Error).message);
-    }
-  }
-
-  async function refreshWorkspaceView(viewId?: string) {
-    const targetViewId = viewId || workspaceViewId;
-    if (!targetViewId) return;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    try {
-      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
-        view_id: targetViewId
-      });
-      setWorkspaceColumns(resp.columns ?? []);
-      setWorkspaceRows(resp.rows ?? []);
-      setWorkspaceNextCursor(resp.next_cursor ?? null);
-      setSelectedRowId("");
-      setSelectedPageId("");
-      setRunDetail(null);
-    } catch (e) {
-      setWorkspaceError((e as Error).message);
-    } finally {
-      setWorkspaceLoading(false);
-    }
-  }
-
-  async function loadMoreWorkspaceRows() {
-    if (!workspaceViewId || !workspaceNextCursor) return;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    try {
-      const resp = await nativeCall<QueryViewResponse>("workspace.queryView", {
-        view_id: workspaceViewId,
-        cursor: workspaceNextCursor
-      });
-      setWorkspaceRows((prev) => [...prev, ...(resp.rows ?? [])]);
-      setWorkspaceNextCursor(resp.next_cursor ?? null);
-    } catch (e) {
-      setWorkspaceError((e as Error).message);
-    } finally {
-      setWorkspaceLoading(false);
-    }
-  }
-
-  async function requestReindex() {
-    const runToken = ++reindexRunRef.current;
-    setWorkspaceError("");
-    setReindexOp(null);
-    setReindexTimedOut(false);
-    setReindexLastOpId("");
-    setReindexBusy(true);
-    try {
-      const start = await nativeCall<{ ok: boolean; op_id: string }>("workspace.reindexLogs", {
-        from_beginning: reindexFromBeginning
-      });
-      setReindexLastOpId(start.op_id);
-      const final = await waitForOp(
-        start.op_id,
-        (st) => {
-          if (reindexRunRef.current === runToken) {
-            setReindexOp(st);
-          }
-        },
-        {
-          timeoutMs: 30_000,
-          pollMs: 250,
-          shouldAbort: () => reindexRunRef.current !== runToken
-        }
-      );
-      if (final.state !== "success") {
-        const msg = final.error || final.message || "Reindex failed";
-        throw new Error(msg);
-      }
-    } catch (e) {
-      if (e instanceof OpTimedOutError) {
-        setReindexTimedOut(true);
-        setWorkspaceError(
-          "Reindex is taking longer than expected. You can keep using the app, retry, or copy diagnostics."
-        );
-      } else if (e instanceof OpCancelledError) {
-        // ignore
-      } else {
-        setWorkspaceError((e as Error).message);
-      }
-    } finally {
-      if (reindexRunRef.current === runToken) {
-        setReindexBusy(false);
-      }
-    }
-  }
-
-  async function reloadPageChildren() {
-    if (!selectedPageId) return;
-    setPageChildrenLoading(true);
-    setPageChildrenError("");
-    try {
-      const resp = await nativeCall<{ ok: boolean; rows: BlockWithProperties[] }>(
-        "workspace.listChildren",
-        { parent_id: selectedPageId }
-      );
-      setPageChildren(resp.rows ?? []);
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    } finally {
-      setPageChildrenLoading(false);
-    }
-  }
-
-  async function savePageTitle() {
-    if (!selectedPageId) return;
-    setPageChildrenError("");
-    try {
-      await nativeCall("workspace.updateBlock", {
-        block_id: selectedPageId,
-        patch: { _title: makeTextProp(pageTitle) }
-      });
-      setWorkspaceRows((prev) =>
-        prev.map((row) =>
-          row.block_id === selectedPageId
-            ? { ...row, values: { ...row.values, _title: pageTitle } }
-            : row
-        )
-      );
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  function updateChildLocal(blockId: string, key: string, value: string) {
-    setPageChildren((prev) =>
-      prev.map((child) => {
-        if (child.block.id !== blockId) return child;
-        return {
-          ...child,
-          properties: { ...child.properties, [key]: makeTextProp(value) }
-        };
-      })
-    );
-  }
-
-  async function saveChildProp(blockId: string, key: string, value: string) {
-    try {
-      await nativeCall("workspace.updateBlock", {
-        block_id: blockId,
-        patch: { [key]: makeTextProp(value) }
-      });
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  async function copyBlockId(blockId: string) {
-    try {
-      await navigator.clipboard.writeText(blockId);
-    } catch {
-    }
-  }
-
-  async function loadSystemBlock(blockId: string) {
-    if (systemBlockDetails[blockId]?.loading || systemBlockDetails[blockId]?.data) {
-      return;
-    }
-    setSystemBlockDetails((prev) => ({
-      ...prev,
-      [blockId]: { loading: true }
-    }));
-    try {
-      const resp = await nativeCall<BlockDetailResponse>("workspace.getBlock", {
-        block_id: blockId
-      });
-      setSystemBlockDetails((prev) => ({
-        ...prev,
-        [blockId]: { loading: false, data: { block: resp.block, properties: resp.properties } }
-      }));
-    } catch (e) {
-      setSystemBlockDetails((prev) => ({
-        ...prev,
-        [blockId]: { loading: false, error: (e as Error).message }
-      }));
-    }
-  }
-
-  async function addChildBlock(type: "paragraph" | "code") {
-    if (!selectedPageId) return;
-    const props: Record<string, PropertyValue> = {};
-    if (type === "paragraph") {
-      props.text = makeTextProp("");
-    } else {
-      props.language = makeTextProp("plaintext");
-      props.code = makeTextProp("");
-    }
-    setPageChildrenError("");
-    try {
-      await nativeCall("workspace.createChildBlock", {
-        parent_id: selectedPageId,
-        type,
-        props,
-        insert_index: pageChildren.length
-      });
-      await reloadPageChildren();
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  async function moveChildBlock(blockId: string, newIndex: number) {
-    if (!selectedPageId) return;
-    setPageChildrenError("");
-    try {
-      await nativeCall("workspace.moveChildBlock", {
-        parent_id: selectedPageId,
-        block_id: blockId,
-        new_index: newIndex
-      });
-      await reloadPageChildren();
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  async function deleteChildBlock(blockId: string) {
-    setPageChildrenError("");
-    try {
-      await nativeCall("workspace.deleteBlock", { block_id: blockId, cascade: true });
-      await reloadPageChildren();
-    } catch (e) {
-      setPageChildrenError((e as Error).message);
-    }
-  }
-
-  async function loadMoreEvents() {
-    if (!selectedRowId || !runDetail?.events_next_cursor) return;
-    setRunDetailLoading(true);
-    setRunDetailError("");
-    try {
-      const resp = await nativeCall<RunDetailResponse>("workspace.getRunDetail", {
-        run_id: selectedRowId,
-        events_limit: 100,
-        events_cursor: runDetail.events_next_cursor
-      });
-      setRunDetail((prev) => {
-        if (!prev) return resp;
-        return {
-          ...prev,
-          events: [...prev.events, ...(resp.events ?? [])],
-          events_next_cursor: resp.events_next_cursor ?? null
-        };
-      });
-    } catch (e) {
-      setRunDetailError((e as Error).message);
-    } finally {
-      setRunDetailLoading(false);
-    }
-  }
-
-  async function loadEventPayload(eventId: string) {
-    setSelectedEventId(eventId);
-    setEventPayloadLoading(true);
-    setEventPayloadError("");
-    try {
-      const resp = await nativeCall<LogEventPayloadResponse>(
-        "workspace.getLogEventPayload",
-        {
-          event_id: eventId
-        }
-      );
-      setEventPayload(resp);
-    } catch (e) {
-      setEventPayload(null);
-      setEventPayloadError((e as Error).message);
-    } finally {
-      setEventPayloadLoading(false);
     }
   }
 
@@ -8104,4 +4987,10 @@ export function App() {
     </div>
   );
 }
+
+
+
+
+
+
 

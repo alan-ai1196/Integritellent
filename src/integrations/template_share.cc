@@ -636,6 +636,94 @@ namespace aw::integrations
       return true;
     }
 
+    void BuildTemplateLayoutProjection(const std::vector<store::DesktopNodeRow> &nodes,
+                                       std::vector<TemplateTab> *tabs,
+                                       std::vector<TemplatePane> *panes)
+    {
+      if (!tabs || !panes)
+      {
+        return;
+      }
+      tabs->clear();
+      panes->clear();
+
+      std::vector<const store::DesktopNodeRow *> pane_nodes;
+      for (const auto &node : nodes)
+      {
+        if (node.node_type == "pane")
+        {
+          pane_nodes.push_back(&node);
+        }
+      }
+
+      std::sort(pane_nodes.begin(), pane_nodes.end(), [](const auto *a, const auto *b)
+                {
+                  if (a->z_index != b->z_index)
+                  {
+                    return a->z_index < b->z_index;
+                  }
+                  return a->node_id < b->node_id;
+                });
+
+      for (const auto *node : pane_nodes)
+      {
+        TemplatePane pane;
+        pane.template_id = node->node_id;
+        pane.tab_id = node->source_tab_id.value_or(node->node_id);
+        pane.x = node->x;
+        pane.y = node->y;
+        pane.w = node->w;
+        pane.h = node->h;
+        pane.z_index = node->z_index;
+        pane.is_focused = node->is_focused;
+        panes->push_back(std::move(pane));
+      }
+
+      std::vector<const store::DesktopNodeRow *> tab_source_nodes = pane_nodes;
+      std::sort(tab_source_nodes.begin(), tab_source_nodes.end(), [](const auto *a, const auto *b)
+                {
+                  const int a_rank = a->state == "open" ? 0 : 1;
+                  const int b_rank = b->state == "open" ? 0 : 1;
+                  if (a_rank != b_rank)
+                  {
+                    return a_rank < b_rank;
+                  }
+                  if (a->z_index != b->z_index)
+                  {
+                    return a->z_index < b->z_index;
+                  }
+                  return a->node_id < b->node_id;
+                });
+
+      std::unordered_set<std::string> seen_tabs;
+      int64_t position = 0;
+      for (const auto *node : tab_source_nodes)
+      {
+        const std::string tab_id = node->source_tab_id.value_or(node->node_id);
+        if (!seen_tabs.insert(tab_id).second)
+        {
+          continue;
+        }
+
+        TemplateTab tab;
+        tab.template_id = tab_id;
+        tab.title = node->title.value_or("");
+        tab.url = node->url.value_or("");
+        tab.color = node->color.value_or("#94a3b8");
+        tab.resume_state = node->resume_state.value_or("unloaded");
+        if (auto scroll = ParseJsonMaybe(node->last_scroll_json); scroll && scroll->is_object())
+        {
+          tab.last_scroll = *scroll;
+        }
+        if (auto artifacts = ParseJsonMaybe(node->offline_artifacts_json); artifacts && artifacts->is_object())
+        {
+          tab.offline_artifacts = *artifacts;
+        }
+        tab.position = position++;
+        tabs->push_back(std::move(tab));
+      }
+    }
+
   } // namespace
 
   TemplateExportResult ExportTemplateSafe(const TemplateExportParams &params)
@@ -665,18 +753,15 @@ namespace aw::integrations
         return result;
       }
 
-      std::vector<store::TabRow> tabs;
-      if (!api.ListTabs(params.workspace_id, &tabs, &err))
+      std::vector<store::DesktopNodeRow> nodes;
+      if (!api.ListDesktopNodes(params.workspace_id, &nodes, &err))
       {
-        result.error = err.empty() ? "failed to list tabs" : err;
+        result.error = err.empty() ? "failed to list desktop nodes" : err;
         return result;
       }
-      std::vector<store::PaneRow> panes;
-      if (!api.ListPanes(params.workspace_id, &panes, &err))
-      {
-        result.error = err.empty() ? "failed to list panes" : err;
-        return result;
-      }
+      std::vector<TemplateTab> tabs;
+      std::vector<TemplatePane> panes;
+      BuildTemplateLayoutProjection(nodes, &tabs, &panes);
       std::vector<store::EnvironmentRow> environments;
       if (!api.ListEnvironments(&environments, &err))
       {
@@ -689,11 +774,6 @@ namespace aw::integrations
         result.error = err.empty() ? "failed to list pane env bindings" : err;
         return result;
       }
-
-      std::sort(tabs.begin(), tabs.end(), [](const store::TabRow &a, const store::TabRow &b)
-                { return a.position < b.position; });
-      std::sort(panes.begin(), panes.end(), [](const store::PaneRow &a, const store::PaneRow &b)
-                { return a.z_index < b.z_index; });
 
       struct SnapshotExportItem
       {
@@ -756,7 +836,7 @@ namespace aw::integrations
       }
       for (const auto &pane : panes)
       {
-        if (!collect_snapshots("pane", pane.pane_id, integrations::kPaneSnapshotRelation))
+        if (!collect_snapshots("pane", pane.template_id, integrations::kPaneSnapshotRelation))
         {
           return result;
         }
@@ -816,19 +896,19 @@ namespace aw::integrations
       for (const auto &tab : tabs)
       {
         json item = json::object();
-        item["tab_id"] = tab.tab_id;
-        item["title_last"] = tab.title_last;
+        item["tab_id"] = tab.template_id;
+        item["title_last"] = tab.title;
         item["color"] = tab.color;
         item["position"] = tab.position;
-        if (params.include_urls && !tab.url_last.empty())
+        if (params.include_urls && !tab.url.empty())
         {
-          item["url_last"] = SanitizeUrl(tab.url_last);
+          item["url_last"] = SanitizeUrl(tab.url);
         }
         if (params.include_scroll)
         {
-          if (auto scroll = ParseJsonMaybe(tab.last_scroll_json))
+          if (tab.last_scroll.has_value())
           {
-            item["last_scroll"] = *scroll;
+            item["last_scroll"] = tab.last_scroll.value();
           }
         }
 
@@ -836,33 +916,31 @@ namespace aw::integrations
         bool screenshot_present = false;
         if (include_offline)
         {
-          if (auto artifacts = ParseJsonMaybe(tab.offline_artifacts_json))
+          if (tab.offline_artifacts.has_value() && tab.offline_artifacts->is_object())
           {
-            if (artifacts->is_object())
+            auto artifacts = tab.offline_artifacts.value();
+            auto mhtml = artifacts.value("mhtml_relpath", "");
+            auto screenshot = artifacts.value("screenshot_relpath", "");
+            if (!params.include_mhtml)
             {
-              auto mhtml = artifacts->value("mhtml_relpath", "");
-              auto screenshot = artifacts->value("screenshot_relpath", "");
-              if (!params.include_mhtml)
-              {
-                (*artifacts)["mhtml_relpath"] = nullptr;
-              }
-              if (!params.include_screenshot)
-              {
-                (*artifacts)["screenshot_relpath"] = nullptr;
-              }
-              if (params.include_mhtml && !mhtml.empty())
-              {
-                mhtml_present = true;
-              }
-              if (params.include_screenshot && !screenshot.empty())
-              {
-                screenshot_present = true;
-              }
-              if ((params.include_mhtml && mhtml_present) ||
-                  (params.include_screenshot && screenshot_present))
-              {
-                item["offline_artifacts"] = *artifacts;
-              }
+              artifacts["mhtml_relpath"] = nullptr;
+            }
+            if (!params.include_screenshot)
+            {
+              artifacts["screenshot_relpath"] = nullptr;
+            }
+            if (params.include_mhtml && !mhtml.empty())
+            {
+              mhtml_present = true;
+            }
+            if (params.include_screenshot && !screenshot.empty())
+            {
+              screenshot_present = true;
+            }
+            if ((params.include_mhtml && mhtml_present) ||
+                (params.include_screenshot && screenshot_present))
+            {
+              item["offline_artifacts"] = std::move(artifacts);
             }
           }
         }
@@ -884,7 +962,7 @@ namespace aw::integrations
       for (const auto &pane : panes)
       {
         json item = json::object();
-        item["pane_id"] = pane.pane_id;
+        item["pane_id"] = pane.template_id;
         item["tab_id"] = pane.tab_id;
         item["x"] = pane.x;
         item["y"] = pane.y;
@@ -895,7 +973,7 @@ namespace aw::integrations
         const auto binding_it = std::find_if(
             pane_env_bindings.begin(), pane_env_bindings.end(),
             [&](const store::PaneEnvBindingRow &row)
-            { return row.pane_id == pane.pane_id; });
+            { return row.pane_id == pane.template_id; });
         if (binding_it != pane_env_bindings.end())
         {
           item["env_id"] = binding_it->env_id;
@@ -1014,23 +1092,11 @@ namespace aw::integrations
         util::EnsureDir(offline_contents_dir);
         for (const auto &tab : tabs)
         {
-          if (!tab.offline_artifacts_json)
+          if (!tab.offline_artifacts.has_value() || !tab.offline_artifacts->is_object())
           {
             continue;
           }
-          json artifacts;
-          try
-          {
-            artifacts = aw::util::ParseJsonStrict(*tab.offline_artifacts_json);
-          }
-          catch (...)
-          {
-            continue;
-          }
-          if (!artifacts.is_object())
-          {
-            continue;
-          }
+          json artifacts = tab.offline_artifacts.value();
           const std::string mhtml_rel = artifacts.value("mhtml_relpath", "");
           const std::string screenshot_rel = artifacts.value("screenshot_relpath", "");
           auto copy_offline = [&](const std::string &rel_utf8)
@@ -1748,27 +1814,12 @@ namespace aw::integrations
           }
           workspace_id = workspace.workspace_id;
 
+          std::unordered_map<std::string, TemplateTab> tab_template_by_id;
           for (const auto &tab : tabs)
           {
-            store::TabRow row;
-            const std::string url = tab.url.empty() ? "" : SanitizeUrl(tab.url);
-            const std::string resume_state =
-                tab.resume_state.empty() ? "unloaded" : tab.resume_state;
-            std::optional<std::string> scroll_json;
-            if (tab.last_scroll.has_value())
-            {
-              scroll_json = aw::util::DumpCanonical(tab.last_scroll.value());
-            }
-            if (!tx.CreateTab(workspace.workspace_id, tab.title, url, tab.color,
-                              resume_state, scroll_json, std::nullopt, &row, &err))
-            {
-              if (result.error.empty())
-              {
-                result.error = err.empty() ? "failed to create tab" : err;
-              }
-              return false;
-            }
-            tab_id_map[tab.template_id] = row.tab_id;
+            tab_template_by_id[tab.template_id] = tab;
+            tab_id_map[tab.template_id] =
+                "tab_" + aw::util::StableHashHex(workspace.workspace_id + ":" + tab.template_id);
           }
 
           for (const auto &pane : panes)
@@ -1778,20 +1829,59 @@ namespace aw::integrations
             {
               continue;
             }
-            store::PaneRow row;
-            if (!tx.CreatePane(workspace.workspace_id, it->second,
-                               pane.x, pane.y, pane.w, pane.h,
-                               pane.z_index, pane.is_focused, &row, &err))
+            const auto tab_it = tab_template_by_id.find(pane.tab_id);
+            if (tab_it == tab_template_by_id.end())
             {
               if (result.error.empty())
               {
-                result.error = err.empty() ? "failed to create pane" : err;
+                result.error = "missing tab projection for pane";
+              }
+              return false;
+            }
+            const auto &tab = tab_it->second;
+            const std::string url = tab.url.empty() ? "" : SanitizeUrl(tab.url);
+            const std::string resume_state =
+                tab.resume_state.empty() ? "unloaded" : tab.resume_state;
+            std::optional<std::string> scroll_json;
+            if (tab.last_scroll.has_value())
+            {
+              scroll_json = aw::util::DumpCanonical(tab.last_scroll.value());
+            }
+            store::DesktopNodeRow row;
+            if (!tx.CreateDesktopNode(workspace.workspace_id,
+                                      "pane",
+                                      "open",
+                                      tab.title.empty() ? std::nullopt
+                                                        : std::optional<std::string>(tab.title),
+                                      url.empty() ? std::nullopt
+                                                  : std::optional<std::string>(url),
+                                      std::nullopt,
+                                      tab.color.empty() ? std::nullopt
+                                                        : std::optional<std::string>(tab.color),
+                                      false,
+                                      std::optional<std::string>(resume_state),
+                                      scroll_json,
+                                      std::nullopt,
+                                      std::nullopt,
+                                      pane.x,
+                                      pane.y,
+                                      pane.w,
+                                      pane.h,
+                                      std::optional<int64_t>(pane.z_index),
+                                      pane.is_focused,
+                                      std::optional<std::string>(it->second),
+                                      &row,
+                                      &err))
+            {
+              if (result.error.empty())
+              {
+                result.error = err.empty() ? "failed to create pane node" : err;
               }
               return false;
             }
             if (!pane.template_id.empty())
             {
-              pane_id_map[pane.template_id] = row.pane_id;
+              pane_id_map[pane.template_id] = row.node_id;
             }
 
             std::string target_env_id;
@@ -1826,7 +1916,7 @@ namespace aw::integrations
             if (!target_env_id.empty())
             {
               store::PaneEnvBindingRow binding;
-              if (!tx.BindPaneToEnvironment(row.pane_id, target_env_id, &binding, &err))
+              if (!tx.BindPaneToEnvironment(row.node_id, target_env_id, &binding, &err))
               {
                 if (result.error.empty())
                 {
@@ -1938,17 +2028,30 @@ namespace aw::integrations
           auto update = api.RunInTransaction([&](store::StoreApi &tx)
                                              {
             std::string err;
-            auto row = tx.GetTab(new_tab_id, &err);
-            if (!row)
+            std::vector<store::DesktopNodeRow> nodes;
+            if (!tx.ListDesktopNodes(workspace_id, &nodes, &err))
             {
               return false;
             }
-            row->resume_state = resume_state;
-            if (artifacts_json)
+            for (auto &node : nodes)
             {
-              row->offline_artifacts_json = artifacts_json;
+              if (node.node_type != "pane")
+              {
+                continue;
+              }
+              const auto node_tab_id = node.source_tab_id.value_or(node.node_id);
+              if (node_tab_id != new_tab_id)
+              {
+                continue;
+              }
+              node.resume_state = resume_state;
+              node.offline_artifacts_json = artifacts_json;
+              if (!tx.UpsertDesktopNodeRow(node, &err))
+              {
+                return false;
+              }
             }
-            return tx.UpsertTabRow(*row, &err);
+            return true;
           },
                                              &update_err);
           if (!update)

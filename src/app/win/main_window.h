@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <windows.h>
@@ -102,6 +103,7 @@ namespace aw
 
     // LiveBrowserHost
     CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
+                                            const std::string &env_id,
                                             const CefRect &bounds,
                                             std::string *error) override;
     void CloseLiveBrowser(CefRefPtr<CefBrowser> browser) override;
@@ -130,11 +132,16 @@ namespace aw
 
     void CreateBrowsers();
     void ResizeBrowsers();
-    void CloseBrowsers();
+    void RequestAppClose();
+    void RequestAllBrowsersClose();
+    void FinalizeHostWindowClose();
+    void MaybeQuitMessageLoop();
     bool TryStartExitCache();
     void InitWorkspaceServices();
     void ProcessExternalCommands();
     void DispatchExternalOpenUrl(const std::string &url);
+    void SendUiEvent(const std::string &event_name, const std::string &payload_json);
+    void NotifyLiveStateChanged(const std::string &pane_id, bool removed = false);
     void PersistExternalOpenUrl(const std::string &url);
     void ActivateWindow();
     CefRefPtr<CefRequestContext> GetOrCreateEnvRequestContext(const std::string &env_id);
@@ -152,12 +159,28 @@ namespace aw
       bool persisted = false;
     };
 
+    enum class CloseState
+    {
+      kRunning,
+      kWaitingForBrowserClose,
+      kHostWindowClosing,
+      kHostWindowDestroyed,
+      kMessageLoopQuit,
+    };
+
+    struct BrowserEntry
+    {
+      BrowserRole role = BrowserRole::kUi;
+      std::string pane_id;
+    };
+
     static constexpr UINT kMsgExternalCommand = WM_APP + 41;
 
     AppStartupConfig config_;
     HWND hwnd_ = nullptr;
-    bool closing_ = false;
-    int browser_count_ = 0;
+    CloseState close_state_ = CloseState::kRunning;
+    bool host_window_destroyed_ = false;
+    std::unordered_map<int, BrowserEntry> browser_entries_;
 
     CefRefPtr<ClientHandler> ui_handler_;
     CefRefPtr<CefBrowser> ui_browser_;

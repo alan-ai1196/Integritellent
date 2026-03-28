@@ -4,6 +4,77 @@ type NativeCallOptions = {
   timeoutMs?: number;
 };
 
+export type NativeAppExitCacheMessage = {
+  type: "app-exit-cache";
+  payload: {
+    tab_id?: string;
+    pane_id?: string;
+  };
+};
+
+export type NativePopupOpenUrlMessage = {
+  type: "popup-open-url";
+  payload: {
+    url?: string;
+    opener_pane_id?: string;
+    disposition?: string;
+    user_gesture?: boolean;
+  };
+};
+
+export type NativeLinkClickOpenUrlMessage = {
+  type: "link-click-open-url";
+  payload: {
+    url?: string;
+    opener_pane_id?: string;
+    anchor_text?: string;
+    source?: string;
+  };
+};
+
+export type NativeExternalOpenUrlMessage = {
+  type: "external-open-url";
+  payload: {
+    url?: string;
+  };
+};
+
+export type NativeLiveStatePayload = {
+  attached?: boolean;
+  pane_id?: string | null;
+  tab_id?: string | null;
+  url?: string | null;
+  title?: string | null;
+  can_back?: boolean;
+  can_forward?: boolean;
+  loading?: boolean;
+  attached_count?: number;
+  attach_generation?: number;
+};
+
+export type NativeLiveStateChangedMessage = {
+  type: "live-state-changed";
+  payload: {
+    pane_id?: string;
+    removed?: boolean;
+    state?: NativeLiveStatePayload;
+  };
+};
+
+export type NativeUnknownUiMessage = {
+  type: string;
+  payload?: unknown;
+};
+
+export type NativeKnownUiMessage =
+  | NativeAppExitCacheMessage
+  | NativePopupOpenUrlMessage
+  | NativeLinkClickOpenUrlMessage
+  | NativeExternalOpenUrlMessage
+  | NativeLiveStateChangedMessage;
+
+export type NativeUiMessage = NativeKnownUiMessage | NativeUnknownUiMessage;
+
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = window.setTimeout(() => {
@@ -38,11 +109,18 @@ export async function nativeCall<T = unknown>(
 
   const paneId: string | undefined = safeParams?.pane_id;
 
-  const isLive = typeof method === "string" && method.startsWith("live.");
+  const isLive =
+    method === "runtime.attachPane" ||
+    method === "runtime.setPaneBounds" ||
+    method === "runtime.detachPane" ||
+    method === "runtime.navigatePane" ||
+    method === "runtime.goBack" ||
+    method === "runtime.goForward" ||
+    method === "runtime.reloadPane" ||
+    method === "runtime.stopPane" ||
+    method === "runtime.restoreScroll";
   const isLifecycle =
-    method === "desktop.deletePane" ||
-    method === "desktop.deleteTab" ||
-    method === "desktop.focusPane";
+    method === "shell.panes.focus";
 
   if (isLive && paneId && blockPanes?.has(paneId)) {
     if (trace && (!tracePane || tracePane === paneId)) {
@@ -69,4 +147,13 @@ export async function nativeCall<T = unknown>(
     timeoutMs,
     method
   );
+}
+
+export function subscribeNativeMessages(
+  listener: (message: NativeUiMessage) => void
+): () => void {
+  if (!window.nativeBridge?.subscribe) {
+    return () => { };
+  }
+  return window.nativeBridge.subscribe(listener);
 }

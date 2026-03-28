@@ -18,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -27,7 +28,19 @@
 #include <utility>
 #include <vector>
 
+#include "app/cef/native_bridge_injection.h"
+#include "app/cef/agent_audit_config_command.h"
+#include "app/cef/event_stream_query.h"
+#include "app/cef/agent_replay_command.h"
+#include "app/cef/capability_registry_query.h"
+#include "app/cef/ipc_capability_handler.h"
+#include "app/cef/message_names.h"
+#include "app/cef/plugin_registry_query.h"
 #include "app/cef/scheme_handler.h"
+#include "contracts/action_envelope.h"
+#include "contracts/discovery_report.h"
+#include "contracts/envelope.h"
+#include "policy/policy_decision.h"
 #include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
 #include "app/operation_manager.h"
@@ -50,8 +63,10 @@
 #include "include/cef_file_util.h"
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"
+#include "include/cef_process_message.h"
 #include "include/cef_stream.h"
 #include "include/cef_task.h"
+#include "include/cef_v8.h"
 #include "include/cef_version.h"
 #include "include/cef_zip_reader.h"
 #include "nlohmann/json.hpp"
@@ -73,6 +88,8 @@
 
 namespace aw::runner
 {
+
+  constexpr UINT kRunnerFinalizeCloseMessage = WM_APP + 0x241;
 
   class LambdaTask final : public CefTask
   {
@@ -165,34 +182,45 @@ namespace aw::runner
     return std::nullopt;
   }
 
+#define AW_RUNNER_SELFHECK_FLAGS(X)                                                              \
+  X(workspace_selfcheck, L"--workspace-selfcheck", "--workspace-selfcheck")                      \
+  X(node_migration_selfcheck, L"--node-migration-selfcheck", "--node-migration-selfcheck")       \
+  X(desktop_camera_selfcheck, L"--desktop-camera-selfcheck", "--desktop-camera-selfcheck")       \
+  X(desktop_perf_selfcheck, L"--desktop-perf-selfcheck", "--desktop-perf-selfcheck")             \
+  X(icon_state_selfcheck, L"--icon-state-selfcheck", "--icon-state-selfcheck")                   \
+  X(dock_selfcheck, L"--dock-selfcheck", "--dock-selfcheck")                                     \
+  X(sidebar_absent_selfcheck, L"--sidebar-absent-selfcheck", "--sidebar-absent-selfcheck")       \
+  X(newtab_default_selfcheck, L"--newtab-default-selfcheck", "--newtab-default-selfcheck")       \
+  X(empty_workspace_auto_newtab_selfcheck,                                                       \
+    L"--empty-workspace-auto-newtab-selfcheck",                                                  \
+    "--empty-workspace-auto-newtab-selfcheck")                                                   \
+  X(graph_link_spawn_selfcheck, L"--graph-link-spawn-selfcheck", "--graph-link-spawn-selfcheck") \
+  X(env_isolation_selfcheck, L"--env-isolation-selfcheck", "--env-isolation-selfcheck")          \
+  X(storage_gc_selfcheck, L"--storage-gc-selfcheck", "--storage-gc-selfcheck")                   \
+  X(snapshot_selfcheck, L"--snapshot-selfcheck", "--snapshot-selfcheck")                         \
+  X(share_selfcheck, L"--share-selfcheck", "--share-selfcheck")                                  \
+  X(indexer_selfcheck, L"--indexer-selfcheck", "--indexer-selfcheck")                            \
+  X(ui_ops_selfcheck, L"--ui-ops-selfcheck", "--ui-ops-selfcheck")                               \
+  X(ui_freeze_selfcheck, L"--ui-freeze-selfcheck", "--ui-freeze-selfcheck")                      \
+  X(native_lifecycle_selfcheck, L"--native-lifecycle-selfcheck", "--native-lifecycle-selfcheck") \
+  X(livepane_selfcheck, L"--livepane-selfcheck", "--livepane-selfcheck")                         \
+  X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")             \
+  X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
+  X(capability_registry_selfcheck, L"--capability-registry-selfcheck", "--capability-registry-selfcheck") \
+  X(policy_decision_selfcheck, L"--policy-decision-selfcheck", "--policy-decision-selfcheck")    \
+  X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
+  X(world_state_selfcheck, L"--world-state-selfcheck", "--world-state-selfcheck")                \
+  X(world_events_selfcheck, L"--world-events-selfcheck", "--world-events-selfcheck")             \
+  X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                               \
+  X(single_instance_selfcheck, L"--single-instance-selfcheck", "--single-instance-selfcheck")
+
   struct Args
   {
     bool verify_pages = false;
     bool verify_indexer_daemon = false;
-    bool workspace_selfcheck = false;
-    bool node_migration_selfcheck = false;
-    bool desktop_camera_selfcheck = false;
-    bool desktop_perf_selfcheck = false;
-    bool icon_state_selfcheck = false;
-    bool dock_selfcheck = false;
-    bool sidebar_absent_selfcheck = false;
-    bool newtab_default_selfcheck = false;
-    bool empty_workspace_auto_newtab_selfcheck = false;
-    bool graph_link_spawn_selfcheck = false;
-    bool env_isolation_selfcheck = false;
-    bool storage_gc_selfcheck = false;
-    bool snapshot_selfcheck = false;
-    bool share_selfcheck = false;
-    bool indexer_selfcheck = false;
-    bool ui_ops_selfcheck = false;
-    bool ui_freeze_selfcheck = false;
-    bool native_lifecycle_selfcheck = false;
-    bool livepane_selfcheck = false;
-    bool quick_resume_selfcheck = false;
-    bool plugin_selfcheck = false;
-    bool agent_audit_selfcheck = false;
-    bool collab_selfcheck = false;
-    bool single_instance_selfcheck = false;
+#define AW_RUNNER_DECLARE_SELFHECK_BOOL(field, wide_option, usage_option) bool field = false;
+    AW_RUNNER_SELFHECK_FLAGS(AW_RUNNER_DECLARE_SELFHECK_BOOL)
+#undef AW_RUNNER_DECLARE_SELFHECK_BOOL
     bool workspace_repair = false;
     std::optional<std::wstring> repair_mode;
     std::optional<std::filesystem::path> export_workspace;
@@ -204,6 +232,51 @@ namespace aw::runner
     bool ok = true;
     std::string error;
   };
+
+  struct SelfcheckFlagSpec
+  {
+    std::wstring_view wide_option;
+    const char *usage_option = nullptr;
+    bool Args::*member = nullptr;
+  };
+
+  constexpr SelfcheckFlagSpec kSelfcheckFlagSpecs[] = {
+#define AW_RUNNER_SELFHECK_SPEC(field, wide_option, usage_option) {wide_option, usage_option, &Args::field},
+      AW_RUNNER_SELFHECK_FLAGS(AW_RUNNER_SELFHECK_SPEC)
+#undef AW_RUNNER_SELFHECK_SPEC
+  };
+
+  bool HasSelectedSelfcheck(const Args &args)
+  {
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      if (args.*(spec.member))
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  size_t CountSelectedSelfchecks(const Args &args)
+  {
+    size_t count = 0;
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      if (args.*(spec.member))
+      {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  bool HasNonSelfcheckCommandSelected(const Args &args)
+  {
+    return args.verify_pages || args.verify_indexer_daemon || args.workspace_repair ||
+           args.export_workspace.has_value() || args.import_workspace.has_value() ||
+           args.index_actions;
+  }
 
   Args ParseArgs(int argc, wchar_t *argv[])
   {
@@ -229,129 +302,21 @@ namespace aw::runner
         continue;
       }
 
-      if (a == L"--workspace-selfcheck")
+      bool matched_selfcheck = false;
+      for (const auto &spec : kSelfcheckFlagSpecs)
       {
-        out.workspace_selfcheck = true;
-        continue;
+        if (a == spec.wide_option)
+        {
+          out.*(spec.member) = true;
+          matched_selfcheck = true;
+          break;
+        }
       }
-      if (a == L"--node-migration-selfcheck")
+      if (matched_selfcheck)
       {
-        out.node_migration_selfcheck = true;
-        continue;
-      }
-      if (a == L"--desktop-camera-selfcheck")
-      {
-        out.desktop_camera_selfcheck = true;
-        continue;
-      }
-      if (a == L"--desktop-perf-selfcheck")
-      {
-        out.desktop_perf_selfcheck = true;
-        continue;
-      }
-      if (a == L"--icon-state-selfcheck")
-      {
-        out.icon_state_selfcheck = true;
-        continue;
-      }
-      if (a == L"--dock-selfcheck")
-      {
-        out.dock_selfcheck = true;
-        continue;
-      }
-      if (a == L"--sidebar-absent-selfcheck")
-      {
-        out.sidebar_absent_selfcheck = true;
-        continue;
-      }
-      if (a == L"--newtab-default-selfcheck")
-      {
-        out.newtab_default_selfcheck = true;
-        continue;
-      }
-      if (a == L"--empty-workspace-auto-newtab-selfcheck")
-      {
-        out.empty_workspace_auto_newtab_selfcheck = true;
-        continue;
-      }
-      if (a == L"--graph-link-spawn-selfcheck")
-      {
-        out.graph_link_spawn_selfcheck = true;
-        continue;
-      }
-      if (a == L"--env-isolation-selfcheck")
-      {
-        out.env_isolation_selfcheck = true;
-        continue;
-      }
-      if (a == L"--storage-gc-selfcheck")
-      {
-        out.storage_gc_selfcheck = true;
-        continue;
-      }
-      if (a == L"--snapshot-selfcheck")
-      {
-        out.snapshot_selfcheck = true;
-        continue;
-      }
-      if (a == L"--share-selfcheck")
-      {
-        out.share_selfcheck = true;
         continue;
       }
 
-      if (a == L"--indexer-selfcheck")
-      {
-        out.indexer_selfcheck = true;
-        continue;
-      }
-
-      if (a == L"--ui-ops-selfcheck")
-      {
-        out.ui_ops_selfcheck = true;
-        continue;
-      }
-
-      if (a == L"--ui-freeze-selfcheck")
-      {
-        out.ui_freeze_selfcheck = true;
-        continue;
-      }
-      if (a == L"--native-lifecycle-selfcheck")
-      {
-        out.native_lifecycle_selfcheck = true;
-        continue;
-      }
-      if (a == L"--livepane-selfcheck")
-      {
-        out.livepane_selfcheck = true;
-        continue;
-      }
-      if (a == L"--quick-resume-selfcheck")
-      {
-        out.quick_resume_selfcheck = true;
-        continue;
-      }
-      if (a == L"--plugin-selfcheck")
-      {
-        out.plugin_selfcheck = true;
-        continue;
-      }
-      if (a == L"--agent-audit-selfcheck")
-      {
-        out.agent_audit_selfcheck = true;
-        continue;
-      }
-      if (a == L"--collab-selfcheck")
-      {
-        out.collab_selfcheck = true;
-        continue;
-      }
-      if (a == L"--single-instance-selfcheck")
-      {
-        out.single_instance_selfcheck = true;
-        continue;
-      }
       if (a == L"--workspace-repair")
       {
         out.workspace_repair = true;
@@ -428,7 +393,6 @@ namespace aw::runner
         out.out_dir = std::filesystem::path(*v);
         continue;
       }
-
     }
     return out;
   }
@@ -438,36 +402,18 @@ namespace aw::runner
     printf("Usage:\n");
     printf("  IntegritellentRunner.exe --verify-pages\n");
     printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
-    printf("  IntegritellentRunner.exe --workspace-selfcheck\n");
-    printf("  IntegritellentRunner.exe --node-migration-selfcheck\n");
-    printf("  IntegritellentRunner.exe --desktop-camera-selfcheck\n");
-    printf("  IntegritellentRunner.exe --desktop-perf-selfcheck\n");
-    printf("  IntegritellentRunner.exe --icon-state-selfcheck\n");
-    printf("  IntegritellentRunner.exe --dock-selfcheck\n");
-    printf("  IntegritellentRunner.exe --sidebar-absent-selfcheck\n");
-    printf("  IntegritellentRunner.exe --newtab-default-selfcheck\n");
-    printf("  IntegritellentRunner.exe --empty-workspace-auto-newtab-selfcheck\n");
-    printf("  IntegritellentRunner.exe --graph-link-spawn-selfcheck\n");
-    printf("  IntegritellentRunner.exe --env-isolation-selfcheck\n");
-    printf("  IntegritellentRunner.exe --storage-gc-selfcheck\n");
-    printf("  IntegritellentRunner.exe --snapshot-selfcheck\n");
-    printf("  IntegritellentRunner.exe --share-selfcheck\n");
-    printf("  IntegritellentRunner.exe --indexer-selfcheck\n");
-    printf("  IntegritellentRunner.exe --ui-ops-selfcheck\n");
-    printf("  IntegritellentRunner.exe --ui-freeze-selfcheck\n");
-    printf("  IntegritellentRunner.exe --native-lifecycle-selfcheck\n");
-    printf("  IntegritellentRunner.exe --livepane-selfcheck\n");
-    printf("  IntegritellentRunner.exe --quick-resume-selfcheck\n");
-    printf("  IntegritellentRunner.exe --plugin-selfcheck\n");
-    printf("  IntegritellentRunner.exe --agent-audit-selfcheck\n");
-    printf("  IntegritellentRunner.exe --collab-selfcheck\n");
-    printf("  IntegritellentRunner.exe --single-instance-selfcheck\n");
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      printf("  IntegritellentRunner.exe %s\n", spec.usage_option);
+    }
     printf("  IntegritellentRunner.exe --workspace-repair "
            "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
     printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
     printf("  IntegritellentRunner.exe --import-workspace=DIR\n");
     printf("  IntegritellentRunner.exe --index-actions --actions-path=PATH --source=ID\n");
   }
+
+#undef AW_RUNNER_SELFHECK_FLAGS
 
   struct ScopedSqlite
   {
@@ -1356,6 +1302,92 @@ namespace aw::runner
     return true;
   }
 
+  std::optional<std::wstring> ReadCrtEnvVar(const std::wstring &name)
+  {
+    wchar_t *value = nullptr;
+    size_t value_len = 0;
+    if (_wdupenv_s(&value, &value_len, name.c_str()) != 0 || !value)
+    {
+      return std::nullopt;
+    }
+
+    std::wstring result(value, value_len > 0 ? value_len - 1 : 0);
+    free(value);
+    return result;
+  }
+
+  bool PrepareSelfcheckRunRoot(const std::string &selfcheck_name,
+                               std::filesystem::path *base,
+                               std::string *error)
+  {
+    if (!base)
+    {
+      if (error)
+        *error = "selfcheck base output is null";
+      return false;
+    }
+
+    const auto run_id = selfcheck_name + "_" + std::to_string(GetCurrentProcessId()) +
+                        "_" + std::to_string(NowUnixMs());
+    *base = std::filesystem::temp_directory_path() / run_id;
+
+    try
+    {
+      aw::util::EnsureDir(*base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    return true;
+  }
+
+  bool ConfigureRunnerCefSettings(CefSettings *settings,
+                                  const std::filesystem::path &cache_dir,
+                                  std::string *error)
+  {
+    if (!settings)
+    {
+      if (error)
+        *error = "cef settings is null";
+      return false;
+    }
+
+    settings->no_sandbox = 1;
+    settings->windowless_rendering_enabled = 0;
+    settings->command_line_args_disabled = 0;
+    settings->multi_threaded_message_loop = 0;
+
+    try
+    {
+      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
+      CefString(&settings->resources_dir_path) = exe_dir.wstring();
+      const auto locales_dir = exe_dir / "locales";
+      if (std::filesystem::exists(locales_dir))
+      {
+        CefString(&settings->locales_dir_path) = locales_dir.wstring();
+      }
+      aw::util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    catch (...)
+    {
+      if (error)
+        *error = "failed to configure CEF settings";
+      return false;
+    }
+
+    CefString(&settings->cache_path) = cache_dir.wstring();
+    return true;
+  }
+
   struct ScopedEnvVar
   {
     std::wstring name;
@@ -1364,13 +1396,12 @@ namespace aw::runner
 
     ScopedEnvVar(std::wstring n, std::wstring value) : name(std::move(n))
     {
-      // NOTE: util::runtime_paths reads APPDATA via _wgetenv (CRT env). Setting only
+      // NOTE: util::runtime_paths reads APPDATA via the CRT environment. Setting only
       // the Win32 environment block is not sufficient; we must update the CRT env.
-      const wchar_t *existing = _wgetenv(name.c_str());
-      if (existing && wcslen(existing) > 0)
+      if (auto existing = ReadCrtEnvVar(name); existing && !existing->empty())
       {
         had_old = true;
-        old_value = existing;
+        old_value = std::move(*existing);
       }
 
       _wputenv_s(name.c_str(), value.c_str());
@@ -2173,8 +2204,99 @@ namespace aw::runner
     return payload;
   }
 
-  nlohmann::json BuildPaneSelfcheckPayload(const aw::store::PaneRow &pane,
-                                           const aw::store::TabRow &tab)
+  struct SelfcheckPaneProjection
+  {
+    std::string tab_id;
+    std::string workspace_id;
+    std::string title_last;
+    std::string url_last;
+    std::string color;
+    std::string resume_state = "unloaded";
+    std::optional<std::string> last_scroll_json;
+    std::optional<std::string> offline_artifacts_json;
+    aw::store::DesktopNodeRow pane;
+  };
+
+  std::string NewSelfcheckTabId(const std::string &workspace_id,
+                                const std::string &seed)
+  {
+    static std::atomic<uint64_t> g_selfcheck_tab_seq{1};
+    return "tab_" + aw::util::StableHashHex(
+                        workspace_id + ":" + seed + ":" +
+                        std::to_string(g_selfcheck_tab_seq.fetch_add(1)));
+  }
+
+  bool CreateSelfcheckPaneProjection(aw::store::StoreApi &api,
+                                     const std::string &workspace_id,
+                                     const std::string &seed,
+                                     const std::string &title,
+                                     const std::string &url,
+                                     const std::string &color,
+                                     const std::string &resume_state,
+                                     const std::optional<std::string> &last_scroll_json,
+                                     const std::optional<std::string> &offline_artifacts_json,
+                                     double x,
+                                     double y,
+                                     double w,
+                                     double h,
+                                     std::optional<int64_t> z_index,
+                                     bool is_focused,
+                                     SelfcheckPaneProjection *out,
+                                     std::string *error,
+                                     const std::optional<std::string> &tab_id_override = std::nullopt)
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "selfcheck pane projection output is null";
+      }
+      return false;
+    }
+
+    SelfcheckPaneProjection projection;
+    projection.tab_id = tab_id_override.value_or(NewSelfcheckTabId(workspace_id, seed));
+    projection.workspace_id = workspace_id;
+    projection.title_last = title;
+    projection.url_last = url;
+    projection.color = color;
+    projection.resume_state = resume_state.empty() ? "unloaded" : resume_state;
+    projection.last_scroll_json = last_scroll_json;
+    projection.offline_artifacts_json = offline_artifacts_json;
+
+    if (!api.CreateDesktopNode(workspace_id,
+                               "pane",
+                               "open",
+                               title.empty() ? std::nullopt
+                                             : std::optional<std::string>(title),
+                               url.empty() ? std::nullopt
+                                           : std::optional<std::string>(url),
+                               std::nullopt,
+                               color.empty() ? std::nullopt
+                                             : std::optional<std::string>(color),
+                               false,
+                               std::optional<std::string>(projection.resume_state),
+                               last_scroll_json,
+                               offline_artifacts_json,
+                               std::nullopt,
+                               x,
+                               y,
+                               w,
+                               h,
+                               z_index,
+                               is_focused,
+                               std::optional<std::string>(projection.tab_id),
+                               &projection.pane,
+                               error))
+    {
+      return false;
+    }
+
+    *out = std::move(projection);
+    return true;
+  }
+
+  nlohmann::json BuildPaneSelfcheckPayload(const SelfcheckPaneProjection &projection)
   {
     nlohmann::json payload;
     payload["snapshot_version"] = "0.2";
@@ -2182,27 +2304,28 @@ namespace aw::runner
     payload["kind"] = "manual";
     payload["reason"] = "manual_freeze";
     payload["scope"] = "pane";
-    payload["scope_id"] = pane.pane_id;
+    payload["scope_id"] = projection.pane.node_id;
     payload["pane"] = nlohmann::json{
-        {"pane_id", pane.pane_id},
-        {"workspace_id", pane.workspace_id},
-        {"tab_id", pane.tab_id},
-        {"x", pane.x},
-        {"y", pane.y},
-        {"w", pane.w},
-        {"h", pane.h},
-        {"z_index", pane.z_index},
-        {"is_focused", pane.is_focused}};
+        {"pane_id", projection.pane.node_id},
+        {"workspace_id", projection.workspace_id},
+        {"tab_id", projection.tab_id},
+        {"x", projection.pane.x},
+        {"y", projection.pane.y},
+        {"w", projection.pane.w},
+        {"h", projection.pane.h},
+        {"z_index", projection.pane.z_index},
+        {"is_focused", projection.pane.is_focused}};
     payload["tab"] = nlohmann::json{
-        {"tab_id", tab.tab_id},
-        {"title_last", tab.title_last},
-        {"url_last", tab.url_last},
-        {"color", tab.color},
-        {"resume_state", tab.resume_state},
-        {"last_scroll", tab.last_scroll_json ? aw::util::ParseJsonStrict(*tab.last_scroll_json)
-                                             : nlohmann::json::object()},
-        {"offline_artifacts", tab.offline_artifacts_json
-                                  ? aw::util::ParseJsonStrict(*tab.offline_artifacts_json)
+        {"tab_id", projection.tab_id},
+        {"title_last", projection.title_last},
+        {"url_last", projection.url_last},
+        {"color", projection.color},
+        {"resume_state", projection.resume_state},
+        {"last_scroll", projection.last_scroll_json
+                            ? aw::util::ParseJsonStrict(*projection.last_scroll_json)
+                            : nlohmann::json::object()},
+        {"offline_artifacts", projection.offline_artifacts_json
+                                  ? aw::util::ParseJsonStrict(*projection.offline_artifacts_json)
                                   : nlohmann::json::object()}};
     return payload;
   }
@@ -2909,16 +3032,25 @@ namespace aw::runner
                                &pane_workspace, &err)) {
         fail(err.empty() ? "CreateWorkspace pane selfcheck failed" : err);
       }
-      aw::store::TabRow pane_tab;
-      if (!api.CreateTab(pane_workspace.workspace_id, "Pane Snapshot Tab",
-                         "https://example.com/pane-snapshot", "#0ea5e9",
-                         "unloaded", std::nullopt, std::nullopt, &pane_tab, &err)) {
-        fail(err.empty() ? "CreateTab pane selfcheck failed" : err);
-      }
-      aw::store::PaneRow pane_row;
-      if (!api.CreatePane(pane_workspace.workspace_id, pane_tab.tab_id, 64.0, 88.0, 900.0, 620.0,
-                          std::nullopt, true, &pane_row, &err)) {
-        fail(err.empty() ? "CreatePane pane selfcheck failed" : err);
+      SelfcheckPaneProjection pane_projection;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         pane_workspace.workspace_id,
+                                         "pane_snapshot_selfcheck",
+                                         "Pane Snapshot Tab",
+                                         "https://example.com/pane-snapshot",
+                                         "#0ea5e9",
+                                         "unloaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         64.0,
+                                         88.0,
+                                         900.0,
+                                         620.0,
+                                         std::nullopt,
+                                         true,
+                                         &pane_projection,
+                                         &err)) {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection pane selfcheck failed" : err);
       }
 
       aw::integrations::SnapshotCreateParams pane_snapshot_params;
@@ -2927,8 +3059,8 @@ namespace aw::runner
       pane_snapshot_params.reason = "manual_freeze";
       pane_snapshot_params.note = "pane-selfcheck";
       pane_snapshot_params.scope = "pane";
-      pane_snapshot_params.scope_id = pane_row.pane_id;
-      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane_row, pane_tab);
+      pane_snapshot_params.scope_id = pane_projection.pane.node_id;
+      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane_projection);
       aw::integrations::SnapshotRecord pane_snapshot_record;
       if (!aw::integrations::CreateSnapshotBlock(api, pane_snapshot_params,
                                                  &pane_snapshot_record, &err)) {
@@ -2937,7 +3069,7 @@ namespace aw::runner
       selfcheck_pane_snapshot_id = pane_snapshot_record.snapshot_id;
 
       std::vector<aw::store::RelationRow> pane_rels;
-      if (!api.ListRelationsFrom(pane_row.pane_id,
+      if (!api.ListRelationsFrom(pane_projection.pane.node_id,
                                  aw::integrations::kPaneSnapshotRelation,
                                  &pane_rels, &err)) {
         fail(err.empty() ? "ListRelationsFrom pane snapshot failed" : err);
@@ -2964,7 +3096,7 @@ namespace aw::runner
       if (pane_scope != "pane") {
         fail("pane snapshot _scope mismatch");
       }
-      if (pane_scope_id != pane_row.pane_id) {
+      if (pane_scope_id != pane_projection.pane.node_id) {
         fail("pane snapshot _scope_id mismatch");
       }
 
@@ -2986,12 +3118,12 @@ namespace aw::runner
       if (pane_payload.value("scope", "") != "pane") {
         fail("pane snapshot payload scope mismatch");
       }
-      if (pane_payload.value("scope_id", "") != pane_row.pane_id) {
+      if (pane_payload.value("scope_id", "") != pane_projection.pane.node_id) {
         fail("pane snapshot payload scope_id mismatch");
       }
       const auto pane_payload_tab = pane_payload.value("tab", nlohmann::json::object());
       if (!pane_payload_tab.is_object() ||
-          pane_payload_tab.value("tab_id", "") != pane_tab.tab_id) {
+          pane_payload_tab.value("tab_id", "") != pane_projection.tab_id) {
         fail("pane snapshot payload tab mismatch");
       }
 
@@ -3655,7 +3787,7 @@ namespace aw::runner
                          std::string *report,
                          std::string *error)
   {
-    ShareSelfcheckOutput out;
+    ShareSelfcheckOutput result;
     struct CheckItem
     {
       std::string name;
@@ -3810,34 +3942,47 @@ namespace aw::runner
       scroll["ts_utc"] = NowIsoUtcForLog();
       const std::string scroll_json = aw::util::DumpCanonical(scroll);
 
-      aw::store::TabRow tab1;
-      if (!api.CreateTab(workspace.workspace_id, "Selfcheck A",
-                         "https://example.com/path?query=1#hash",
-                         "#f97316", "offline_ready",
-                         scroll_json, std::nullopt, &tab1, &err))
+      SelfcheckPaneProjection pane1;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         workspace.workspace_id,
+                                         "share_selfcheck_a",
+                                         "Selfcheck A",
+                                         "https://example.com/path?query=1#hash",
+                                         "#f97316",
+                                         "offline_ready",
+                                         std::optional<std::string>(scroll_json),
+                                         std::nullopt,
+                                         40,
+                                         40,
+                                         420,
+                                         280,
+                                         1,
+                                         true,
+                                         &pane1,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab A failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection A failed" : err);
       }
-      aw::store::TabRow tab2;
-      if (!api.CreateTab(workspace.workspace_id, "Selfcheck B",
-                         "https://example.org/second?x=1#y",
-                         "#38bdf8", "unloaded",
-                         std::nullopt, std::nullopt, &tab2, &err))
+      SelfcheckPaneProjection pane2;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         workspace.workspace_id,
+                                         "share_selfcheck_b",
+                                         "Selfcheck B",
+                                         "https://example.org/second?x=1#y",
+                                         "#38bdf8",
+                                         "unloaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         520,
+                                         120,
+                                         420,
+                                         280,
+                                         2,
+                                         false,
+                                         &pane2,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab B failed" : err);
-      }
-
-      aw::store::PaneRow pane1;
-      if (!api.CreatePane(workspace.workspace_id, tab1.tab_id,
-                          40, 40, 420, 280, 1, true, &pane1, &err))
-      {
-        fail(err.empty() ? "CreatePane A failed" : err);
-      }
-      aw::store::PaneRow pane2;
-      if (!api.CreatePane(workspace.workspace_id, tab2.tab_id,
-                          520, 120, 420, 280, 2, false, &pane2, &err))
-      {
-        fail(err.empty() ? "CreatePane B failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection B failed" : err);
       }
 
       expected_tabs = 2;
@@ -3845,18 +3990,18 @@ namespace aw::runner
 
       const auto offline_dir = aw::util::GetWorkspaceOfflineDir(workspace.workspace_id);
       aw::util::EnsureDir(offline_dir);
-      const auto mhtml_path = offline_dir / (tab1.tab_id + ".mhtml");
-      const auto png_path = offline_dir / (tab1.tab_id + ".png");
+      const auto mhtml_path = offline_dir / (pane1.tab_id + ".mhtml");
+      const auto png_path = offline_dir / (pane1.tab_id + ".png");
       std::string write_err;
       if (!ShareWriteTextFile(mhtml_path, "<html><body>Selfcheck</body></html>", &write_err))
       {
         fail(write_err);
       }
       {
-        std::ofstream out(png_path, std::ios::binary | std::ios::trunc);
+        std::ofstream png_out(png_path, std::ios::binary | std::ios::trunc);
         const unsigned char header[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
-        out.write(reinterpret_cast<const char *>(header), sizeof(header));
-        if (!out)
+        png_out.write(reinterpret_cast<const char *>(header), sizeof(header));
+        if (!png_out)
         {
           fail("failed to write screenshot file");
         }
@@ -3866,23 +4011,25 @@ namespace aw::runner
       const int64_t size_bytes = size_ec ? 0 : static_cast<int64_t>(mhtml_size);
 
       nlohmann::json artifacts = nlohmann::json::object();
-      artifacts["mhtml_relpath"] = std::string("offline/") + tab1.tab_id + ".mhtml";
-      artifacts["screenshot_relpath"] = std::string("offline/") + tab1.tab_id + ".png";
+      artifacts["mhtml_relpath"] = std::string("offline/") + pane1.tab_id + ".mhtml";
+      artifacts["screenshot_relpath"] = std::string("offline/") + pane1.tab_id + ".png";
       artifacts["artifact_ts_utc"] = NowIsoUtcForLog();
       artifacts["size_bytes"] = size_bytes;
       artifacts["digest"] = "";
 
-      auto tab1_row = api.GetTab(tab1.tab_id, &err);
-      if (!tab1_row)
+      auto pane1_node = api.GetDesktopNode(pane1.pane.node_id, &err);
+      if (!pane1_node)
       {
-        fail(err.empty() ? "GetTab failed" : err);
+        fail(err.empty() ? "GetDesktopNode failed" : err);
       }
-      tab1_row->resume_state = "offline_ready";
-      tab1_row->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
-      if (!api.UpsertTabRow(*tab1_row, &err))
+      pane1_node->resume_state = "offline_ready";
+      pane1_node->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+      if (!api.UpsertDesktopNodeRow(*pane1_node, &err))
       {
-        fail(err.empty() ? "UpsertTabRow failed" : err);
+        fail(err.empty() ? "UpsertDesktopNodeRow failed" : err);
       }
+      pane1.resume_state = "offline_ready";
+      pane1.offline_artifacts_json = pane1_node->offline_artifacts_json;
 
       aw::integrations::SnapshotCreateParams workspace_snapshot_params;
       workspace_snapshot_params.title = "Share Workspace Snapshot";
@@ -3904,8 +4051,8 @@ namespace aw::runner
       pane_snapshot_params.kind = "manual";
       pane_snapshot_params.reason = "manual_freeze";
       pane_snapshot_params.scope = "pane";
-      pane_snapshot_params.scope_id = pane1.pane_id;
-      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane1, tab1);
+      pane_snapshot_params.scope_id = pane1.pane.node_id;
+      pane_snapshot_params.payload = BuildPaneSelfcheckPayload(pane1);
       aw::integrations::SnapshotRecord pane_snapshot_record;
       if (!aw::integrations::CreateSnapshotBlock(api, pane_snapshot_params,
                                                  &pane_snapshot_record, &err))
@@ -4142,21 +4289,26 @@ namespace aw::runner
       record_check("import_workspace_exists", imported_ws.has_value(),
                    imported_ws ? "" : err);
 
-      std::vector<aw::store::TabRow> import_tabs;
-      if (!import_api.ListTabs(imported_workspace_id, &import_tabs, &err))
+      std::vector<aw::store::DesktopNodeRow> import_nodes;
+      if (!import_api.ListDesktopNodes(imported_workspace_id, &import_nodes, &err))
       {
-        fail(err.empty() ? "ListTabs failed" : err);
+        fail(err.empty() ? "ListDesktopNodes failed" : err);
       }
-      record_check("import_tab_count", import_tabs.size() == expected_tabs,
-                   "count=" + std::to_string(import_tabs.size()));
-
-      std::vector<aw::store::PaneRow> import_panes;
-      if (!import_api.ListPanes(imported_workspace_id, &import_panes, &err))
+      std::unordered_set<std::string> import_tab_ids;
+      size_t import_pane_count = 0;
+      for (const auto &node : import_nodes)
       {
-        fail(err.empty() ? "ListPanes failed" : err);
+        if (node.node_type != "pane")
+        {
+          continue;
+        }
+        import_pane_count += 1;
+        import_tab_ids.insert(node.source_tab_id.value_or(node.node_id));
       }
-      record_check("import_pane_count", import_panes.size() == expected_panes,
-                   "count=" + std::to_string(import_panes.size()));
+      record_check("import_tab_count", import_tab_ids.size() == expected_tabs,
+                   "count=" + std::to_string(import_tab_ids.size()));
+      record_check("import_pane_count", import_pane_count == expected_panes,
+                   "count=" + std::to_string(import_pane_count));
 
       std::vector<aw::store::RelationRow> imported_workspace_snapshot_rels;
       if (!import_api.ListRelationsFrom(aw::integrations::kWorkspaceRootBlockId,
@@ -4170,10 +4322,14 @@ namespace aw::runner
                    "count=" + std::to_string(imported_workspace_snapshot_rels.size()));
 
       size_t imported_pane_snapshot_rel_count = 0;
-      for (const auto &pane : import_panes)
+      for (const auto &pane : import_nodes)
       {
+        if (pane.node_type != "pane")
+        {
+          continue;
+        }
         std::vector<aw::store::RelationRow> pane_rels;
-        if (!import_api.ListRelationsFrom(pane.pane_id,
+        if (!import_api.ListRelationsFrom(pane.node_id,
                                           aw::integrations::kPaneSnapshotRelation,
                                           &pane_rels, &err))
         {
@@ -4223,9 +4379,13 @@ namespace aw::runner
 
       bool import_urls_ok = true;
       std::string import_bad_url;
-      for (const auto &tab : import_tabs)
+      for (const auto &node : import_nodes)
       {
-        if (!tab.url_last.empty() && ShareFindUrlWithQueryHash(tab.url_last, &import_bad_url))
+        if (node.node_type != "pane" || !node.url || node.url->empty())
+        {
+          continue;
+        }
+        if (ShareFindUrlWithQueryHash(*node.url, &import_bad_url))
         {
           import_urls_ok = false;
           break;
@@ -4238,16 +4398,16 @@ namespace aw::runner
       std::string offline_detail;
       const auto import_workspace_root =
           import_appdata_dir / "workspaces" / imported_workspace_id;
-      for (const auto &tab : import_tabs)
+      for (const auto &node : import_nodes)
       {
-        if (!tab.offline_artifacts_json)
+        if (node.node_type != "pane" || !node.offline_artifacts_json)
         {
           continue;
         }
         nlohmann::json parsed;
         try
         {
-          parsed = aw::util::ParseJsonStrict(*tab.offline_artifacts_json);
+          parsed = aw::util::ParseJsonStrict(*node.offline_artifacts_json);
         }
         catch (...)
         {
@@ -4263,11 +4423,11 @@ namespace aw::runner
           continue;
         }
         std::error_code file_ec;
-        const auto mhtml_path = import_workspace_root / aw::util::Utf8ToPath(mhtml_rel);
-        if (std::filesystem::exists(mhtml_path, file_ec) && !file_ec)
+        const auto imported_mhtml_path = import_workspace_root / aw::util::Utf8ToPath(mhtml_rel);
+        if (std::filesystem::exists(imported_mhtml_path, file_ec) && !file_ec)
         {
           offline_found = true;
-          offline_detail = mhtml_path.string();
+          offline_detail = imported_mhtml_path.string();
           break;
         }
       }
@@ -4333,17 +4493,17 @@ namespace aw::runner
                    workspaces_after_overwrite.size() == workspaces_after_copy.size(),
                    "count=" + std::to_string(workspaces_after_overwrite.size()));
 
-      out.ok = true;
+      result.ok = true;
     }
     catch (const std::exception &e)
     {
-      out.ok = false;
-      out.error = e.what();
+      result.ok = false;
+      result.error = e.what();
     }
 
     report_lines.clear();
     report_lines.push_back(std::string("share_selfcheck=") +
-                           (out.ok ? "PASS" : "FAIL"));
+                           (result.ok ? "PASS" : "FAIL"));
     if (!export_root.empty())
     {
       report_lines.push_back("export_dir=" + export_root.string());
@@ -4366,9 +4526,9 @@ namespace aw::runner
       }
       report_lines.push_back(line);
     }
-    if (!out.ok && !out.error.empty())
+    if (!result.ok && !result.error.empty())
     {
-      report_lines.push_back("error=" + out.error);
+      report_lines.push_back("error=" + result.error);
     }
     {
       std::string combined;
@@ -4378,23 +4538,23 @@ namespace aw::runner
           combined.append("\n");
         combined.append(report_lines[i]);
       }
-      out.report = combined;
+      result.report = combined;
     }
     if (report)
     {
-      *report = out.report;
+      *report = result.report;
     }
-    if (!out.ok && error)
+    if (!result.ok && error)
     {
-      *error = out.error;
+      *error = result.error;
     }
-    if (!out.report.empty() && !export_root.empty())
+    if (!result.report.empty() && !export_root.empty())
     {
       std::string write_err;
-      ShareWriteTextFile(export_root / "share_selfcheck_report.txt", out.report, &write_err);
-      ShareWriteTextFile(export_root / "share_selfcheck.txt", out.report, &write_err);
+      ShareWriteTextFile(export_root / "share_selfcheck_report.txt", result.report, &write_err);
+      ShareWriteTextFile(export_root / "share_selfcheck.txt", result.report, &write_err);
     }
-    return out.ok;
+    return result.ok;
   }
 
   bool RunPluginSelfcheck(const std::optional<std::filesystem::path> &out_dir,
@@ -4435,6 +4595,21 @@ namespace aw::runner
       {
         fail(err.empty() ? "LoadPluginManifests failed" : err);
       }
+      aw::engine::runtime::CommandRegistry command_registry;
+      if (!aw::integrations::LoadCommandRegistry(&command_registry, &err))
+      {
+        fail(err.empty() ? "LoadCommandRegistry failed" : err);
+      }
+      aw::engine::runtime::ContextActionRegistry context_action_registry;
+      if (!aw::integrations::LoadContextActionRegistry(&context_action_registry, &err))
+      {
+        fail(err.empty() ? "LoadContextActionRegistry failed" : err);
+      }
+      aw::engine::runtime::SettingsRegistry settings_registry;
+      if (!aw::integrations::LoadSettingsRegistry(&settings_registry, &err))
+      {
+        fail(err.empty() ? "LoadSettingsRegistry failed" : err);
+      }
       if (manifests.empty())
       {
         fail("no plugin manifests loaded");
@@ -4465,18 +4640,350 @@ namespace aw::runner
       {
         fail("sample plugin panes missing");
       }
-      if (sample->context_menu.empty())
+      const auto toolbar_actions =
+          std::count_if(sample->context_actions.begin(), sample->context_actions.end(),
+                        [](const aw::integrations::ContextActionDescriptor &action)
+                        { return action.surface == "toolbar"; });
+      const auto pane_context_actions =
+          std::count_if(sample->context_actions.begin(), sample->context_actions.end(),
+                        [](const aw::integrations::ContextActionDescriptor &action)
+                        { return action.surface == "pane_context"; });
+      if (pane_context_actions == 0)
       {
-        fail("sample plugin context menu missing");
+        fail("sample plugin pane_context actions missing");
       }
-      if (sample->toolbar.empty())
+      if (toolbar_actions == 0)
       {
-        fail("sample plugin toolbar entries missing");
+        fail("sample plugin toolbar actions missing");
+      }
+      if (sample->capabilities.empty())
+      {
+        fail("sample plugin capabilities missing");
+      }
+      const auto &sample_capability = sample->capabilities.front();
+      if (sample_capability.provider_kind != "plugin" ||
+          sample_capability.provider_id != sample->plugin_id)
+      {
+        fail("sample capability provider normalization mismatch");
+      }
+      if (sample_capability.display_name.empty())
+      {
+        fail("sample capability display_name missing");
+      }
+      if (sample_capability.audit_level.empty())
+      {
+        fail("sample capability audit_level missing");
+      }
+      if (!aw::engine::contracts::ValidateCapabilityStorageProfile(sample_capability.storage_profile, &err))
+      {
+        fail(err.empty() ? "sample capability storage_profile invalid" : err);
+      }
+      if (!sample_capability.source_manifest_ref || sample_capability.source_manifest_ref->empty())
+      {
+        fail("sample capability source_manifest_ref missing");
       }
       lines.push_back("sample_commands=" + std::to_string(sample->commands.size()));
       lines.push_back("sample_panes=" + std::to_string(sample->panes.size()));
-      lines.push_back("sample_context_menu=" + std::to_string(sample->context_menu.size()));
-      lines.push_back("sample_toolbar=" + std::to_string(sample->toolbar.size()));
+      lines.push_back("sample_context_actions=" + std::to_string(sample->context_actions.size()));
+      lines.push_back("sample_toolbar_actions=" + std::to_string(toolbar_actions));
+      lines.push_back("sample_capabilities=" + std::to_string(sample->capabilities.size()));
+      lines.push_back("sample_capability_provider_kind=" + sample_capability.provider_kind);
+      lines.push_back("sample_capability_audit_level=" + sample_capability.audit_level);
+      lines.push_back("sample_capability_storage_persistence=" + sample_capability.storage_profile.persistence_mode);
+
+      const auto &sample_command = sample->commands.front();
+      if (sample_command.plugin_id != sample->plugin_id ||
+          sample_command.command_kind.empty() ||
+          sample_command.target_ref.empty())
+      {
+        fail("sample command normalization mismatch");
+      }
+      const auto &sample_action = sample->context_actions.front();
+      if (sample_action.plugin_id != sample->plugin_id ||
+          sample_action.audit_level.empty())
+      {
+        fail("sample context action normalization mismatch");
+      }
+      if (sample->settings.plugin_id != sample->plugin_id ||
+          sample->settings.settings_id.empty() ||
+          sample->settings.audit_level_write.empty())
+      {
+        fail("sample settings normalization mismatch");
+      }
+      const auto sample_command_registry = command_registry.Find(sample->plugin_id, sample_command.command_id);
+      if (!sample_command_registry || sample_command_registry->command_kind != sample_command.command_kind)
+      {
+        fail("sample command registry lookup mismatch");
+      }
+      const auto sample_action_registry = context_action_registry.Find(sample->plugin_id, sample_action.action_id);
+      if (!sample_action_registry || sample_action_registry->surface != sample_action.surface)
+      {
+        fail("sample context action registry lookup mismatch");
+      }
+      const auto sample_settings_registry = settings_registry.Find(sample->plugin_id);
+      if (!sample_settings_registry || sample_settings_registry->settings_id != sample->settings.settings_id)
+      {
+        fail("sample settings registry lookup mismatch");
+      }
+      lines.push_back("sample_command_kind=" + sample_command.command_kind);
+      lines.push_back("sample_context_action_surface=" + sample_action.surface);
+      lines.push_back("sample_settings_audit_write=" + sample->settings.audit_level_write);
+      lines.push_back("command_registry_lookup=ok");
+      lines.push_back("context_action_registry_lookup=ok");
+      lines.push_back("settings_registry_lookup=ok");
+
+      const auto remote_command_decision = aw::engine::policy::EvaluatePolicyDecision(
+          aw::engine::policy::MakePolicySubjectDescriptor(sample_command),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "remote_user",
+              .actor_grants = std::vector<std::string>{},
+              .policy_refs_used = {"policy.plugin_registry.remote"},
+          });
+      const auto remote_context_action_decision = aw::engine::policy::EvaluatePolicyDecision(
+          aw::engine::policy::MakePolicySubjectDescriptor(sample_action),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "remote_user",
+              .actor_grants = std::vector<std::string>{},
+              .policy_refs_used = {"policy.plugin_registry.remote"},
+          });
+      const auto remote_capability_decision = aw::engine::policy::EvaluatePolicyDecision(
+          sample_capability,
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "remote_user",
+              .actor_grants = std::vector<std::string>{},
+              .policy_refs_used = {"policy.plugin_registry.remote"},
+          });
+      const auto remote_settings_read_decision = aw::engine::policy::EvaluatePolicyDecision(
+          aw::engine::policy::MakePolicySubjectDescriptor(sample->settings, "settings_read", "plugin"),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "remote_user",
+              .actor_grants = std::vector<std::string>{},
+              .policy_refs_used = {"policy.plugin_registry.remote"},
+          });
+      if (remote_command_decision.allow || remote_context_action_decision.allow ||
+          remote_capability_decision.allow || remote_settings_read_decision.allow)
+      {
+        fail("remote plugin discovery policy should hide sample plugin surfaces");
+      }
+      lines.push_back("remote_command_visibility=hidden");
+      lines.push_back("remote_context_action_visibility=hidden");
+      lines.push_back("remote_capability_visibility=hidden");
+      lines.push_back("remote_settings_read_visibility=hidden");
+
+      nlohmann::json registry_settings = nlohmann::json::object();
+      auto ensure_plugin_settings_values =
+          [](nlohmann::json *settings,
+             const aw::integrations::PluginManifest &manifest,
+             bool *changed)
+      {
+        if (!settings || !settings->is_object())
+        {
+          return aw::integrations::BuildPluginDefaultSettings(manifest);
+        }
+        auto &root = *settings;
+        if (!root.contains("plugin_settings") || !root.at("plugin_settings").is_object())
+        {
+          root["plugin_settings"] = nlohmann::json::object();
+          if (changed)
+          {
+            *changed = true;
+          }
+        }
+        auto &plugins = root["plugin_settings"];
+        if (!plugins.contains(manifest.plugin_id) || !plugins.at(manifest.plugin_id).is_object())
+        {
+          plugins[manifest.plugin_id] = nlohmann::json::object();
+          if (changed)
+          {
+            *changed = true;
+          }
+        }
+        auto &entry = plugins[manifest.plugin_id];
+        nlohmann::json current_values = nlohmann::json::object();
+        if (entry.contains("values") && entry.at("values").is_object())
+        {
+          current_values = entry.at("values");
+        }
+        const auto normalized =
+            aw::integrations::NormalizePluginSettings(manifest, current_values);
+        const int schema_version =
+            std::max(1, entry.value("schema_version", manifest.settings.schema_version));
+        if (schema_version != manifest.settings.schema_version ||
+            current_values != normalized ||
+            !entry.contains("values") ||
+            !entry.at("values").is_object())
+        {
+          entry["schema_version"] = manifest.settings.schema_version;
+          entry["values"] = normalized;
+          if (changed)
+          {
+            *changed = true;
+          }
+        }
+        return entry.value("values", nlohmann::json::object());
+      };
+
+      aw::PluginRegistryQueryDeps plugin_registry_query_deps;
+      plugin_registry_query_deps.load_ui_settings =
+          [&registry_settings](bool *normalized_changed)
+      {
+        if (normalized_changed)
+        {
+          *normalized_changed = false;
+        }
+        return registry_settings;
+      };
+      plugin_registry_query_deps.write_ui_settings =
+          [&registry_settings](const nlohmann::json &settings, std::string * /*write_error*/)
+      {
+        registry_settings = settings;
+        return true;
+      };
+      plugin_registry_query_deps.ensure_plugin_settings_values = ensure_plugin_settings_values;
+
+      aw::CapabilityHandlerDeps projection_deps;
+      projection_deps.load_ui_settings = plugin_registry_query_deps.load_ui_settings;
+      projection_deps.write_ui_settings = plugin_registry_query_deps.write_ui_settings;
+      projection_deps.ensure_plugin_settings_values =
+          plugin_registry_query_deps.ensure_plugin_settings_values;
+
+      auto parse_registry_payload = [&](const aw::IpcResponse &response)
+      {
+        if (!response.ok)
+        {
+          fail(response.error.empty() ? "plugin registry response failed" : response.error);
+        }
+        return aw::util::ParseJsonStrict(response.payload);
+      };
+      auto find_plugin_row = [&](nlohmann::json *payload) -> nlohmann::json *
+      {
+        if (!payload || !payload->contains("items") || !payload->at("items").is_array())
+        {
+          return nullptr;
+        }
+        for (auto &row : (*payload)["items"])
+        {
+          if (row.is_object() && row.value("plugin_id", std::string()) == sample->plugin_id)
+          {
+            return &row;
+          }
+        }
+        return nullptr;
+      };
+      auto validate_warning_codes_unique = [&](const nlohmann::json &report_json,
+                                               const std::string &label)
+      {
+        const auto warnings = report_json.value("warnings", nlohmann::json::array());
+        std::unordered_set<std::string> warning_codes;
+        for (const auto &warning : warnings)
+        {
+          if (!warning.is_object())
+          {
+            fail(label + " warnings must be objects");
+          }
+          const auto code = warning.value("code", std::string());
+          if (code.empty() || !warning_codes.insert(code).second)
+          {
+            fail(label + " warning codes must be unique");
+          }
+        }
+      };
+
+      const auto local_plugin_registry_response =
+          aw::BuildPluginRegistryDiscoveryResponse(
+              nlohmann::json{{"actor", "local_user"}},
+              plugin_registry_query_deps,
+              projection_deps);
+      auto local_plugin_registry_payload = parse_registry_payload(local_plugin_registry_response);
+      auto *local_plugin_row = find_plugin_row(&local_plugin_registry_payload);
+      if (!local_plugin_row)
+      {
+        fail("local plugin registry projection missing sample plugin row");
+      }
+      const auto local_plugin_registry_report =
+          local_plugin_registry_payload.value("report", nlohmann::json::object());
+      aw::engine::contracts::DiscoveryReport local_plugin_registry_report_parsed;
+      if (!aw::engine::contracts::ParseDiscoveryReport(
+              local_plugin_registry_report,
+              &local_plugin_registry_report_parsed,
+              &err))
+      {
+        fail(err.empty() ? "failed to parse local plugin discovery report" : err);
+      }
+      validate_warning_codes_unique(local_plugin_registry_report, "local plugin discovery");
+      if (local_plugin_row->value("commands", nlohmann::json::array()).size() != sample->commands.size() ||
+          local_plugin_row->value("context_actions", nlohmann::json::array()).size() != sample->context_actions.size() ||
+          local_plugin_row->value("capabilities", nlohmann::json::array()).size() != sample->capabilities.size() ||
+          local_plugin_row->value("settings_values", nlohmann::json::object()).empty())
+      {
+        fail("local plugin registry projection should retain visible sample plugin surfaces");
+      }
+      if (!local_plugin_registry_report.is_object() ||
+          local_plugin_registry_report.value("subject_kind", std::string()) != "plugin" ||
+          local_plugin_registry_report.value("returned_count", 0) !=
+              static_cast<int>(local_plugin_registry_payload.at("items").size()) ||
+          local_plugin_registry_report.value("visible_count", 0) !=
+              static_cast<int>(local_plugin_registry_payload.at("items").size()) ||
+          local_plugin_registry_report.value("hidden_count", 0) != 0 ||
+          local_plugin_registry_report.value("policy_filtered_count", 0) != 0 ||
+          local_plugin_registry_report.at("subject_specific").value("permission_blocked_count", 0) != 0)
+      {
+        fail("local plugin discovery report should reflect visible sample plugin surfaces");
+      }
+      lines.push_back("plugin_registry_local_discovery_report=ok");
+
+      const auto remote_plugin_registry_response =
+          aw::BuildPluginRegistryDiscoveryResponse(
+              nlohmann::json{{"actor", "remote_user"}, {"actor_grants", nlohmann::json::array()}},
+              plugin_registry_query_deps,
+              projection_deps);
+      auto remote_plugin_registry_payload = parse_registry_payload(remote_plugin_registry_response);
+      auto *remote_plugin_row = find_plugin_row(&remote_plugin_registry_payload);
+      if (!remote_plugin_row)
+      {
+        fail("remote plugin registry projection missing sample plugin row");
+      }
+      const auto remote_plugin_registry_report =
+          remote_plugin_registry_payload.value("report", nlohmann::json::object());
+      aw::engine::contracts::DiscoveryReport remote_plugin_registry_report_parsed;
+      if (!aw::engine::contracts::ParseDiscoveryReport(
+              remote_plugin_registry_report,
+              &remote_plugin_registry_report_parsed,
+              &err))
+      {
+        fail(err.empty() ? "failed to parse remote plugin discovery report" : err);
+      }
+      validate_warning_codes_unique(remote_plugin_registry_report, "remote plugin discovery");
+      if (!remote_plugin_row->value("commands", nlohmann::json::array()).empty())
+      {
+        fail("remote plugin registry projection should hide sample commands");
+      }
+      if (!remote_plugin_row->value("context_actions", nlohmann::json::array()).empty())
+      {
+        fail("remote plugin registry projection should hide sample context actions");
+      }
+      if (!remote_plugin_row->value("capabilities", nlohmann::json::array()).empty())
+      {
+        fail("remote plugin registry projection should hide sample capabilities");
+      }
+      if (!remote_plugin_row->value("settings_values", nlohmann::json::object()).empty())
+      {
+        fail("remote plugin registry projection should hide sample settings values");
+      }
+      if (!remote_plugin_registry_report.is_object() ||
+          remote_plugin_registry_report.value("subject_kind", std::string()) != "plugin" ||
+          remote_plugin_registry_report.value("returned_count", 0) !=
+              static_cast<int>(remote_plugin_registry_payload.at("items").size()) ||
+          remote_plugin_registry_report.value("visible_count", 0) !=
+              static_cast<int>(remote_plugin_registry_payload.at("items").size()) ||
+          remote_plugin_registry_report.value("hidden_count", 0) != 0 ||
+          remote_plugin_registry_report.at("subject_specific").value("permission_blocked_count", 0) <
+              static_cast<int>(sample->commands.size() + sample->context_actions.size() +
+                               sample->capabilities.size() + 1))
+      {
+        fail("remote plugin discovery report should capture hidden sample plugin surfaces");
+      }
+      lines.push_back("plugin_registry_remote_discovery_report=ok");
 
       const auto defaults = aw::integrations::BuildPluginDefaultSettings(*sample);
       if (!defaults.is_object())
@@ -4508,7 +5015,7 @@ namespace aw::runner
       const auto settings_path = aw::util::GetAppDataDir() / "ui_settings.json";
       nlohmann::json ui_settings = nlohmann::json::object();
       ui_settings["plugin_settings"][sample->plugin_id] = nlohmann::json{
-          {"schema_version", sample->settings_schema.version},
+          {"schema_version", sample->settings.schema_version},
           {"values", normalized},
       };
       std::string io_err;
@@ -4543,11 +5050,12 @@ namespace aw::runner
       }
 
       lines.push_back("settings_schema_version=" +
-                      std::to_string(sample->settings_schema.version));
+                      std::to_string(sample->settings.schema_version));
       lines.push_back("settings_normalized_welcome=" +
                       normalized.value("welcome_text", std::string()));
       lines.push_back(std::string("settings_normalized_show_in_toolbar=") +
                       (normalized.value("show_in_toolbar", false) ? "true" : "false"));
+      lines.push_back("sample_capability_id=" + sample->capabilities.front().capability_id);
 
       ok = true;
     }
@@ -4581,6 +5089,709 @@ namespace aw::runner
         aw::util::EnsureDir(*out_dir);
         std::string write_err;
         ShareWriteTextFile(*out_dir / "plugin_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunCapabilityRegistrySelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                      std::string *report,
+                                      std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &msg)
+    {
+      throw std::runtime_error(msg);
+    };
+
+    bool ok = false;
+    try
+    {
+      std::vector<aw::integrations::PluginManifest> manifests;
+      std::string manifest_err;
+      if (!aw::integrations::LoadPluginManifests(&manifests, &manifest_err))
+      {
+        fail(manifest_err.empty() ? "LoadPluginManifests failed" : manifest_err);
+      }
+
+      aw::engine::runtime::CapabilityRegistry registry;
+      std::string registry_err;
+      if (!aw::integrations::LoadCapabilityRegistry(&registry, &registry_err))
+      {
+        fail(registry_err.empty() ? "LoadCapabilityRegistry failed" : registry_err);
+      }
+
+      const auto builtin_count = aw::engine::runtime::BuiltinCapabilityDescriptors().size();
+      auto markdown_anchor = [](std::string heading)
+      {
+        std::string slug;
+        bool last_was_dash = false;
+        for (unsigned char ch : heading)
+        {
+          if (std::isalnum(ch) != 0)
+          {
+            slug.push_back(static_cast<char>(std::tolower(ch)));
+            last_was_dash = false;
+            continue;
+          }
+          if (std::isspace(ch) != 0 || ch == '-')
+          {
+            if (!slug.empty() && !last_was_dash)
+            {
+              slug.push_back('-');
+              last_was_dash = true;
+            }
+          }
+        }
+        while (!slug.empty() && slug.back() == '-')
+        {
+          slug.pop_back();
+        }
+        return slug;
+      };
+      auto validate_markdown_ref = [&](const std::string &ref,
+                                       const std::string &field_name,
+                                       const std::string &capability_id)
+      {
+        if (ref.empty())
+        {
+          fail(capability_id + " missing " + field_name);
+        }
+        const auto hash = ref.find('#');
+        const auto file_part = ref.substr(0, hash);
+        const auto anchor_part = hash == std::string::npos ? std::string() : ref.substr(hash + 1);
+        if (file_part.empty())
+        {
+          fail(capability_id + " has empty " + field_name + " file ref");
+        }
+        const auto file_path = std::filesystem::current_path() / aw::util::Utf8ToPath(file_part);
+        if (!std::filesystem::exists(file_path))
+        {
+          fail(capability_id + " has missing " + field_name + " file: " + file_part);
+        }
+        if (anchor_part.empty())
+        {
+          return;
+        }
+        const auto bytes = aw::util::ReadFileBytes(file_path);
+        if (!bytes)
+        {
+          fail(capability_id + " failed to read " + field_name + " file: " + file_part);
+        }
+        std::string text(bytes->begin(), bytes->end());
+        std::istringstream stream(text);
+        std::string line;
+        while (std::getline(stream, line))
+        {
+          size_t i = 0;
+          while (i < line.size() && line[i] == '#')
+          {
+            ++i;
+          }
+          if (i == 0 || i >= line.size() || line[i] != ' ')
+          {
+            continue;
+          }
+          const auto heading = line.substr(i + 1);
+          if (markdown_anchor(heading) == anchor_part)
+          {
+            return;
+          }
+        }
+        fail(capability_id + " has unresolved " + field_name + " anchor: " + ref);
+      };
+      size_t plugin_capability_count = 0;
+      for (const auto &manifest : manifests)
+      {
+        plugin_capability_count += manifest.capabilities.size();
+      }
+      if (registry.size() != builtin_count + plugin_capability_count)
+      {
+        fail("capability registry size mismatch");
+      }
+
+      const auto builtin_query = registry.Find("builtin.workspace.query");
+      const auto builtin_event_stream = registry.Find("builtin.event.stream.query");
+      const auto builtin_ui_settings_query = registry.Find("builtin.ui.settings.query");
+      const auto builtin_storage_governance_query = registry.Find("builtin.storage.governance.query");
+      const auto builtin_storage_gc_run = registry.Find("builtin.storage.gc.run");
+      const auto builtin_ui_settings = registry.Find("builtin.ui.settings.update");
+      const auto builtin_agent_state = registry.Find("builtin.agent.state.query");
+      const auto builtin_agent_action = registry.Find("builtin.agent.action.apply");
+      const auto builtin_agent_replay = registry.Find("builtin.agent.actions.replay");
+      const auto builtin_agent_audit_config = registry.Find("builtin.agent.audit.configure");
+      const auto builtin_collab_host = registry.Find("builtin.collab.session.host.start");
+      const auto builtin_collab_discover = registry.Find("builtin.collab.peer.discover.query");
+      const auto builtin_collab_state = registry.Find("builtin.collab.session.state.query");
+      const auto builtin_collab_pair = registry.Find("builtin.collab.session.pair");
+      const auto builtin_collab_policy = registry.Find("builtin.collab.session.policy.set");
+      const auto builtin_collab_env_access = registry.Find("builtin.collab.env.access.request");
+      const auto builtin_collab_event_push = registry.Find("builtin.collab.event.push");
+      const auto builtin_plugin_registry = registry.Find("builtin.plugin.registry.query");
+      const auto builtin_plugin_command = registry.Find("builtin.plugin.command.invoke");
+      const auto builtin_plugin_context_action = registry.Find("builtin.plugin.context_action.invoke");
+      const auto builtin_plugin_settings = registry.Find("builtin.plugin.settings.update");
+      const auto builtin_snapshot = registry.Find("builtin.workspace.snapshot.create");
+      const auto sample_capability = registry.Find("com.integritellent.sample.query");
+      if (!builtin_query || !builtin_event_stream || !builtin_ui_settings_query || !builtin_storage_governance_query ||
+            !builtin_storage_gc_run ||
+            !builtin_ui_settings || !builtin_agent_state ||
+              !builtin_agent_action || !builtin_agent_replay || !builtin_agent_audit_config ||
+            !builtin_collab_discover || !builtin_collab_state || !builtin_collab_host || !builtin_collab_pair ||
+            !builtin_collab_policy || !builtin_collab_env_access || !builtin_collab_event_push ||
+            !builtin_plugin_registry || !builtin_plugin_command || !builtin_plugin_context_action || !builtin_plugin_settings ||
+            !builtin_snapshot || !sample_capability)
+      {
+        fail("expected capability descriptors missing from registry");
+      }
+      for (const auto &descriptor : aw::engine::runtime::BuiltinCapabilityDescriptors())
+      {
+        if (descriptor.provider_kind != "builtin")
+        {
+          fail(descriptor.capability_id + " provider_kind must be builtin");
+        }
+        if (descriptor.display_name.empty())
+        {
+          fail(descriptor.capability_id + " missing display_name");
+        }
+        if (descriptor.audit_level.empty())
+        {
+          fail(descriptor.capability_id + " missing audit_level");
+        }
+        if (!aw::engine::contracts::ValidateCapabilityStorageProfile(descriptor.storage_profile, &registry_err))
+        {
+          fail(descriptor.capability_id + " invalid storage_profile: " + registry_err);
+        }
+        if (!descriptor.source_builtin_metadata_ref || descriptor.source_builtin_metadata_ref->empty())
+        {
+          fail(descriptor.capability_id + " missing source_builtin_metadata_ref");
+        }
+        validate_markdown_ref(descriptor.documentation_ref, "documentation_ref", descriptor.capability_id);
+        validate_markdown_ref(descriptor.examples_ref, "examples_ref", descriptor.capability_id);
+      }
+
+      size_t remote_visible_count = 0;
+      size_t remote_hidden_count = 0;
+      for (const auto &descriptor : registry.List())
+      {
+        const auto remote_decision = aw::engine::policy::EvaluatePolicyDecision(
+            descriptor,
+            aw::engine::policy::PolicyRuntimeContext{
+                .actor = "remote_user",
+                .actor_grants = std::vector<std::string>{},
+                .policy_refs_used = {"policy.discovery.remote"},
+            });
+        if (remote_decision.allow)
+        {
+          ++remote_visible_count;
+        }
+        else
+        {
+          ++remote_hidden_count;
+        }
+      }
+      if (remote_hidden_count == 0)
+      {
+        fail("capability discovery should hide at least one descriptor for remote_user");
+      }
+
+      size_t local_visible_count = 0;
+      for (const auto &descriptor : registry.List())
+      {
+        const auto local_decision = aw::engine::policy::EvaluatePolicyDecision(
+            descriptor,
+            aw::engine::policy::PolicyRuntimeContext{
+                .actor = "local_user",
+                .policy_refs_used = {"policy.discovery.local"},
+            });
+        if (!local_decision.allow)
+        {
+          fail("local_user capability discovery unexpectedly denied " + descriptor.capability_id);
+        }
+        ++local_visible_count;
+      }
+      if (local_visible_count != registry.size())
+      {
+        fail("local_user capability discovery should see the full descriptor set");
+      }
+
+      aw::CapabilityHandlerDeps capability_query_deps;
+      capability_query_deps.load_ui_settings = [](bool *normalized_changed)
+      {
+        if (normalized_changed)
+        {
+          *normalized_changed = false;
+        }
+        return nlohmann::json::object();
+      };
+
+      const auto local_registry_query_response =
+          aw::BuildCapabilityRegistryListResponse(
+              nlohmann::json{{"actor", "local_user"}},
+              capability_query_deps);
+      if (!local_registry_query_response.ok)
+      {
+        fail(local_registry_query_response.error.empty()
+                 ? "BuildCapabilityRegistryListResponse local_user failed"
+                 : local_registry_query_response.error);
+      }
+      const auto local_registry_query_payload =
+          aw::util::ParseJsonStrict(local_registry_query_response.payload);
+      const auto local_registry_query_report =
+          local_registry_query_payload.value("report", nlohmann::json::object());
+      std::string discovery_report_err;
+      aw::engine::contracts::DiscoveryReport local_registry_report_parsed;
+      if (!aw::engine::contracts::ParseDiscoveryReport(
+              local_registry_query_report,
+              &local_registry_report_parsed,
+              &discovery_report_err))
+      {
+        fail(discovery_report_err.empty() ? "failed to parse local capability discovery report"
+                                          : discovery_report_err);
+      }
+      const auto local_registry_query_warnings =
+          local_registry_query_report.value("warnings", nlohmann::json::array());
+      std::unordered_set<std::string> local_warning_codes;
+      for (const auto &warning : local_registry_query_warnings)
+      {
+        if (!warning.is_object())
+        {
+          fail("local capability discovery warnings must be objects");
+        }
+        const auto code = warning.value("code", std::string());
+        if (code.empty() || !local_warning_codes.insert(code).second)
+        {
+          fail("local capability discovery warning codes must be unique");
+        }
+      }
+      if (!local_registry_query_payload.value("ok", false) ||
+          !local_registry_query_payload.contains("items") ||
+          !local_registry_query_payload.at("items").is_array() ||
+          !local_registry_query_report.is_object() ||
+          local_registry_query_report.value("subject_kind", std::string()) != "capability" ||
+          local_registry_query_report.value("returned_count", 0) != static_cast<int>(registry.size()) ||
+          local_registry_query_report.value("visible_count", 0) != static_cast<int>(registry.size()) ||
+          local_registry_query_report.value("hidden_count", 0) != 0 ||
+          local_registry_query_report.value("policy_filtered_count", 0) != 0 ||
+          local_registry_query_payload.at("items").size() != registry.size())
+      {
+        fail("local_user capability registry query projection mismatch");
+      }
+
+      const auto remote_registry_query_response =
+          aw::BuildCapabilityRegistryListResponse(
+              nlohmann::json{{"actor", "remote_user"}, {"actor_grants", nlohmann::json::array()}},
+              capability_query_deps);
+      if (!remote_registry_query_response.ok)
+      {
+        fail(remote_registry_query_response.error.empty()
+                 ? "BuildCapabilityRegistryListResponse remote_user failed"
+                 : remote_registry_query_response.error);
+      }
+      const auto remote_registry_query_payload =
+          aw::util::ParseJsonStrict(remote_registry_query_response.payload);
+      const auto remote_registry_query_report =
+          remote_registry_query_payload.value("report", nlohmann::json::object());
+      aw::engine::contracts::DiscoveryReport remote_registry_report_parsed;
+      if (!aw::engine::contracts::ParseDiscoveryReport(
+              remote_registry_query_report,
+              &remote_registry_report_parsed,
+              &discovery_report_err))
+      {
+        fail(discovery_report_err.empty() ? "failed to parse remote capability discovery report"
+                                          : discovery_report_err);
+      }
+      const auto remote_registry_query_warnings =
+          remote_registry_query_report.value("warnings", nlohmann::json::array());
+      std::unordered_set<std::string> remote_warning_codes;
+      for (const auto &warning : remote_registry_query_warnings)
+      {
+        if (!warning.is_object())
+        {
+          fail("remote capability discovery warnings must be objects");
+        }
+        const auto code = warning.value("code", std::string());
+        if (code.empty() || !remote_warning_codes.insert(code).second)
+        {
+          fail("remote capability discovery warning codes must be unique");
+        }
+      }
+      if (!remote_registry_query_payload.value("ok", false) ||
+          !remote_registry_query_payload.contains("items") ||
+          !remote_registry_query_payload.at("items").is_array() ||
+          !remote_registry_query_report.is_object() ||
+          remote_registry_query_report.value("subject_kind", std::string()) != "capability" ||
+          remote_registry_query_report.value("returned_count", 0) != static_cast<int>(remote_visible_count) ||
+          remote_registry_query_report.value("visible_count", 0) != static_cast<int>(remote_visible_count) ||
+          remote_registry_query_report.value("hidden_count", 0) != static_cast<int>(remote_hidden_count) ||
+          remote_registry_query_report.value("policy_filtered_count", 0) != static_cast<int>(remote_hidden_count) ||
+          remote_registry_query_payload.at("items").size() != remote_visible_count)
+      {
+        fail("remote_user capability registry query projection mismatch");
+      }
+
+      const auto local_registry_get_response =
+          aw::BuildCapabilityRegistryGetResponse(
+              "builtin.agent.state.query",
+              nlohmann::json{{"actor", "local_user"}},
+              capability_query_deps);
+      if (!local_registry_get_response.ok)
+      {
+        fail(local_registry_get_response.error.empty()
+                 ? "BuildCapabilityRegistryGetResponse local_user failed"
+                 : local_registry_get_response.error);
+      }
+      const auto local_registry_get_payload =
+          aw::util::ParseJsonStrict(local_registry_get_response.payload);
+      if (!local_registry_get_payload.value("ok", false) ||
+          !local_registry_get_payload.contains("capability") ||
+          !local_registry_get_payload.at("capability").is_object() ||
+          local_registry_get_payload.at("capability").value("capability_id", std::string()) !=
+              "builtin.agent.state.query")
+      {
+        fail("local_user capability registry get query mismatch");
+      }
+
+      const auto remote_registry_get_response =
+          aw::BuildCapabilityRegistryGetResponse(
+              "builtin.agent.state.query",
+              nlohmann::json{{"actor", "remote_user"}, {"actor_grants", nlohmann::json::array()}},
+              capability_query_deps);
+      if (remote_registry_get_response.ok || remote_registry_get_response.error_code != 403)
+      {
+        fail("remote_user capability registry get should deny hidden descriptor");
+      }
+
+      lines.push_back("manifest_count=" + std::to_string(manifests.size()));
+      lines.push_back("builtin_capability_count=" + std::to_string(builtin_count));
+      lines.push_back("plugin_capability_count=" + std::to_string(plugin_capability_count));
+      lines.push_back("registry_size=" + std::to_string(registry.size()));
+      lines.push_back("builtin_documentation_refs=ok");
+      lines.push_back("builtin_examples_refs=ok");
+      lines.push_back("builtin_metadata_completeness=ok");
+      lines.push_back("remote_discovery_hidden_count=" + std::to_string(remote_hidden_count));
+      lines.push_back("local_discovery_visible_count=" + std::to_string(local_visible_count));
+      lines.push_back("capability_registry_query_local=ok");
+      lines.push_back("capability_registry_query_remote=ok");
+      lines.push_back("capability_registry_get_local=ok");
+      lines.push_back("capability_registry_get_remote=deny");
+      lines.push_back("builtin_event_stream_capability=" + builtin_event_stream->capability_id);
+      lines.push_back("builtin_ui_settings_query_capability=" + builtin_ui_settings_query->capability_id);
+      lines.push_back("builtin_storage_governance_query_capability=" + builtin_storage_governance_query->capability_id);
+      lines.push_back("builtin_storage_gc_run_capability=" + builtin_storage_gc_run->capability_id);
+      lines.push_back("builtin_ui_settings_capability=" + builtin_ui_settings->capability_id);
+      lines.push_back("builtin_agent_state_capability=" + builtin_agent_state->capability_id);
+      lines.push_back("builtin_agent_action_capability=" + builtin_agent_action->capability_id);
+      lines.push_back("builtin_agent_replay_capability=" + builtin_agent_replay->capability_id);
+      lines.push_back("builtin_agent_audit_config_capability=" + builtin_agent_audit_config->capability_id);
+      lines.push_back("builtin_collab_discover_capability=" + builtin_collab_discover->capability_id);
+      lines.push_back("builtin_collab_state_capability=" + builtin_collab_state->capability_id);
+      lines.push_back("builtin_collab_host_capability=" + builtin_collab_host->capability_id);
+      lines.push_back("builtin_collab_pair_capability=" + builtin_collab_pair->capability_id);
+      lines.push_back("builtin_collab_policy_capability=" + builtin_collab_policy->capability_id);
+      lines.push_back("builtin_collab_env_access_capability=" + builtin_collab_env_access->capability_id);
+      lines.push_back("builtin_collab_event_push_capability=" + builtin_collab_event_push->capability_id);
+      lines.push_back("builtin_plugin_registry_capability=" + builtin_plugin_registry->capability_id);
+      lines.push_back("builtin_plugin_command_capability=" + builtin_plugin_command->capability_id);
+      lines.push_back("builtin_plugin_context_action_capability=" + builtin_plugin_context_action->capability_id);
+      lines.push_back("builtin_plugin_settings_capability=" + builtin_plugin_settings->capability_id);
+      lines.push_back("sample_capability_id=" + sample_capability->capability_id);
+      lines.push_back("sample_capability_provider=" + sample_capability->provider_id);
+      nlohmann::json sample_invocation_result;
+      std::string invocation_err;
+      if (!aw::integrations::ResolvePluginCapabilityInvocation(
+              manifests,
+              "com.integritellent.sample.query",
+              nlohmann::json{{"pane_id", "pane_1"}, {"tab_id", "tab_1"}},
+              &sample_invocation_result,
+              &invocation_err))
+      {
+        fail(invocation_err.empty() ? "ResolvePluginCapabilityInvocation failed" : invocation_err);
+      }
+      if (sample_invocation_result.value("action", std::string()) != "open_plugin_pane" ||
+          sample_invocation_result.value("target_url", std::string()) !=
+              "plugin://com.integritellent.sample/home")
+      {
+        fail("sample capability invocation resolution mismatch");
+      }
+      lines.push_back("sample_capability_target=" +
+                      sample_invocation_result.value("target_url", std::string()));
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      if (error)
+      {
+        *error = e.what();
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("capability_registry_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && error && !error->empty())
+    {
+      report_text += "\nerror=" + *error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "capability_registry_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunPolicyDecisionSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                  std::string *report,
+                                  std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &msg)
+    {
+      throw std::runtime_error(msg);
+    };
+
+    bool ok = false;
+    try
+    {
+      auto make_descriptor = [](const std::string &capability_id,
+                                const std::vector<std::string> &required_permissions,
+                                const std::string &audit_level,
+                                const aw::engine::contracts::CapabilityStorageProfile &storage_profile,
+                                const std::vector<std::string> &side_effects,
+                                const std::vector<std::string> &capability_refs = std::vector<std::string>{})
+      {
+        aw::engine::contracts::CapabilityDescriptor descriptor;
+        descriptor.capability_id = capability_id;
+        descriptor.provider_kind = "plugin";
+        descriptor.provider_id = "plugin.selfcheck";
+        descriptor.display_name = capability_id;
+        descriptor.description = capability_id;
+        descriptor.required_permissions = required_permissions;
+        descriptor.audit_level = audit_level;
+        descriptor.capability_refs = capability_refs;
+        descriptor.storage_profile = storage_profile;
+        descriptor.side_effect_profile = side_effects;
+        descriptor.execution_modes = {"manual"};
+        descriptor.documentation_ref = "docs/contracts/policy-decision.md";
+        descriptor.examples_ref = "docs/contracts/policy-decision.md";
+        descriptor.source_manifest_ref = "plugins/official/sample-plugin/manifest.json";
+        return descriptor;
+      };
+
+      aw::engine::contracts::CapabilityStorageProfile no_storage;
+      auto no_permission_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.missing_permission",
+                          {"modify_workspace"},
+                          "basic",
+                          no_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_agent",
+              .actor_grants = std::vector<std::string>{},
+          });
+      if (no_permission_decision.allow ||
+          no_permission_decision.denial_reasons.empty())
+      {
+        fail("missing required_permissions should deny");
+      }
+      lines.push_back("missing_required_permissions=deny");
+
+      auto plugin_permission_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.plugin_permission",
+                          {"modify_workspace"},
+                          "basic",
+                          no_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_plugin:sample",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+              .declared_permissions = std::vector<std::string>{"read_workspace_state"},
+          });
+      if (plugin_permission_decision.allow)
+      {
+        fail("insufficient plugin manifest permission should deny");
+      }
+      lines.push_back("insufficient_manifest_permission=deny");
+
+      auto audit_required_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.audit_required",
+                          {"modify_workspace"},
+                          "required",
+                          no_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .audit_sink_available = false,
+          });
+      if (audit_required_decision.allow)
+      {
+        fail("audit_level=required without sink should deny");
+      }
+      lines.push_back("audit_required_without_sink=deny");
+
+      auto storage_missing_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.storage_missing",
+                          {"write_artifacts"},
+                          "basic",
+                          no_storage,
+                          {"artifact_generation"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .persistent_write_requested = true,
+              .requested_storage_classes = {"offline_assets"},
+          });
+      if (storage_missing_decision.allow)
+      {
+        fail("missing storage_profile + persistent write should deny");
+      }
+      lines.push_back("missing_storage_profile_persistent_write=deny");
+
+      aw::engine::contracts::CapabilityStorageProfile child_storage;
+      auto parent_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.parent",
+                          {"read_workspace_state"},
+                          "basic",
+                          no_storage,
+                          {"read_only"},
+                          {"selfcheck.child"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .policy_refs_used = {"policy.parent"},
+          });
+      auto child_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.child",
+                          {"governance_sensitive"},
+                          "required",
+                          child_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_plugin:sample",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+              .declared_permissions = std::vector<std::string>{"read_workspace_state"},
+              .policy_refs_used = {"policy.child"},
+          });
+      if (!parent_decision.allow || child_decision.allow)
+      {
+        fail("capability_refs nested invocation should still re-check policy");
+      }
+      lines.push_back("nested_capability_refs_recheck=deny");
+
+      aw::engine::contracts::CommandDescriptor command_descriptor;
+      command_descriptor.command_id = "selfcheck.command";
+      command_descriptor.plugin_id = "plugin.selfcheck";
+      command_descriptor.title = "Selfcheck Command";
+      command_descriptor.required_permissions = {"read_workspace_state"};
+      command_descriptor.audit_level = "basic";
+      command_descriptor.command_kind = "invoke_capability";
+      command_descriptor.target_ref = "selfcheck.child";
+      command_descriptor.source_manifest_ref = "plugins/official/sample-plugin/manifest.json";
+      auto command_subject = aw::engine::policy::MakePolicySubjectDescriptor(command_descriptor);
+      auto command_decision = aw::engine::policy::EvaluatePolicyDecision(
+          command_subject,
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+          });
+      if (!command_decision.allow)
+      {
+        fail("command surface policy should allow before child capability deny");
+      }
+      auto command_child_decision = aw::engine::policy::EvaluatePolicyDecision(
+          make_descriptor("selfcheck.child",
+                          {"governance_sensitive"},
+                          "required",
+                          child_storage,
+                          {"workspace_write"}),
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_user",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+          });
+      if (command_child_decision.allow)
+      {
+        fail("surface policy + capability policy double-check should still deny at capability layer");
+      }
+      lines.push_back("surface_policy_capability_policy_double_check=deny");
+
+      aw::engine::contracts::SettingsDescriptor settings_descriptor;
+      settings_descriptor.settings_id = "selfcheck.settings";
+      settings_descriptor.plugin_id = "plugin.selfcheck";
+      settings_descriptor.required_permissions_read = {"read_workspace_state"};
+      settings_descriptor.required_permissions_write = {"modify_workspace"};
+      settings_descriptor.audit_level_read = "basic";
+      settings_descriptor.audit_level_write = "required";
+      settings_descriptor.storage_profile.allowed_classes = {"plugin_storage"};
+      settings_descriptor.storage_profile.persistence_mode = "persistent";
+      settings_descriptor.storage_profile.expected_side_effects = {"local_state_write"};
+      settings_descriptor.storage_profile.quota_scope_hint = "plugin";
+      settings_descriptor.storage_profile.gc_behavior = "protected";
+      auto settings_subject = aw::engine::policy::MakePolicySubjectDescriptor(
+          settings_descriptor,
+          "settings_write",
+          "plugin");
+      auto settings_decision = aw::engine::policy::EvaluatePolicyDecision(
+          settings_subject,
+          aw::engine::policy::PolicyRuntimeContext{
+              .actor = "local_plugin:sample",
+              .actor_grants = std::vector<std::string>{"read_workspace_state"},
+              .declared_permissions = std::vector<std::string>{"read_workspace_state"},
+          });
+      if (settings_decision.allow)
+      {
+        fail("settings write without required permission should deny");
+      }
+      lines.push_back("settings_policy_write=deny");
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      if (error)
+      {
+        *error = e.what();
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("policy_decision_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && error && !error->empty())
+    {
+      report_text += "\nerror=" + *error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "policy_decision_selfcheck.txt", report_text, &write_err);
       }
       catch (...)
       {
@@ -4632,6 +5843,94 @@ namespace aw::runner
     {
       const auto appdata_dir = aw::util::GetAppDataDir();
       aw::util::EnsureDir(appdata_dir);
+      const auto ui_settings_path = appdata_dir / "ui_settings.json";
+
+      auto load_ui_settings_from_disk = [&]() -> nlohmann::json
+      {
+        const auto bytes = aw::util::ReadFileBytes(ui_settings_path);
+        if (!bytes)
+        {
+          return nlohmann::json::object();
+        }
+        std::string text(bytes->begin(), bytes->end());
+        try
+        {
+          auto parsed = aw::util::ParseJsonOrThrow(text);
+          return parsed.is_object() ? parsed : nlohmann::json::object();
+        }
+        catch (...)
+        {
+          return nlohmann::json::object();
+        }
+      };
+
+      auto write_ui_settings_to_disk = [&](const nlohmann::json &settings, std::string *write_error) -> bool
+      {
+        std::string io_err;
+        if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(settings), &io_err))
+        {
+          if (write_error)
+          {
+            *write_error = io_err.empty() ? "failed to write ui_settings.json" : io_err;
+          }
+          return false;
+        }
+        return true;
+      };
+
+      aw::engine::runtime::CapabilityRegistry capability_registry;
+      std::string registry_err;
+      if (!aw::integrations::LoadCapabilityRegistry(&capability_registry, &registry_err))
+      {
+        fail(registry_err.empty() ? "LoadCapabilityRegistry failed for agent selfcheck" : registry_err);
+      }
+      auto descriptor_json_for = [&](const std::string &capability_id) -> nlohmann::json
+      {
+        const auto descriptor = capability_registry.Find(capability_id);
+        if (!descriptor)
+        {
+          fail("missing capability descriptor in agent selfcheck: " + capability_id);
+        }
+        return aw::engine::contracts::CapabilityDescriptorToJson(*descriptor);
+      };
+
+      auto parse_capability_command_envelope =
+          [&](const aw::IpcResponse &response,
+              const std::string &expected_capability_id,
+              const std::string &label) -> nlohmann::json
+      {
+        if (!response.ok)
+        {
+          fail(label + " failed: " + (response.error.empty() ? "unknown error" : response.error));
+        }
+        nlohmann::json envelope;
+        try
+        {
+          envelope = aw::util::ParseJsonOrThrow(response.payload);
+        }
+        catch (...)
+        {
+          fail(label + " returned invalid JSON");
+        }
+        if (!envelope.is_object() ||
+            envelope.value("message_type", std::string()) != "command" ||
+            envelope.value("name", std::string()) != "capability.invoke")
+        {
+          fail(label + " returned invalid command envelope");
+        }
+        if (!envelope.contains("payload") || !envelope.at("payload").is_object() ||
+            envelope.at("payload").value("capability_id", std::string()) != expected_capability_id)
+        {
+          fail(label + " payload capability_id mismatch");
+        }
+        if (!envelope.contains("meta") || !envelope.at("meta").is_object() ||
+            !envelope.at("meta").contains("descriptor") || !envelope.at("meta").at("descriptor").is_object() ||
+            envelope.at("meta").at("descriptor").value("capability_id", std::string()) != expected_capability_id)
+        {
+          fail(label + " descriptor metadata mismatch");
+        }
+        return envelope;
+      };
 
       integrations::AgentAuditConfig audit_cfg;
       audit_cfg.log_path = appdata_dir / "agent_audit" / "actions.agent.jsonl";
@@ -4640,17 +5939,46 @@ namespace aw::runner
       audit_cfg.audit_user_events = false;
       audit_cfg.audit_collab_events = false;
 
-      nlohmann::json ui_settings = nlohmann::json::object();
-      integrations::ApplyAgentAuditConfigToSettings(audit_cfg, &ui_settings);
-      const auto ui_settings_path = appdata_dir / "ui_settings.json";
-      std::string io_err;
-      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(ui_settings), &io_err))
+      const auto audit_config_descriptor_json =
+          descriptor_json_for("builtin.agent.audit.configure");
+      AgentAuditConfigureCommandDeps audit_config_deps;
+      audit_config_deps.load_ui_settings = load_ui_settings_from_disk;
+      audit_config_deps.write_ui_settings = write_ui_settings_to_disk;
+      const auto audit_config_response = BuildAgentAuditConfigureCommandResponse(
+          nlohmann::json{
+              {"log_path", audit_cfg.log_path.string()},
+              {"audit_state_reads", audit_cfg.audit_state_reads},
+              {"audit_user_events", audit_cfg.audit_user_events},
+              {"audit_collab_events", audit_cfg.audit_collab_events},
+          },
+          audit_config_descriptor_json,
+          audit_config_deps);
+      const auto audit_config_envelope = parse_capability_command_envelope(
+          audit_config_response,
+          "builtin.agent.audit.configure",
+          "agent audit capability.configure");
+      const auto &audit_config_result = audit_config_envelope.at("payload").at("result");
+      if (audit_config_result.value("audit_log_path", std::string()) != audit_cfg.log_path.string() ||
+          !audit_config_result.value("audit_log_user_managed", false) ||
+          !audit_config_result.value("audit_state_reads", false) ||
+          audit_config_result.value("audit_user_events", true) ||
+          audit_config_result.value("audit_collab_events", true))
       {
-        fail(io_err.empty() ? "failed to write ui_settings.json" : io_err);
+        fail("agent audit capability.configure result payload mismatch");
+      }
+      audit_cfg = integrations::ParseAgentAuditConfig(load_ui_settings_from_disk());
+      if (audit_cfg.log_path != appdata_dir / "agent_audit" / "actions.agent.jsonl" ||
+          !audit_cfg.user_managed_path ||
+          !audit_cfg.audit_state_reads ||
+          audit_cfg.audit_user_events ||
+          audit_cfg.audit_collab_events)
+      {
+        fail("agent audit capability.configure did not persist ui settings");
       }
 
       lines.push_back("audit_log_path=" + audit_cfg.log_path.string());
       lines.push_back("audit_log_user_managed=true");
+      lines.push_back("capability_audit_configured=true");
 
       auto opt_string = [](const nlohmann::json &obj, const char *key)
           -> std::optional<std::string>
@@ -4682,8 +6010,28 @@ namespace aw::runner
         {
           return make_error(400, "action.type is required");
         }
+        if (action.contains("correlation_id") &&
+            !action.at("correlation_id").is_null() &&
+            !action.at("correlation_id").is_string())
+        {
+          return make_error(400, "action.correlation_id must be string or null");
+        }
         const auto action_type = action.at("type").get<std::string>();
+        const auto correlation_id = opt_string(action, "correlation_id");
         std::string err;
+
+        auto add_common_fields = [&](nlohmann::json *payload)
+        {
+          if (!payload || !payload->is_object())
+          {
+            return;
+          }
+          (*payload)["contract_version"] = "vnext-1";
+          if (correlation_id)
+          {
+            (*payload)["correlation_id"] = *correlation_id;
+          }
+        };
 
         if (action_type == "node.create")
         {
@@ -4733,6 +6081,7 @@ namespace aw::runner
                    {"node_type", row.node_type},
                }},
           };
+          add_common_fields(&out.payload);
           return out;
         }
 
@@ -4778,6 +6127,41 @@ namespace aw::runner
                    {"node_type", row->node_type},
                }},
           };
+          add_common_fields(&out.payload);
+          return out;
+        }
+
+        if (action_type == "node.delete")
+        {
+          const auto node_id = action.value("node_id", "");
+          if (node_id.empty())
+          {
+            return make_error(400, "node.delete node_id is required");
+          }
+          auto row = api.GetDesktopNode(node_id, &err);
+          if (!row)
+          {
+            return make_error(err.empty() ? 404 : 500, err.empty() ? "node not found" : err);
+          }
+          const auto deleted_node = nlohmann::json{
+              {"node_id", row->node_id},
+              {"workspace_id", row->workspace_id},
+              {"state", row->state},
+              {"node_type", row->node_type},
+          };
+          if (!api.DeleteDesktopNode(node_id, &err))
+          {
+            return make_error(500, err.empty() ? "DeleteDesktopNode failed" : err);
+          }
+          ActionApplyResult out;
+          out.ok = true;
+          out.payload = nlohmann::json{
+              {"ok", true},
+              {"action_type", action_type},
+              {"deleted_node_id", node_id},
+              {"deleted_node", deleted_node},
+          };
+          add_common_fields(&out.payload);
           return out;
         }
 
@@ -4819,6 +6203,7 @@ namespace aw::runner
                    {"to_node_id", edge.to_node_id},
                }},
           };
+          add_common_fields(&out.payload);
           return out;
         }
 
@@ -4845,6 +6230,124 @@ namespace aw::runner
         }
       };
 
+      auto action_context = [](const nlohmann::json &action,
+                               const nlohmann::json &result) -> nlohmann::json
+      {
+        nlohmann::json context = nlohmann::json::object();
+        if (action.contains("workspace_id") && action.at("workspace_id").is_string())
+        {
+          context["workspace_id"] = action.at("workspace_id").get<std::string>();
+        }
+        else if (result.contains("node") && result.at("node").is_object() &&
+                 result.at("node").contains("workspace_id") &&
+                 result.at("node").at("workspace_id").is_string())
+        {
+          context["workspace_id"] = result.at("node").at("workspace_id").get<std::string>();
+        }
+        else if (result.contains("edge") && result.at("edge").is_object() &&
+                 result.at("edge").contains("workspace_id") &&
+                 result.at("edge").at("workspace_id").is_string())
+        {
+          context["workspace_id"] = result.at("edge").at("workspace_id").get<std::string>();
+        }
+        return context;
+      };
+
+      auto action_target = [](const std::string &action_type,
+                              const nlohmann::json &action,
+                              const nlohmann::json &result) -> nlohmann::json
+      {
+        nlohmann::json target = nlohmann::json::object();
+        if (action_type.rfind("node.", 0) == 0)
+        {
+          target["entity_type"] = "node";
+          if (action.contains("node_id") && action.at("node_id").is_string())
+          {
+            target["entity_id"] = action.at("node_id").get<std::string>();
+          }
+          else if (result.contains("node") && result.at("node").is_object() &&
+                   result.at("node").contains("node_id") &&
+                   result.at("node").at("node_id").is_string())
+          {
+            target["entity_id"] = result.at("node").at("node_id").get<std::string>();
+          }
+          else if (result.contains("deleted_node_id") && result.at("deleted_node_id").is_string())
+          {
+            target["entity_id"] = result.at("deleted_node_id").get<std::string>();
+          }
+        }
+        else if (action_type.rfind("edge.", 0) == 0)
+        {
+          target["entity_type"] = "edge";
+          if (action.contains("edge_id") && action.at("edge_id").is_string())
+          {
+            target["entity_id"] = action.at("edge_id").get<std::string>();
+          }
+          else if (result.contains("edge") && result.at("edge").is_object() &&
+                   result.at("edge").contains("edge_id") &&
+                   result.at("edge").at("edge_id").is_string())
+          {
+            target["entity_id"] = result.at("edge").at("edge_id").get<std::string>();
+          }
+        }
+        return target;
+      };
+
+      auto action_event_name = [](const std::string &action_type) -> std::string
+      {
+        const auto dot = action_type.rfind('.');
+        if (dot == std::string::npos)
+        {
+          return action_type;
+        }
+        const auto prefix = action_type.substr(0, dot);
+        const auto verb = action_type.substr(dot + 1);
+        if (verb == "create")
+          return prefix + ".created";
+        if (verb == "update")
+          return prefix + ".updated";
+        if (verb == "delete")
+          return prefix + ".deleted";
+        return action_type;
+      };
+
+      auto append_agent_action_event = [&](const std::string &agent_id,
+                                           const nlohmann::json &action,
+                                           const nlohmann::json &result,
+                                           std::optional<std::string> correlation_id)
+      {
+        const auto action_type = action.value("type", std::string("unknown"));
+        auto envelope = aw::engine::contracts::MakeEnvelope(
+            "event",
+            action_event_name(action_type),
+            aw::engine::contracts::EnvelopeSource{"agent", "local-agent-runtime"},
+            aw::engine::contracts::EnvelopeActor{"agent", agent_id},
+            action_context(action, result),
+            action_target(action_type, action, result),
+            nlohmann::json{
+                {"ok", true},
+                {"agent_id", agent_id},
+                {"action", action},
+                {"result", result},
+            },
+            nlohmann::json{{"source_method", "capability.invoke"}},
+            correlation_id,
+            std::nullopt,
+            "evt");
+        append_audit_entry("agent.action", aw::engine::contracts::EnvelopeToJson(envelope));
+      };
+
+      auto apply_world_action_response = [&](aw::store::StoreApi &api,
+                                             const nlohmann::json &action) -> aw::IpcResponse
+      {
+        const auto result = apply_action(api, action);
+        if (!result.ok)
+        {
+          return aw::ErrorResponse(result.error_code, result.error);
+        }
+        return aw::OkResponse(result.payload);
+      };
+
       aw::store::StoreDb source_db(aw::store::StoreDbConfig{});
       const auto source_open = source_db.Open();
       if (!source_open.ok)
@@ -4863,6 +6366,7 @@ namespace aw::runner
 
       nlohmann::json action_parent = {
           {"type", "node.create"},
+          {"correlation_id", "agent-parent-create"},
           {"workspace_id", source_workspace.workspace_id},
           {"node_type", "pane"},
           {"title", "Parent Pane"},
@@ -4875,15 +6379,12 @@ namespace aw::runner
       }
       const auto parent_node_id =
           parent_result.payload.at("node").at("node_id").get<std::string>();
-      append_audit_entry("agent.action", nlohmann::json{
-                                             {"agent_id", "selfcheck-agent"},
-                                             {"action", action_parent},
-                                             {"result", parent_result.payload},
-                                             {"ok", true},
-                                         });
+      append_agent_action_event("selfcheck-agent", action_parent, parent_result.payload,
+                                std::optional<std::string>("agent-parent-create"));
 
       nlohmann::json action_child = {
           {"type", "node.create"},
+          {"correlation_id", "agent-child-create"},
           {"workspace_id", source_workspace.workspace_id},
           {"node_type", "pane"},
           {"title", "Child Pane"},
@@ -4897,12 +6398,8 @@ namespace aw::runner
       }
       const auto child_node_id =
           child_result.payload.at("node").at("node_id").get<std::string>();
-      append_audit_entry("agent.action", nlohmann::json{
-                                             {"agent_id", "selfcheck-agent"},
-                                             {"action", action_child},
-                                             {"result", child_result.payload},
-                                             {"ok", true},
-                                         });
+      append_agent_action_event("selfcheck-agent", action_child, child_result.payload,
+                                std::optional<std::string>("agent-child-create"));
 
       nlohmann::json action_edge = {
           {"type", "edge.create"},
@@ -4916,15 +6413,12 @@ namespace aw::runner
       {
         fail(edge_result.error);
       }
-      append_audit_entry("agent.action", nlohmann::json{
-                                             {"agent_id", "selfcheck-agent"},
-                                             {"action", action_edge},
-                                             {"result", edge_result.payload},
-                                             {"ok", true},
-                                         });
+      append_agent_action_event("selfcheck-agent", action_edge, edge_result.payload,
+                                std::nullopt);
 
       nlohmann::json action_minimize = {
           {"type", "node.update"},
+          {"correlation_id", "agent-child-minimize"},
           {"node_id", child_node_id},
           {"state", "minimized"},
       };
@@ -4933,23 +6427,54 @@ namespace aw::runner
       {
         fail(minimize_result.error);
       }
-      append_audit_entry("agent.action", nlohmann::json{
-                                             {"agent_id", "selfcheck-agent"},
-                                             {"action", action_minimize},
-                                             {"result", minimize_result.payload},
-                                             {"ok", true},
-                                         });
+      append_agent_action_event("selfcheck-agent", action_minimize, minimize_result.payload,
+                                std::optional<std::string>("agent-child-minimize"));
+
+        nlohmann::json action_delete_target_create = {
+          {"type", "node.create"},
+          {"correlation_id", "agent-delete-target-create"},
+          {"workspace_id", source_workspace.workspace_id},
+          {"node_type", "pane"},
+          {"title", "Delete Target"},
+          {"url", "https://example.com/delete"},
+        };
+        auto delete_target_result = apply_action(source_api, action_delete_target_create);
+        if (!delete_target_result.ok)
+        {
+        fail(delete_target_result.error);
+        }
+        const auto delete_target_node_id =
+          delete_target_result.payload.at("node").at("node_id").get<std::string>();
+        append_agent_action_event("selfcheck-agent",
+                                  action_delete_target_create,
+                                  delete_target_result.payload,
+                                  std::optional<std::string>("agent-delete-target-create"));
+
+        nlohmann::json action_delete_target = {
+          {"type", "node.delete"},
+          {"correlation_id", "agent-delete-target-remove"},
+          {"node_id", delete_target_node_id},
+        };
+        auto delete_result = apply_action(source_api, action_delete_target);
+        if (!delete_result.ok)
+        {
+        fail(delete_result.error);
+        }
+        append_agent_action_event("selfcheck-agent",
+                                  action_delete_target,
+                                  delete_result.payload,
+                                  std::optional<std::string>("agent-delete-target-remove"));
 
       append_audit_entry("agent.action.share_export", nlohmann::json{
-                                                               {"agent_id", "selfcheck-agent"},
-                                                               {"workspace_id", source_workspace.workspace_id},
-                                                               {"export", "share.integrishare"},
-                                                           });
+                                                          {"agent_id", "selfcheck-agent"},
+                                                          {"workspace_id", source_workspace.workspace_id},
+                                                          {"export", "share.integrishare"},
+                                                      });
       append_audit_entry("agent.state_read", nlohmann::json{
-                                                       {"workspace_id", source_workspace.workspace_id},
-                                                       {"node_count", 2},
-                                                       {"edge_count", 1},
-                                                   });
+                                                 {"workspace_id", source_workspace.workspace_id},
+                                                 {"node_count", 2},
+                                                 {"edge_count", 1},
+                                             });
 
       std::vector<aw::store::DesktopNodeRow> source_nodes;
       if (!source_api.ListDesktopNodes(source_workspace.workspace_id, &source_nodes, &err))
@@ -4978,14 +6503,154 @@ namespace aw::runner
       }
       const auto action_event_count = std::count_if(
           events.begin(), events.end(), [](const integrations::AgentAuditEvent &event)
-          {
-            return event.entry.is_object() &&
-                   event.entry.value("kind", std::string()) == "agent.action";
-          });
-      if (action_event_count < 4)
+          { return event.entry.is_object() &&
+                   event.entry.value("kind", std::string()) == "agent.action"; });
+      if (action_event_count < 6)
       {
         fail("insufficient agent.action events recorded");
       }
+
+      auto action_payload = [&](const integrations::AgentAuditEvent &event) -> const nlohmann::json &
+      {
+        return event.entry.at("payload").at("payload").at("action");
+      };
+      auto result_payload = [&](const integrations::AgentAuditEvent &event) -> const nlohmann::json &
+      {
+        return event.entry.at("payload").at("payload").at("result");
+      };
+
+      auto require_agent_correlation = [&](const std::string &expected_action_type,
+                                           const std::string &expected_correlation,
+                                           const std::string &expected_title,
+                                           const std::string &expected_node_id)
+      {
+        for (const auto &event : events)
+        {
+          if (!event.entry.is_object() ||
+              event.entry.value("kind", std::string()) != "agent.action")
+          {
+            continue;
+          }
+          const auto payload = event.entry.value("payload", nlohmann::json::object());
+          if (!payload.is_object() ||
+              !payload.contains("payload") || !payload.at("payload").is_object() ||
+              !payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object() ||
+              !payload.at("payload").contains("result") || !payload.at("payload").at("result").is_object())
+          {
+            continue;
+          }
+          const auto &action_entry = payload.at("payload").at("action");
+          const auto &result_entry = payload.at("payload").at("result");
+          if (payload.value("message_type", std::string()) != "event" ||
+              payload.value("envelope_version", std::string()) != aw::engine::contracts::kEnvelopeVersion)
+          {
+            fail("agent.action envelope contract mismatch for " + expected_action_type);
+          }
+          if (!payload.at("payload").value("ok", false))
+          {
+            fail("agent.action ok flag mismatch for " + expected_action_type);
+          }
+          if (result_entry.value("contract_version", std::string()) != "vnext-1")
+          {
+            fail("agent.action contract_version mismatch for " + expected_action_type);
+          }
+          if (action_entry.value("type", std::string()) != expected_action_type)
+          {
+            continue;
+          }
+          if (!expected_title.empty() &&
+              action_entry.value("title", std::string()) != expected_title)
+          {
+            continue;
+          }
+          if (!expected_node_id.empty() &&
+              action_entry.value("node_id", std::string()) != expected_node_id)
+          {
+            continue;
+          }
+          if (result_entry.value("action_type", std::string()) != expected_action_type)
+          {
+            fail("agent.action result.action_type mismatch for " + expected_action_type);
+          }
+          if (payload.value("correlation_id", std::string()) != expected_correlation ||
+              action_entry.value("correlation_id", std::string()) != expected_correlation ||
+              result_entry.value("correlation_id", std::string()) != expected_correlation)
+          {
+            fail("agent.action correlation_id propagation mismatch for " + expected_action_type);
+          }
+          return;
+        }
+        fail("missing agent.action event for " + expected_action_type);
+      };
+
+      auto require_agent_no_correlation = [&](const std::string &expected_action_type,
+                                              const std::string &expected_label,
+                                              const std::string &expected_title,
+                                              const std::string &expected_node_id)
+      {
+        for (const auto &event : events)
+        {
+          if (!event.entry.is_object() ||
+              event.entry.value("kind", std::string()) != "agent.action")
+          {
+            continue;
+          }
+          const auto payload = event.entry.value("payload", nlohmann::json::object());
+          if (!payload.is_object() ||
+              !payload.contains("payload") || !payload.at("payload").is_object() ||
+              !payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object() ||
+              !payload.at("payload").contains("result") || !payload.at("payload").at("result").is_object())
+          {
+            continue;
+          }
+          const auto &action_entry = payload.at("payload").at("action");
+          const auto &result_entry = payload.at("payload").at("result");
+          if (payload.value("message_type", std::string()) != "event" ||
+              payload.value("envelope_version", std::string()) != aw::engine::contracts::kEnvelopeVersion)
+          {
+            fail(expected_label + " envelope contract mismatch");
+          }
+          if (!payload.at("payload").value("ok", false))
+          {
+            fail(expected_label + " ok flag mismatch");
+          }
+          if (result_entry.value("contract_version", std::string()) != "vnext-1")
+          {
+            fail(expected_label + " contract_version mismatch");
+          }
+          if (action_entry.value("type", std::string()) != expected_action_type)
+          {
+            continue;
+          }
+          if (!expected_title.empty() &&
+              action_entry.value("title", std::string()) != expected_title)
+          {
+            continue;
+          }
+          if (!expected_node_id.empty() &&
+              action_entry.value("node_id", std::string()) != expected_node_id)
+          {
+            continue;
+          }
+          if (result_entry.value("action_type", std::string()) != expected_action_type)
+          {
+            fail(expected_label + " result.action_type mismatch");
+          }
+          if (payload.contains("correlation_id") ||
+              action_entry.contains("correlation_id") ||
+              result_entry.contains("correlation_id"))
+          {
+            fail(expected_label + " unexpectedly contained correlation_id");
+          }
+          return;
+        }
+        fail("missing agent.action event for " + expected_label);
+      };
+
+      require_agent_correlation("node.create", "agent-parent-create", "Parent Pane", "");
+      require_agent_correlation("node.update", "agent-child-minimize", "", child_node_id);
+      require_agent_correlation("node.delete", "agent-delete-target-remove", "", delete_target_node_id);
+      require_agent_no_correlation("edge.create", "edge.create", "", "");
 
       const auto replay_db_path = base / "replay" / "workspace" / "integritellent.db";
       aw::util::EnsureDir(replay_db_path.parent_path());
@@ -5003,70 +6668,31 @@ namespace aw::runner
         fail(err.empty() ? "CreateWorkspace replay failed" : err);
       }
 
-      integrations::ReplayIdMap id_map;
-      int replay_applied = 0;
-      int replay_failed = 0;
-      for (const auto &event : events)
+      const auto replay_descriptor_json =
+          descriptor_json_for("builtin.agent.actions.replay");
+      AgentReplayCommandDeps replay_deps;
+      replay_deps.load_ui_settings = load_ui_settings_from_disk;
+      replay_deps.apply_world_action = apply_world_action_response;
+      const auto replay_response = BuildAgentReplayCommandResponse(
+          replay_api,
+          nlohmann::json{
+              {"from_cursor", 0},
+              {"limit", 200},
+              {"target_workspace_id", replay_workspace.workspace_id},
+          },
+          replay_descriptor_json,
+          replay_deps);
+      const auto replay_envelope = parse_capability_command_envelope(
+          replay_response,
+          "builtin.agent.actions.replay",
+          "agent capability.actions.replay");
+      const auto &replay_result_payload = replay_envelope.at("payload").at("result");
+      const int replay_applied = replay_result_payload.value("applied_count", -1);
+      const int replay_failed = replay_result_payload.value("failed_count", -1);
+      if (replay_applied != action_event_count || replay_failed != 0 ||
+          replay_result_payload.value("target_workspace_id", std::string()) != replay_workspace.workspace_id)
       {
-        if (!event.entry.is_object() ||
-            event.entry.value("kind", std::string()) != "agent.action")
-        {
-          continue;
-        }
-        const auto payload = event.entry.value("payload", nlohmann::json::object());
-        if (!payload.is_object() || !payload.contains("action") || !payload.at("action").is_object())
-        {
-          continue;
-        }
-        auto replay_action = payload.at("action");
-        integrations::RewriteActionIdsForReplay(&replay_action, id_map);
-        if (replay_action.contains("workspace_id") && replay_action.at("workspace_id").is_string())
-        {
-          replay_action["workspace_id"] = replay_workspace.workspace_id;
-        }
-        auto replay_result = apply_action(replay_api, replay_action);
-        if (!replay_result.ok)
-        {
-          replay_failed += 1;
-          continue;
-        }
-        replay_applied += 1;
-
-        const auto source_result = payload.value("result", nlohmann::json::object());
-        const auto action_type = replay_action.value("type", "");
-        if (action_type == "node.create" &&
-            source_result.is_object() &&
-            source_result.contains("node") &&
-            source_result.at("node").is_object() &&
-            source_result.at("node").contains("node_id") &&
-            source_result.at("node").at("node_id").is_string() &&
-            replay_result.payload.contains("node") &&
-            replay_result.payload.at("node").is_object() &&
-            replay_result.payload.at("node").contains("node_id") &&
-            replay_result.payload.at("node").at("node_id").is_string())
-        {
-          id_map.node_ids[source_result.at("node").at("node_id").get<std::string>()] =
-              replay_result.payload.at("node").at("node_id").get<std::string>();
-        }
-        if (action_type == "edge.create" &&
-            source_result.is_object() &&
-            source_result.contains("edge") &&
-            source_result.at("edge").is_object() &&
-            source_result.at("edge").contains("edge_id") &&
-            source_result.at("edge").at("edge_id").is_string() &&
-            replay_result.payload.contains("edge") &&
-            replay_result.payload.at("edge").is_object() &&
-            replay_result.payload.at("edge").contains("edge_id") &&
-            replay_result.payload.at("edge").at("edge_id").is_string())
-        {
-          id_map.edge_ids[source_result.at("edge").at("edge_id").get<std::string>()] =
-              replay_result.payload.at("edge").at("edge_id").get<std::string>();
-        }
-      }
-
-      if (replay_failed > 0)
-      {
-        fail("replay failed for one or more agent actions");
+        fail("agent capability.actions.replay result payload mismatch");
       }
 
       std::vector<aw::store::DesktopNodeRow> replay_nodes;
@@ -5083,12 +6709,26 @@ namespace aw::runner
           replay_nodes.begin(), replay_nodes.end(),
           [](const aw::store::DesktopNodeRow &row)
           { return row.state == "minimized"; });
+      const auto deleted_source_count = std::count_if(
+          source_nodes.begin(), source_nodes.end(),
+          [&](const aw::store::DesktopNodeRow &row)
+          { return row.node_id == delete_target_node_id; });
+      const auto deleted_replay_count = std::count_if(
+          replay_nodes.begin(), replay_nodes.end(),
+          [&](const aw::store::DesktopNodeRow &row)
+          {
+            return row.title.has_value() && row.title.value() == "Delete Target";
+          });
 
       if (source_nodes.size() != replay_nodes.size() ||
           source_edges.size() != replay_edges.size() ||
           minimized_source_count != minimized_replay_count)
       {
         fail("replay result diverges from source state");
+      }
+      if (deleted_source_count != 0 || deleted_replay_count != 0)
+      {
+        fail("deleted replay target still exists after agent action replay");
       }
 
       lines.push_back("source_workspace_id=" + source_workspace.workspace_id);
@@ -5103,6 +6743,7 @@ namespace aw::runner
       lines.push_back("replay_failed=" + std::to_string(replay_failed));
       lines.push_back("minimized_nodes_source=" + std::to_string(minimized_source_count));
       lines.push_back("minimized_nodes_replay=" + std::to_string(minimized_replay_count));
+      lines.push_back("deleted_target_node_id=" + delete_target_node_id);
 
       ok = true;
     }
@@ -5145,6 +6786,3255 @@ namespace aw::runner
     return ok;
   }
 
+  bool RunVnextStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                              std::string *report,
+                              std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &message)
+    {
+      throw std::runtime_error(message);
+    };
+
+    const auto run_id =
+        "world_state_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+
+    bool ok = false;
+    std::string run_error;
+    try
+    {
+      aw::util::EnsureDir(base);
+
+      aw::store::StoreDb db(aw::store::StoreDbConfig{base / "workspace" / "integritellent.db"});
+      const auto open = db.Open();
+      if (!open.ok)
+      {
+        fail(open.error.empty() ? "failed to open world state selfcheck db" : open.error);
+      }
+      aw::store::StoreApi api(&db);
+
+      auto json_or_null = [](const std::optional<std::string> &value) -> nlohmann::json
+      {
+        return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
+      };
+
+      auto workspace_to_json = [&](const aw::store::WorkspaceRow &row)
+      {
+        return nlohmann::json{{"workspace_id", row.workspace_id},
+                              {"name", row.name},
+                              {"created_at_ms", row.created_at_ms},
+                              {"updated_at_ms", row.updated_at_ms},
+                              {"last_opened_at_ms", row.last_opened_at_ms},
+                              {"is_default", row.is_default},
+                              {"layout_version", json_or_null(row.layout_version)},
+                              {"ui_prefs_json", json_or_null(row.ui_prefs_json)}};
+      };
+
+      auto node_to_json = [&](const aw::store::DesktopNodeRow &row)
+      {
+        return nlohmann::json{{"node_id", row.node_id},
+                              {"workspace_id", row.workspace_id},
+                              {"node_type", row.node_type},
+                              {"state", row.state},
+                              {"title", json_or_null(row.title)},
+                              {"url", json_or_null(row.url)},
+                              {"note", json_or_null(row.note)},
+                              {"color", json_or_null(row.color)},
+                              {"quick_resume_enabled", row.quick_resume_enabled},
+                              {"resume_state", json_or_null(row.resume_state)},
+                              {"last_scroll", row.last_scroll_json ? aw::util::ParseJsonStrict(*row.last_scroll_json) : nlohmann::json(nullptr)},
+                              {"offline_artifacts", row.offline_artifacts_json ? aw::util::ParseJsonStrict(*row.offline_artifacts_json) : nlohmann::json(nullptr)},
+                              {"parent_node_id", json_or_null(row.parent_node_id)},
+                              {"x", row.x},
+                              {"y", row.y},
+                              {"w", row.w},
+                              {"h", row.h},
+                              {"z_index", row.z_index},
+                              {"is_focused", row.is_focused},
+                              {"source_tab_id", json_or_null(row.source_tab_id)},
+                              {"created_at_ms", row.created_at_ms},
+                              {"updated_at_ms", row.updated_at_ms}};
+      };
+
+      auto edge_to_json = [&](const aw::store::DesktopEdgeRow &row)
+      {
+        return nlohmann::json{{"edge_id", row.edge_id},
+                              {"workspace_id", row.workspace_id},
+                              {"from_node_id", row.from_node_id},
+                              {"to_node_id", row.to_node_id},
+                              {"relation_type", row.relation_type},
+                              {"label", json_or_null(row.label)},
+                              {"source_url", json_or_null(row.source_url)},
+                              {"source_anchor_text", json_or_null(row.source_anchor_text)},
+                              {"weakened", row.weakened},
+                              {"broken", row.broken},
+                              {"created_at_ms", row.created_at_ms},
+                              {"updated_at_ms", row.updated_at_ms}};
+      };
+
+      auto folder_item_to_json = [&](const aw::store::FolderItemRow &row)
+      {
+        return nlohmann::json{{"folder_id", row.folder_id},
+                              {"item_id", row.item_id},
+                              {"item_order", row.item_order},
+                              {"snapshot_ref", json_or_null(row.snapshot_ref)},
+                              {"title", json_or_null(row.title)},
+                              {"url", json_or_null(row.url)},
+                              {"created_at_ms", row.created_at_ms},
+                              {"updated_at_ms", row.updated_at_ms}};
+      };
+
+      auto legacy_map_to_json = [&](const aw::store::LegacyNodeMapRow &row)
+      {
+        return nlohmann::json{{"workspace_id", row.workspace_id},
+                              {"legacy_kind", row.legacy_kind},
+                              {"legacy_id", row.legacy_id},
+                              {"node_id", row.node_id},
+                              {"migrated_at_ms", row.migrated_at_ms}};
+      };
+
+      auto build_vnext_payload = [&](aw::store::StoreApi &store_api,
+                 const std::string &requested_workspace_id,
+                 const std::optional<std::filesystem::path> &ui_settings_path,
+                                     std::string *build_error) -> nlohmann::json
+      {
+        std::string err;
+        std::vector<aw::store::WorkspaceRow> workspaces;
+        if (!store_api.ListWorkspaces(&workspaces, &err))
+        {
+          if (build_error)
+          {
+            *build_error = err.empty() ? "ListWorkspaces failed" : err;
+          }
+          return nlohmann::json();
+        }
+
+        std::string workspace_id = requested_workspace_id;
+        if (workspace_id.empty() && ui_settings_path)
+        {
+          std::string settings_text;
+          if (ShareReadFileToString(*ui_settings_path, &settings_text, nullptr))
+          {
+            try
+            {
+              const auto settings = aw::util::ParseJsonStrict(settings_text);
+              if (settings.is_object() &&
+                  settings.contains("last_workspace_id") &&
+                  settings.at("last_workspace_id").is_string())
+              {
+                workspace_id = settings.at("last_workspace_id").get<std::string>();
+              }
+            }
+            catch (...)
+            {
+            }
+          }
+        }
+        if (workspace_id.empty())
+        {
+          for (const auto &workspace : workspaces)
+          {
+            if (workspace.is_default)
+            {
+              workspace_id = workspace.workspace_id;
+              break;
+            }
+          }
+        }
+        if (workspace_id.empty() && !workspaces.empty())
+        {
+          workspace_id = workspaces.front().workspace_id;
+        }
+
+        if (!workspace_id.empty())
+        {
+          const auto found = std::any_of(
+              workspaces.begin(), workspaces.end(),
+              [&](const aw::store::WorkspaceRow &workspace)
+              { return workspace.workspace_id == workspace_id; });
+          if (!found)
+          {
+            workspace_id.clear();
+            for (const auto &workspace : workspaces)
+            {
+              if (workspace.is_default)
+              {
+                workspace_id = workspace.workspace_id;
+                break;
+              }
+            }
+            if (workspace_id.empty() && !workspaces.empty())
+            {
+              workspace_id = workspaces.front().workspace_id;
+            }
+          }
+        }
+
+        std::vector<aw::store::DesktopNodeRow> nodes;
+        std::vector<aw::store::DesktopEdgeRow> edges;
+        std::vector<aw::store::LegacyNodeMapRow> legacy_maps;
+        nlohmann::json folder_items = nlohmann::json::object();
+        if (!workspace_id.empty())
+        {
+          if (!store_api.ListDesktopNodes(workspace_id, &nodes, &err) ||
+              !store_api.ListDesktopEdges(workspace_id, &edges, &err) ||
+              !store_api.ListLegacyNodeMappings(workspace_id, &legacy_maps, &err))
+          {
+            if (build_error)
+            {
+              *build_error = err.empty() ? "state query list failed" : err;
+            }
+            return nlohmann::json();
+          }
+          for (const auto &node : nodes)
+          {
+            if (node.node_type != "folder")
+            {
+              continue;
+            }
+            std::vector<aw::store::FolderItemRow> items;
+            if (!store_api.ListFolderItems(node.node_id, &items, &err))
+            {
+              if (build_error)
+              {
+                *build_error = err.empty() ? "ListFolderItems failed" : err;
+              }
+              return nlohmann::json();
+            }
+            folder_items[node.node_id] = nlohmann::json::array();
+            for (const auto &item : items)
+            {
+              folder_items[node.node_id].push_back(folder_item_to_json(item));
+            }
+          }
+        }
+
+        nlohmann::json payload;
+        payload["ok"] = true;
+        payload["contract_version"] = "vnext-1";
+        payload["workspaces"] = nlohmann::json::array();
+        for (const auto &workspace : workspaces)
+        {
+          payload["workspaces"].push_back(workspace_to_json(workspace));
+        }
+        payload["workspace_id"] = workspace_id.empty() ? nlohmann::json(nullptr) : nlohmann::json(workspace_id);
+        payload["nodes"] = nlohmann::json::array();
+        for (const auto &node : nodes)
+        {
+          payload["nodes"].push_back(node_to_json(node));
+        }
+        payload["edges"] = nlohmann::json::array();
+        for (const auto &edge : edges)
+        {
+          payload["edges"].push_back(edge_to_json(edge));
+        }
+        payload["folder_items"] = folder_items;
+        payload["legacy_mappings"] = nlohmann::json::array();
+        for (const auto &mapping : legacy_maps)
+        {
+          payload["legacy_mappings"].push_back(legacy_map_to_json(mapping));
+        }
+        return payload;
+      };
+
+      std::string err;
+      aw::store::WorkspaceRow workspace;
+      if (!api.CreateWorkspace("VNext State", std::nullopt, std::nullopt, true,
+                               &workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      aw::store::DesktopNodeRow folder_node;
+      if (!api.CreateDesktopNode(workspace.workspace_id, "folder", "open",
+                                 std::optional<std::string>("Folder Node"),
+                                 std::nullopt,
+                                 std::nullopt, std::nullopt, false, std::nullopt,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 12.0, 24.0, 420.0, 240.0, 1, false, std::nullopt,
+                                 &folder_node, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode folder failed" : err);
+      }
+
+      SelfcheckPaneProjection legacy_pane;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         workspace.workspace_id,
+                                         "world_state_pane",
+                                         "Pane Node",
+                                         "https://example.com/state",
+                                         "#2563eb",
+                                         "loaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         36.0,
+                                         48.0,
+                                         640.0,
+                                         420.0,
+                                         std::optional<int64_t>(2),
+                                         true,
+                                         &legacy_pane,
+                                         &err))
+      {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection failed" : err);
+      }
+      if (!api.RecordLegacyNodeMapping(workspace.workspace_id,
+                                       "pane",
+                                       legacy_pane.pane.node_id,
+                                       legacy_pane.pane.node_id,
+                                       &err))
+      {
+        fail(err.empty() ? "RecordLegacyNodeMapping pane failed" : err);
+      }
+      if (!api.RecordLegacyNodeMapping(workspace.workspace_id,
+                                       "tab",
+                                       legacy_pane.tab_id,
+                                       legacy_pane.pane.node_id,
+                                       &err))
+      {
+        fail(err.empty() ? "RecordLegacyNodeMapping tab failed" : err);
+      }
+
+      aw::store::FolderItemRow folder_item;
+      if (!api.CreateFolderItem(folder_node.node_id,
+                                std::optional<int64_t>(1),
+                                std::nullopt,
+                                std::optional<std::string>("Pinned Resource"),
+                                std::optional<std::string>("https://example.com/resource"),
+                                &folder_item,
+                                &err))
+      {
+        fail(err.empty() ? "CreateFolderItem failed" : err);
+      }
+
+      aw::store::DesktopEdgeRow edge;
+      if (!api.CreateDesktopEdge(workspace.workspace_id,
+                                 folder_node.node_id,
+                                 legacy_pane.pane.node_id,
+                                 "contains",
+                                 std::optional<std::string>("folder-contains-pane"),
+                                 std::nullopt,
+                                 std::nullopt,
+                                 false,
+                                 false,
+                                 &edge,
+                                 &err))
+      {
+        fail(err.empty() ? "CreateDesktopEdge failed" : err);
+      }
+
+      std::string build_err;
+      auto vnext_payload = build_vnext_payload(api, workspace.workspace_id, std::nullopt, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto build_agent_payload = [&](aw::store::StoreApi &store_api,
+                                     const std::string &requested_workspace_id,
+                                     const std::optional<std::filesystem::path> &settings_path,
+                                     std::string *agent_build_error) -> nlohmann::json
+      {
+        auto payload = build_vnext_payload(store_api, requested_workspace_id, settings_path, agent_build_error);
+        if (!agent_build_error || !agent_build_error->empty())
+        {
+          return payload;
+        }
+        payload["agent_api_version"] = "v1";
+        payload["state_scope"] = "full";
+        return payload;
+      };
+      auto query_state_payload = [&](const nlohmann::json &response) -> nlohmann::json
+      {
+        if (response.is_object() && response.contains("payload") && response.at("payload").is_object())
+        {
+          return response.at("payload");
+        }
+        return response;
+      };
+      auto query_meta = [&](const nlohmann::json &response) -> nlohmann::json
+      {
+        if (response.is_object() && response.contains("meta") && response.at("meta").is_object())
+        {
+          return response.at("meta");
+        }
+        return nlohmann::json::object();
+      };
+      auto agent_payload = build_agent_payload(api, workspace.workspace_id, std::nullopt, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      integrations::AgentAuditConfig state_audit_cfg;
+      state_audit_cfg.log_path = base / "agent_audit" / "actions.agent.jsonl";
+      state_audit_cfg.user_managed_path = true;
+      state_audit_cfg.audit_state_reads = false;
+
+      integrations::AgentAuditConfig empty_state_audit_cfg;
+      empty_state_audit_cfg.log_path = base / "agent_audit_empty" / "actions.agent.jsonl";
+      empty_state_audit_cfg.user_managed_path = true;
+      empty_state_audit_cfg.audit_state_reads = true;
+
+      integrations::AgentAuditConfig empty_state_opt_in_audit_cfg;
+      empty_state_opt_in_audit_cfg.log_path = base / "agent_audit_empty_opt_in" / "actions.agent.jsonl";
+      empty_state_opt_in_audit_cfg.user_managed_path = true;
+      empty_state_opt_in_audit_cfg.audit_state_reads = false;
+
+      auto maybe_append_agent_state_read = [&](const nlohmann::json &settings,
+                                               const bool has_requested_audit_read,
+                                               const bool requested_audit_read,
+                                               const nlohmann::json &payload,
+                                               std::string *append_error) -> bool
+      {
+        const auto cfg = integrations::ParseAgentAuditConfig(settings);
+        const bool should_audit_read = has_requested_audit_read
+                                           ? requested_audit_read
+                                           : cfg.audit_state_reads;
+        if (!should_audit_read)
+        {
+          return true;
+        }
+        const auto state_payload = query_state_payload(payload);
+        nlohmann::json audit_payload = nlohmann::json::object();
+        audit_payload["workspace_id"] =
+            state_payload.contains("workspace_id") ? state_payload.at("workspace_id") : nlohmann::json(nullptr);
+        const auto node_count =
+            state_payload.contains("nodes") && state_payload.at("nodes").is_array()
+                ? state_payload.at("nodes").size()
+                : static_cast<size_t>(0);
+        const auto edge_count =
+            state_payload.contains("edges") && state_payload.at("edges").is_array()
+                ? state_payload.at("edges").size()
+                : static_cast<size_t>(0);
+        audit_payload["node_count"] = node_count;
+        audit_payload["edge_count"] = edge_count;
+
+        nlohmann::json entry = nlohmann::json::object();
+        entry["ts"] = NowIsoUtcForLog();
+        entry["level"] = "audit";
+        entry["channel"] = "agent";
+        entry["kind"] = "agent.state_read";
+        entry["run_id"] = "world_state_selfcheck";
+        entry["origin"] = "";
+        entry["url"] = "";
+        entry["adapter_id"] = "";
+        entry["state_id"] = "";
+        entry["payload"] = audit_payload;
+        return integrations::AppendAuditEntry(cfg, entry, append_error);
+      };
+
+      aw::store::WorkspaceRow default_workspace;
+      if (!api.CreateWorkspace("Default Workspace", std::nullopt, std::nullopt, true,
+                               &default_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace default failed" : err);
+      }
+      aw::store::WorkspaceRow first_workspace;
+      if (!api.CreateWorkspace("First Workspace", std::nullopt, std::nullopt, false,
+                               &first_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace first failed" : err);
+      }
+      aw::store::WorkspaceRow last_workspace;
+      if (!api.CreateWorkspace("Last Workspace", std::nullopt, std::nullopt, false,
+                               &last_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace last failed" : err);
+      }
+
+      aw::store::StoreDb empty_db(aw::store::StoreDbConfig{base / "empty" / "integritellent.db"});
+      const auto empty_open = empty_db.Open();
+      if (!empty_open.ok)
+      {
+        fail(empty_open.error.empty() ? "failed to open empty world state selfcheck db" : empty_open.error);
+      }
+      aw::store::StoreApi empty_api(&empty_db);
+      std::string empty_build_err;
+      auto empty_payload = build_vnext_payload(empty_api, "", std::nullopt, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_agent_payload = build_agent_payload(empty_api, "", std::nullopt, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_payload = build_vnext_payload(
+          empty_api, "missing-empty-requested-workspace-id", std::nullopt, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_agent_payload = build_agent_payload(
+          empty_api, "missing-empty-requested-workspace-id", std::nullopt, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      const auto empty_missing_settings_path = base / "missing_empty_ui_settings.json";
+      auto empty_missing_settings_payload = build_vnext_payload(empty_api, "", empty_missing_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_settings_agent_payload = build_agent_payload(empty_api, "", empty_missing_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_missing_settings_payload = build_vnext_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_missing_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_missing_settings_agent_payload = build_agent_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_missing_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      const auto empty_ui_settings_path = base / "empty_ui_settings.json";
+      const auto empty_persisted_settings = nlohmann::json{{"last_workspace_id", "missing-empty-persisted-workspace-id"}};
+      if (!ShareWriteTextFile(empty_ui_settings_path, aw::util::DumpCanonical(empty_persisted_settings), &err))
+      {
+        fail(err.empty() ? "failed to write empty ui_settings.json for state selfcheck" : err);
+      }
+      auto empty_persisted_payload = build_vnext_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_persisted_agent_payload = build_agent_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_persisted_payload = build_vnext_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_persisted_agent_payload = build_agent_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      const auto empty_empty_string_settings = nlohmann::json{{"last_workspace_id", ""}};
+      if (!ShareWriteTextFile(empty_ui_settings_path, aw::util::DumpCanonical(empty_empty_string_settings), &err))
+      {
+        fail(err.empty() ? "failed to write empty-string empty ui_settings.json for state selfcheck" : err);
+      }
+      auto empty_empty_string_payload = build_vnext_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_empty_string_agent_payload = build_agent_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_empty_string_payload = build_vnext_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_empty_string_agent_payload = build_agent_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      const auto empty_non_string_settings = nlohmann::json{{"last_workspace_id", 42}};
+      if (!ShareWriteTextFile(empty_ui_settings_path, aw::util::DumpCanonical(empty_non_string_settings), &err))
+      {
+        fail(err.empty() ? "failed to write non-string empty ui_settings.json for state selfcheck" : err);
+      }
+      auto empty_non_string_payload = build_vnext_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_non_string_agent_payload = build_agent_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_non_string_payload = build_vnext_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_non_string_agent_payload = build_agent_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      if (!ShareWriteTextFile(empty_ui_settings_path, "{not-json", &err))
+      {
+        fail(err.empty() ? "failed to write malformed empty ui_settings.json for state selfcheck" : err);
+      }
+      auto empty_malformed_settings_payload = build_vnext_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_malformed_settings_agent_payload = build_agent_payload(empty_api, "", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_malformed_settings_payload = build_vnext_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+      auto empty_missing_requested_over_malformed_settings_agent_payload = build_agent_payload(
+          empty_api, "missing-empty-requested-workspace-id", empty_ui_settings_path, &empty_build_err);
+      if (!empty_build_err.empty())
+      {
+        fail(empty_build_err);
+      }
+
+      aw::store::StoreDb no_default_db(aw::store::StoreDbConfig{base / "no_default" / "integritellent.db"});
+      const auto no_default_open = no_default_db.Open();
+      if (!no_default_open.ok)
+      {
+        fail(no_default_open.error.empty() ? "failed to open no-default vnext state selfcheck db" : no_default_open.error);
+      }
+      aw::store::StoreApi no_default_api(&no_default_db);
+      aw::store::WorkspaceRow no_default_first_workspace;
+      if (!no_default_api.CreateWorkspace("No Default First", std::nullopt, std::nullopt, false,
+                                          &no_default_first_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace no-default first failed" : err);
+      }
+      aw::store::WorkspaceRow no_default_second_workspace;
+      if (!no_default_api.CreateWorkspace("No Default Second", std::nullopt, std::nullopt, false,
+                                          &no_default_second_workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace no-default second failed" : err);
+      }
+      std::string no_default_build_err;
+      auto no_default_payload = build_vnext_payload(no_default_api, "", std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_agent_payload = build_agent_payload(no_default_api, "", std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_payload = build_vnext_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_agent_payload = build_agent_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_selected_payload = build_vnext_payload(
+          no_default_api, no_default_second_workspace.workspace_id, std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_selected_agent_payload = build_agent_payload(
+          no_default_api, no_default_second_workspace.workspace_id, std::nullopt, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      const auto no_default_missing_settings_path = base / "missing_no_default_ui_settings.json";
+      auto no_default_missing_settings_payload = build_vnext_payload(
+          no_default_api, "", no_default_missing_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_settings_agent_payload = build_agent_payload(
+          no_default_api, "", no_default_missing_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_missing_settings_payload = build_vnext_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_missing_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_missing_settings_agent_payload = build_agent_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_missing_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+        auto no_default_missing_requested_over_missing_settings_payload = build_vnext_payload(
+            no_default_api, "missing-no-default-requested-workspace-id", no_default_missing_settings_path, &no_default_build_err);
+        if (!no_default_build_err.empty())
+        {
+          fail(no_default_build_err);
+        }
+        auto no_default_missing_requested_over_missing_settings_agent_payload = build_agent_payload(
+            no_default_api, "missing-no-default-requested-workspace-id", no_default_missing_settings_path, &no_default_build_err);
+        if (!no_default_build_err.empty())
+        {
+          fail(no_default_build_err);
+        }
+      const auto no_default_ui_settings_path = base / "no_default_ui_settings.json";
+      const auto no_default_persisted_settings = nlohmann::json{{"last_workspace_id", no_default_second_workspace.workspace_id}};
+      if (!ShareWriteTextFile(no_default_ui_settings_path, aw::util::DumpCanonical(no_default_persisted_settings), &err))
+      {
+        fail(err.empty() ? "failed to write no-default ui_settings.json for state selfcheck" : err);
+      }
+      auto no_default_persisted_payload = build_vnext_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_persisted_agent_payload = build_agent_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_persisted_payload = build_vnext_payload(
+          no_default_api, no_default_first_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_persisted_agent_payload = build_agent_payload(
+          no_default_api, no_default_first_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_persisted_payload = build_vnext_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_persisted_agent_payload = build_agent_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      const auto no_default_empty_string_settings = nlohmann::json{{"last_workspace_id", ""}};
+      if (!ShareWriteTextFile(no_default_ui_settings_path, aw::util::DumpCanonical(no_default_empty_string_settings), &err))
+      {
+        fail(err.empty() ? "failed to write no-default empty-string ui_settings.json for state selfcheck" : err);
+      }
+      auto no_default_empty_string_payload = build_vnext_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_empty_string_agent_payload = build_agent_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_empty_string_payload = build_vnext_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_empty_string_agent_payload = build_agent_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_empty_string_payload = build_vnext_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_empty_string_agent_payload = build_agent_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      const auto no_default_non_string_settings = nlohmann::json{{"last_workspace_id", 42}};
+      if (!ShareWriteTextFile(no_default_ui_settings_path, aw::util::DumpCanonical(no_default_non_string_settings), &err))
+      {
+        fail(err.empty() ? "failed to write no-default non-string ui_settings.json for state selfcheck" : err);
+      }
+      auto no_default_non_string_payload = build_vnext_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_non_string_agent_payload = build_agent_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_non_string_payload = build_vnext_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_non_string_agent_payload = build_agent_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_non_string_payload = build_vnext_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_non_string_agent_payload = build_agent_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      const auto no_default_missing_workspace_settings = nlohmann::json{{"last_workspace_id", "missing-no-default-workspace-id"}};
+      if (!ShareWriteTextFile(no_default_ui_settings_path, aw::util::DumpCanonical(no_default_missing_workspace_settings), &err))
+      {
+        fail(err.empty() ? "failed to write no-default missing-workspace ui_settings.json for state selfcheck" : err);
+      }
+      auto no_default_missing_workspace_payload = build_vnext_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_workspace_agent_payload = build_agent_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_missing_workspace_payload = build_vnext_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_missing_workspace_agent_payload = build_agent_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_missing_workspace_payload = build_vnext_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_missing_workspace_agent_payload = build_agent_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      if (!ShareWriteTextFile(no_default_ui_settings_path, "{not-json", &err))
+      {
+        fail(err.empty() ? "failed to write no-default malformed ui_settings.json for state selfcheck" : err);
+      }
+      auto no_default_malformed_settings_payload = build_vnext_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_malformed_settings_agent_payload = build_agent_payload(no_default_api, "", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_malformed_settings_payload = build_vnext_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_requested_over_malformed_settings_agent_payload = build_agent_payload(
+          no_default_api, no_default_second_workspace.workspace_id, no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_malformed_settings_payload = build_vnext_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+      auto no_default_missing_requested_over_malformed_settings_agent_payload = build_agent_payload(
+          no_default_api, "missing-no-default-requested-workspace-id", no_default_ui_settings_path, &no_default_build_err);
+      if (!no_default_build_err.empty())
+      {
+        fail(no_default_build_err);
+      }
+
+      auto default_selected_payload = build_vnext_payload(api, "", std::nullopt, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto default_selected_agent_payload = build_agent_payload(api, "", std::nullopt, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      const auto missing_settings_path = base / "missing_ui_settings.json";
+      auto missing_settings_path_payload = build_vnext_payload(api, "", missing_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_settings_path_agent_payload = build_agent_payload(api, "", missing_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_missing_settings_path_payload = build_vnext_payload(
+          api, "missing-requested-workspace-id", missing_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_missing_settings_path_agent_payload = build_agent_payload(
+          api, "missing-requested-workspace-id", missing_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_missing_settings_path_payload = build_vnext_payload(
+          api, first_workspace.workspace_id, missing_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_missing_settings_path_agent_payload = build_agent_payload(
+          api, first_workspace.workspace_id, missing_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      const auto ui_settings_path = base / "ui_settings.json";
+      const auto persisted_settings = nlohmann::json{{"last_workspace_id", last_workspace.workspace_id}};
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(persisted_settings), &err))
+      {
+        fail(err.empty() ? "failed to write ui_settings.json for state selfcheck" : err);
+      }
+
+      auto persisted_selected_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto persisted_selected_agent_payload = build_agent_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      const auto empty_string_workspace_settings = nlohmann::json{{"last_workspace_id", ""}};
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(empty_string_workspace_settings), &err))
+      {
+        fail(err.empty() ? "failed to write empty-string ui_settings.json for state selfcheck" : err);
+      }
+      auto empty_string_workspace_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto empty_string_workspace_agent_payload = build_agent_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_empty_string_workspace_payload = build_vnext_payload(
+          api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_empty_string_workspace_agent_payload = build_agent_payload(
+          api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_empty_string_workspace_payload = build_vnext_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_empty_string_workspace_agent_payload = build_agent_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      const auto non_string_workspace_settings = nlohmann::json{{"last_workspace_id", 42}};
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(non_string_workspace_settings), &err))
+      {
+        fail(err.empty() ? "failed to write non-string ui_settings.json for state selfcheck" : err);
+      }
+      auto non_string_workspace_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto non_string_workspace_agent_payload = build_agent_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_non_string_workspace_payload = build_vnext_payload(
+          api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_non_string_workspace_agent_payload = build_agent_payload(
+          api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_non_string_workspace_payload = build_vnext_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_non_string_workspace_agent_payload = build_agent_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      const auto missing_workspace_settings = nlohmann::json{{"last_workspace_id", "missing-workspace-id"}};
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(missing_workspace_settings), &err))
+      {
+        fail(err.empty() ? "failed to write missing-workspace ui_settings.json for state selfcheck" : err);
+      }
+      auto missing_workspace_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_workspace_agent_payload = build_agent_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_missing_workspace_payload = build_vnext_payload(
+          api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_missing_workspace_agent_payload = build_agent_payload(
+          api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_missing_workspace_payload = build_vnext_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_missing_workspace_agent_payload = build_agent_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      if (!ShareWriteTextFile(ui_settings_path, "{not-json", &err))
+      {
+        fail(err.empty() ? "failed to write malformed ui_settings.json for state selfcheck" : err);
+      }
+      auto malformed_settings_payload = build_vnext_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto malformed_settings_agent_payload = build_agent_payload(api, "", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_malformed_settings_payload = build_vnext_payload(
+          api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_over_malformed_settings_agent_payload = build_agent_payload(
+          api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_malformed_settings_payload = build_vnext_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_over_malformed_settings_agent_payload = build_agent_payload(
+          api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      if (!ShareWriteTextFile(ui_settings_path, aw::util::DumpCanonical(persisted_settings), &err))
+      {
+        fail(err.empty() ? "failed to restore ui_settings.json for state selfcheck" : err);
+      }
+
+      auto requested_selected_payload = build_vnext_payload(api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto requested_selected_agent_payload = build_agent_payload(api, first_workspace.workspace_id, ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_payload = build_vnext_payload(api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+      auto missing_requested_agent_payload = build_agent_payload(api, "missing-requested-workspace-id", ui_settings_path, &build_err);
+      if (!build_err.empty())
+      {
+        fail(build_err);
+      }
+
+      nlohmann::json audit_settings_disabled = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(state_audit_cfg, &audit_settings_disabled);
+      std::string append_err;
+      if (!maybe_append_agent_state_read(audit_settings_disabled, false, false, agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (disabled default) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_disabled, true, true, agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (explicit opt-in) failed" : append_err);
+      }
+
+      integrations::AgentAuditConfig state_audit_cfg_enabled = state_audit_cfg;
+      state_audit_cfg_enabled.audit_state_reads = true;
+      nlohmann::json audit_settings_enabled = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(state_audit_cfg_enabled, &audit_settings_enabled);
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (config default) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, default_selected_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (default selected fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, persisted_selected_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (persisted selected workspace) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, requested_selected_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (requested selected workspace) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_requested_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (missing requested fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_settings_path_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (missing settings path fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_requested_over_missing_settings_path_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (missing requested over missing settings path fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, requested_over_missing_settings_path_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (requested over missing settings path) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, empty_string_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty-string settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, requested_over_empty_string_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (requested over empty-string settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, non_string_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (non-string settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, requested_over_non_string_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (requested over non-string settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (dangling settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, requested_over_missing_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (requested over dangling settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (malformed settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, requested_over_malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (requested over malformed settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_requested_over_empty_string_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (missing requested over empty-string settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_requested_over_non_string_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (missing requested over non-string settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_requested_over_missing_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (missing requested over dangling settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, missing_requested_over_malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (missing requested over malformed settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default selected fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_requested_selected_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default requested selected workspace) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default missing requested fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default missing settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_requested_over_missing_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default requested over missing settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_over_missing_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default missing requested over missing settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_persisted_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default persisted selected workspace) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_requested_over_persisted_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default requested over persisted settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_empty_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default empty-string settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_requested_over_empty_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default requested over empty-string settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_non_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default non-string settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_requested_over_non_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default requested over non-string settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default dangling settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_requested_over_missing_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default requested over dangling settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default malformed settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_requested_over_malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default requested over malformed settings) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_over_empty_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default missing requested over empty-string settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_over_non_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default missing requested over non-string settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_over_persisted_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default missing requested over persisted settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_over_missing_workspace_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default missing requested over dangling settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, false, false, no_default_missing_requested_over_malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (no-default missing requested over malformed settings fallback) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(audit_settings_enabled, true, false, agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (explicit suppress) failed" : append_err);
+      }
+
+      nlohmann::json empty_audit_settings_enabled = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(empty_state_audit_cfg, &empty_audit_settings_enabled);
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_missing_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty missing settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_empty_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty empty-string settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_non_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty non-string settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_persisted_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty dangling persisted settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty malformed settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_missing_requested_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty missing requested state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_missing_requested_over_missing_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty missing requested over missing settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_missing_requested_over_empty_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty missing requested over empty-string settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_missing_requested_over_non_string_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty missing requested over non-string settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_missing_requested_over_persisted_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty missing requested over dangling persisted settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, false, false, empty_missing_requested_over_malformed_settings_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty missing requested over malformed settings state) failed" : append_err);
+      }
+      if (!maybe_append_agent_state_read(empty_audit_settings_enabled, true, false, empty_missing_requested_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty explicit suppress) failed" : append_err);
+      }
+
+      nlohmann::json empty_audit_settings_disabled = nlohmann::json::object();
+      integrations::ApplyAgentAuditConfigToSettings(empty_state_opt_in_audit_cfg, &empty_audit_settings_disabled);
+      if (!maybe_append_agent_state_read(empty_audit_settings_disabled, true, true, empty_missing_requested_agent_payload, &append_err))
+      {
+        fail(append_err.empty() ? "append agent.state_read (empty explicit opt-in) failed" : append_err);
+      }
+
+      integrations::AgentEventReadOptions state_read_opts;
+      state_read_opts.cursor = 0;
+      state_read_opts.limit = 42;
+      state_read_opts.include_agent = true;
+      std::vector<integrations::AgentAuditEvent> state_read_events;
+      int64_t state_read_next_cursor = 0;
+      if (!integrations::ReadAuditEvents(state_audit_cfg, state_read_opts, &state_read_events,
+                                         &state_read_next_cursor, &append_err))
+      {
+        fail(append_err.empty() ? "ReadAuditEvents state read failed" : append_err);
+      }
+
+      std::vector<integrations::AgentAuditEvent> empty_state_read_events;
+      int64_t empty_state_read_next_cursor = 0;
+      if (!integrations::ReadAuditEvents(empty_state_audit_cfg, state_read_opts, &empty_state_read_events,
+                                         &empty_state_read_next_cursor, &append_err))
+      {
+        fail(append_err.empty() ? "ReadAuditEvents empty state read failed" : append_err);
+      }
+
+      std::vector<integrations::AgentAuditEvent> empty_state_opt_in_events;
+      int64_t empty_state_opt_in_next_cursor = 0;
+      if (!integrations::ReadAuditEvents(empty_state_opt_in_audit_cfg, state_read_opts, &empty_state_opt_in_events,
+                                         &empty_state_opt_in_next_cursor, &append_err))
+      {
+        fail(append_err.empty() ? "ReadAuditEvents empty opt-in state read failed" : append_err);
+      }
+
+      if (!vnext_payload.value("ok", false) ||
+          vnext_payload.value("contract_version", std::string()) != "vnext-1")
+      {
+        fail("vnext state payload missing ok/contract_version");
+      }
+      if (vnext_payload.contains("agent_api_version") || vnext_payload.contains("state_scope"))
+      {
+        fail("vnext state payload leaked agent-only fields");
+      }
+      if (vnext_payload.value("workspace_id", std::string()) != workspace.workspace_id)
+      {
+        fail("vnext state payload workspace_id mismatch");
+      }
+      if (!vnext_payload.contains("workspaces") || !vnext_payload.at("workspaces").is_array() ||
+          vnext_payload.at("workspaces").empty())
+      {
+        fail("vnext state payload missing workspaces array");
+      }
+      if (!vnext_payload.contains("nodes") || !vnext_payload.at("nodes").is_array() ||
+          vnext_payload.at("nodes").size() != 2)
+      {
+        fail("vnext state payload node count mismatch");
+      }
+      if (!vnext_payload.contains("edges") || !vnext_payload.at("edges").is_array() ||
+          vnext_payload.at("edges").size() != 1)
+      {
+        fail("vnext state payload edge count mismatch");
+      }
+      if (!vnext_payload.contains("folder_items") || !vnext_payload.at("folder_items").is_object() ||
+          !vnext_payload.at("folder_items").contains(folder_node.node_id) ||
+          !vnext_payload.at("folder_items").at(folder_node.node_id).is_array() ||
+          vnext_payload.at("folder_items").at(folder_node.node_id).size() != 1)
+      {
+        fail("vnext state payload folder_items mismatch");
+      }
+      if (!vnext_payload.contains("legacy_mappings") || !vnext_payload.at("legacy_mappings").is_array() ||
+          vnext_payload.at("legacy_mappings").empty())
+      {
+        fail("vnext state payload missing legacy mappings");
+      }
+
+      bool found_workspace = false;
+      for (const auto &entry : vnext_payload.at("workspaces"))
+      {
+        if (entry.is_object() && entry.value("workspace_id", std::string()) == workspace.workspace_id)
+        {
+          found_workspace = true;
+          break;
+        }
+      }
+      if (!found_workspace)
+      {
+        fail("vnext state payload missing created workspace");
+      }
+
+      bool found_pane_mapping = false;
+      bool found_tab_mapping = false;
+      for (const auto &entry : vnext_payload.at("legacy_mappings"))
+      {
+        if (entry.is_object() &&
+            entry.value("workspace_id", std::string()) == workspace.workspace_id &&
+            entry.value("legacy_kind", std::string()) == "pane" &&
+            entry.value("legacy_id", std::string()) == legacy_pane.pane.node_id)
+        {
+          found_pane_mapping = true;
+        }
+        if (entry.is_object() &&
+            entry.value("workspace_id", std::string()) == workspace.workspace_id &&
+            entry.value("legacy_kind", std::string()) == "tab" &&
+            entry.value("legacy_id", std::string()) == legacy_pane.tab_id)
+        {
+          found_tab_mapping = true;
+        }
+      }
+      if (!found_pane_mapping || !found_tab_mapping)
+      {
+        fail("vnext state payload missing legacy pane/tab mappings");
+      }
+
+      if (!agent_payload.value("ok", false) ||
+          agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          agent_payload.value("state_scope", std::string()) != "full")
+      {
+        fail("agent state payload missing migrated query envelope fields");
+      }
+      if (agent_payload.value("workspace_id", std::string()) != workspace.workspace_id)
+      {
+        fail("agent state payload workspace_id mismatch");
+      }
+      if (agent_payload.at("nodes").size() != vnext_payload.at("nodes").size() ||
+          agent_payload.at("edges").size() != vnext_payload.at("edges").size())
+      {
+        fail("agent state payload diverged from vnext state counts");
+      }
+      if (!empty_agent_payload.value("ok", false) ||
+          empty_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_agent_payload.value("state_scope", std::string()) != "full")
+      {
+        fail("empty agent state payload missing migrated query envelope fields");
+      }
+      if (!empty_agent_payload.contains("workspace_id") || !empty_agent_payload.at("workspace_id").is_null())
+      {
+        fail("empty agent state payload should return null workspace_id");
+      }
+      if (!empty_agent_payload.contains("workspaces") || !empty_agent_payload.at("workspaces").is_array() ||
+          !empty_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should return empty workspaces array");
+      }
+      if (!empty_agent_payload.contains("nodes") || !empty_agent_payload.at("nodes").is_array() ||
+          !empty_agent_payload.at("nodes").empty() ||
+          !empty_agent_payload.contains("edges") || !empty_agent_payload.at("edges").is_array() ||
+          !empty_agent_payload.at("edges").empty())
+      {
+        fail("empty agent state payload should return empty node/edge arrays");
+      }
+      if (!empty_agent_payload.contains("folder_items") || !empty_agent_payload.at("folder_items").is_object() ||
+          !empty_agent_payload.at("folder_items").empty())
+      {
+        fail("empty agent state payload should return empty folder_items object");
+      }
+      if (!empty_agent_payload.contains("legacy_mappings") || !empty_agent_payload.at("legacy_mappings").is_array() ||
+          !empty_agent_payload.at("legacy_mappings").empty())
+      {
+        fail("empty agent state payload should return empty legacy mappings array");
+      }
+      if (!empty_payload.value("ok", false) ||
+          empty_payload.value("contract_version", std::string()) != "vnext-1")
+      {
+        fail("empty vnext state payload missing ok/contract_version");
+      }
+      if (!empty_payload.contains("workspace_id") || !empty_payload.at("workspace_id").is_null())
+      {
+        fail("empty vnext state payload should return null workspace_id");
+      }
+      if (!empty_payload.contains("workspaces") || !empty_payload.at("workspaces").is_array() ||
+          !empty_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should return empty workspaces array");
+      }
+      if (!empty_payload.contains("nodes") || !empty_payload.at("nodes").is_array() ||
+          !empty_payload.at("nodes").empty() ||
+          !empty_payload.contains("edges") || !empty_payload.at("edges").is_array() ||
+          !empty_payload.at("edges").empty())
+      {
+        fail("empty vnext state payload should return empty node/edge arrays");
+      }
+      if (!empty_payload.contains("folder_items") || !empty_payload.at("folder_items").is_object() ||
+          !empty_payload.at("folder_items").empty())
+      {
+        fail("empty vnext state payload should return empty folder_items object");
+      }
+      if (!empty_payload.contains("legacy_mappings") || !empty_payload.at("legacy_mappings").is_array() ||
+          !empty_payload.at("legacy_mappings").empty())
+      {
+        fail("empty vnext state payload should return empty legacy mappings array");
+      }
+      if (!empty_missing_requested_payload.value("ok", false) ||
+          empty_missing_requested_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_requested_payload.contains("workspace_id") ||
+          !empty_missing_requested_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_payload.contains("workspaces") ||
+          !empty_missing_requested_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when requested workspace_id is missing");
+      }
+      if (!empty_missing_requested_agent_payload.value("ok", false) ||
+          empty_missing_requested_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_requested_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_requested_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_requested_agent_payload.contains("workspace_id") ||
+          !empty_missing_requested_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_agent_payload.contains("workspaces") ||
+          !empty_missing_requested_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when requested workspace_id is missing");
+      }
+      if (!empty_missing_settings_payload.value("ok", false) ||
+          empty_missing_settings_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_settings_payload.contains("workspace_id") ||
+          !empty_missing_settings_payload.at("workspace_id").is_null() ||
+          !empty_missing_settings_payload.contains("workspaces") ||
+          !empty_missing_settings_payload.at("workspaces").is_array() ||
+          !empty_missing_settings_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when ui_settings.json path is missing");
+      }
+      if (!empty_missing_settings_agent_payload.value("ok", false) ||
+          empty_missing_settings_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_settings_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_settings_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_settings_agent_payload.contains("workspace_id") ||
+          !empty_missing_settings_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_settings_agent_payload.contains("workspaces") ||
+          !empty_missing_settings_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_settings_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when ui_settings.json path is missing");
+      }
+      if (!empty_missing_requested_over_missing_settings_payload.value("ok", false) ||
+          empty_missing_requested_over_missing_settings_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_requested_over_missing_settings_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_missing_settings_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_missing_settings_payload.contains("workspaces") ||
+          !empty_missing_requested_over_missing_settings_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_missing_settings_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when both requested workspace_id and ui_settings.json path are missing");
+      }
+      if (!empty_missing_requested_over_missing_settings_agent_payload.value("ok", false) ||
+          empty_missing_requested_over_missing_settings_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_requested_over_missing_settings_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_requested_over_missing_settings_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_requested_over_missing_settings_agent_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_missing_settings_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_missing_settings_agent_payload.contains("workspaces") ||
+          !empty_missing_requested_over_missing_settings_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_missing_settings_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when both requested workspace_id and ui_settings.json path are missing");
+      }
+      if (!empty_persisted_payload.value("ok", false) ||
+          empty_persisted_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_persisted_payload.contains("workspace_id") ||
+          !empty_persisted_payload.at("workspace_id").is_null() ||
+          !empty_persisted_payload.contains("workspaces") ||
+          !empty_persisted_payload.at("workspaces").is_array() ||
+          !empty_persisted_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when persisted last_workspace_id is missing");
+      }
+      if (!empty_persisted_agent_payload.value("ok", false) ||
+          empty_persisted_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_persisted_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_persisted_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_persisted_agent_payload.contains("workspace_id") ||
+          !empty_persisted_agent_payload.at("workspace_id").is_null() ||
+          !empty_persisted_agent_payload.contains("workspaces") ||
+          !empty_persisted_agent_payload.at("workspaces").is_array() ||
+          !empty_persisted_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when persisted last_workspace_id is missing");
+      }
+      if (!empty_missing_requested_over_persisted_payload.value("ok", false) ||
+          empty_missing_requested_over_persisted_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_requested_over_persisted_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_persisted_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_persisted_payload.contains("workspaces") ||
+          !empty_missing_requested_over_persisted_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_persisted_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when both requested workspace_id and dangling persisted last_workspace_id fail to resolve");
+      }
+      if (!empty_missing_requested_over_persisted_agent_payload.value("ok", false) ||
+          empty_missing_requested_over_persisted_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_requested_over_persisted_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_requested_over_persisted_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_requested_over_persisted_agent_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_persisted_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_persisted_agent_payload.contains("workspaces") ||
+          !empty_missing_requested_over_persisted_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_persisted_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when both requested workspace_id and dangling persisted last_workspace_id fail to resolve");
+      }
+      if (!empty_empty_string_payload.value("ok", false) ||
+          empty_empty_string_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_empty_string_payload.contains("workspace_id") ||
+          !empty_empty_string_payload.at("workspace_id").is_null() ||
+          !empty_empty_string_payload.contains("workspaces") ||
+          !empty_empty_string_payload.at("workspaces").is_array() ||
+          !empty_empty_string_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when persisted last_workspace_id is an empty string");
+      }
+      if (!empty_empty_string_agent_payload.value("ok", false) ||
+          empty_empty_string_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_empty_string_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_empty_string_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_empty_string_agent_payload.contains("workspace_id") ||
+          !empty_empty_string_agent_payload.at("workspace_id").is_null() ||
+          !empty_empty_string_agent_payload.contains("workspaces") ||
+          !empty_empty_string_agent_payload.at("workspaces").is_array() ||
+          !empty_empty_string_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when persisted last_workspace_id is an empty string");
+      }
+      if (!empty_missing_requested_over_empty_string_payload.value("ok", false) ||
+          empty_missing_requested_over_empty_string_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_requested_over_empty_string_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_empty_string_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_empty_string_payload.contains("workspaces") ||
+          !empty_missing_requested_over_empty_string_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_empty_string_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when both requested workspace_id and persisted empty-string last_workspace_id are missing");
+      }
+      if (!empty_missing_requested_over_empty_string_agent_payload.value("ok", false) ||
+          empty_missing_requested_over_empty_string_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_requested_over_empty_string_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_requested_over_empty_string_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_requested_over_empty_string_agent_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_empty_string_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_empty_string_agent_payload.contains("workspaces") ||
+          !empty_missing_requested_over_empty_string_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_empty_string_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when both requested workspace_id and persisted empty-string last_workspace_id are missing");
+      }
+      if (!empty_non_string_payload.value("ok", false) ||
+          empty_non_string_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_non_string_payload.contains("workspace_id") ||
+          !empty_non_string_payload.at("workspace_id").is_null() ||
+          !empty_non_string_payload.contains("workspaces") ||
+          !empty_non_string_payload.at("workspaces").is_array() ||
+          !empty_non_string_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when persisted last_workspace_id is non-string");
+      }
+      if (!empty_non_string_agent_payload.value("ok", false) ||
+          empty_non_string_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_non_string_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_non_string_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_non_string_agent_payload.contains("workspace_id") ||
+          !empty_non_string_agent_payload.at("workspace_id").is_null() ||
+          !empty_non_string_agent_payload.contains("workspaces") ||
+          !empty_non_string_agent_payload.at("workspaces").is_array() ||
+          !empty_non_string_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when persisted last_workspace_id is non-string");
+      }
+      if (!empty_missing_requested_over_non_string_payload.value("ok", false) ||
+          empty_missing_requested_over_non_string_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_requested_over_non_string_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_non_string_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_non_string_payload.contains("workspaces") ||
+          !empty_missing_requested_over_non_string_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_non_string_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when both requested workspace_id and persisted non-string last_workspace_id are missing");
+      }
+      if (!empty_missing_requested_over_non_string_agent_payload.value("ok", false) ||
+          empty_missing_requested_over_non_string_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_requested_over_non_string_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_requested_over_non_string_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_requested_over_non_string_agent_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_non_string_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_non_string_agent_payload.contains("workspaces") ||
+          !empty_missing_requested_over_non_string_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_non_string_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when both requested workspace_id and persisted non-string last_workspace_id are missing");
+      }
+      if (!empty_malformed_settings_payload.value("ok", false) ||
+          empty_malformed_settings_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_malformed_settings_payload.contains("workspace_id") ||
+          !empty_malformed_settings_payload.at("workspace_id").is_null() ||
+          !empty_malformed_settings_payload.contains("workspaces") ||
+          !empty_malformed_settings_payload.at("workspaces").is_array() ||
+          !empty_malformed_settings_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when ui_settings.json is malformed");
+      }
+      if (!empty_malformed_settings_agent_payload.value("ok", false) ||
+          empty_malformed_settings_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_malformed_settings_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_malformed_settings_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_malformed_settings_agent_payload.contains("workspace_id") ||
+          !empty_malformed_settings_agent_payload.at("workspace_id").is_null() ||
+          !empty_malformed_settings_agent_payload.contains("workspaces") ||
+          !empty_malformed_settings_agent_payload.at("workspaces").is_array() ||
+          !empty_malformed_settings_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when ui_settings.json is malformed");
+      }
+      if (!empty_missing_requested_over_malformed_settings_payload.value("ok", false) ||
+          empty_missing_requested_over_malformed_settings_payload.value("contract_version", std::string()) != "vnext-1" ||
+          !empty_missing_requested_over_malformed_settings_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_malformed_settings_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_malformed_settings_payload.contains("workspaces") ||
+          !empty_missing_requested_over_malformed_settings_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_malformed_settings_payload.at("workspaces").empty())
+      {
+        fail("empty vnext state payload should stay empty and successful when both requested workspace_id and malformed ui_settings.json fail to resolve");
+      }
+      if (!empty_missing_requested_over_malformed_settings_agent_payload.value("ok", false) ||
+          empty_missing_requested_over_malformed_settings_agent_payload.value("contract_version", std::string()) != "vnext-1" ||
+          empty_missing_requested_over_malformed_settings_agent_payload.value("agent_api_version", std::string()) != "v1" ||
+          empty_missing_requested_over_malformed_settings_agent_payload.value("state_scope", std::string()) != "full" ||
+          !empty_missing_requested_over_malformed_settings_agent_payload.contains("workspace_id") ||
+          !empty_missing_requested_over_malformed_settings_agent_payload.at("workspace_id").is_null() ||
+          !empty_missing_requested_over_malformed_settings_agent_payload.contains("workspaces") ||
+          !empty_missing_requested_over_malformed_settings_agent_payload.at("workspaces").is_array() ||
+          !empty_missing_requested_over_malformed_settings_agent_payload.at("workspaces").empty())
+      {
+        fail("empty agent state payload should stay empty and successful when both requested workspace_id and malformed ui_settings.json fail to resolve");
+      }
+      if (default_selected_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not prefer default workspace when no workspace was requested");
+      }
+      if (default_selected_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not prefer default workspace when no workspace was requested");
+      }
+      if (missing_settings_path_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore missing ui_settings.json path and fall back to default workspace");
+      }
+      if (missing_settings_path_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore missing ui_settings.json path and fall back to default workspace");
+      }
+      if (missing_requested_over_missing_settings_path_payload.value("workspace_id", std::string()) !=
+          default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore missing requested workspace_id and missing ui_settings.json path before falling back to default workspace");
+      }
+      if (missing_requested_over_missing_settings_path_agent_payload.value("workspace_id", std::string()) !=
+          default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore missing requested workspace_id and missing ui_settings.json path before falling back to default workspace");
+      }
+      if (requested_over_missing_settings_path_payload.value("workspace_id", std::string()) !=
+          first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override missing ui_settings.json path when a default workspace existed");
+      }
+      if (requested_over_missing_settings_path_agent_payload.value("workspace_id", std::string()) !=
+          first_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override missing ui_settings.json path when a default workspace existed");
+      }
+      if (no_default_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not fall back to first workspace when no default workspace existed");
+      }
+      if (no_default_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not fall back to first workspace when no default workspace existed");
+      }
+      if (no_default_missing_requested_payload.value("workspace_id", std::string()) !=
+          no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore missing requested workspace_id and fall back to first workspace when no default workspace existed");
+      }
+      if (no_default_missing_requested_agent_payload.value("workspace_id", std::string()) !=
+          no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore missing requested workspace_id and fall back to first workspace when no default workspace existed");
+      }
+      if (no_default_requested_selected_payload.value("workspace_id", std::string()) !=
+          no_default_second_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override first-workspace fallback when no default workspace existed");
+      }
+      if (no_default_requested_selected_agent_payload.value("workspace_id", std::string()) !=
+          no_default_second_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override first-workspace fallback when no default workspace existed");
+      }
+      if (no_default_missing_settings_payload.value("workspace_id", std::string()) !=
+          no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore missing ui_settings.json path and fall back to first workspace when no default workspace existed");
+      }
+      if (no_default_missing_settings_agent_payload.value("workspace_id", std::string()) !=
+          no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore missing ui_settings.json path and fall back to first workspace when no default workspace existed");
+      }
+      if (no_default_requested_over_missing_settings_payload.value("workspace_id", std::string()) !=
+          no_default_second_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override missing ui_settings.json path when no default workspace existed");
+      }
+      if (no_default_requested_over_missing_settings_agent_payload.value("workspace_id", std::string()) !=
+          no_default_second_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override missing ui_settings.json path when no default workspace existed");
+      }
+      if (no_default_missing_requested_over_missing_settings_payload.value("workspace_id", std::string()) !=
+          no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore missing requested workspace_id and missing ui_settings.json path before falling back to first workspace when no default workspace existed");
+      }
+      if (no_default_missing_requested_over_missing_settings_agent_payload.value("workspace_id", std::string()) !=
+          no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore missing requested workspace_id and missing ui_settings.json path before falling back to first workspace when no default workspace existed");
+      }
+      if (no_default_persisted_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("vnext state payload did not honor persisted last_workspace_id before first-workspace fallback when no default existed");
+      }
+      if (no_default_persisted_agent_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("agent state payload did not honor persisted last_workspace_id before first-workspace fallback when no default existed");
+      }
+      if (no_default_requested_over_persisted_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override persisted last_workspace_id when no default workspace existed");
+      }
+      if (no_default_requested_over_persisted_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override persisted last_workspace_id when no default workspace existed");
+      }
+      if (no_default_missing_requested_over_persisted_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not keep ignoring persisted last_workspace_id after a missing requested workspace_id when no default workspace existed");
+      }
+      if (no_default_missing_requested_over_persisted_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not keep ignoring persisted last_workspace_id after a missing requested workspace_id when no default workspace existed");
+      }
+      if (no_default_empty_string_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore empty-string last_workspace_id and fall back to first workspace when no default existed");
+      }
+      if (no_default_empty_string_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore empty-string last_workspace_id and fall back to first workspace when no default existed");
+      }
+      if (no_default_requested_over_empty_string_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override empty-string last_workspace_id when no default workspace existed");
+      }
+      if (no_default_requested_over_empty_string_agent_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override empty-string last_workspace_id when no default workspace existed");
+      }
+      if (no_default_missing_requested_over_empty_string_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and empty-string last_workspace_id before falling back to first workspace when no default existed");
+      }
+      if (no_default_missing_requested_over_empty_string_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and empty-string last_workspace_id before falling back to first workspace when no default existed");
+      }
+      if (no_default_non_string_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore non-string last_workspace_id and fall back to first workspace when no default existed");
+      }
+      if (no_default_non_string_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore non-string last_workspace_id and fall back to first workspace when no default existed");
+      }
+      if (no_default_requested_over_non_string_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override non-string last_workspace_id when no default workspace existed");
+      }
+      if (no_default_requested_over_non_string_agent_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override non-string last_workspace_id when no default workspace existed");
+      }
+      if (no_default_missing_requested_over_non_string_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and non-string last_workspace_id before falling back to first workspace when no default existed");
+      }
+      if (no_default_missing_requested_over_non_string_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and non-string last_workspace_id before falling back to first workspace when no default existed");
+      }
+      if (no_default_missing_workspace_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore nonexistent persisted last_workspace_id and fall back to first workspace when no default existed");
+      }
+      if (no_default_missing_workspace_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore nonexistent persisted last_workspace_id and fall back to first workspace when no default existed");
+      }
+      if (no_default_requested_over_missing_workspace_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override dangling last_workspace_id when no default workspace existed");
+      }
+      if (no_default_requested_over_missing_workspace_agent_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override dangling last_workspace_id when no default workspace existed");
+      }
+      if (no_default_missing_requested_over_missing_workspace_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and dangling last_workspace_id before falling back to first workspace when no default existed");
+      }
+      if (no_default_missing_requested_over_missing_workspace_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and dangling last_workspace_id before falling back to first workspace when no default existed");
+      }
+      if (no_default_malformed_settings_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore malformed ui_settings.json and fall back to first workspace when no default existed");
+      }
+      if (no_default_malformed_settings_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore malformed ui_settings.json and fall back to first workspace when no default existed");
+      }
+      if (no_default_requested_over_malformed_settings_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override malformed ui_settings.json when no default workspace existed");
+      }
+      if (no_default_requested_over_malformed_settings_agent_payload.value("workspace_id", std::string()) != no_default_second_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override malformed ui_settings.json when no default workspace existed");
+      }
+      if (no_default_missing_requested_over_malformed_settings_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and malformed ui_settings.json before falling back to first workspace when no default existed");
+      }
+      if (no_default_missing_requested_over_malformed_settings_agent_payload.value("workspace_id", std::string()) != no_default_first_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and malformed ui_settings.json before falling back to first workspace when no default existed");
+      }
+      if (persisted_selected_payload.value("workspace_id", std::string()) != last_workspace.workspace_id)
+      {
+        fail("vnext state payload did not honor persisted last_workspace_id before default workspace");
+      }
+      if (persisted_selected_agent_payload.value("workspace_id", std::string()) != last_workspace.workspace_id)
+      {
+        fail("agent state payload did not honor persisted last_workspace_id before default workspace");
+      }
+      if (empty_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore empty-string last_workspace_id and fall back to default workspace");
+      }
+      if (empty_string_workspace_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore empty-string last_workspace_id and fall back to default workspace");
+      }
+      if (requested_over_empty_string_workspace_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override empty-string last_workspace_id");
+      }
+      if (requested_over_empty_string_workspace_agent_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override empty-string last_workspace_id");
+      }
+      if (missing_requested_over_empty_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and empty-string last_workspace_id before falling back to default workspace");
+      }
+      if (missing_requested_over_empty_string_workspace_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and empty-string last_workspace_id before falling back to default workspace");
+      }
+      if (non_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore non-string last_workspace_id and fall back to default workspace");
+      }
+      if (non_string_workspace_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore non-string last_workspace_id and fall back to default workspace");
+      }
+      if (requested_over_non_string_workspace_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override non-string last_workspace_id");
+      }
+      if (requested_over_non_string_workspace_agent_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override non-string last_workspace_id");
+      }
+      if (missing_requested_over_non_string_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and non-string last_workspace_id before falling back to default workspace");
+      }
+      if (missing_requested_over_non_string_workspace_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and non-string last_workspace_id before falling back to default workspace");
+      }
+      if (missing_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore nonexistent persisted last_workspace_id and fall back to default workspace");
+      }
+      if (missing_workspace_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore nonexistent persisted last_workspace_id and fall back to default workspace");
+      }
+      if (requested_over_missing_workspace_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override dangling last_workspace_id");
+      }
+      if (requested_over_missing_workspace_agent_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override dangling last_workspace_id");
+      }
+      if (missing_requested_over_missing_workspace_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and dangling last_workspace_id before falling back to default workspace");
+      }
+      if (missing_requested_over_missing_workspace_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and dangling last_workspace_id before falling back to default workspace");
+      }
+      if (malformed_settings_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore malformed ui_settings.json and fall back to default workspace");
+      }
+      if (malformed_settings_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore malformed ui_settings.json and fall back to default workspace");
+      }
+      if (requested_over_malformed_settings_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override malformed ui_settings.json");
+      }
+      if (requested_over_malformed_settings_agent_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override malformed ui_settings.json");
+      }
+      if (missing_requested_over_malformed_settings_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore both missing requested workspace_id and malformed ui_settings.json before falling back to default workspace");
+      }
+      if (missing_requested_over_malformed_settings_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore both missing requested workspace_id and malformed ui_settings.json before falling back to default workspace");
+      }
+      if (requested_selected_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("vnext state payload did not let requested workspace_id override persisted/default workspace");
+      }
+      if (requested_selected_agent_payload.value("workspace_id", std::string()) != first_workspace.workspace_id)
+      {
+        fail("agent state payload did not let requested workspace_id override persisted/default workspace");
+      }
+      if (missing_requested_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("vnext state payload did not ignore missing requested workspace_id and fall back to default workspace");
+      }
+      if (missing_requested_agent_payload.value("workspace_id", std::string()) != default_workspace.workspace_id)
+      {
+        fail("agent state payload did not ignore missing requested workspace_id and fall back to default workspace");
+      }
+      if (state_read_events.size() != 42)
+      {
+        fail("agent.state_read audit override matrix produced unexpected event count");
+      }
+      const std::vector<std::string> expected_state_read_workspace_ids = {
+          workspace.workspace_id,
+          workspace.workspace_id,
+          default_workspace.workspace_id,
+          last_workspace.workspace_id,
+          first_workspace.workspace_id,
+          default_workspace.workspace_id,
+          default_workspace.workspace_id,
+          default_workspace.workspace_id,
+          first_workspace.workspace_id,
+          default_workspace.workspace_id,
+          first_workspace.workspace_id,
+          default_workspace.workspace_id,
+          first_workspace.workspace_id,
+          default_workspace.workspace_id,
+          first_workspace.workspace_id,
+          default_workspace.workspace_id,
+          first_workspace.workspace_id,
+          default_workspace.workspace_id,
+          default_workspace.workspace_id,
+          default_workspace.workspace_id,
+          default_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_second_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_second_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_second_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_second_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_second_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_second_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_second_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+          no_default_first_workspace.workspace_id,
+      };
+      std::vector<size_t> expected_state_read_node_counts(
+          expected_state_read_workspace_ids.size(), static_cast<size_t>(0));
+          expected_state_read_node_counts.at(0) = vnext_payload.at("nodes").size();
+          expected_state_read_node_counts.at(1) = vnext_payload.at("nodes").size();
+      std::vector<size_t> expected_state_read_edge_counts(
+          expected_state_read_workspace_ids.size(), static_cast<size_t>(0));
+          expected_state_read_edge_counts.at(0) = vnext_payload.at("edges").size();
+          expected_state_read_edge_counts.at(1) = vnext_payload.at("edges").size();
+      for (size_t i = 0; i < state_read_events.size(); ++i)
+      {
+        const auto &event = state_read_events.at(i);
+        if (!event.entry.is_object() ||
+            event.entry.value("kind", std::string()) != "agent.state_read")
+        {
+          fail("unexpected event kind in state read audit log");
+        }
+        const auto payload = event.entry.value("payload", nlohmann::json::object());
+        if (!payload.is_object() ||
+            payload.value("workspace_id", std::string()) != expected_state_read_workspace_ids.at(i) ||
+            payload.value("node_count", static_cast<size_t>(0)) != expected_state_read_node_counts.at(i) ||
+            payload.value("edge_count", static_cast<size_t>(0)) != expected_state_read_edge_counts.at(i))
+        {
+          fail("agent.state_read audit payload mismatch");
+        }
+      }
+      if (empty_state_read_events.size() != 12)
+      {
+        fail("empty agent.state_read audit produced unexpected event count");
+      }
+      for (const auto &event : empty_state_read_events)
+      {
+        if (!event.entry.is_object() ||
+            event.entry.value("kind", std::string()) != "agent.state_read")
+        {
+          fail("unexpected event kind in empty state read audit log");
+        }
+        const auto empty_state_payload = event.entry.value("payload", nlohmann::json::object());
+        if (!empty_state_payload.is_object() ||
+            !empty_state_payload.contains("workspace_id") ||
+            !empty_state_payload.at("workspace_id").is_null() ||
+            empty_state_payload.value("node_count", static_cast<size_t>(1)) != 0 ||
+            empty_state_payload.value("edge_count", static_cast<size_t>(1)) != 0)
+        {
+          fail("empty agent.state_read audit payload mismatch");
+        }
+      }
+      if (empty_state_opt_in_events.size() != 1)
+      {
+        fail("empty opt-in agent.state_read audit produced unexpected event count");
+      }
+      const auto empty_state_opt_in_payload = empty_state_opt_in_events.front().entry.value("payload", nlohmann::json::object());
+      if (!empty_state_opt_in_payload.is_object() ||
+          !empty_state_opt_in_payload.contains("workspace_id") ||
+          !empty_state_opt_in_payload.at("workspace_id").is_null() ||
+          empty_state_opt_in_payload.value("node_count", static_cast<size_t>(1)) != 0 ||
+          empty_state_opt_in_payload.value("edge_count", static_cast<size_t>(1)) != 0)
+      {
+        fail("empty opt-in agent.state_read audit payload mismatch");
+      }
+
+      lines.push_back("workspace_id=" + workspace.workspace_id);
+      lines.push_back("node_count=" + std::to_string(vnext_payload.at("nodes").size()));
+      lines.push_back("edge_count=" + std::to_string(vnext_payload.at("edges").size()));
+      lines.push_back("folder_item_count=" + std::to_string(vnext_payload.at("folder_items").at(folder_node.node_id).size()));
+      lines.push_back("legacy_mapping_count=" + std::to_string(vnext_payload.at("legacy_mappings").size()));
+      lines.push_back("default_selected_workspace_id=" + default_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("missing_path_selected_workspace_id=" + missing_settings_path_payload.value("workspace_id", std::string()));
+      lines.push_back("missing_requested_over_missing_path_selected_workspace_id=" +
+              missing_requested_over_missing_settings_path_payload.value("workspace_id", std::string()));
+            lines.push_back("requested_over_missing_path_selected_workspace_id=" +
+                requested_over_missing_settings_path_payload.value("workspace_id", std::string()));
+      lines.push_back("no_default_selected_workspace_id=" + no_default_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_requested_selected_workspace_id=" +
+              no_default_requested_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("no_default_missing_requested_selected_workspace_id=" +
+              no_default_missing_requested_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_missing_path_selected_workspace_id=" +
+              no_default_missing_settings_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_requested_over_missing_path_selected_workspace_id=" +
+              no_default_requested_over_missing_settings_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_missing_requested_over_missing_path_selected_workspace_id=" +
+              no_default_missing_requested_over_missing_settings_payload.value("workspace_id", std::string()));
+      lines.push_back("no_default_persisted_selected_workspace_id=" + no_default_persisted_payload.value("workspace_id", std::string()));
+                  lines.push_back("no_default_requested_over_persisted_selected_workspace_id=" +
+                    no_default_requested_over_persisted_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_missing_requested_over_persisted_selected_workspace_id=" +
+              no_default_missing_requested_over_persisted_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_empty_string_settings_selected_workspace_id=" + no_default_empty_string_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_requested_over_empty_string_settings_selected_workspace_id=" +
+              no_default_requested_over_empty_string_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_missing_requested_over_empty_string_settings_selected_workspace_id=" +
+              no_default_missing_requested_over_empty_string_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_non_string_settings_selected_workspace_id=" + no_default_non_string_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_requested_over_non_string_settings_selected_workspace_id=" +
+              no_default_requested_over_non_string_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_missing_requested_over_non_string_settings_selected_workspace_id=" +
+              no_default_missing_requested_over_non_string_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_missing_settings_selected_workspace_id=" + no_default_missing_workspace_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_requested_over_missing_settings_selected_workspace_id=" +
+              no_default_requested_over_missing_workspace_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_missing_requested_over_missing_settings_selected_workspace_id=" +
+              no_default_missing_requested_over_missing_workspace_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_malformed_settings_selected_workspace_id=" + no_default_malformed_settings_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_requested_over_malformed_settings_selected_workspace_id=" +
+              no_default_requested_over_malformed_settings_payload.value("workspace_id", std::string()));
+            lines.push_back("no_default_missing_requested_over_malformed_settings_selected_workspace_id=" +
+              no_default_missing_requested_over_malformed_settings_payload.value("workspace_id", std::string()));
+      lines.push_back("persisted_selected_workspace_id=" + persisted_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("empty_string_settings_selected_workspace_id=" + empty_string_workspace_payload.value("workspace_id", std::string()));
+      lines.push_back("requested_over_empty_string_settings_selected_workspace_id=" +
+              requested_over_empty_string_workspace_payload.value("workspace_id", std::string()));
+            lines.push_back("missing_requested_over_empty_string_settings_selected_workspace_id=" +
+              missing_requested_over_empty_string_workspace_payload.value("workspace_id", std::string()));
+      lines.push_back("non_string_settings_selected_workspace_id=" + non_string_workspace_payload.value("workspace_id", std::string()));
+      lines.push_back("requested_over_non_string_settings_selected_workspace_id=" +
+              requested_over_non_string_workspace_payload.value("workspace_id", std::string()));
+            lines.push_back("missing_requested_over_non_string_settings_selected_workspace_id=" +
+              missing_requested_over_non_string_workspace_payload.value("workspace_id", std::string()));
+      lines.push_back("missing_settings_selected_workspace_id=" + missing_workspace_payload.value("workspace_id", std::string()));
+            lines.push_back("requested_over_missing_settings_selected_workspace_id=" +
+                requested_over_missing_workspace_payload.value("workspace_id", std::string()));
+            lines.push_back("missing_requested_over_missing_settings_selected_workspace_id=" +
+              missing_requested_over_missing_workspace_payload.value("workspace_id", std::string()));
+      lines.push_back("malformed_settings_selected_workspace_id=" + malformed_settings_payload.value("workspace_id", std::string()));
+      lines.push_back("requested_over_malformed_settings_selected_workspace_id=" +
+              requested_over_malformed_settings_payload.value("workspace_id", std::string()));
+            lines.push_back("missing_requested_over_malformed_settings_selected_workspace_id=" +
+              missing_requested_over_malformed_settings_payload.value("workspace_id", std::string()));
+      lines.push_back("requested_selected_workspace_id=" + requested_selected_payload.value("workspace_id", std::string()));
+      lines.push_back("missing_requested_selected_workspace_id=" + missing_requested_payload.value("workspace_id", std::string()));
+      lines.push_back("empty_workspace_id_is_null=" + std::string(empty_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("empty_missing_requested_workspace_id_is_null=" +
+              std::string(empty_missing_requested_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("empty_missing_settings_workspace_id_is_null=" +
+              std::string(empty_missing_settings_payload.at("workspace_id").is_null() ? "true" : "false"));
+            lines.push_back("empty_missing_requested_over_missing_settings_workspace_id_is_null=" +
+              std::string(empty_missing_requested_over_missing_settings_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("empty_persisted_workspace_id_is_null=" +
+              std::string(empty_persisted_payload.at("workspace_id").is_null() ? "true" : "false"));
+            lines.push_back("empty_missing_requested_over_persisted_workspace_id_is_null=" +
+              std::string(empty_missing_requested_over_persisted_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("empty_empty_string_workspace_id_is_null=" +
+              std::string(empty_empty_string_payload.at("workspace_id").is_null() ? "true" : "false"));
+            lines.push_back("empty_missing_requested_over_empty_string_workspace_id_is_null=" +
+              std::string(empty_missing_requested_over_empty_string_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("empty_non_string_workspace_id_is_null=" +
+              std::string(empty_non_string_payload.at("workspace_id").is_null() ? "true" : "false"));
+                  lines.push_back("empty_missing_requested_over_non_string_workspace_id_is_null=" +
+                    std::string(empty_missing_requested_over_non_string_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("empty_malformed_workspace_id_is_null=" +
+              std::string(empty_malformed_settings_payload.at("workspace_id").is_null() ? "true" : "false"));
+                        lines.push_back("empty_missing_requested_over_malformed_workspace_id_is_null=" +
+                          std::string(empty_missing_requested_over_malformed_settings_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_default_selected_workspace_id=" + default_selected_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_missing_path_selected_workspace_id=" + missing_settings_path_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_missing_requested_over_missing_path_selected_workspace_id=" +
+              missing_requested_over_missing_settings_path_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_requested_over_missing_path_selected_workspace_id=" +
+                requested_over_missing_settings_path_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_no_default_selected_workspace_id=" + no_default_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_requested_selected_workspace_id=" +
+              no_default_requested_selected_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_no_default_missing_requested_selected_workspace_id=" +
+              no_default_missing_requested_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_missing_path_selected_workspace_id=" +
+              no_default_missing_settings_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_requested_over_missing_path_selected_workspace_id=" +
+              no_default_requested_over_missing_settings_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_missing_requested_over_missing_path_selected_workspace_id=" +
+              no_default_missing_requested_over_missing_settings_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_no_default_persisted_selected_workspace_id=" + no_default_persisted_agent_payload.value("workspace_id", std::string()));
+                  lines.push_back("agent_no_default_requested_over_persisted_selected_workspace_id=" +
+                    no_default_requested_over_persisted_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_missing_requested_over_persisted_selected_workspace_id=" +
+              no_default_missing_requested_over_persisted_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_empty_string_settings_selected_workspace_id=" + no_default_empty_string_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_requested_over_empty_string_settings_selected_workspace_id=" +
+              no_default_requested_over_empty_string_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_missing_requested_over_empty_string_settings_selected_workspace_id=" +
+              no_default_missing_requested_over_empty_string_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_non_string_settings_selected_workspace_id=" + no_default_non_string_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_requested_over_non_string_settings_selected_workspace_id=" +
+              no_default_requested_over_non_string_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_missing_requested_over_non_string_settings_selected_workspace_id=" +
+              no_default_missing_requested_over_non_string_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_missing_settings_selected_workspace_id=" + no_default_missing_workspace_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_requested_over_missing_settings_selected_workspace_id=" +
+              no_default_requested_over_missing_workspace_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_missing_requested_over_missing_settings_selected_workspace_id=" +
+              no_default_missing_requested_over_missing_workspace_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_malformed_settings_selected_workspace_id=" + no_default_malformed_settings_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_requested_over_malformed_settings_selected_workspace_id=" +
+              no_default_requested_over_malformed_settings_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_no_default_missing_requested_over_malformed_settings_selected_workspace_id=" +
+              no_default_missing_requested_over_malformed_settings_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_persisted_selected_workspace_id=" + persisted_selected_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_empty_string_settings_selected_workspace_id=" + empty_string_workspace_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_requested_over_empty_string_settings_selected_workspace_id=" +
+              requested_over_empty_string_workspace_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_missing_requested_over_empty_string_settings_selected_workspace_id=" +
+              missing_requested_over_empty_string_workspace_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_non_string_settings_selected_workspace_id=" + non_string_workspace_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_requested_over_non_string_settings_selected_workspace_id=" +
+              requested_over_non_string_workspace_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_missing_requested_over_non_string_settings_selected_workspace_id=" +
+              missing_requested_over_non_string_workspace_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_missing_settings_selected_workspace_id=" + missing_workspace_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_requested_over_missing_settings_selected_workspace_id=" +
+                requested_over_missing_workspace_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_missing_requested_over_missing_settings_selected_workspace_id=" +
+              missing_requested_over_missing_workspace_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_malformed_settings_selected_workspace_id=" + malformed_settings_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_requested_over_malformed_settings_selected_workspace_id=" +
+              requested_over_malformed_settings_agent_payload.value("workspace_id", std::string()));
+            lines.push_back("agent_missing_requested_over_malformed_settings_selected_workspace_id=" +
+              missing_requested_over_malformed_settings_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_requested_selected_workspace_id=" + requested_selected_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_missing_requested_selected_workspace_id=" + missing_requested_agent_payload.value("workspace_id", std::string()));
+      lines.push_back("agent_empty_workspace_id_is_null=" + std::string(empty_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_empty_missing_requested_workspace_id_is_null=" +
+              std::string(empty_missing_requested_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_empty_missing_settings_workspace_id_is_null=" +
+              std::string(empty_missing_settings_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+            lines.push_back("agent_empty_missing_requested_over_missing_settings_workspace_id_is_null=" +
+              std::string(empty_missing_requested_over_missing_settings_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_empty_persisted_workspace_id_is_null=" +
+              std::string(empty_persisted_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+            lines.push_back("agent_empty_missing_requested_over_persisted_workspace_id_is_null=" +
+              std::string(empty_missing_requested_over_persisted_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_empty_empty_string_workspace_id_is_null=" +
+              std::string(empty_empty_string_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+            lines.push_back("agent_empty_missing_requested_over_empty_string_workspace_id_is_null=" +
+              std::string(empty_missing_requested_over_empty_string_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_empty_non_string_workspace_id_is_null=" +
+              std::string(empty_non_string_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+                  lines.push_back("agent_empty_missing_requested_over_non_string_workspace_id_is_null=" +
+                    std::string(empty_missing_requested_over_non_string_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_empty_malformed_workspace_id_is_null=" +
+              std::string(empty_malformed_settings_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+                        lines.push_back("agent_empty_missing_requested_over_malformed_workspace_id_is_null=" +
+                          std::string(empty_missing_requested_over_malformed_settings_agent_payload.at("workspace_id").is_null() ? "true" : "false"));
+      lines.push_back("agent_state_read_events=" + std::to_string(state_read_events.size()));
+      lines.push_back("agent_state_read_cursor=" + std::to_string(state_read_next_cursor));
+      lines.push_back("agent_empty_state_read_events=" + std::to_string(empty_state_read_events.size()));
+      lines.push_back("agent_empty_state_read_cursor=" + std::to_string(empty_state_read_next_cursor));
+      lines.push_back("agent_empty_opt_in_state_read_events=" + std::to_string(empty_state_opt_in_events.size()));
+      lines.push_back("agent_empty_opt_in_state_read_cursor=" + std::to_string(empty_state_opt_in_next_cursor));
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      run_error = e.what();
+      if (error)
+      {
+        *error = run_error;
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("world_state_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && !run_error.empty())
+    {
+      report_text += "\nerror=" + run_error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "world_state_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
+  bool RunVnextEventsSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                               std::string *report,
+                               std::string *error)
+  {
+    std::vector<std::string> lines;
+    auto fail = [&](const std::string &message)
+    {
+      throw std::runtime_error(message);
+    };
+
+    const auto run_id =
+        "world_events_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+
+    bool ok = false;
+    std::string run_error;
+    try
+    {
+      aw::util::EnsureDir(base);
+
+      integrations::AgentAuditConfig audit_cfg;
+      audit_cfg.log_path = base / "actions.jsonl";
+      audit_cfg.user_managed_path = true;
+
+      EventStreamQueryDeps event_stream_deps;
+      event_stream_deps.load_ui_settings = [&audit_cfg]()
+      {
+        nlohmann::json settings = nlohmann::json::object();
+        integrations::ApplyAgentAuditConfigToSettings(audit_cfg, &settings);
+        return settings;
+      };
+
+      auto append_entry = [&](const std::string &channel,
+                              const std::string &kind,
+                              const nlohmann::json &payload)
+      {
+        nlohmann::json entry;
+        entry["ts"] = NowIsoUtcForLog();
+        entry["level"] = "audit";
+        entry["channel"] = channel;
+        entry["kind"] = kind;
+        entry["run_id"] = "world_selfcheck";
+        entry["origin"] = "";
+        entry["url"] = "";
+        entry["adapter_id"] = "";
+        entry["state_id"] = "";
+        entry["payload"] = payload;
+        std::string append_err;
+        if (!integrations::AppendAuditEntry(audit_cfg, entry, &append_err))
+        {
+          fail(append_err.empty() ? "AppendAuditEntry failed" : append_err);
+        }
+      };
+
+      auto append_world_action_event = [&](const nlohmann::json &action,
+                                           const nlohmann::json &result,
+                                           std::optional<std::string> correlation_id) -> std::string
+      {
+        const auto command_envelope = aw::engine::contracts::MakeActionCommandEnvelope(
+            action,
+            result,
+            true,
+            aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+            aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+            nlohmann::json{{"source_method", "world.action.apply"}},
+            std::nullopt,
+            std::nullopt,
+            correlation_id);
+        const auto event_envelope = aw::engine::contracts::MakeActionEventEnvelope(
+            action,
+            result,
+            true,
+            aw::engine::contracts::EnvelopeSource{"runtime", "world-runtime"},
+            aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+            nlohmann::json{{"source_method", "world.action.apply"}},
+            std::nullopt,
+            std::nullopt,
+            correlation_id,
+            command_envelope.message_id);
+        append_entry("world", "world.action",
+                     aw::engine::contracts::EnvelopeToJson(event_envelope));
+        return command_envelope.message_id;
+      };
+
+      aw::store::StoreDb db(aw::store::StoreDbConfig{base / "workspace" / "integritellent.db"});
+      const auto open = db.Open();
+      if (!open.ok)
+      {
+        fail(open.error.empty() ? "failed to open world selfcheck db" : open.error);
+      }
+      aw::store::StoreApi api(&db);
+
+      std::string err;
+      aw::store::WorkspaceRow workspace;
+      if (!api.CreateWorkspace("Event Stream", std::nullopt, std::nullopt, true,
+                               &workspace, &err))
+      {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      const std::string alpha_correlation_id = "corr-alpha-create";
+      const std::string update_correlation_id = "corr-beta-minimize";
+      const std::string delete_correlation_id = "corr-gamma-delete";
+
+      aw::store::DesktopNodeRow first_node;
+      if (!api.CreateDesktopNode(workspace.workspace_id, "pane", "open",
+                                 std::optional<std::string>("Alpha Pane"),
+                                 std::optional<std::string>("https://example.com/alpha"),
+                                 std::nullopt, std::nullopt, false, std::nullopt,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 24.0, 36.0, 640.0, 420.0, 1, true, std::nullopt,
+                                 &first_node, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode first failed" : err);
+      }
+      const auto alpha_command_id = append_world_action_event(
+          nlohmann::json{
+              {"type", "node.create"},
+              {"correlation_id", alpha_correlation_id},
+              {"workspace_id", workspace.workspace_id},
+              {"node_type", "pane"},
+              {"title", "Alpha Pane"},
+              {"url", "https://example.com/alpha"},
+          },
+          nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "node.create"},
+              {"correlation_id", alpha_correlation_id},
+              {"node", nlohmann::json{
+                           {"node_id", first_node.node_id},
+                           {"workspace_id", first_node.workspace_id},
+                           {"node_type", first_node.node_type},
+                           {"state", first_node.state},
+                       }},
+          },
+          alpha_correlation_id);
+
+      aw::store::DesktopNodeRow second_node;
+      if (!api.CreateDesktopNode(workspace.workspace_id, "pane", "open",
+                                 std::optional<std::string>("Beta Pane"),
+                                 std::optional<std::string>("https://example.com/beta"),
+                                 std::nullopt, std::nullopt, false, std::nullopt,
+                                 std::nullopt, std::nullopt,
+                                 std::optional<std::string>(first_node.node_id),
+                                 48.0, 72.0, 640.0, 420.0, 2, false, std::nullopt,
+                                 &second_node, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode second failed" : err);
+      }
+      const auto beta_command_id = append_world_action_event(
+          nlohmann::json{
+              {"type", "node.create"},
+              {"workspace_id", workspace.workspace_id},
+              {"node_type", "pane"},
+              {"title", "Beta Pane"},
+              {"url", "https://example.com/beta"},
+              {"parent_node_id", first_node.node_id},
+          },
+          nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "node.create"},
+              {"node", nlohmann::json{
+                           {"node_id", second_node.node_id},
+                           {"workspace_id", second_node.workspace_id},
+                           {"node_type", second_node.node_type},
+                           {"state", second_node.state},
+                       }},
+          },
+          std::nullopt);
+
+      aw::store::DesktopNodeRow delete_node;
+      if (!api.CreateDesktopNode(workspace.workspace_id, "pane", "open",
+                                 std::optional<std::string>("Gamma Pane"),
+                                 std::optional<std::string>("https://example.com/gamma"),
+                                 std::nullopt, std::nullopt, false, std::nullopt,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 96.0, 108.0, 640.0, 420.0, 3, false, std::nullopt,
+                                 &delete_node, &err))
+      {
+        fail(err.empty() ? "CreateDesktopNode delete target failed" : err);
+      }
+      const auto gamma_command_id = append_world_action_event(
+          nlohmann::json{
+              {"type", "node.create"},
+              {"workspace_id", workspace.workspace_id},
+              {"node_type", "pane"},
+              {"title", "Gamma Pane"},
+              {"url", "https://example.com/gamma"},
+          },
+          nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "node.create"},
+              {"node", nlohmann::json{
+                           {"node_id", delete_node.node_id},
+                           {"workspace_id", delete_node.workspace_id},
+                           {"node_type", delete_node.node_type},
+                           {"state", delete_node.state},
+                       }},
+          },
+          std::nullopt);
+
+      aw::store::DesktopEdgeRow edge;
+      if (!api.CreateDesktopEdge(workspace.workspace_id,
+                                 first_node.node_id,
+                                 second_node.node_id,
+                                 "reference",
+                                 std::optional<std::string>("spawned-from-link"),
+                                 std::nullopt,
+                                 std::nullopt,
+                                 false,
+                                 false,
+                                 &edge,
+                                 &err))
+      {
+        fail(err.empty() ? "CreateDesktopEdge failed" : err);
+      }
+      const auto edge_command_id = append_world_action_event(
+          nlohmann::json{
+              {"type", "edge.create"},
+              {"workspace_id", workspace.workspace_id},
+              {"from_node_id", first_node.node_id},
+              {"to_node_id", second_node.node_id},
+              {"label", "spawned-from-link"},
+          },
+          nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "edge.create"},
+              {"edge", nlohmann::json{
+                           {"edge_id", edge.edge_id},
+                           {"workspace_id", edge.workspace_id},
+                           {"from_node_id", edge.from_node_id},
+                           {"to_node_id", edge.to_node_id},
+                       }},
+          },
+          std::nullopt);
+
+      auto updated_second = api.GetDesktopNode(second_node.node_id, &err);
+      if (!updated_second)
+      {
+        fail(err.empty() ? "GetDesktopNode update target failed" : err);
+      }
+      updated_second->state = "minimized";
+      updated_second->updated_at_ms = NowUnixMs();
+      if (!api.UpsertDesktopNodeRow(*updated_second, &err))
+      {
+        fail(err.empty() ? "UpsertDesktopNodeRow update failed" : err);
+      }
+      const auto update_command_id = append_world_action_event(
+          nlohmann::json{
+              {"type", "node.update"},
+              {"correlation_id", update_correlation_id},
+              {"node_id", updated_second->node_id},
+              {"state", "minimized"},
+          },
+          nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "node.update"},
+              {"correlation_id", update_correlation_id},
+              {"node", nlohmann::json{
+                           {"node_id", updated_second->node_id},
+                           {"workspace_id", updated_second->workspace_id},
+                           {"node_type", updated_second->node_type},
+                           {"state", updated_second->state},
+                       }},
+          },
+          update_correlation_id);
+
+      const auto deleted_node_id = delete_node.node_id;
+      if (!api.DeleteDesktopNode(deleted_node_id, &err))
+      {
+        fail(err.empty() ? "DeleteDesktopNode selfcheck failed" : err);
+      }
+      const auto delete_command_id = append_world_action_event(
+          nlohmann::json{
+              {"type", "node.delete"},
+              {"correlation_id", delete_correlation_id},
+              {"node_id", deleted_node_id},
+          },
+          nlohmann::json{
+              {"ok", true},
+              {"contract_version", "vnext-1"},
+              {"action_type", "node.delete"},
+              {"correlation_id", delete_correlation_id},
+              {"deleted_node_id", deleted_node_id},
+              {"deleted_node", nlohmann::json{
+                                   {"node_id", delete_node.node_id},
+                                   {"workspace_id", delete_node.workspace_id},
+                                   {"node_type", delete_node.node_type},
+                                   {"state", delete_node.state},
+                               }},
+          },
+          delete_correlation_id);
+
+      append_entry("agent", "agent.action", nlohmann::json{
+                                                {"agent_id", "noise-agent"},
+                                                {"action", nlohmann::json{{"type", "node.delete"}}},
+                                                {"ok", true},
+                                            });
+
+      auto parse_event_stream_batch = [&](const nlohmann::json &input,
+                                          const std::string &label,
+                                          std::vector<nlohmann::json> *out_events,
+                                          int64_t *next_cursor)
+      {
+        const auto response = BuildEventStreamQueryResponse(input, event_stream_deps);
+        if (!response.ok)
+        {
+          fail(label + " failed: " + response.error);
+        }
+        nlohmann::json envelope;
+        try
+        {
+          envelope = aw::util::ParseJsonOrThrow(response.payload);
+        }
+        catch (...)
+        {
+          fail(label + " returned invalid JSON");
+        }
+        if (!envelope.is_object() ||
+            envelope.value("message_type", std::string()) != "query" ||
+            envelope.value("name", std::string()) != "event.stream")
+        {
+          fail(label + " returned invalid event.stream envelope");
+        }
+        if (!envelope.contains("payload") || !envelope.at("payload").is_object())
+        {
+          fail(label + " missing payload");
+        }
+        const auto &payload = envelope.at("payload");
+        if (!payload.value("ok", false) ||
+            payload.value("include_world_events", false) != input.value("include_world_events", true) ||
+            payload.value("include_agent_events", false) != input.value("include_agent_events", true))
+        {
+          fail(label + " include flags mismatch");
+        }
+        if (!payload.contains("events") || !payload.at("events").is_array())
+        {
+          fail(label + " missing events array");
+        }
+        if (payload.value("audit_log_path", std::string()) != audit_cfg.log_path.string() ||
+            !payload.value("audit_log_user_managed", false))
+        {
+          fail(label + " audit log metadata mismatch");
+        }
+        if (out_events)
+        {
+          out_events->clear();
+          for (const auto &entry : payload.at("events"))
+          {
+            out_events->push_back(entry);
+          }
+        }
+        if (next_cursor)
+        {
+          *next_cursor = payload.value("next_cursor", -1ll);
+        }
+      };
+
+      std::vector<nlohmann::json> first_batch;
+      int64_t first_next_cursor = 0;
+      parse_event_stream_batch(
+          nlohmann::json{
+              {"cursor", 0},
+              {"limit", 2},
+              {"include_world_events", true},
+              {"include_agent_events", false},
+              {"include_user_events", false},
+              {"include_collab_events", false},
+          },
+          "event stream first batch",
+          &first_batch,
+          &first_next_cursor);
+      if (first_batch.size() != 2)
+      {
+        fail("expected exactly two event-stream entries in first batch");
+      }
+
+      std::vector<nlohmann::json> second_batch;
+      int64_t second_next_cursor = first_next_cursor;
+      parse_event_stream_batch(
+          nlohmann::json{
+              {"cursor", first_next_cursor},
+              {"limit", 10},
+              {"include_world_events", true},
+              {"include_agent_events", false},
+              {"include_user_events", false},
+              {"include_collab_events", false},
+          },
+          "event stream second batch",
+          &second_batch,
+          &second_next_cursor);
+      if (second_batch.size() != 4)
+      {
+        fail("expected exactly four remaining event-stream entries in second batch");
+      }
+      if (second_next_cursor <= first_next_cursor)
+      {
+        fail("second batch cursor did not advance");
+      }
+
+      for (const auto &event : first_batch)
+      {
+        if (!event.is_object() || !event.contains("entry") || !integrations::IsWorldEvent(event.at("entry")))
+        {
+          fail("first batch contained non-world event");
+        }
+      }
+      for (const auto &event : second_batch)
+      {
+        if (!event.is_object() || !event.contains("entry") || !integrations::IsWorldEvent(event.at("entry")))
+        {
+          fail("second batch contained non-world event");
+        }
+      }
+
+      auto envelope_payload = [&](const nlohmann::json &event) -> const nlohmann::json &
+      {
+        return event.at("entry").at("payload");
+      };
+      auto action_payload = [&](const nlohmann::json &event) -> const nlohmann::json &
+      {
+        return event.at("entry").at("payload").at("payload").at("action");
+      };
+      auto result_payload = [&](const nlohmann::json &event) -> const nlohmann::json &
+      {
+        return event.at("entry").at("payload").at("payload").at("result");
+      };
+
+      const auto all_action_types = std::vector<std::string>{
+          result_payload(first_batch.at(0)).at("action_type").get<std::string>(),
+          result_payload(first_batch.at(1)).at("action_type").get<std::string>(),
+          result_payload(second_batch.at(0)).at("action_type").get<std::string>(),
+          result_payload(second_batch.at(1)).at("action_type").get<std::string>(),
+          result_payload(second_batch.at(2)).at("action_type").get<std::string>(),
+          result_payload(second_batch.at(3)).at("action_type").get<std::string>(),
+      };
+      if (std::count(all_action_types.begin(), all_action_types.end(), "node.create") != 3 ||
+          std::count(all_action_types.begin(), all_action_types.end(), "edge.create") != 1 ||
+          std::count(all_action_types.begin(), all_action_types.end(), "node.update") != 1 ||
+          std::count(all_action_types.begin(), all_action_types.end(), "node.delete") != 1)
+      {
+        fail("unexpected vnext action types observed in event batches");
+      }
+
+      std::vector<const nlohmann::json *> all_events;
+      all_events.reserve(first_batch.size() + second_batch.size());
+      for (const auto &event : first_batch)
+      {
+        all_events.push_back(&event);
+      }
+      for (const auto &event : second_batch)
+      {
+        all_events.push_back(&event);
+      }
+
+      auto find_event = [&](const std::string &action_type,
+                            const std::string &title,
+                            const std::string &node_id) -> const nlohmann::json *
+      {
+        for (const auto *event : all_events)
+        {
+          if (!event ||
+              !event->is_object() ||
+              !event->contains("entry") ||
+              !event->at("entry").contains("payload") ||
+              !event->at("entry").at("payload").is_object())
+          {
+            continue;
+          }
+          const auto &payload = envelope_payload(*event);
+          if (!payload.contains("payload") || !payload.at("payload").is_object())
+          {
+            continue;
+          }
+          if (!payload.at("payload").contains("result") || !payload.at("payload").at("result").is_object() ||
+              payload.at("payload").at("result").value("action_type", std::string()) != action_type)
+          {
+            continue;
+          }
+          if (!title.empty())
+          {
+            if (!payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object() ||
+                payload.at("payload").at("action").value("title", std::string()) != title)
+            {
+              continue;
+            }
+          }
+          if (!node_id.empty())
+          {
+            if (!payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object() ||
+                payload.at("payload").at("action").value("node_id", std::string()) != node_id)
+            {
+              continue;
+            }
+          }
+          return event;
+        }
+        return nullptr;
+      };
+
+
+      for (const auto *event : all_events)
+      {
+        if (!event ||
+            !event->is_object() ||
+            !event->contains("entry") ||
+            !event->at("entry").contains("payload") ||
+            !event->at("entry").at("payload").is_object())
+        {
+          fail("event stream payload missing");
+        }
+        const auto &payload = event->at("entry").at("payload");
+        if (payload.value("message_type", std::string()) != "event")
+        {
+          fail("event stream message_type mismatch");
+        }
+        if (payload.value("envelope_version", std::string()) != aw::engine::contracts::kEnvelopeVersion)
+        {
+          fail("event stream envelope_version mismatch");
+        }
+        if (payload.at("meta").value("source_method", std::string()) != "world.action.apply")
+        {
+          fail("event stream source_method mismatch");
+        }
+        if (!payload.contains("payload") || !payload.at("payload").is_object())
+        {
+          fail("event stream nested payload missing");
+        }
+        if (!payload.at("payload").value("ok", false))
+        {
+          fail("event stream ok flag mismatch");
+        }
+        if (!payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object())
+        {
+          fail("event stream action missing");
+        }
+        if (!payload.at("payload").contains("result") ||
+            !payload.at("payload").at("result").is_object() ||
+            payload.at("payload").at("result").value("contract_version", std::string()) != "vnext-1")
+        {
+          fail("event stream contract_version mismatch");
+        }
+        if (payload.at("payload").at("action").value("type", std::string()) !=
+            payload.at("payload").at("result").value("action_type", std::string()))
+        {
+          fail("event stream action/result type mismatch");
+        }
+      }
+      auto require_correlation = [&](const nlohmann::json *event,
+                                     const std::string &expected,
+                                     const std::string &label)
+      {
+        if (!event ||
+            !event->is_object() ||
+            !event->contains("entry") ||
+            !event->at("entry").contains("payload") ||
+            !event->at("entry").at("payload").is_object())
+        {
+          fail(label + " event payload missing");
+        }
+        const auto &payload = event->at("entry").at("payload");
+        if (payload.value("correlation_id", std::string()) != expected)
+        {
+          fail(label + " event missing top-level correlation_id");
+        }
+        if (!payload.contains("payload") || !payload.at("payload").is_object() ||
+            !payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object() ||
+            payload.at("payload").at("action").value("correlation_id", std::string()) != expected)
+        {
+          fail(label + " event action missing correlation_id");
+        }
+        if (!payload.at("payload").contains("result") || !payload.at("payload").at("result").is_object() ||
+            payload.at("payload").at("result").value("correlation_id", std::string()) != expected)
+        {
+          fail(label + " event result missing correlation_id");
+        }
+      };
+
+      auto require_causation = [&](const nlohmann::json *event,
+                                   const std::string &expected,
+                                   const std::string &label)
+      {
+        if (!event ||
+            !event->is_object() ||
+            !event->contains("entry") ||
+            !event->at("entry").contains("payload") ||
+            !event->at("entry").at("payload").is_object())
+        {
+          fail(label + " event payload missing");
+        }
+        const auto &payload = event->at("entry").at("payload");
+        if (payload.value("causation_id", std::string()) != expected)
+        {
+          fail(label + " event causation_id mismatch");
+        }
+      };
+
+      auto require_no_correlation = [&](const nlohmann::json *event,
+                                        const std::string &label)
+      {
+        if (!event ||
+            !event->is_object() ||
+            !event->contains("entry") ||
+            !event->at("entry").contains("payload") ||
+            !event->at("entry").at("payload").is_object())
+        {
+          fail(label + " event payload missing");
+        }
+        const auto &payload = event->at("entry").at("payload");
+        if (payload.contains("correlation_id"))
+        {
+          fail(label + " event unexpectedly had top-level correlation_id");
+        }
+        if (!payload.contains("payload") || !payload.at("payload").is_object() ||
+            !payload.at("payload").contains("action") || !payload.at("payload").at("action").is_object())
+        {
+          fail(label + " event action missing");
+        }
+        if (payload.at("payload").at("action").contains("correlation_id"))
+        {
+          fail(label + " event action unexpectedly had correlation_id");
+        }
+        if (!payload.at("payload").contains("result") || !payload.at("payload").at("result").is_object())
+        {
+          fail(label + " event result missing");
+        }
+        if (payload.at("payload").at("result").contains("correlation_id"))
+        {
+          fail(label + " event result unexpectedly had correlation_id");
+        }
+      };
+
+      const auto *alpha_event = find_event("node.create", "Alpha Pane", "");
+      require_correlation(alpha_event, alpha_correlation_id, "alpha create");
+      require_causation(alpha_event, alpha_command_id, "alpha create");
+
+      const auto *beta_event = find_event("node.create", "Beta Pane", "");
+      require_no_correlation(beta_event, "beta create");
+      require_causation(beta_event, beta_command_id, "beta create");
+
+      const auto *gamma_event = find_event("node.create", "Gamma Pane", "");
+      require_no_correlation(gamma_event, "gamma create");
+      require_causation(gamma_event, gamma_command_id, "gamma create");
+
+      const auto *edge_event = find_event("edge.create", "", "");
+      require_no_correlation(edge_event, "edge.create");
+      require_causation(edge_event, edge_command_id, "edge.create");
+
+      const auto *update_event = find_event("node.update", "", updated_second->node_id);
+      require_correlation(update_event, update_correlation_id, "node.update");
+      require_causation(update_event, update_command_id, "node.update");
+
+      const nlohmann::json *delete_event = nullptr;
+      for (const auto &event : second_batch)
+      {
+        if (event.is_object() &&
+            event.contains("entry") &&
+            event.at("entry").contains("payload") &&
+            event.at("entry").at("payload").is_object() &&
+            event.at("entry").at("payload").contains("payload") &&
+            event.at("entry").at("payload").at("payload").is_object() &&
+            event.at("entry").at("payload").at("payload").contains("result") &&
+            event.at("entry").at("payload").at("payload").at("result").is_object() &&
+            event.at("entry").at("payload").at("payload").at("result").value("action_type", std::string()) == "node.delete")
+        {
+          delete_event = &event;
+          break;
+        }
+      }
+      if (!delete_event)
+      {
+        fail("node.delete event-stream entry was not observed");
+      }
+      require_correlation(delete_event, delete_correlation_id, "node.delete");
+      require_causation(delete_event, delete_command_id, "node.delete");
+      const auto &delete_result = delete_event->at("entry").at("payload").at("payload").at("result");
+      if (delete_result.value("deleted_node_id", std::string()) != deleted_node_id)
+      {
+        fail("node.delete event reported the wrong deleted_node_id");
+      }
+      if (!delete_result.contains("deleted_node") ||
+          !delete_result.at("deleted_node").is_object() ||
+          delete_result.at("deleted_node").value("node_type", std::string()) != "pane")
+      {
+        fail("node.delete event missing deleted_node pane metadata");
+      }
+
+      lines.push_back("workspace_id=" + workspace.workspace_id);
+      lines.push_back("actions_log=" + audit_cfg.log_path.string());
+      lines.push_back("first_batch_size=" + std::to_string(first_batch.size()));
+      lines.push_back("second_batch_size=" + std::to_string(second_batch.size()));
+      lines.push_back("first_next_cursor=" + std::to_string(first_next_cursor));
+      lines.push_back("second_next_cursor=" + std::to_string(second_next_cursor));
+      lines.push_back("final_state=" + updated_second->state);
+      lines.push_back("deleted_node_id=" + deleted_node_id);
+      lines.push_back("alpha_correlation_id=" + alpha_correlation_id);
+      lines.push_back("update_correlation_id=" + update_correlation_id);
+      lines.push_back("delete_correlation_id=" + delete_correlation_id);
+
+      ok = true;
+    }
+    catch (const std::exception &e)
+    {
+      ok = false;
+      run_error = e.what();
+      if (error)
+      {
+        *error = run_error;
+      }
+    }
+
+    std::string report_text;
+    report_text += std::string("world_events_selfcheck=") + (ok ? "PASS" : "FAIL");
+    for (const auto &line : lines)
+    {
+      report_text += "\n" + line;
+    }
+    if (!ok && !run_error.empty())
+    {
+      report_text += "\nerror=" + run_error;
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::string write_err;
+        ShareWriteTextFile(*out_dir / "world_events_selfcheck.txt", report_text, &write_err);
+      }
+      catch (...)
+      {
+      }
+    }
+    return ok;
+  }
+
   bool RunCollabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                           std::string *report,
                           std::string *error)
@@ -5159,6 +10049,58 @@ namespace aw::runner
     std::string run_error;
     try
     {
+      auto build_collab_context = [](const std::string &session_id,
+                                     const std::string &pane_id = std::string(),
+                                     const std::string &env_id = std::string())
+      {
+        nlohmann::json context = nlohmann::json::object();
+        if (!session_id.empty())
+        {
+          context["session_id"] = session_id;
+        }
+        if (!pane_id.empty())
+        {
+          context["pane_id"] = pane_id;
+        }
+        if (!env_id.empty())
+        {
+          context["env_id"] = env_id;
+        }
+        return context;
+      };
+
+      auto build_collab_target = [](const std::string &entity_type,
+                                    const std::string &entity_id)
+      {
+        nlohmann::json target = nlohmann::json::object();
+        target["entity_type"] = entity_type;
+        target["entity_id"] = entity_id;
+        return target;
+      };
+
+      auto make_collab_envelope = [&](const std::string &message_type,
+                                      const std::string &name,
+                                      nlohmann::json payload,
+                                      nlohmann::json context,
+                                      nlohmann::json target,
+                                      nlohmann::json meta,
+                                      aw::engine::contracts::EnvelopeSource source,
+                                      aw::engine::contracts::EnvelopeActor actor,
+                                      const std::string &message_id_prefix)
+      {
+        return aw::engine::contracts::MakeEnvelope(message_type,
+                                                   name,
+                                                   std::move(source),
+                                                   std::move(actor),
+                                                   std::move(context),
+                                                   std::move(target),
+                                                   std::move(payload),
+                                                   std::move(meta),
+                                                   std::nullopt,
+                                                   std::nullopt,
+                                                   message_id_prefix);
+      };
+
       integrations::CollabSessionState session;
       session.session_id = integrations::GenerateSessionId();
       session.host_id = "host-selfcheck";
@@ -5182,8 +10124,50 @@ namespace aw::runner
           {"host_id", session.host_id},
           {"host_authoritative", session.host_authoritative},
       };
+      auto host_start_payload = integrations::SerializeCollabSessionState(session);
+      host_start_payload["ok"] = true;
+      host_start_payload["transport"] = "lan-sim";
+      host_start_payload["role"] = "host";
+      const auto host_start_command = make_collab_envelope(
+          "command",
+          "collab.host.start",
+          host_start_payload,
+          build_collab_context(session.session_id),
+          build_collab_target("collab_session", session.session_id),
+          nlohmann::json{{"source_method", "capability.invoke"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          "cmd");
+      if (host_start_command.message_type != "command" ||
+          host_start_command.name != "collab.host.start" ||
+          host_start_command.context.value("session_id", std::string()) != session.session_id ||
+          host_start_command.target.value("entity_type", std::string()) != "collab_session")
+      {
+        fail("collab host-start command envelope mismatch");
+      }
       lines.push_back("discovered_session_id=" +
                       discovered_peer.value("session_id", std::string()));
+      const auto discovery_query = make_collab_envelope(
+          "query",
+          "collab.peer.discover",
+          nlohmann::json{
+              {"ok", true},
+              {"mode", "lan_discovery"},
+              {"peers", nlohmann::json::array({discovered_peer})},
+          },
+          nlohmann::json::object(),
+          build_collab_target("collab_peer_registry", "local-lan"),
+          nlohmann::json{{"source_method", "capability.query"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          "qry");
+      if (discovery_query.message_type != "query" ||
+          !discovery_query.payload.contains("peers") ||
+          !discovery_query.payload.at("peers").is_array() ||
+          discovery_query.payload.at("peers").size() != 1)
+      {
+        fail("collab discovery query envelope mismatch");
+      }
 
       // Pairing flow.
       const std::string wrong_code = "123456";
@@ -5196,6 +10180,24 @@ namespace aw::runner
         fail("pairing mismatch");
       }
       session.paired = true;
+      auto pair_payload = integrations::SerializeCollabSessionState(session);
+      pair_payload["ok"] = true;
+      pair_payload["transport"] = "lan-sim";
+      pair_payload["role"] = "guest";
+      const auto pair_command = make_collab_envelope(
+          "command",
+          "collab.session.pair",
+          pair_payload,
+          build_collab_context(session.session_id),
+          build_collab_target("collab_session", session.session_id),
+          nlohmann::json{{"source_method", "capability.invoke"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          "cmd");
+      if (pair_command.payload.value("role", std::string()) != "guest")
+      {
+        fail("collab pair command envelope mismatch");
+      }
 
       integrations::CollabEvent nav_event;
       nav_event.type = "navigate";
@@ -5283,6 +10285,29 @@ namespace aw::runner
       {
         fail("persist env grant not recorded");
       }
+      const auto env_access_command = make_collab_envelope(
+          "command",
+          "collab.env.access.request",
+          nlohmann::json{
+              {"ok", true},
+              {"session_id", session.session_id},
+              {"pane_id", rw_request.pane_id},
+              {"env_id", rw_request.env_id},
+              {"scope", rw_decision.granted_scope},
+              {"mode", rw_decision.granted_mode},
+              {"overlay_write", rw_decision.overlay_write},
+          },
+          build_collab_context(session.session_id, rw_request.pane_id, rw_request.env_id),
+          build_collab_target("env_access_request", rw_request.pane_id),
+          nlohmann::json{{"source_method", "capability.invoke"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          "cmd");
+      if (env_access_command.payload.value("mode", std::string()) != "rw" ||
+          env_access_command.context.value("env_id", std::string()) != rw_request.env_id)
+      {
+        fail("collab env access command envelope mismatch");
+      }
 
       integrations::CollabEvent host_sync_event;
       host_sync_event.type = "navigate";
@@ -5296,6 +10321,47 @@ namespace aw::runner
       if (session.panes.at("pane-1").url != "https://example.com/final")
       {
         fail("host authoritative sync failed");
+      }
+      const auto push_event_command = make_collab_envelope(
+          "command",
+          "collab.event.push",
+          nlohmann::json{
+              {"ok", true},
+              {"session_id", session.session_id},
+              {"overlay_applied", true},
+              {"session", integrations::SerializeCollabSessionState(session)},
+          },
+          build_collab_context(session.session_id, "pane-1"),
+          build_collab_target("collab_pane", "pane-1"),
+          nlohmann::json{{"source_method", "capability.invoke"}},
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"remote_user", "guest"},
+          "cmd");
+      const auto push_event_audit = make_collab_envelope(
+          "event",
+          "collab.event.applied",
+          nlohmann::json{
+              {"session_id", session.session_id},
+              {"event", nlohmann::json{
+                            {"type", "navigate"},
+                            {"pane_id", "pane-1"},
+                            {"url", "https://example.com/guest-overlay"},
+                        }},
+              {"source_role", "guest"},
+              {"overlay_applied", true},
+          },
+          build_collab_context(session.session_id, "pane-1"),
+          build_collab_target("collab_pane", "pane-1"),
+          nlohmann::json{{"audit_channel", "collab"}},
+          aw::engine::contracts::EnvelopeSource{"collab", "local-collab-runtime"},
+          aw::engine::contracts::EnvelopeActor{"remote_user", "guest"},
+          "evt");
+      if (push_event_command.message_type != "command" ||
+          !push_event_command.payload.value("overlay_applied", false) ||
+          push_event_audit.message_type != "event" ||
+          push_event_audit.name != "collab.event.applied")
+      {
+        fail("collab push-event envelope mismatch");
       }
 
       lines.push_back("session_id=" + session.session_id);
@@ -6547,7 +11613,8 @@ namespace aw::runner
         {"link-open-here", "Link Open Mode: Open Here"},
     };
 
-    auto lower_ascii = [](const std::string &input) {
+    auto lower_ascii = [](const std::string &input)
+    {
       std::string out = input;
       std::transform(out.begin(), out.end(), out.begin(),
                      [](unsigned char c)
@@ -6555,7 +11622,8 @@ namespace aw::runner
       return out;
     };
 
-    auto trim_ascii = [](const std::string &input) {
+    auto trim_ascii = [](const std::string &input)
+    {
       size_t start = 0;
       while (start < input.size() && std::isspace(static_cast<unsigned char>(input[start])))
       {
@@ -6569,7 +11637,8 @@ namespace aw::runner
       return input.substr(start, end - start);
     };
 
-    auto starts_with_ci = [&](const std::string &text, const std::string &prefix) {
+    auto starts_with_ci = [&](const std::string &text, const std::string &prefix)
+    {
       const auto text_l = lower_ascii(text);
       const auto prefix_l = lower_ascii(prefix);
       if (prefix_l.size() > text_l.size())
@@ -6579,7 +11648,8 @@ namespace aw::runner
       return text_l.compare(0, prefix_l.size(), prefix_l) == 0;
     };
 
-    auto is_likely_url = [&](const std::string &input) {
+    auto is_likely_url = [&](const std::string &input)
+    {
       const auto raw = trim_ascii(input);
       if (raw.empty())
       {
@@ -6788,7 +11858,8 @@ namespace aw::runner
       }
     }
 
-    auto require = [&](bool condition, const std::string &tag) {
+    auto require = [&](bool condition, const std::string &tag)
+    {
       if (!condition)
       {
         ok = false;
@@ -6866,7 +11937,8 @@ namespace aw::runner
       }
     }
 
-    auto require = [&](bool condition, const std::string &tag) {
+    auto require = [&](bool condition, const std::string &tag)
+    {
       if (!condition)
       {
         ok = false;
@@ -6879,13 +11951,30 @@ namespace aw::runner
       }
     };
 
+    auto contains_ordered = [&](std::initializer_list<std::string_view> tokens)
+    {
+      std::size_t cursor = 0;
+      for (const auto token : tokens)
+      {
+        const auto pos = app_tsx.find(token.data(), cursor, token.size());
+        if (pos == std::string::npos)
+        {
+          return false;
+        }
+        cursor = pos + token.size();
+      }
+      return true;
+    };
+
     if (ok)
     {
       require(app_tsx.find("const DEFAULT_NEW_TAB_URL = \"app://newtab\"") != std::string::npos,
               "default_newtab_url");
       require(app_tsx.find("createTabFromPopup(DEFAULT_NEW_TAB_URL)") != std::string::npos,
               "new_pane_uses_default_newtab");
-      require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
+      require(contains_ordered({"async function createWorkbenchTab(",
+                                "createNodeBackedPaneForTab({",
+                                "url: DEFAULT_NEW_TAB_URL,"}),
               "bootstrap_uses_default_newtab");
       require(app_tsx.find("runNewtabQuery(") != std::string::npos,
               "newtab_query_handler_present");
@@ -6952,7 +12041,8 @@ namespace aw::runner
       }
     }
 
-    auto require = [&](bool condition, const std::string &tag) {
+    auto require = [&](bool condition, const std::string &tag)
+    {
       if (!condition)
       {
         ok = false;
@@ -6963,6 +12053,21 @@ namespace aw::runner
       {
         lines.push_back(tag + "=true");
       }
+    };
+
+    auto contains_ordered = [&](std::initializer_list<std::string_view> tokens)
+    {
+      std::size_t cursor = 0;
+      for (const auto token : tokens)
+      {
+        const auto pos = app_tsx.find(token.data(), cursor, token.size());
+        if (pos == std::string::npos)
+        {
+          return false;
+        }
+        cursor = pos + token.size();
+      }
+      return true;
     };
 
     if (ok)
@@ -6980,7 +12085,9 @@ namespace aw::runner
               "bootstrap_guard_lifecycle_present");
       require(app_tsx.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
               "empty_workspace_notice_present");
-      require(app_tsx.find("url_last: DEFAULT_NEW_TAB_URL") != std::string::npos,
+      require(contains_ordered({"async function ensureWorkspaceEntryPoint(",
+                                "createNodeBackedPaneForTab({",
+                                "url: DEFAULT_NEW_TAB_URL,"}),
               "empty_workspace_bootstrap_url");
     }
 
@@ -7042,6 +12149,8 @@ namespace aw::runner
     return std::nullopt;
   }
 
+  bool RunNativeBridgeDispatchRuntimeSelfcheck(std::vector<std::string> *lines);
+
   bool RunNativeLifecycleSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                                    std::string *report,
                                    std::string *error)
@@ -7073,7 +12182,8 @@ namespace aw::runner
       }
     }
 
-    auto require = [&](bool condition, const std::string &tag) {
+    auto require = [&](bool condition, const std::string &tag)
+    {
       if (!condition)
       {
         ok = false;
@@ -7094,6 +12204,12 @@ namespace aw::runner
               "browser_id_map_present");
       require(main_window_cc.find("OnBrowserDestroyed(resolved_pane_id, browser)") != std::string::npos,
               "identity_close_routing_present");
+      require(main_window_cc.find("TryCloseBrowser()") != std::string::npos,
+              "try_close_browser_present");
+      require(main_window_cc.find("WM_NCDESTROY") != std::string::npos,
+              "wm_ncdestroy_present");
+      require(main_window_cc.find("PostQuitMessage(0)") == std::string::npos,
+              "post_quit_removed");
       require(main_window_cc.find("CreateLiveBrowser must run on UI thread") != std::string::npos,
               "ui_thread_guard_present");
       require(manager_cc.find("ignored stale callback") != std::string::npos,
@@ -7109,7 +12225,8 @@ namespace aw::runner
       int active_closed = 0;
     } runtime;
 
-    auto on_close = [&](int browser_id, const std::string &pane_hint) {
+    auto on_close = [&](int browser_id, const std::string &pane_hint)
+    {
       std::string resolved = pane_hint;
       auto by_id = runtime.browser_to_pane.find(browser_id);
       if (by_id != runtime.browser_to_pane.end())
@@ -7170,6 +12287,12 @@ namespace aw::runner
       require(runtime.stale_ignored == 100, "stale_close_ignored_100x");
       require(runtime.active_closed == 100, "active_close_applied_100x");
       lines.push_back("stress_cycles=100");
+    }
+
+    if (ok && !RunNativeBridgeDispatchRuntimeSelfcheck(&lines))
+    {
+      ok = false;
+      lines[0] = "native_lifecycle_selfcheck=FAIL";
     }
 
     std::string report_text;
@@ -7250,66 +12373,54 @@ namespace aw::runner
           fail(err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        aw::store::TabRow parent_tab;
-        if (!api.CreateTab(ws.workspace_id, "Parent", "https://example.com",
-                           "#34d399", "live_loading", std::nullopt, std::nullopt,
-                           &parent_tab, &err))
+        SelfcheckPaneProjection parent_projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "graph_link_parent",
+                                           "Parent",
+                                           "https://example.com",
+                                           "#34d399",
+                                           "live_loading",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           20,
+                                           20,
+                                           420,
+                                           280,
+                                           std::nullopt,
+                                           true,
+                                           &parent_projection,
+                                           &err))
         {
-          fail(err.empty() ? "CreateTab parent failed" : err);
-        }
-        aw::store::PaneRow parent_pane;
-        if (!api.CreatePane(ws.workspace_id, parent_tab.tab_id, 20, 20, 420, 280,
-                            std::nullopt, true, &parent_pane, &err))
-        {
-          fail(err.empty() ? "CreatePane parent failed" : err);
-        }
-
-        aw::store::TabRow child_tab;
-        if (!api.CreateTab(ws.workspace_id, "Child", "https://example.com/docs",
-                           "#60a5fa", "live_loading", std::nullopt, std::nullopt,
-                           &child_tab, &err))
-        {
-          fail(err.empty() ? "CreateTab child failed" : err);
-        }
-        aw::store::PaneRow child_pane;
-        if (!api.CreatePane(ws.workspace_id, child_tab.tab_id, 120, 90, 420, 280,
-                            std::nullopt, false, &child_pane, &err))
-        {
-          fail(err.empty() ? "CreatePane child failed" : err);
+          fail(err.empty() ? "CreateSelfcheckPaneProjection parent failed" : err);
         }
 
-        aw::store::DesktopNodeRow parent_node;
-        if (!api.CreateDesktopNode(ws.workspace_id, "pane", "open",
-                                   std::optional<std::string>("Parent"),
-                                   std::optional<std::string>(parent_tab.url_last),
-                                   std::nullopt, std::nullopt,
-                                   false,
-                                   std::nullopt, std::nullopt, std::nullopt, std::nullopt,
-                                   parent_pane.x, parent_pane.y, parent_pane.w, parent_pane.h,
-                                   std::nullopt, true,
-                                   std::optional<std::string>(parent_tab.tab_id),
-                                   &parent_node, &err))
+        SelfcheckPaneProjection child_projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "graph_link_child",
+                                           "Child",
+                                           "https://example.com/docs",
+                                           "#60a5fa",
+                                           "live_loading",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           120,
+                                           90,
+                                           420,
+                                           280,
+                                           std::nullopt,
+                                           false,
+                                           &child_projection,
+                                           &err))
         {
-          fail(err.empty() ? "CreateDesktopNode parent failed" : err);
-        }
-
-        aw::store::DesktopNodeRow child_node;
-        if (!api.CreateDesktopNode(ws.workspace_id, "pane", "open",
-                                   std::optional<std::string>("Child"),
-                                   std::optional<std::string>(child_tab.url_last),
-                                   std::nullopt, std::nullopt,
-                                   false,
-                                   std::nullopt, std::nullopt, std::nullopt, std::nullopt,
-                                   child_pane.x, child_pane.y, child_pane.w, child_pane.h,
-                                   std::nullopt, false,
-                                   std::optional<std::string>(child_tab.tab_id),
-                                   &child_node, &err))
-        {
-          fail(err.empty() ? "CreateDesktopNode child failed" : err);
+          fail(err.empty() ? "CreateSelfcheckPaneProjection child failed" : err);
         }
 
         aw::store::DesktopEdgeRow edge;
-        if (!api.CreateDesktopEdge(ws.workspace_id, parent_node.node_id, child_node.node_id,
+        if (!api.CreateDesktopEdge(ws.workspace_id,
+                                   parent_projection.pane.node_id,
+                                   child_projection.pane.node_id,
                                    "reference",
                                    std::optional<std::string>("Docs"),
                                    std::optional<std::string>("https://example.com/docs"),
@@ -7333,7 +12444,7 @@ namespace aw::runner
         }
         lines.push_back("edge_drift_weakened_ok=true");
 
-        if (!api.DeleteDesktopNode(child_node.node_id, &err))
+        if (!api.DeleteDesktopNode(child_projection.pane.node_id, &err))
         {
           fail(err.empty() ? "DeleteDesktopNode child failed" : err);
         }
@@ -7453,48 +12564,29 @@ namespace aw::runner
           fail(err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        aw::store::TabRow tab;
-        if (!api.CreateTab(ws.workspace_id, "Icon Tab", "https://example.com/icon",
-                           "#0f766e", "offline_ready", std::nullopt, std::nullopt,
-                           &tab, &err))
+        SelfcheckPaneProjection projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "icon_state",
+                                           "Icon Tab",
+                                           "https://example.com/icon",
+                                           "#0f766e",
+                                           "offline_ready",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           120.0,
+                                           80.0,
+                                           420.0,
+                                           280.0,
+                                           std::nullopt,
+                                           true,
+                                           &projection,
+                                           &err))
         {
-          fail(err.empty() ? "CreateTab failed" : err);
+          fail(err.empty() ? "CreateSelfcheckPaneProjection failed" : err);
         }
 
-        aw::store::PaneRow pane;
-        if (!api.CreatePane(ws.workspace_id, tab.tab_id, 120.0, 80.0, 420.0, 280.0,
-                            std::nullopt, true, &pane, &err))
-        {
-          fail(err.empty() ? "CreatePane failed" : err);
-        }
-
-        const auto now_ms = NowUnixMs();
-        aw::store::DesktopNodeRow node;
-        node.node_id = pane.pane_id;
-        node.workspace_id = ws.workspace_id;
-        node.node_type = "pane";
-        node.state = "open";
-        node.title = tab.title_last;
-        node.url = tab.url_last;
-        node.note = pane.note;
-        node.color = tab.color;
-        node.resume_state = tab.resume_state;
-        node.last_scroll_json = tab.last_scroll_json;
-        node.offline_artifacts_json = tab.offline_artifacts_json;
-        node.parent_node_id = std::nullopt;
-        node.x = pane.x;
-        node.y = pane.y;
-        node.w = pane.w;
-        node.h = pane.h;
-        node.z_index = pane.z_index;
-        node.is_focused = pane.is_focused;
-        node.source_tab_id = tab.tab_id;
-        node.created_at_ms = now_ms;
-        node.updated_at_ms = now_ms;
-        if (!api.UpsertDesktopNodeRow(node, &err))
-        {
-          fail(err.empty() ? "UpsertDesktopNodeRow(open) failed" : err);
-        }
+        auto node = projection.pane;
         lines.push_back("node_open=true");
 
         node.state = "minimized";
@@ -7521,11 +12613,6 @@ namespace aw::runner
         {
           fail("node did not persist closed state");
         }
-        auto pane_after_close = api.GetPane(pane.pane_id, &err);
-        if (!pane_after_close)
-        {
-          fail("pane row missing after closed state");
-        }
         lines.push_back("node_closed=true");
 
         node.state = "open";
@@ -7541,13 +12628,14 @@ namespace aw::runner
         }
         lines.push_back("node_reopen=true");
 
-        if (!api.DeletePane(pane.pane_id, &err))
-        {
-          fail(err.empty() ? "DeletePane failed" : err);
-        }
         if (!api.DeleteDesktopNode(node.node_id, &err))
         {
           fail(err.empty() ? "DeleteDesktopNode failed" : err);
+        }
+        auto deleted = api.GetDesktopNode(node.node_id, &err);
+        if (deleted)
+        {
+          fail("desktop node still exists after delete");
         }
         lines.push_back("permanent_delete=true");
 
@@ -7671,28 +12759,80 @@ namespace aw::runner
         fail(err.empty() ? "CreateWorkspace failed" : err);
       }
 
-      aw::store::TabRow tab_live;
-      if (!api.CreateTab(ws.workspace_id, "Live Tab", "https://example.com/live", "#0f766e",
-                         "loaded", std::nullopt, std::nullopt, &tab_live, &err)) {
-        fail(err.empty() ? "CreateTab live failed" : err);
+      const auto tab_live_id = NewSelfcheckTabId(ws.workspace_id, "node_migration_live");
+      SelfcheckPaneProjection pane1;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "node_migration_live_1",
+                                         "Live Tab",
+                                         "https://example.com/live",
+                                         "#0f766e",
+                                         "loaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         80.0,
+                                         120.0,
+                                         960.0,
+                                         640.0,
+                                         std::nullopt,
+                                         true,
+                                         &pane1,
+                                         &err,
+                                         std::optional<std::string>(tab_live_id))) {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection pane1 failed" : err);
+      }
+      SelfcheckPaneProjection pane2;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "node_migration_live_2",
+                                         "Live Tab",
+                                         "https://example.com/live",
+                                         "#0f766e",
+                                         "loaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         320.0,
+                                         180.0,
+                                         860.0,
+                                         560.0,
+                                         std::nullopt,
+                                         false,
+                                         &pane2,
+                                         &err,
+                                         std::optional<std::string>(tab_live_id))) {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection pane2 failed" : err);
+      }
+      if (!api.RecordLegacyNodeMapping(ws.workspace_id, "pane", pane1.pane.node_id, pane1.pane.node_id, &err) ||
+          !api.RecordLegacyNodeMapping(ws.workspace_id, "pane", pane2.pane.node_id, pane2.pane.node_id, &err) ||
+          !api.RecordLegacyNodeMapping(ws.workspace_id, "tab", tab_live_id, pane1.pane.node_id, &err)) {
+        fail(err.empty() ? "RecordLegacyNodeMapping live failed" : err);
       }
 
-      aw::store::TabRow tab_orphan;
-      if (!api.CreateTab(ws.workspace_id, "Orphan Tab", "https://example.com/orphan",
-                         "#334155", "unloaded", std::nullopt, std::nullopt, &tab_orphan,
-                         &err)) {
-        fail(err.empty() ? "CreateTab orphan failed" : err);
+      const auto tab_orphan_id = NewSelfcheckTabId(ws.workspace_id, "node_migration_orphan");
+      aw::store::DesktopNodeRow orphan_node;
+      if (!api.CreateDesktopNode(ws.workspace_id, "pane", "closed",
+                                 std::optional<std::string>("Orphan Tab"),
+                                 std::optional<std::string>("https://example.com/orphan"),
+                                 std::nullopt,
+                                 std::optional<std::string>("#334155"),
+                                 false,
+                                 std::optional<std::string>("unloaded"),
+                                 std::nullopt,
+                                 std::nullopt,
+                                 std::nullopt,
+                                 140.0,
+                                 160.0,
+                                 860.0,
+                                 560.0,
+                                 std::nullopt,
+                                 false,
+                                 std::optional<std::string>(tab_orphan_id),
+                                 &orphan_node,
+                                 &err)) {
+        fail(err.empty() ? "CreateDesktopNode orphan failed" : err);
       }
-
-      aw::store::PaneRow pane1;
-      if (!api.CreatePane(ws.workspace_id, tab_live.tab_id, 80.0, 120.0, 960.0, 640.0,
-                          std::nullopt, true, &pane1, &err)) {
-        fail(err.empty() ? "CreatePane pane1 failed" : err);
-      }
-      aw::store::PaneRow pane2;
-      if (!api.CreatePane(ws.workspace_id, tab_live.tab_id, 320.0, 180.0, 860.0, 560.0,
-                          std::nullopt, false, &pane2, &err)) {
-        fail(err.empty() ? "CreatePane pane2 failed" : err);
+      if (!api.RecordLegacyNodeMapping(ws.workspace_id, "tab", tab_orphan_id, orphan_node.node_id, &err)) {
+        fail(err.empty() ? "RecordLegacyNodeMapping orphan failed" : err);
       }
 
       std::vector<aw::store::DesktopNodeRow> nodes;
@@ -7712,21 +12852,21 @@ namespace aw::runner
         return nullptr;
       };
 
-      const auto* migrated_pane1 = find_node(pane1.pane_id);
-      const auto* migrated_pane2 = find_node(pane2.pane_id);
+      const auto* migrated_pane1 = find_node(pane1.pane.node_id);
+      const auto* migrated_pane2 = find_node(pane2.pane.node_id);
       if (!migrated_pane1 || !migrated_pane2) {
         fail("pane rows were not migrated into desktop_nodes");
       }
-      if (!migrated_pane1->source_tab_id || *migrated_pane1->source_tab_id != tab_live.tab_id) {
+      if (!migrated_pane1->source_tab_id || *migrated_pane1->source_tab_id != tab_live_id) {
         fail("migrated pane1 source_tab_id mismatch");
       }
-      if (!migrated_pane2->source_tab_id || *migrated_pane2->source_tab_id != tab_live.tab_id) {
+      if (!migrated_pane2->source_tab_id || *migrated_pane2->source_tab_id != tab_live_id) {
         fail("migrated pane2 source_tab_id mismatch");
       }
 
       bool found_orphan = false;
       for (const auto& node : nodes) {
-        if (node.source_tab_id && *node.source_tab_id == tab_orphan.tab_id) {
+        if (node.source_tab_id && *node.source_tab_id == tab_orphan_id) {
           found_orphan = true;
           if (node.state != "closed") {
             fail("orphan tab migration should create closed node");
@@ -7766,7 +12906,7 @@ namespace aw::runner
       }
 
       aw::store::DesktopEdgeRow edge;
-      if (!api.CreateDesktopEdge(ws.workspace_id, pane1.pane_id, pane2.pane_id, "reference",
+      if (!api.CreateDesktopEdge(ws.workspace_id, pane1.pane.node_id, pane2.pane.node_id, "reference",
                                  std::optional<std::string>("example-link"),
                                  std::optional<std::string>("https://example.com/live"),
                                  std::optional<std::string>("example-link"),
@@ -7788,10 +12928,10 @@ namespace aw::runner
       bool has_pane_map = false;
       bool has_tab_map = false;
       for (const auto& map : maps) {
-        if (map.legacy_kind == "pane" && map.legacy_id == pane1.pane_id) {
+        if (map.legacy_kind == "pane" && map.legacy_id == pane1.pane.node_id) {
           has_pane_map = true;
         }
-        if (map.legacy_kind == "tab" && map.legacy_id == tab_orphan.tab_id) {
+        if (map.legacy_kind == "tab" && map.legacy_id == tab_orphan_id) {
           has_tab_map = true;
         }
       }
@@ -7799,7 +12939,7 @@ namespace aw::runner
         fail("legacy node mappings are incomplete");
       }
 
-      auto node = api.GetDesktopNode(pane1.pane_id, &err);
+      auto node = api.GetDesktopNode(pane1.pane.node_id, &err);
       if (!node) {
         fail(err.empty() ? "GetDesktopNode pane1 failed" : err);
       }
@@ -7808,7 +12948,7 @@ namespace aw::runner
       if (!api.UpsertDesktopNodeRow(*node, &err)) {
         fail(err.empty() ? "UpsertDesktopNodeRow failed" : err);
       }
-      auto updated = api.GetDesktopNode(pane1.pane_id, &err);
+      auto updated = api.GetDesktopNode(pane1.pane.node_id, &err);
       if (!updated || updated->state != "minimized") {
         fail("desktop node update roundtrip failed");
       }
@@ -8019,51 +13159,67 @@ namespace aw::runner
         fail(err.empty() ? "CreateWorkspace failed" : err);
       }
 
-      aw::store::TabRow tab_a;
-      if (!api.CreateTab(ws.workspace_id, "Env A Tab", "https://example.com/a",
-                         "#16a34a", "live_loading", std::nullopt, std::nullopt,
-                         &tab_a, &err))
+      SelfcheckPaneProjection pane_a;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "env_a",
+                                         "Env A Tab",
+                                         "https://example.com/a",
+                                         "#16a34a",
+                                         "live_loading",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         20,
+                                         20,
+                                         420,
+                                         280,
+                                         std::nullopt,
+                                         true,
+                                         &pane_a,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab A failed" : err);
-      }
-      aw::store::PaneRow pane_a;
-      if (!api.CreatePane(ws.workspace_id, tab_a.tab_id, 20, 20, 420, 280,
-                          std::nullopt, true, &pane_a, &err))
-      {
-        fail(err.empty() ? "CreatePane A failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection A failed" : err);
       }
 
-      aw::store::TabRow tab_b;
-      if (!api.CreateTab(ws.workspace_id, "Env B Tab", "https://example.com/b",
-                         "#2563eb", "live_loading", std::nullopt, std::nullopt,
-                         &tab_b, &err))
+      SelfcheckPaneProjection pane_b;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "env_b",
+                                         "Env B Tab",
+                                         "https://example.com/b",
+                                         "#2563eb",
+                                         "live_loading",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         80,
+                                         80,
+                                         420,
+                                         280,
+                                         std::nullopt,
+                                         false,
+                                         &pane_b,
+                                         &err))
       {
-        fail(err.empty() ? "CreateTab B failed" : err);
-      }
-      aw::store::PaneRow pane_b;
-      if (!api.CreatePane(ws.workspace_id, tab_b.tab_id, 80, 80, 420, 280,
-                          std::nullopt, false, &pane_b, &err))
-      {
-        fail(err.empty() ? "CreatePane B failed" : err);
+        fail(err.empty() ? "CreateSelfcheckPaneProjection B failed" : err);
       }
 
       aw::store::PaneEnvBindingRow binding_a;
-      if (!api.BindPaneToEnvironment(pane_a.pane_id, env_a.env_id, &binding_a, &err))
+      if (!api.BindPaneToEnvironment(pane_a.pane.node_id, env_a.env_id, &binding_a, &err))
       {
         fail(err.empty() ? "BindPaneToEnvironment A failed" : err);
       }
       aw::store::PaneEnvBindingRow binding_b;
-      if (!api.BindPaneToEnvironment(pane_b.pane_id, env_b.env_id, &binding_b, &err))
+      if (!api.BindPaneToEnvironment(pane_b.pane.node_id, env_b.env_id, &binding_b, &err))
       {
         fail(err.empty() ? "BindPaneToEnvironment B failed" : err);
       }
 
-      auto check_a = api.GetPaneEnvironmentBinding(pane_a.pane_id, &err);
+      auto check_a = api.GetPaneEnvironmentBinding(pane_a.pane.node_id, &err);
       if (!check_a || check_a->env_id != env_a.env_id)
       {
         fail(err.empty() ? "pane A binding not persisted" : err);
       }
-      auto check_b = api.GetPaneEnvironmentBinding(pane_b.pane_id, &err);
+      auto check_b = api.GetPaneEnvironmentBinding(pane_b.pane.node_id, &err);
       if (!check_b || check_b->env_id != env_b.env_id)
       {
         fail(err.empty() ? "pane B binding not persisted" : err);
@@ -8490,7 +13646,8 @@ namespace aw::runner
     return aw::util::GetAppVersion();
   }
 
-  class RunnerCefApp final : public CefApp
+  class RunnerCefApp final : public CefApp,
+                             public CefRenderProcessHandler
   {
   public:
     void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override
@@ -8513,26 +13670,427 @@ namespace aw::runner
       }
     }
 
+    CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
+
+    void OnContextCreated(CefRefPtr<CefBrowser> /*browser*/,
+                          CefRefPtr<CefFrame> frame,
+                          CefRefPtr<CefV8Context> context) override
+    {
+      if (!frame || !frame->IsMain() || !ShouldInjectNativeBridge(frame->GetURL()))
+      {
+        return;
+      }
+      InjectRunnerNativeBridge(context);
+    }
+
+    bool OnProcessMessageReceived(CefRefPtr<CefBrowser> /*browser*/,
+                                  CefRefPtr<CefFrame> frame,
+                                  CefProcessId /*source_process*/,
+                                  CefRefPtr<CefProcessMessage> message) override
+    {
+      if (!message || message->GetName() != aw::cefipc::kUiEventMessageName ||
+          !frame || !ShouldInjectNativeBridge(frame->GetURL()))
+      {
+        return false;
+      }
+      return cefipc::DispatchProcessMessageToNativeBridge(frame, message);
+    }
+
   private:
+    static bool ShouldInjectNativeBridge(const CefString &url)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      if (CefString(&parts.scheme) == "app" && CefString(&parts.host) == "ui")
+      {
+        return true;
+      }
+      if (CefString(&parts.scheme) != "file")
+      {
+        return false;
+      }
+      const auto lower = aw::util::ToLowerAscii(url.ToString());
+      return lower.find("native_bridge_dispatch_selfcheck.html") != std::string::npos;
+    }
+
+    static void InjectRunnerNativeBridge(CefRefPtr<CefV8Context> context)
+    {
+      static const std::string kBridgeJs =
+          cefipc::BuildNativeBridgeScript(cefipc::kRunnerNativeBridgeCallBody);
+
+      CefRefPtr<CefV8Value> retval;
+      CefRefPtr<CefV8Exception> exception;
+      context->Eval(kBridgeJs, cefipc::kRunnerNativeBridgeSourceUrl, 1, retval, exception);
+    }
+
     IMPLEMENT_REFCOUNTING(RunnerCefApp);
   };
 
-  HWND CreateHiddenWindow(int width, int height)
+  class RunnerHostWindowLifecycle;
+
+  HWND CreateHiddenWindow(int width, int height,
+                          RunnerHostWindowLifecycle *lifecycle = nullptr);
+
+  LRESULT CALLBACK RunnerHiddenWindowProc(HWND hwnd, UINT message, WPARAM wparam,
+                                          LPARAM lparam);
+
+  class RunnerHostWindowLifecycle
+  {
+  public:
+    HWND Create(int width, int height)
+    {
+      hwnd_ = CreateHiddenWindow(width, height, this);
+      return hwnd_;
+    }
+
+    HWND hwnd() const { return hwnd_; }
+
+    void OnBrowserCreated(CefRefPtr<CefBrowser> browser)
+    {
+      if (!browser)
+      {
+        return;
+      }
+
+      browser_ids_.insert(browser->GetIdentifier());
+      if (!primary_browser_ || browser_ids_.size() == 1)
+      {
+        primary_browser_ = browser;
+      }
+      if (close_state_ != CloseState::kMessageLoopQuit)
+      {
+        close_state_ = CloseState::kRunning;
+      }
+    }
+
+    void OnBrowserBeforeClose(CefRefPtr<CefBrowser> browser)
+    {
+      const int browser_id = browser ? browser->GetIdentifier() : -1;
+      if (browser_id > 0)
+      {
+        browser_ids_.erase(browser_id);
+        if (primary_browser_ && primary_browser_->GetIdentifier() == browser_id)
+        {
+          primary_browser_ = nullptr;
+        }
+      }
+
+      if (browser_ids_.empty())
+      {
+        if (shutdown_requested_)
+        {
+          QueueFinalizeHostWindowClose();
+        }
+        else if (close_state_ != CloseState::kMessageLoopQuit)
+        {
+          close_state_ = CloseState::kRunning;
+        }
+      }
+    }
+
+    void RequestBrowserClose(CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      if (close_state_ == CloseState::kHostWindowClosing ||
+          close_state_ == CloseState::kHostWindowDestroyed ||
+          close_state_ == CloseState::kMessageLoopQuit)
+      {
+        return;
+      }
+
+      if (!browser)
+      {
+        browser = primary_browser_;
+      }
+
+      if (browser && browser->GetHost())
+      {
+        close_state_ = CloseState::kBrowserClosing;
+        browser->GetHost()->TryCloseBrowser();
+        return;
+      }
+
+      if (shutdown_requested_)
+      {
+        FinalizeHostWindowClose();
+      }
+    }
+
+    void RequestShutdown(CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      shutdown_requested_ = true;
+      RequestBrowserClose(browser);
+    }
+
+    void DestroyHostWindowIfNeeded()
+    {
+      auto hwnd = hwnd_;
+      if (hwnd && IsWindow(hwnd))
+      {
+        DestroyWindow(hwnd);
+      }
+      hwnd_ = nullptr;
+    }
+
+    LRESULT HandleWindowMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
+    {
+      switch (message)
+      {
+      case kRunnerFinalizeCloseMessage:
+        FinalizeHostWindowClose();
+        return 0;
+      case WM_CLOSE:
+        if (shutdown_requested_)
+        {
+          FinalizeHostWindowClose();
+        }
+        return 0;
+      case WM_DESTROY:
+        if (close_state_ != CloseState::kMessageLoopQuit)
+        {
+          close_state_ = CloseState::kHostWindowDestroyed;
+        }
+        MaybeQuitMessageLoop();
+        return 0;
+      case WM_NCDESTROY:
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        hwnd_ = nullptr;
+        if (close_state_ != CloseState::kMessageLoopQuit)
+        {
+          close_state_ = CloseState::kHostWindowDestroyed;
+        }
+        MaybeQuitMessageLoop();
+        break;
+      default:
+        break;
+      }
+
+      return DefWindowProcW(hwnd, message, wparam, lparam);
+    }
+
+  private:
+    friend LRESULT CALLBACK RunnerHiddenWindowProc(HWND hwnd, UINT message,
+                                                   WPARAM wparam, LPARAM lparam);
+
+    enum class CloseState
+    {
+      kRunning,
+      kBrowserClosing,
+      kHostWindowClosing,
+      kHostWindowDestroyed,
+      kMessageLoopQuit,
+    };
+
+    void FinalizeHostWindowClose()
+    {
+      if (close_state_ == CloseState::kHostWindowDestroyed ||
+          close_state_ == CloseState::kMessageLoopQuit)
+      {
+        MaybeQuitMessageLoop();
+        return;
+      }
+
+      close_state_ = CloseState::kHostWindowClosing;
+      auto hwnd = hwnd_;
+      if (!hwnd || !IsWindow(hwnd))
+      {
+        hwnd_ = nullptr;
+        close_state_ = CloseState::kHostWindowDestroyed;
+        MaybeQuitMessageLoop();
+        return;
+      }
+
+      DestroyWindow(hwnd);
+    }
+
+    void QueueFinalizeHostWindowClose()
+    {
+      auto hwnd = hwnd_;
+      if (hwnd && IsWindow(hwnd))
+      {
+        PostMessageW(hwnd, kRunnerFinalizeCloseMessage, 0, 0);
+        return;
+      }
+      FinalizeHostWindowClose();
+    }
+
+    void RequestMessageLoopQuit()
+    {
+      if (close_state_ == CloseState::kMessageLoopQuit)
+      {
+        return;
+      }
+
+      close_state_ = CloseState::kMessageLoopQuit;
+      CefPostTask(TID_UI, new LambdaTask([]()
+                                         { CefQuitMessageLoop(); }));
+    }
+
+    void MaybeQuitMessageLoop()
+    {
+      if (!shutdown_requested_ || close_state_ == CloseState::kMessageLoopQuit)
+      {
+        return;
+      }
+
+      if (!browser_ids_.empty())
+      {
+        return;
+      }
+
+      const bool host_destroyed = close_state_ == CloseState::kHostWindowDestroyed ||
+                                  !hwnd_ || !IsWindow(hwnd_);
+      if (!host_destroyed)
+      {
+        return;
+      }
+
+      RequestMessageLoopQuit();
+    }
+
+    HWND hwnd_ = nullptr;
+    CefRefPtr<CefBrowser> primary_browser_;
+    std::unordered_set<int> browser_ids_;
+    bool shutdown_requested_ = false;
+    CloseState close_state_ = CloseState::kRunning;
+  };
+
+  HWND CreateHiddenWindow(int width, int height,
+                          RunnerHostWindowLifecycle *lifecycle)
   {
     static const wchar_t kClassName[] = L"IntegritellentRunnerWindow";
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(WNDCLASSEXW);
-    wc.lpfnWndProc = DefWindowProcW;
+    wc.lpfnWndProc = RunnerHiddenWindowProc;
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = kClassName;
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowExW(0, kClassName, L"Integritellent Runner",
                                 WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                                width, height, nullptr, nullptr, wc.hInstance, nullptr);
+                                width, height, nullptr, nullptr, wc.hInstance,
+                                lifecycle);
     return hwnd;
   }
+
+  LRESULT CALLBACK RunnerHiddenWindowProc(HWND hwnd, UINT message, WPARAM wparam,
+                                          LPARAM lparam)
+  {
+    auto *lifecycle = reinterpret_cast<RunnerHostWindowLifecycle *>(
+        GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (message == WM_NCCREATE)
+    {
+      auto *create = reinterpret_cast<CREATESTRUCTW *>(lparam);
+      lifecycle = reinterpret_cast<RunnerHostWindowLifecycle *>(create->lpCreateParams);
+      SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(lifecycle));
+      if (lifecycle)
+      {
+        lifecycle->hwnd_ = hwnd;
+      }
+    }
+
+    if (lifecycle)
+    {
+      return lifecycle->HandleWindowMessage(hwnd, message, wparam, lparam);
+    }
+
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+  }
+
+  class RunnerBrowserHarness
+  {
+  public:
+    bool CreateHostWindow(int width, int height, std::string *error)
+    {
+      hwnd_ = lifecycle_.Create(width, height);
+      if (hwnd_)
+      {
+        return true;
+      }
+      if (error)
+      {
+        *error = "failed to create hidden window";
+      }
+      return false;
+    }
+
+    HWND hwnd() const { return hwnd_; }
+
+    RunnerHostWindowLifecycle *lifecycle() { return &lifecycle_; }
+
+    void RequestShutdown(CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      lifecycle_.RequestShutdown(browser);
+    }
+
+    void RequestShutdownAsync(CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser]()
+                                         { lifecycle_.RequestShutdown(browser); }));
+    }
+
+    void RequestBrowserCloseAsync(CefRefPtr<CefBrowser> browser)
+    {
+      CefPostTask(TID_UI, new LambdaTask([this, browser]()
+                                         { lifecycle_.RequestBrowserClose(browser); }));
+    }
+
+    bool CreateBrowserAsync(const CefRect &bounds,
+                            CefRefPtr<CefClient> client,
+                            const std::string &url)
+    {
+      if (!hwnd_ || !IsWindow(hwnd_))
+      {
+        return false;
+      }
+      CefPostTask(TID_UI, new LambdaTask([hwnd = hwnd_, bounds, client, url]()
+                                         {
+                                           CefWindowInfo info;
+                                           info.SetAsChild(hwnd, bounds);
+                                           CefBrowserSettings browser_settings;
+                                           CefBrowserHost::CreateBrowser(info, client, url,
+                                                                         browser_settings, nullptr, nullptr); }));
+      return true;
+    }
+
+    CefRefPtr<CefBrowser> CreateBrowserSync(const CefRect &bounds,
+                                            CefRefPtr<CefClient> client,
+                                            const std::string &url,
+                                            std::string *error)
+    {
+      if (!hwnd_ || !IsWindow(hwnd_))
+      {
+        if (error && error->empty())
+        {
+          *error = "runner browser harness window not ready";
+        }
+        return nullptr;
+      }
+      CefWindowInfo info;
+      info.SetAsChild(hwnd_, bounds);
+      CefBrowserSettings browser_settings;
+      auto browser = CefBrowserHost::CreateBrowserSync(
+          info, client, url, browser_settings, nullptr, nullptr);
+      if (!browser && error && error->empty())
+      {
+        *error = "failed to create runner browser";
+      }
+      return browser;
+    }
+
+    void DestroyHostWindowIfNeeded()
+    {
+      lifecycle_.DestroyHostWindowIfNeeded();
+      hwnd_ = nullptr;
+    }
+
+  private:
+    RunnerHostWindowLifecycle lifecycle_;
+    HWND hwnd_ = nullptr;
+  };
 
   class LivePaneSelfcheck;
 
@@ -8604,10 +14162,10 @@ namespace aw::runner
     {
       constexpr int kWidth = 1200;
       constexpr int kHeight = 800;
-      hwnd_ = CreateHiddenWindow(kWidth, kHeight);
-      if (!hwnd_)
+      std::string error;
+      if (!browser_harness_.CreateHostWindow(kWidth, kHeight, &error))
       {
-        Finish(false, "failed to create hidden window");
+        Finish(false, error.empty() ? "failed to create hidden window" : error);
         return;
       }
       BeginSteps();
@@ -8618,11 +14176,29 @@ namespace aw::runner
       Finish(false, reason);
     }
 
+    void DestroyHostWindowIfNeeded()
+    {
+      browser_harness_.DestroyHostWindowIfNeeded();
+    }
+
+    void RequestShutdown()
+    {
+      browser_harness_.RequestShutdown();
+    }
+
+    void RequestShutdownAsync()
+    {
+      auto self = shared_from_this();
+      CefPostTask(TID_UI, new LambdaTask([self]()
+                                         { self->RequestShutdown(); }));
+    }
+
     CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
+                                            const std::string & /*env_id*/,
                                             const CefRect &bounds,
                                             std::string *error) override
     {
-      if (!hwnd_ || !IsWindow(hwnd_))
+      if (!browser_harness_.hwnd() || !IsWindow(browser_harness_.hwnd()))
       {
         if (error)
           *error = "livepane selfcheck window not ready";
@@ -8635,13 +14211,8 @@ namespace aw::runner
         return existing->second.browser;
       }
 
-      CefWindowInfo win_info;
-      win_info.SetAsChild(hwnd_, bounds);
-
-      CefBrowserSettings browser_settings;
       auto client = new LivePaneSelfcheckClient(this, pane_id);
-      auto browser = CefBrowserHost::CreateBrowserSync(
-          win_info, client, "about:blank", browser_settings, nullptr, nullptr);
+      auto browser = browser_harness_.CreateBrowserSync(bounds, client, "about:blank", error);
       if (!browser)
       {
         if (error && error->empty())
@@ -8683,7 +14254,11 @@ namespace aw::runner
           }
         }
       }
-      browser->GetHost()->CloseBrowser(true);
+      auto host = browser->GetHost();
+      if (host)
+      {
+        host->TryCloseBrowser();
+      }
     }
 
     void SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
@@ -8708,6 +14283,7 @@ namespace aw::runner
 
     void OnBrowserCreated(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
     {
+      browser_harness_.lifecycle()->OnBrowserCreated(browser);
       auto it = panes_.find(pane_id);
       if (it == panes_.end())
       {
@@ -8720,6 +14296,7 @@ namespace aw::runner
 
     void OnBrowserBeforeClose(const std::string &pane_id, CefRefPtr<CefBrowser> browser)
     {
+      browser_harness_.lifecycle()->OnBrowserBeforeClose(browser);
       std::string effective_pane_id = pane_id;
       const int browser_id = browser ? browser->GetIdentifier() : -1;
       if (browser_id > 0)
@@ -8750,12 +14327,6 @@ namespace aw::runner
         }
       }
 
-      auto hwnd = hwnd_;
-      if (panes_.empty() && hwnd && IsWindow(hwnd))
-      {
-        DestroyWindow(hwnd);
-        hwnd_ = nullptr;
-      }
       if (!finished_ && !expected)
       {
         Finish(false, "live browser closed unexpectedly");
@@ -8817,7 +14388,7 @@ namespace aw::runner
     void BeginSteps()
     {
       std::string err;
-      if (!live_manager_.Attach(params_.pane_id, params_.tab_id, params_.bounds, &err))
+      if (!live_manager_.Attach(params_.pane_id, params_.tab_id, "env_default", params_.bounds, &err))
       {
         Finish(false, err.empty() ? "attach failed" : err);
         return;
@@ -8849,7 +14420,7 @@ namespace aw::runner
     void AttachSecond()
     {
       std::string err;
-      if (!live_manager_.Attach(params_.pane2_id, params_.tab2_id, params_.bounds, &err))
+      if (!live_manager_.Attach(params_.pane2_id, params_.tab2_id, "env_default", params_.bounds, &err))
       {
         Finish(false, err.empty() ? "attach second failed" : err);
         return;
@@ -9000,11 +14571,6 @@ namespace aw::runner
       }
       spdlog::default_logger()->flush();
       live_manager_.DetachAll();
-      if (panes_.empty() && hwnd_ && IsWindow(hwnd_))
-      {
-        DestroyWindow(hwnd_);
-        hwnd_ = nullptr;
-      }
       if (panes_.empty())
       {
         MaybeNotifyDone();
@@ -9018,8 +14584,7 @@ namespace aw::runner
                     {
                       return;
                     }
-                    self->MaybeNotifyDone();
-                  });
+                    self->MaybeNotifyDone(); });
     }
 
     void MaybeNotifyDone()
@@ -9043,7 +14608,7 @@ namespace aw::runner
     std::unordered_map<int, std::string> browser_id_to_pane_;
     std::unordered_map<std::string, int> active_browser_id_by_pane_;
     std::unordered_set<std::string> closing_panes_;
-    HWND hwnd_ = nullptr;
+    RunnerBrowserHarness browser_harness_;
     bool finished_ = false;
     bool notified_ = false;
   };
@@ -9104,22 +14669,12 @@ namespace aw::runner
                             std::string *summary,
                             std::string *error)
   {
-    const auto run_id =
-        "livepane_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
-        std::to_string(NowUnixMs());
-    const auto base = std::filesystem::temp_directory_path() / run_id;
-    const auto base_w = base.wstring();
-
-    try
+    std::filesystem::path base;
+    if (!PrepareSelfcheckRunRoot("livepane_selfcheck", &base, error))
     {
-      aw::util::EnsureDir(base);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
       return false;
     }
+    const auto base_w = base.wstring();
 
     ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
 
@@ -9190,42 +14745,56 @@ namespace aw::runner
           throw std::runtime_error(err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        aw::store::TabRow tab1;
-        if (!api.CreateTab(workspace.workspace_id, "Live Tab 1", file_url,
-                           "#0f766e", "unloaded", std::nullopt, std::nullopt,
-                           &tab1, &err))
+        SelfcheckPaneProjection pane1;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           workspace.workspace_id,
+                                           "livepane_primary",
+                                           "Live Tab 1",
+                                           file_url,
+                                           "#0f766e",
+                                           "unloaded",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           24,
+                                           24,
+                                           900,
+                                           620,
+                                           std::nullopt,
+                                           true,
+                                           &pane1,
+                                           &err))
         {
-          throw std::runtime_error(err.empty() ? "CreateTab 1 failed" : err);
+          throw std::runtime_error(err.empty() ? "CreateSelfcheckPaneProjection 1 failed" : err);
         }
 
-        aw::store::TabRow tab2;
-        if (!api.CreateTab(workspace.workspace_id, "Live Tab 2", file_url,
-                           "#1d4ed8", "unloaded", std::nullopt, std::nullopt,
-                           &tab2, &err))
+        SelfcheckPaneProjection pane2;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           workspace.workspace_id,
+                                           "livepane_secondary",
+                                           "Live Tab 2",
+                                           file_url,
+                                           "#1d4ed8",
+                                           "unloaded",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           48,
+                                           48,
+                                           900,
+                                           620,
+                                           std::nullopt,
+                                           false,
+                                           &pane2,
+                                           &err))
         {
-          throw std::runtime_error(err.empty() ? "CreateTab 2 failed" : err);
-        }
-
-        aw::store::PaneRow pane1;
-        if (!api.CreatePane(workspace.workspace_id, tab1.tab_id, 24, 24, 900, 620,
-                            std::nullopt, true, &pane1, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane 1 failed" : err);
-        }
-
-        aw::store::PaneRow pane2;
-        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 48, 900, 620,
-                            std::nullopt, false, &pane2, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
+          throw std::runtime_error(err.empty() ? "CreateSelfcheckPaneProjection 2 failed" : err);
         }
 
         LivePaneIds out;
         out.workspace_id = workspace.workspace_id;
-        out.tab_id = tab1.tab_id;
-        out.pane_id = pane1.pane_id;
-        out.tab2_id = tab2.tab_id;
-        out.pane2_id = pane2.pane_id;
+        out.tab_id = pane1.tab_id;
+        out.pane_id = pane1.pane.node_id;
+        out.tab2_id = pane2.tab_id;
+        out.pane2_id = pane2.pane.node_id;
         return out; });
       ids = future.get();
     }
@@ -9239,37 +14808,11 @@ namespace aw::runner
     worker->StopAndJoin();
 
     CefSettings settings;
-    settings.no_sandbox = 1;
-    settings.windowless_rendering_enabled = 0;
-    settings.command_line_args_disabled = 0;
-    settings.multi_threaded_message_loop = 0;
-
-    try
-    {
-      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
-      CefString(&settings.resources_dir_path) = exe_dir.wstring();
-      const auto locales_dir = exe_dir / "locales";
-      if (std::filesystem::exists(locales_dir))
-      {
-        CefString(&settings.locales_dir_path) = locales_dir.wstring();
-      }
-    }
-    catch (...)
-    {
-    }
-
     const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
-    try
+    if (!ConfigureRunnerCefSettings(&settings, cache_dir, error))
     {
-      aw::util::EnsureDir(cache_dir);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
       return false;
     }
-    CefString(&settings.cache_path) = cache_dir.wstring();
 
     if (!CefInitialize(main_args, settings, app, nullptr))
     {
@@ -9289,11 +14832,17 @@ namespace aw::runner
     params.bounds = CefRect(0, 0, 900, 620);
 
     LivePaneSelfcheck::Result result;
-    auto selfcheck = std::make_shared<LivePaneSelfcheck>(
+    std::shared_ptr<LivePaneSelfcheck> selfcheck;
+    std::weak_ptr<LivePaneSelfcheck> selfcheck_weak;
+    selfcheck = std::make_shared<LivePaneSelfcheck>(
         params, [&](const LivePaneSelfcheck::Result &r)
         {
           result = r;
-          CefQuitMessageLoop(); });
+          if (auto strong = selfcheck_weak.lock())
+          {
+            strong->RequestShutdownAsync();
+          } });
+    selfcheck_weak = selfcheck;
 
     CefPostTask(TID_UI, new LambdaTask([selfcheck]()
                                        { selfcheck->Start(); }));
@@ -9301,7 +14850,8 @@ namespace aw::runner
                                               { selfcheck->Abort("livepane selfcheck timed out"); }),
                        30000);
     CefRunMessageLoop();
-    CefShutdown();
+    selfcheck->DestroyHostWindowIfNeeded();
+    selfcheck = nullptr;
     CefShutdown();
     const bool ok = result.ok;
     if (!ok)
@@ -9623,14 +15173,16 @@ namespace aw::runner
         }
         for (const auto &ws : workspaces)
         {
-          std::vector<aw::store::TabRow> tabs;
-          if (!api.ListTabs(ws.workspace_id, &tabs, &err))
+          std::vector<aw::store::DesktopNodeRow> nodes;
+          if (!api.ListDesktopNodes(ws.workspace_id, &nodes, &err))
           {
             continue;
           }
-          for (const auto &tab : tabs)
+          for (const auto &node : nodes)
           {
-            if (tab.url_last == target_url)
+            if (node.node_type == "pane" &&
+                node.url &&
+                *node.url == target_url)
             {
               return true;
             }
@@ -9694,10 +15246,16 @@ namespace aw::runner
     std::condition_variable cv;
     CefRefPtr<CefBrowser> browser;
     CefRefPtr<aw::bridge::DevToolsClient> devtools;
+    bool enable_devtools = false;
     bool created = false;
     bool loaded = false;
     bool closed = false;
     std::string title;
+
+    explicit BrowserTracker(bool enable_devtools_client = false)
+        : enable_devtools(enable_devtools_client)
+    {
+    }
 
     void ResetLoad()
     {
@@ -9709,7 +15267,10 @@ namespace aw::runner
     {
       std::lock_guard<std::mutex> lock(mu);
       browser = b;
-      devtools = new aw::bridge::DevToolsClient(b);
+      if (enable_devtools)
+      {
+        devtools = new aw::bridge::DevToolsClient(b);
+      }
       created = true;
       cv.notify_all();
     }
@@ -9717,6 +15278,12 @@ namespace aw::runner
     void OnClosed()
     {
       std::lock_guard<std::mutex> lock(mu);
+      if (devtools)
+      {
+        devtools->Detach();
+      }
+      browser = nullptr;
+      devtools = nullptr;
       closed = true;
       cv.notify_all();
     }
@@ -9736,6 +15303,7 @@ namespace aw::runner
     {
       std::lock_guard<std::mutex> lock(mu);
       title = value;
+      cv.notify_all();
     }
 
     bool WaitForCreated(int timeout_ms)
@@ -9762,6 +15330,14 @@ namespace aw::runner
                          { return closed; });
     }
 
+    bool WaitForTitle(const std::string &expected, int timeout_ms)
+    {
+      std::unique_lock<std::mutex> lock(mu);
+      return cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                         [&]()
+                         { return title == expected; });
+    }
+
     CefRefPtr<CefBrowser> browser_copy()
     {
       std::lock_guard<std::mutex> lock(mu);
@@ -9772,6 +15348,13 @@ namespace aw::runner
     {
       std::lock_guard<std::mutex> lock(mu);
       return devtools;
+    }
+
+    void ReleaseRefs()
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      browser = nullptr;
+      devtools = nullptr;
     }
   };
 
@@ -9786,13 +15369,126 @@ namespace aw::runner
     return scheme == "http" || scheme == "https";
   }
 
-  class BasicLoadClient final : public CefClient,
-                                public CefLifeSpanHandler,
-                                public CefDisplayHandler,
-                                public CefLoadHandler
+  class RunnerSingleBrowserLifeSpan
   {
   public:
-    explicit BasicLoadClient(BrowserTracker *tracker) : tracker_(tracker) {}
+    using BrowserCallback = std::function<void(CefRefPtr<CefBrowser>)>;
+
+    RunnerSingleBrowserLifeSpan(RunnerHostWindowLifecycle *host_lifecycle,
+                                std::string label,
+                                BrowserCallback on_primary_created,
+                                BrowserCallback on_primary_before_close)
+        : host_lifecycle_(host_lifecycle),
+          label_(std::move(label)),
+          on_primary_created_(std::move(on_primary_created)),
+          on_primary_before_close_(std::move(on_primary_before_close))
+    {
+    }
+
+    void OnAfterCreated(CefRefPtr<CefBrowser> browser)
+    {
+      if (host_lifecycle_)
+      {
+        host_lifecycle_->OnBrowserCreated(browser);
+      }
+
+      if (!browser)
+      {
+        return;
+      }
+
+      ++active_browser_count_;
+      if (primary_browser_id_ < 0)
+      {
+        primary_browser_id_ = browser->GetIdentifier();
+        if (on_primary_created_)
+        {
+          on_primary_created_(browser);
+        }
+        return;
+      }
+
+      ForceCloseUnexpectedBrowser(browser);
+    }
+
+    void OnBeforeClose(CefRefPtr<CefBrowser> browser)
+    {
+      const int browser_id = browser ? browser->GetIdentifier() : -1;
+      const bool primary_browser_closing =
+          browser_id > 0 && browser_id == primary_browser_id_;
+
+      if (active_browser_count_ > 0)
+      {
+        --active_browser_count_;
+      }
+      if (host_lifecycle_)
+      {
+        host_lifecycle_->OnBrowserBeforeClose(browser);
+      }
+      if (!primary_browser_closing)
+      {
+        return;
+      }
+
+      primary_browser_id_ = -1;
+      if (on_primary_before_close_)
+      {
+        on_primary_before_close_(browser);
+      }
+    }
+
+  private:
+    void ForceCloseUnexpectedBrowser(CefRefPtr<CefBrowser> browser)
+    {
+      if (!browser)
+      {
+        return;
+      }
+      spdlog::warn("{} forcing close for unexpected runner browser id={}",
+                   label_, browser->GetIdentifier());
+      auto host = browser->GetHost();
+      if (host)
+      {
+        host->CloseBrowser(/*force_close=*/true);
+      }
+    }
+
+    RunnerHostWindowLifecycle *host_lifecycle_ = nullptr;
+    std::string label_;
+    BrowserCallback on_primary_created_;
+    BrowserCallback on_primary_before_close_;
+    int primary_browser_id_ = -1;
+    int active_browser_count_ = 0;
+  };
+
+  class RunnerTrackedBrowserClient : public CefClient,
+                                     public CefLifeSpanHandler,
+                                     public CefDisplayHandler,
+                                     public CefLoadHandler
+  {
+  public:
+    RunnerTrackedBrowserClient(BrowserTracker *tracker,
+                               std::string label,
+                               RunnerHostWindowLifecycle *lifecycle = nullptr)
+        : tracker_(tracker),
+          browser_lifetime_(
+              lifecycle,
+              std::move(label),
+              [this](CefRefPtr<CefBrowser> browser)
+              {
+                if (tracker_)
+                {
+                  tracker_->OnCreated(browser);
+                }
+              },
+              [this](CefRefPtr<CefBrowser> browser)
+              {
+                static_cast<void>(browser);
+                if (tracker_)
+                {
+                  tracker_->OnClosed();
+                }
+              }) {}
 
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
@@ -9800,31 +15496,12 @@ namespace aw::runner
 
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
     {
-      browser_count_++;
-      if (browser_count_ > 1)
-      {
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(/*force_close=*/true);
-        }
-        return;
-      }
-      if (tracker_)
-      {
-        tracker_->OnCreated(browser);
-      }
+      browser_lifetime_.OnAfterCreated(browser);
     }
 
-    void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
+    void OnBeforeClose(CefRefPtr<CefBrowser> browser) override
     {
-      if (browser_count_ > 0)
-      {
-        browser_count_--;
-      }
-      if (browser_count_ == 0 && tracker_)
-      {
-        tracker_->OnClosed();
-      }
+      browser_lifetime_.OnBeforeClose(browser);
     }
 
     void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
@@ -9849,24 +15526,195 @@ namespace aw::runner
 
   private:
     BrowserTracker *tracker_ = nullptr;
-    int browser_count_ = 0;
+    RunnerSingleBrowserLifeSpan browser_lifetime_;
 
-    IMPLEMENT_REFCOUNTING(BasicLoadClient);
+    IMPLEMENT_REFCOUNTING(RunnerTrackedBrowserClient);
   };
 
-  class OfflinePreviewClient final : public CefClient,
-                                     public CefLifeSpanHandler,
-                                     public CefDisplayHandler,
-                                     public CefLoadHandler,
+  class BasicLoadClient final : public RunnerTrackedBrowserClient
+  {
+  public:
+    explicit BasicLoadClient(BrowserTracker *tracker,
+                             RunnerHostWindowLifecycle *lifecycle = nullptr)
+        : RunnerTrackedBrowserClient(tracker, "runner.basic_load", lifecycle)
+    {
+    }
+  };
+
+  bool RunNativeBridgeDispatchRuntimeSelfcheck(std::vector<std::string> *lines)
+  {
+    if (!lines)
+    {
+      return false;
+    }
+
+    std::filesystem::path base;
+    std::string run_root_error;
+    if (!PrepareSelfcheckRunRoot("native_bridge_dispatch_selfcheck", &base,
+                                 &run_root_error))
+    {
+      lines->push_back(std::string("error=native_bridge_tempdir_failed:") + run_root_error);
+      return false;
+    }
+    const auto html_path = base / "native_bridge_dispatch_selfcheck.html";
+    const auto cache_dir = base / "cef_cache";
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(cache_dir);
+    }
+    catch (const std::exception &e)
+    {
+      lines->push_back(std::string("error=native_bridge_tempdir_failed:") + e.what());
+      return false;
+    }
+
+    const std::string html = R"HTML(<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>native-bridge-bootstrap</title></head>
+  <body>
+    <script>
+      window.addEventListener('DOMContentLoaded', () => {
+        if (!window.nativeBridge || typeof window.nativeBridge.subscribe !== 'function') {
+          document.title = 'native-bridge-missing';
+          return;
+        }
+        window.nativeBridge.subscribe((message) => {
+          if (message && message.type === 'native-selfcheck') {
+            document.title = `native-bridge-ok:${message.payload?.value ?? 'missing'}`;
+          }
+        });
+        document.title = 'native-bridge-ready';
+      });
+    </script>
+  </body>
+</html>)HTML";
+    std::string write_err;
+    if (!WriteFileToString(html_path, html, &write_err))
+    {
+      lines->push_back("error=native_bridge_write_ui_failed:" + write_err);
+      return false;
+    }
+    const auto file_url = PathToFileUrl(html_path);
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    CefSettings settings;
+    std::string settings_error;
+    if (!ConfigureRunnerCefSettings(&settings, cache_dir, &settings_error))
+    {
+      lines->push_back(std::string("error=native_bridge_cef_settings_failed:") + settings_error);
+      return false;
+    }
+
+    CefRefPtr<CefApp> app(new RunnerCefApp());
+    if (!CefInitialize(CefMainArgs(GetModuleHandleW(nullptr)), settings, app, nullptr))
+    {
+      lines->push_back("error=native_bridge_cef_initialize_failed");
+      return false;
+    }
+
+    RunnerBrowserHarness browser_harness;
+    std::string browser_harness_error;
+    if (!browser_harness.CreateHostWindow(800, 600, &browser_harness_error))
+    {
+      lines->push_back("error=" + browser_harness_error);
+      CefShutdown();
+      return false;
+    }
+
+    BrowserTracker tracker;
+    CefRefPtr<RunnerTrackedBrowserClient> client(
+        new RunnerTrackedBrowserClient(&tracker, "runner.native_bridge_runtime",
+                                       browser_harness.lifecycle()));
+    bool runtime_ok = true;
+    std::string runtime_error;
+
+    auto request_runtime_shutdown = [&](CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      browser_harness.RequestShutdownAsync(browser);
+    };
+
+    std::thread orchestrator([&]()
+                             {
+      if (!browser_harness.CreateBrowserAsync(CefRect(0, 0, 800, 600), client, file_url))
+      {
+        runtime_ok = false;
+        runtime_error = "native_bridge_browser_create_failed";
+        browser_harness.RequestShutdownAsync();
+        return;
+      }
+
+      if (!tracker.WaitForCreated(10000) || !tracker.WaitForLoaded(15000) ||
+          !tracker.WaitForTitle("native-bridge-ready", 10000))
+      {
+        runtime_ok = false;
+        runtime_error = "native_bridge_browser_failed_to_load";
+        request_runtime_shutdown(tracker.browser_copy());
+        return;
+      }
+
+      auto browser = tracker.browser_copy();
+      if (!browser)
+      {
+        runtime_ok = false;
+        runtime_error = "native_bridge_browser_missing";
+        request_runtime_shutdown();
+        return;
+      }
+
+      CefPostTask(TID_UI, new LambdaTask([browser]()
+                                         {
+        auto frame = browser->GetMainFrame();
+        if (!frame)
+        {
+          return;
+        }
+        auto message = CefProcessMessage::Create(aw::cefipc::kUiEventMessageName);
+        auto args = message->GetArgumentList();
+        args->SetString(0, "native-selfcheck");
+        args->SetString(1, R"({"value":42})");
+        frame->SendProcessMessage(PID_RENDERER, message);
+      }));
+
+      if (!tracker.WaitForTitle("native-bridge-ok:42", 10000))
+      {
+        runtime_ok = false;
+        runtime_error = "native_bridge_title_not_observed";
+      }
+
+      request_runtime_shutdown(browser);
+      tracker.WaitForClosed(10000); });
+
+    CefRunMessageLoop();
+    orchestrator.join();
+    tracker.ReleaseRefs();
+    client = nullptr;
+    browser_harness.DestroyHostWindowIfNeeded();
+    CefShutdown();
+
+    if (!runtime_ok)
+    {
+      lines->push_back("error=" + runtime_error);
+      return false;
+    }
+
+    lines->push_back("browser_renderer_dispatch_runtime=true");
+    return true;
+  }
+
+  class OfflinePreviewClient final : public RunnerTrackedBrowserClient,
                                      public CefRequestHandler,
                                      public CefResourceRequestHandler
   {
   public:
-    explicit OfflinePreviewClient(BrowserTracker *tracker) : tracker_(tracker) {}
+    explicit OfflinePreviewClient(BrowserTracker *tracker,
+                                  RunnerHostWindowLifecycle *lifecycle = nullptr)
+        : RunnerTrackedBrowserClient(tracker, "runner.offline_preview", lifecycle)
+    {
+    }
 
-    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
-    CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
-    CefRefPtr<CefLoadHandler> GetLoadHandler() override { return this; }
     CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
 
     CefRefPtr<CefResourceRequestHandler> GetResourceRequestHandler(
@@ -9879,55 +15727,6 @@ namespace aw::runner
         bool & /*disable_default_handling*/) override
     {
       return this;
-    }
-
-    void OnAfterCreated(CefRefPtr<CefBrowser> browser) override
-    {
-      browser_count_++;
-      if (browser_count_ > 1)
-      {
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(/*force_close=*/true);
-        }
-        return;
-      }
-      if (tracker_)
-      {
-        tracker_->OnCreated(browser);
-      }
-    }
-
-    void OnBeforeClose(CefRefPtr<CefBrowser> /*browser*/) override
-    {
-      if (browser_count_ > 0)
-      {
-        browser_count_--;
-      }
-      if (browser_count_ == 0 && tracker_)
-      {
-        tracker_->OnClosed();
-      }
-    }
-
-    void OnTitleChange(CefRefPtr<CefBrowser> /*browser*/,
-                       const CefString &title) override
-    {
-      if (tracker_)
-      {
-        tracker_->OnTitle(title.ToString());
-      }
-    }
-
-    void OnLoadingStateChange(CefRefPtr<CefBrowser> /*browser*/,
-                              bool isLoading,
-                              bool /*canGoBack*/,
-                              bool /*canGoForward*/) override
-    {
-      if (tracker_)
-      {
-        tracker_->OnLoad(isLoading);
-      }
     }
 
     bool OnBeforeBrowse(CefRefPtr<CefBrowser> /*browser*/,
@@ -9969,9 +15768,7 @@ namespace aw::runner
     void ResetBlocked() { blocked_http_.store(false); }
 
   private:
-    BrowserTracker *tracker_ = nullptr;
     std::atomic<bool> blocked_http_{false};
-    int browser_count_ = 0;
 
     IMPLEMENT_REFCOUNTING(OfflinePreviewClient);
   };
@@ -10118,22 +15915,12 @@ namespace aw::runner
                                std::string *report,
                                std::string *error)
   {
-    const auto run_id =
-        "quick_resume_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
-        std::to_string(NowUnixMs());
-    const auto base = std::filesystem::temp_directory_path() / run_id;
-    const auto base_w = base.wstring();
-
-    try
+    std::filesystem::path base;
+    if (!PrepareSelfcheckRunRoot("quick_resume_selfcheck", &base, error))
     {
-      aw::util::EnsureDir(base);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
       return false;
     }
+    const auto base_w = base.wstring();
 
     ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
     const auto log_dir = aw::util::GetAppDataDir() / "logs";
@@ -10238,90 +16025,62 @@ namespace aw::runner
           throw std::runtime_error(err.empty() ? "CreateWorkspace failed" : err);
         }
 
-        aw::store::TabRow tab1;
-        if (!api.CreateTab(workspace.workspace_id, "Quick Resume", file_url,
-                           "#0ea5e9", "unloaded", std::nullopt, std::nullopt,
-                           &tab1, &err))
+        SelfcheckPaneProjection pane1;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           workspace.workspace_id,
+                                           "quick_resume_primary",
+                                           "Quick Resume",
+                                           file_url,
+                                           "#0ea5e9",
+                                           "unloaded",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           24,
+                                           24,
+                                           900,
+                                           620,
+                                           std::nullopt,
+                                           true,
+                                           &pane1,
+                                           &err))
         {
-          throw std::runtime_error(err.empty() ? "CreateTab 1 failed" : err);
+          throw std::runtime_error(err.empty() ? "CreateSelfcheckPaneProjection 1 failed" : err);
         }
-
-        aw::store::TabRow tab2;
-        if (!api.CreateTab(workspace.workspace_id, "Quick Resume Large", large_url,
-                           "#f97316", "unloaded", std::nullopt, std::nullopt,
-                           &tab2, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreateTab 2 failed" : err);
-        }
-
-        aw::store::PaneRow pane1;
-        if (!api.CreatePane(workspace.workspace_id, tab1.tab_id, 24, 24, 900, 620,
-                            std::nullopt, true, &pane1, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane failed" : err);
-        }
-        aw::store::PaneRow pane2;
-        if (!api.CreatePane(workspace.workspace_id, tab2.tab_id, 48, 72, 860, 580,
-                            std::nullopt, false, &pane2, &err))
-        {
-          throw std::runtime_error(err.empty() ? "CreatePane 2 failed" : err);
-        }
-
-        const int64_t now_ms = NowUnixMs();
-        aw::store::DesktopNodeRow node1;
-        node1.node_id = pane1.pane_id;
-        node1.workspace_id = workspace.workspace_id;
-        node1.node_type = "pane";
-        node1.state = "open";
-        node1.title = tab1.title_last;
-        node1.url = tab1.url_last;
-        node1.quick_resume_enabled = true;
-        node1.resume_state = tab1.resume_state;
-        node1.parent_node_id = std::nullopt;
-        node1.x = pane1.x;
-        node1.y = pane1.y;
-        node1.w = pane1.w;
-        node1.h = pane1.h;
-        node1.z_index = pane1.z_index;
-        node1.is_focused = pane1.is_focused;
-        node1.source_tab_id = tab1.tab_id;
-        node1.created_at_ms = now_ms;
-        node1.updated_at_ms = now_ms;
-        if (!api.UpsertDesktopNodeRow(node1, &err))
+        pane1.pane.quick_resume_enabled = true;
+        pane1.pane.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(pane1.pane, &err))
         {
           throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow pane1 failed" : err);
         }
 
-        aw::store::DesktopNodeRow node2;
-        node2.node_id = pane2.pane_id;
-        node2.workspace_id = workspace.workspace_id;
-        node2.node_type = "pane";
-        node2.state = "open";
-        node2.title = tab2.title_last;
-        node2.url = tab2.url_last;
-        node2.quick_resume_enabled = false;
-        node2.resume_state = tab2.resume_state;
-        node2.parent_node_id = std::nullopt;
-        node2.x = pane2.x;
-        node2.y = pane2.y;
-        node2.w = pane2.w;
-        node2.h = pane2.h;
-        node2.z_index = pane2.z_index;
-        node2.is_focused = pane2.is_focused;
-        node2.source_tab_id = tab2.tab_id;
-        node2.created_at_ms = now_ms;
-        node2.updated_at_ms = now_ms;
-        if (!api.UpsertDesktopNodeRow(node2, &err))
+        SelfcheckPaneProjection pane2;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           workspace.workspace_id,
+                                           "quick_resume_large",
+                                           "Quick Resume Large",
+                                           large_url,
+                                           "#f97316",
+                                           "unloaded",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           48,
+                                           72,
+                                           860,
+                                           580,
+                                           std::nullopt,
+                                           false,
+                                           &pane2,
+                                           &err))
         {
-          throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow pane2 failed" : err);
+          throw std::runtime_error(err.empty() ? "CreateSelfcheckPaneProjection 2 failed" : err);
         }
 
         QuickIds out;
         out.workspace_id = workspace.workspace_id;
-        out.tab_id = tab1.tab_id;
-        out.tab_large_id = tab2.tab_id;
-        out.pane_id = pane1.pane_id;
-        out.pane_large_id = pane2.pane_id;
+        out.tab_id = pane1.tab_id;
+        out.tab_large_id = pane2.tab_id;
+        out.pane_id = pane1.pane.node_id;
+        out.pane_large_id = pane2.pane.node_id;
         return out; });
       const auto status = future.wait_for(std::chrono::seconds(10));
       if (status != std::future_status::ready)
@@ -10342,38 +16101,12 @@ namespace aw::runner
     }
 
     CefSettings settings;
-    settings.no_sandbox = 1;
-    settings.windowless_rendering_enabled = 0;
-    settings.command_line_args_disabled = 0;
-    settings.multi_threaded_message_loop = 0;
-
-    try
-    {
-      const auto exe_dir = std::filesystem::path(aw::util::GetExeDir());
-      CefString(&settings.resources_dir_path) = exe_dir.wstring();
-      const auto locales_dir = exe_dir / "locales";
-      if (std::filesystem::exists(locales_dir))
-      {
-        CefString(&settings.locales_dir_path) = locales_dir.wstring();
-      }
-    }
-    catch (...)
-    {
-    }
-
     const auto cache_dir = aw::util::GetAppDataDir() / "cef_cache";
-    try
+    if (!ConfigureRunnerCefSettings(&settings, cache_dir, error))
     {
-      aw::util::EnsureDir(cache_dir);
-    }
-    catch (const std::exception &e)
-    {
-      if (error)
-        *error = e.what();
       worker->StopAndJoin();
       return false;
     }
-    CefString(&settings.cache_path) = cache_dir.wstring();
 
     if (!CefInitialize(main_args, settings, app, nullptr))
     {
@@ -10387,33 +16120,58 @@ namespace aw::runner
                                     new aw::OfflineSchemeHandlerFactory(
                                         aw::util::GetAppDataDir()));
 
-    HWND hwnd = CreateHiddenWindow(1200, 900);
+    RunnerBrowserHarness browser_harness;
+    std::string browser_harness_error;
+    if (!browser_harness.CreateHostWindow(1200, 900, &browser_harness_error))
+    {
+      if (error)
+        *error = browser_harness_error;
+      CefClearSchemeHandlerFactories();
+      worker->StopAndJoin();
+      CefShutdown();
+      return false;
+    }
 
-    BrowserTracker live;
-    CefRefPtr<BasicLoadClient> live_client(new BasicLoadClient(&live));
+    BrowserTracker live(/*enable_devtools_client=*/true);
+    CefRefPtr<BasicLoadClient> live_client(new BasicLoadClient(&live, browser_harness.lifecycle()));
 
     std::string report_text;
     bool ok = true;
     std::string failure;
 
+    auto request_quick_resume_shutdown = [&](CefRefPtr<CefBrowser> browser = nullptr)
+    {
+      browser_harness.RequestShutdownAsync(browser);
+    };
+
+    auto request_quick_resume_exit = [&]()
+    {
+      CefPostDelayedTask(TID_UI, new LambdaTask([]()
+                                                { CefQuitMessageLoop(); }),
+                         500);
+    };
+
+    auto request_intermediate_close = [&](CefRefPtr<CefBrowser> browser)
+    {
+      browser_harness.RequestBrowserCloseAsync(browser);
+    };
+
     std::thread orchestrator([&]()
                              {
       spdlog::info("QuickResume: orchestrator start");
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        CefWindowInfo info;
-        info.SetAsChild(hwnd, CefRect(0, 0, 1200, 900));
-        CefBrowserSettings browser_settings;
-        CefBrowserHost::CreateBrowser(info, live_client, file_url,
-                                      browser_settings, nullptr, nullptr);
-      }));
+      if (!browser_harness.CreateBrowserAsync(CefRect(0, 0, 1200, 900), live_client, file_url))
+      {
+        failure = "live browser create failed";
+        ok = false;
+        request_quick_resume_shutdown();
+        return;
+      }
 
       if (!live.WaitForCreated(10000) || !live.WaitForLoaded(15000))
       {
         failure = "live browser failed to load";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: live loaded");
@@ -10433,8 +16191,7 @@ namespace aw::runner
       {
         failure = "scroll capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: scroll captured");
@@ -10458,8 +16215,7 @@ namespace aw::runner
       {
         failure = "screenshot capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: screenshot captured");
@@ -10469,8 +16225,7 @@ namespace aw::runner
       {
         failure = "screenshot decode failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       std::vector<uint8_t> screenshot_bytes;
@@ -10485,8 +16240,7 @@ namespace aw::runner
       {
         failure = "mhtml capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       const auto mhtml_data = mhtml_resp.payload.value("data", "");
@@ -10494,8 +16248,7 @@ namespace aw::runner
       {
         failure = "mhtml payload empty";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: mhtml captured size_bytes={}", mhtml_data.size());
@@ -10515,8 +16268,7 @@ namespace aw::runner
       {
         failure = e.what();
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
 
@@ -10525,16 +16277,14 @@ namespace aw::runner
       {
         failure = write_err.empty() ? "failed to write screenshot" : write_err;
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       if (!WriteTextAtomic(mhtml_path, mhtml_data, &write_err))
       {
         failure = write_err.empty() ? "failed to write mhtml" : write_err;
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
 
@@ -10543,16 +16293,14 @@ namespace aw::runner
       {
         failure = write_err.empty() ? "failed to read mhtml" : write_err;
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       if (mhtml_text.find(marker) == std::string::npos)
       {
         failure = "mhtml missing marker";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
 
@@ -10574,45 +16322,31 @@ namespace aw::runner
       {
         auto future = worker->Post([&](aw::store::StoreApi &api) -> std::string {
           std::string err;
-          auto row = api.GetTab(ids.tab_id, &err);
-          if (!row)
-          {
-            throw std::runtime_error(err.empty() ? "tab not found" : err);
-          }
-          row->resume_state = "offline_ready";
-          row->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
-          row->last_scroll_json = aw::util::DumpCanonical(scroll_state);
-          if (!page_title.empty())
-          {
-            row->title_last = page_title;
-          }
-          if (!api.UpsertTabRow(*row, &err))
-          {
-            throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
-          }
           auto node = api.GetDesktopNode(ids.pane_id, &err);
           if (!node)
           {
             throw std::runtime_error(err.empty() ? "quick resume node not found" : err);
           }
           node->resume_state = "offline_ready";
-          node->last_scroll_json = row->last_scroll_json;
-          node->offline_artifacts_json = row->offline_artifacts_json;
-          node->title = row->title_last;
-          node->url = row->url_last;
+          node->offline_artifacts_json = aw::util::DumpCanonical(artifacts);
+          node->last_scroll_json = aw::util::DumpCanonical(scroll_state);
+          if (!page_title.empty())
+          {
+            node->title = page_title;
+          }
+          node->url = file_url;
           node->updated_at_ms = NowUnixMs();
           if (!api.UpsertDesktopNodeRow(*node, &err))
           {
             throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow failed" : err);
           }
-          return row->last_scroll_json.value_or(std::string()); });
+          return node->last_scroll_json.value_or(std::string()); });
         const auto status = future.wait_for(std::chrono::seconds(10));
         if (status != std::future_status::ready)
         {
           failure = "timeout waiting for tab update";
           ok = false;
-          CefPostTask(TID_UI, new LambdaTask([]()
-                                             { CefQuitMessageLoop(); }));
+          request_quick_resume_shutdown(live.browser_copy());
           return;
         }
         stored_scroll = future.get();
@@ -10621,16 +16355,14 @@ namespace aw::runner
       {
         failure = e.what();
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       if (stored_scroll.empty())
       {
         failure = "scroll state not persisted";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       try
@@ -10641,8 +16373,7 @@ namespace aw::runner
         {
           failure = "scroll state mismatch";
           ok = false;
-          CefPostTask(TID_UI, new LambdaTask([]()
-                                             { CefQuitMessageLoop(); }));
+          request_quick_resume_shutdown(live.browser_copy());
           return;
         }
       }
@@ -10650,8 +16381,7 @@ namespace aw::runner
       {
         failure = "scroll state parse failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: tab updated");
@@ -10669,8 +16399,7 @@ namespace aw::runner
       {
         failure = "large page failed to load";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: large page loaded");
@@ -10681,8 +16410,7 @@ namespace aw::runner
       {
         failure = "large screenshot capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       const auto shot_b64_2 = shot_resp2.payload.value("data", "");
@@ -10691,8 +16419,7 @@ namespace aw::runner
       {
         failure = "large screenshot decode failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: large screenshot captured");
@@ -10706,8 +16433,7 @@ namespace aw::runner
       {
         failure = "large mhtml capture failed";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       const auto mhtml_large = mhtml_resp2.payload.value("data", "");
@@ -10728,8 +16454,7 @@ namespace aw::runner
       {
         failure = write_err.empty() ? "failed to write large screenshot" : write_err;
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: large mhtml captured size_bytes={}", mhtml_large.size());
@@ -10767,16 +16492,18 @@ namespace aw::runner
         auto future = worker->Post([&](aw::store::StoreApi &api)
                                    {
           std::string err;
-          auto row = api.GetTab(ids.tab_large_id, &err);
-          if (!row)
+          auto node = api.GetDesktopNode(ids.pane_large_id, &err);
+          if (!node)
           {
-            throw std::runtime_error(err.empty() ? "large tab not found" : err);
+            throw std::runtime_error(err.empty() ? "large quick resume node not found" : err);
           }
-          row->resume_state = mhtml_large_ok ? "offline_ready" : "offline_unavailable";
-          row->offline_artifacts_json = aw::util::DumpCanonical(artifacts_large);
-          if (!api.UpsertTabRow(*row, &err))
+          node->resume_state = mhtml_large_ok ? "offline_ready" : "offline_unavailable";
+          node->offline_artifacts_json = aw::util::DumpCanonical(artifacts_large);
+          node->url = large_url;
+          node->updated_at_ms = NowUnixMs();
+          if (!api.UpsertDesktopNodeRow(*node, &err))
           {
-            throw std::runtime_error(err.empty() ? "UpsertTabRow failed" : err);
+            throw std::runtime_error(err.empty() ? "UpsertDesktopNodeRow failed" : err);
           }
           return true; });
         const auto status = future.wait_for(std::chrono::seconds(10));
@@ -10784,8 +16511,7 @@ namespace aw::runner
         {
           failure = "timeout waiting for large tab update";
           ok = false;
-          CefPostTask(TID_UI, new LambdaTask([]()
-                                             { CefQuitMessageLoop(); }));
+          request_quick_resume_shutdown(live.browser_copy());
           return;
         }
         future.get();
@@ -10794,46 +16520,39 @@ namespace aw::runner
       {
         failure = e.what();
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(live.browser_copy());
         return;
       }
       spdlog::info("QuickResume: large tab updated mhtml_ok={}", mhtml_large_ok ? "true" : "false");
 
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        auto browser = live.browser_copy();
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(true);
-        }
-      }));
+      request_intermediate_close(live.browser_copy());
       live.WaitForClosed(8000);
       spdlog::info("QuickResume: live closed");
+      devtools = nullptr;
+      live.ReleaseRefs();
+      live_client = nullptr;
 
       BrowserTracker preview;
-      CefRefPtr<OfflinePreviewClient> preview_client(new OfflinePreviewClient(&preview));
+      CefRefPtr<OfflinePreviewClient> preview_client(new OfflinePreviewClient(&preview, browser_harness.lifecycle()));
 
       const std::string preview_url =
           "app://offline/" + ids.workspace_id + "/preview/" + ids.tab_id +
           "?y=" + std::to_string(scroll_y) +
           "&ratio=" + std::to_string(scroll_ratio);
 
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        CefWindowInfo info;
-        info.SetAsChild(hwnd, CefRect(0, 0, 1200, 900));
-        CefBrowserSettings browser_settings;
-        CefBrowserHost::CreateBrowser(info, preview_client, preview_url,
-                                      browser_settings, nullptr, nullptr);
-      }));
+      if (!browser_harness.CreateBrowserAsync(CefRect(0, 0, 1200, 900), preview_client, preview_url))
+      {
+        failure = "offline preview create failed";
+        ok = false;
+        request_quick_resume_shutdown();
+        return;
+      }
 
       if (!preview.WaitForCreated(10000) || !preview.WaitForLoaded(10000))
       {
         failure = "offline preview failed to load";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(preview.browser_copy());
         return;
       }
       spdlog::info("QuickResume: preview loaded");
@@ -10844,8 +16563,7 @@ namespace aw::runner
       {
         failure = "offline preview did not load mhtml";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(preview.browser_copy());
         return;
       }
       spdlog::info("QuickResume: preview mhtml served");
@@ -10872,22 +16590,16 @@ namespace aw::runner
       {
         failure = "offline preview allowed http navigation";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_shutdown(preview.browser_copy());
         return;
       }
       spdlog::info("QuickResume: offline navigation blocked");
 
-      CefPostTask(TID_UI, new LambdaTask([&]()
-                                         {
-        auto browser = preview.browser_copy();
-        if (browser && browser->GetHost())
-        {
-          browser->GetHost()->CloseBrowser(true);
-        }
-      }));
+      request_intermediate_close(preview.browser_copy());
       preview.WaitForClosed(8000);
       spdlog::info("QuickResume: preview closed");
+      preview.ReleaseRefs();
+      preview_client = nullptr;
 
       const bool mhtml_exists = std::filesystem::exists(mhtml_path);
       const bool screenshot_exists = std::filesystem::exists(screenshot_path);
@@ -10924,8 +16636,7 @@ namespace aw::runner
         {
           failure = "timeout waiting for quick resume node verification";
           ok = false;
-          CefPostTask(TID_UI, new LambdaTask([]()
-                                             { CefQuitMessageLoop(); }));
+          request_quick_resume_exit();
           return;
         }
         node_state = future.get();
@@ -10934,8 +16645,7 @@ namespace aw::runner
       {
         failure = e.what();
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
 
@@ -10943,40 +16653,37 @@ namespace aw::runner
       {
         failure = "quick resume pane should be enabled";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
       if (node_state.value("quick_resume_resume_state", "") != "offline_ready")
       {
-        failure = "quick resume pane did not persist offline_ready state";
+        failure = "quick resume pane did not persist offline_ready state actual=" +
+                  node_state.value("quick_resume_resume_state", std::string());
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
       if (!node_state.value("quick_resume_has_offline", false))
       {
         failure = "quick resume pane missing offline artifacts";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
       if (node_state.value("default_resume_enabled", true))
       {
         failure = "default pane should have quick resume disabled";
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
-      if (node_state.value("default_resume_state", "") != "unloaded")
+      if (node_state.value("default_resume_state", "") != "offline_unavailable")
       {
-        failure = "non quick-resume pane should stay unloaded";
+        failure = "non quick-resume pane should persist offline_unavailable actual=" +
+                  node_state.value("default_resume_state", std::string());
         ok = false;
-        CefPostTask(TID_UI, new LambdaTask([]()
-                                           { CefQuitMessageLoop(); }));
+        request_quick_resume_exit();
         return;
       }
 
@@ -11008,16 +16715,17 @@ namespace aw::runner
       report_text += "default_resume_state=" +
                      node_state.value("default_resume_state", std::string()) + "\n";
 
-      CefPostTask(TID_UI, new LambdaTask([]()
-                                         { CefQuitMessageLoop(); }));
+      request_quick_resume_exit();
       spdlog::info("QuickResume: orchestrator end ok={}", ok ? "true" : "false"); });
 
     spdlog::info("QuickResume: message loop start");
     CefRunMessageLoop();
     spdlog::info("QuickResume: message loop exit");
     orchestrator.join();
-    CefShutdown();
+    browser_harness.DestroyHostWindowIfNeeded();
+    CefClearSchemeHandlerFactories();
     worker->StopAndJoin();
+    CefShutdown();
 
     if (report)
     {
@@ -11043,7 +16751,6 @@ namespace aw::runner
     }
     return true;
   }
-
 }
 
 int wmain(int argc, wchar_t *argv[])
@@ -11064,19 +16771,14 @@ int wmain(int argc, wchar_t *argv[])
     aw::runner::PrintUsage();
     return 2;
   }
+  if (aw::runner::CountSelectedSelfchecks(args) > 1)
+  {
+    aw::runner::PrintUsage();
+    return 2;
+  }
   if (args.agent_audit_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
-        args.storage_gc_selfcheck || args.quick_resume_selfcheck ||
-        args.plugin_selfcheck || args.collab_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11099,19 +16801,59 @@ int wmain(int argc, wchar_t *argv[])
     printf("AGENT AUDIT SELFCHECK OK\n");
     return 0;
   }
+  if (args.world_state_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunVnextStateSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("WORLD STATE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("WORLD STATE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.world_events_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunVnextEventsSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("WORLD EVENTS SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("WORLD EVENTS SELFCHECK OK\n");
+    return 0;
+  }
   if (args.collab_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
-        args.storage_gc_selfcheck || args.quick_resume_selfcheck ||
-        args.plugin_selfcheck || args.agent_audit_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11136,17 +16878,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.workspace_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11170,16 +16902,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.node_migration_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.desktop_camera_selfcheck || args.desktop_perf_selfcheck || args.icon_state_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11204,16 +16927,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.desktop_camera_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_perf_selfcheck || args.icon_state_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11238,15 +16952,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.desktop_perf_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11271,16 +16977,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.icon_state_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck || args.desktop_perf_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11305,16 +17002,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.dock_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck || args.desktop_perf_selfcheck ||
-        args.icon_state_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11339,6 +17027,11 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.sidebar_absent_selfcheck)
   {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
     std::string report;
     std::string err;
     if (!aw::runner::RunSidebarAbsentSelfcheck(args.out_dir, &report, &err))
@@ -11359,6 +17052,11 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.newtab_default_selfcheck)
   {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
     std::string report;
     std::string err;
     if (!aw::runner::RunNewtabDefaultSelfcheck(args.out_dir, &report, &err))
@@ -11379,6 +17077,11 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.empty_workspace_auto_newtab_selfcheck)
   {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
     std::string report;
     std::string err;
     if (!aw::runner::RunEmptyWorkspaceAutoNewtabSelfcheck(args.out_dir, &report, &err))
@@ -11399,15 +17102,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.graph_link_spawn_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11432,15 +17127,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.env_isolation_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11465,16 +17152,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.storage_gc_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.node_migration_selfcheck || args.desktop_camera_selfcheck ||
-        args.icon_state_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck ||
-        args.env_isolation_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11499,14 +17177,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.snapshot_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11531,14 +17202,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.share_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11563,14 +17227,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.indexer_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11595,14 +17252,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.ui_ops_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11628,14 +17278,7 @@ int wmain(int argc, wchar_t *argv[])
 
   if (args.ui_freeze_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11660,14 +17303,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.native_lifecycle_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11692,14 +17328,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.livepane_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11724,15 +17353,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.quick_resume_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.plugin_selfcheck ||
-        args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11757,14 +17378,7 @@ int wmain(int argc, wchar_t *argv[])
   }
   if (args.plugin_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11787,16 +17401,59 @@ int wmain(int argc, wchar_t *argv[])
     printf("PLUGIN SELFCHECK OK\n");
     return 0;
   }
+  if (args.capability_registry_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunCapabilityRegistrySelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("CAPABILITY REGISTRY SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("CAPABILITY REGISTRY SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.policy_decision_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunPolicyDecisionSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("POLICY DECISION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("POLICY DECISION SELFCHECK OK\n");
+    return 0;
+  }
   if (args.single_instance_selfcheck)
   {
-    if (args.verify_pages ||
-        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_repair || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.share_selfcheck || args.indexer_selfcheck ||
-        args.ui_ops_selfcheck || args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.plugin_selfcheck)
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11823,12 +17480,7 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.verify_pages ||
         args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
-        args.import_workspace || args.workspace_selfcheck || args.snapshot_selfcheck ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+        args.import_workspace || aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11858,13 +17510,7 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.verify_indexer_daemon ||
         args.index_actions || args.export_workspace || args.import_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11882,13 +17528,8 @@ int wmain(int argc, wchar_t *argv[])
   if (args.verify_indexer_daemon)
   {
     if (args.verify_pages || args.index_actions ||
-        args.export_workspace || args.import_workspace || args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.workspace_repair || args.share_selfcheck ||
-        args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+        args.export_workspace || args.import_workspace || args.workspace_repair ||
+        aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11907,13 +17548,7 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11932,13 +17567,7 @@ int wmain(int argc, wchar_t *argv[])
   {
     if (args.index_actions ||
         args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
-        args.workspace_selfcheck || args.snapshot_selfcheck || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.livepane_selfcheck || args.dock_selfcheck ||
-        args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck ||
-        args.single_instance_selfcheck)
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11955,14 +17584,9 @@ int wmain(int argc, wchar_t *argv[])
 
   if (args.index_actions)
   {
-    if (args.workspace_selfcheck ||
-        args.snapshot_selfcheck || args.verify_pages || args.verify_indexer_daemon ||
+    if (args.verify_pages || args.verify_indexer_daemon ||
         args.export_workspace || args.import_workspace || args.workspace_repair ||
-        args.share_selfcheck || args.indexer_selfcheck || args.ui_ops_selfcheck ||
-        args.ui_freeze_selfcheck || args.livepane_selfcheck ||
-        args.dock_selfcheck || args.graph_link_spawn_selfcheck ||
-        args.env_isolation_selfcheck ||
-        args.quick_resume_selfcheck || args.single_instance_selfcheck)
+        aw::runner::HasSelectedSelfcheck(args))
     {
       aw::runner::PrintUsage();
       return 2;
@@ -11982,18 +17606,8 @@ int wmain(int argc, wchar_t *argv[])
     printf("INDEX OK: %s\n", args.actions_path->string().c_str());
     return 0;
   }
-  if (!args.verify_pages &&
-      !args.verify_indexer_daemon && !args.snapshot_selfcheck && !args.share_selfcheck &&
-      !args.indexer_selfcheck && !args.ui_ops_selfcheck && !args.ui_freeze_selfcheck &&
-      !args.livepane_selfcheck && !args.node_migration_selfcheck &&
-      !args.desktop_camera_selfcheck &&
-      !args.icon_state_selfcheck &&
-      !args.dock_selfcheck &&
-      !args.graph_link_spawn_selfcheck &&
-      !args.env_isolation_selfcheck &&
-      !args.storage_gc_selfcheck &&
-      !args.quick_resume_selfcheck &&
-      !args.single_instance_selfcheck)
+  if (!aw::runner::HasSelectedSelfcheck(args) &&
+      !aw::runner::HasNonSelfcheckCommandSelected(args))
   {
     aw::runner::PrintUsage();
     return 2;
@@ -12002,5 +17616,3 @@ int wmain(int argc, wchar_t *argv[])
   aw::runner::PrintUsage();
   return 2;
 }
-
-

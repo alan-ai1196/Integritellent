@@ -66,31 +66,6 @@ struct WorkspaceRow {
   std::optional<std::string> ui_prefs_json;
 };
 
-struct TabRow {
-  std::string tab_id;
-  std::string workspace_id;
-  std::string title_last;
-  std::string url_last;
-  std::string color;
-  std::string resume_state;
-  std::optional<std::string> last_scroll_json;
-  std::optional<std::string> offline_artifacts_json;
-  int64_t position = 0;
-};
-
-struct PaneRow {
-  std::string pane_id;
-  std::string workspace_id;
-  std::string tab_id;
-  std::string note;
-  double x = 0.0;
-  double y = 0.0;
-  double w = 0.0;
-  double h = 0.0;
-  int64_t z_index = 0;
-  bool is_focused = false;
-};
-
 struct DesktopNodeRow {
   std::string node_id;
   std::string workspace_id;

@@ -123,7 +123,7 @@ namespace aw
     if (!entry->browser)
     {
       const auto normalized = NormalizeBounds(bounds);
-      auto browser = host_->CreateLiveBrowser(pane_id, normalized, error);
+      auto browser = host_->CreateLiveBrowser(pane_id, entry->env_id, normalized, error);
       if (!browser)
       {
         if (error && error->empty())
@@ -143,6 +143,7 @@ namespace aw
 
   bool LiveBrowserManager::Attach(const std::string &pane_id,
                                   const std::string &tab_id,
+                                  const std::string &env_id,
                                   const CefRect &bounds,
                                   std::string *error)
   {
@@ -157,10 +158,19 @@ namespace aw
 
     const bool existed = entries_.find(pane_id) != entries_.end();
     auto &entry = entries_[pane_id];
+    if (entry.close_requested && entry.browser)
+    {
+      if (error)
+        *error = "live pane is closing";
+      spdlog::warn("live.attach failed: pane closing pane_id={}", pane_id);
+      return false;
+    }
     entry.state.attached = true;
     entry.state.pane_id = pane_id;
     entry.state.tab_id = tab_id;
     entry.state.attach_generation += 1;
+    entry.env_id = env_id.empty() ? "env_default" : env_id;
+    entry.close_requested = false;
 
     LiveBrowserEntry *entry_ptr = nullptr;
     if (!EnsureBrowser(pane_id, bounds, error, &entry_ptr))
@@ -213,15 +223,28 @@ namespace aw
     {
       it->second.devtools->Detach();
     }
+    it->second.state.attached = false;
+    it->second.close_requested = true;
     if (host_ && browser)
     {
       host_->SetLiveBrowserBounds(browser, bounds, false);
       host_->CloseLiveBrowser(browser);
     }
-    entries_.erase(it);
+    if (!browser)
+    {
+      entries_.erase(it);
+    }
     if (focused_pane_id_ == pane_id)
     {
-      focused_pane_id_ = entries_.empty() ? "" : entries_.begin()->first;
+      focused_pane_id_.clear();
+      for (const auto &entry : entries_)
+      {
+        if (entry.second.state.attached)
+        {
+          focused_pane_id_ = entry.first;
+          break;
+        }
+      }
     }
     spdlog::info("live.detach completed pane_id={}", pane_id);
     return true;
@@ -229,19 +252,24 @@ namespace aw
 
   void LiveBrowserManager::DetachAll()
   {
-    for (auto &entry : entries_)
+    for (auto it = entries_.begin(); it != entries_.end();)
     {
-      if (entry.second.devtools)
+      auto &entry = it->second;
+      entry.state.attached = false;
+      entry.close_requested = true;
+      if (entry.devtools)
       {
-        entry.second.devtools->Detach();
+        entry.devtools->Detach();
       }
-      if (host_ && entry.second.browser)
+      if (host_ && entry.browser)
       {
-        host_->SetLiveBrowserBounds(entry.second.browser, entry.second.last_bounds, false);
-        host_->CloseLiveBrowser(entry.second.browser);
+        host_->SetLiveBrowserBounds(entry.browser, entry.last_bounds, false);
+        host_->CloseLiveBrowser(entry.browser);
+        ++it;
+        continue;
       }
+      it = entries_.erase(it);
     }
-    entries_.clear();
     focused_pane_id_.clear();
   }
 

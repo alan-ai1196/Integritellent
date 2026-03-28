@@ -34,6 +34,7 @@ namespace aw
   public:
     virtual ~LiveBrowserHost() = default;
     virtual CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
+                                                    const std::string &env_id,
                                                     const CefRect &bounds,
                                                     std::string *error) = 0;
     virtual void CloseLiveBrowser(CefRefPtr<CefBrowser> browser) = 0;
@@ -52,6 +53,7 @@ namespace aw
     std::optional<LivePaneState> GetState(const std::string &pane_id);
     bool Attach(const std::string &pane_id,
                 const std::string &tab_id,
+                const std::string &env_id,
                 const CefRect &bounds,
                 std::string *error);
     bool Detach(const std::string &pane_id, std::string *error);
@@ -79,7 +81,7 @@ namespace aw
                            bool can_go_back,
                            bool can_go_forward);
     bool OnBrowserDestroyed(const std::string &pane_id,
-                           CefRefPtr<CefBrowser> browser = nullptr);
+                            CefRefPtr<CefBrowser> browser = nullptr);
 
   private:
     struct LiveBrowserEntry
@@ -87,7 +89,9 @@ namespace aw
       LivePaneState state;
       CefRefPtr<CefBrowser> browser;
       CefRefPtr<bridge::DevToolsClient> devtools;
+      std::string env_id = "env_default";
       CefRect last_bounds{0, 0, 1, 1};
+      bool close_requested = false;
     };
 
     LiveBrowserEntry *GetEntry(const std::string &pane_id);

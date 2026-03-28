@@ -4,6 +4,38 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  INTEGRITELLENT_RUN_ROOT: ''
+  INTEGRITELLENT_NODE_MIGRATION_ROOT: ''
+  INTEGRITELLENT_DESKTOP_CAMERA_ROOT: ''
+  INTEGRITELLENT_DESKTOP_PERF_ROOT: ''
+  INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT: ''
+  INTEGRITELLENT_ICON_STATE_ROOT: ''
+  INTEGRITELLENT_DOCK_ROOT: ''
+  INTEGRITELLENT_SIDEBAR_ABSENT_ROOT: ''
+  INTEGRITELLENT_NEWTAB_DEFAULT_ROOT: ''
+  INTEGRITELLENT_EMPTY_WORKSPACE_NEWTAB_ROOT: ''
+  INTEGRITELLENT_GRAPH_LINK_ROOT: ''
+  INTEGRITELLENT_ENV_ISOLATION_ROOT: ''
+  INTEGRITELLENT_STORAGE_GC_ROOT: ''
+  INTEGRITELLENT_SHARE_ROOT: ''
+  INTEGRITELLENT_LIVEPANE_ROOT: ''
+  INTEGRITELLENT_QUICK_RESUME_ROOT: ''
+  INTEGRITELLENT_PLUGIN_ROOT: ''
+  INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT: ''
+  INTEGRITELLENT_POLICY_DECISION_ROOT: ''
+  INTEGRITELLENT_AGENT_AUDIT_ROOT: ''
+  INTEGRITELLENT_WORLD_STATE_ROOT: ''
+  INTEGRITELLENT_WORLD_EVENTS_ROOT: ''
+  INTEGRITELLENT_COLLAB_ROOT: ''
+  INTEGRITELLENT_SINGLE_INSTANCE_ROOT: ''
+  PACKAGE_ZIP: ''
+  PACKAGE_SMOKE_LOG: ''
+
 jobs:
   windows-e2e:
     runs-on: windows-latest
@@ -30,6 +62,11 @@ jobs:
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
+
+      - name: Run UI native bridge and world contract tests
+        shell: pwsh
+        run: |
+          pnpm -C apps/ui test:native-bridge
 
       - name: Cache CEF
         uses: actions/cache@v4
@@ -63,6 +100,152 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/check_no_legacy_api.ps1
+
+      - name: Inventory world action helper bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryWorldActionHelperPaths -ReportPath out/world_action_helper_inventory.txt
+
+      - name: Enforce world action helper paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceWorldActionHelperPaths
+
+      - name: Inventory plugin capability helper bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryPluginCapabilityHelperPaths -ReportPath out/plugin_capability_helper_inventory.txt
+
+      - name: Enforce plugin capability helper paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforcePluginCapabilityHelperPaths
+
+      - name: Inventory handler manifest-read bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryHandlerManifestReadPaths -ReportPath out/handler_manifest_read_inventory.txt
+
+      - name: Enforce handler manifest-read paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceHandlerManifestReadPaths
+
+      - name: Inventory direct world envelope client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryWorldEnvelopeClientPaths -ReportPath out/world_envelope_client_bypass_inventory.txt
+
+      - name: Enforce world envelope client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceWorldEnvelopeClientPaths
+
+      - name: Inventory direct capability client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryCapabilityClientPaths -ReportPath out/capability_client_bypass_inventory.txt
+
+      - name: Enforce capability client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceCapabilityClientPaths
+
+      - name: Inventory direct domain command client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryDomainCommandClientPaths -ReportPath out/domain_command_client_bypass_inventory.txt
+
+      - name: Enforce domain command client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceDomainCommandClientPaths
+
+      - name: Inventory domain command helper bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryDomainCommandHelperPaths -ReportPath out/domain_command_helper_inventory.txt
+
+      - name: Enforce domain command helper paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceDomainCommandHelperPaths
+
+      - name: Inventory direct infrastructure command client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryInfrastructureCommandClientPaths -ReportPath out/infrastructure_command_client_bypass_inventory.txt
+
+      - name: Enforce infrastructure command client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceInfrastructureCommandClientPaths
+
+      - name: Inventory direct domain query client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryDomainQueryClientPaths -ReportPath out/domain_query_client_bypass_inventory.txt
+
+      - name: Enforce domain query client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceDomainQueryClientPaths
+
+      - name: Inventory direct infrastructure query client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryInfrastructureQueryClientPaths -ReportPath out/infrastructure_query_client_bypass_inventory.txt
+
+      - name: Enforce infrastructure query client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceInfrastructureQueryClientPaths
+
+      - name: Inventory live runtime helper bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryLiveRuntimeHelperPaths -ReportPath out/live_runtime_helper_inventory.txt
+
+      - name: Enforce live runtime helper paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceLiveRuntimeHelperPaths
+
+      - name: Inventory direct workspace-domain query client bypasses
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryWorkspaceDomainQueryClientPaths -ReportPath out/workspace_domain_query_client_bypass_inventory.txt
+
+      - name: Enforce workspace-domain query client paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceWorkspaceDomainQueryClientPaths
+
+      - name: Measure remediation gate baselines
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $targets = @(
+            @{ Path = "src/app/cef/ipc_router.cc"; WarnAt = 5000 },
+            @{ Path = "apps/ui/src/App.tsx"; WarnAt = 4000 }
+          )
+          foreach ($target in $targets) {
+            $lineCount = (Get-Content -Path $target.Path).Count
+            Write-Host "baseline:$($target.Path)=$lineCount"
+            if ($lineCount -gt $target.WarnAt) {
+              Write-Warning "$($target.Path) exceeds remediation warning threshold $($target.WarnAt) lines (actual: $lineCount)"
+            }
+          }
+
+      - name: Inventory legacy desktop write paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryOnly -ReportPath out/legacy_write_path_inventory.txt
+
+      - name: Enforce no legacy desktop write paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceDesktopWritePaths
 
       - name: Bootstrap runner selfcheck root
         shell: pwsh
@@ -404,6 +587,40 @@ jobs:
             throw "plugin selfcheck failed"
           }
 
+      - name: Run capability registry selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $capRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "capability_registry_selfcheck"
+          New-Item -ItemType Directory -Force -Path $capRoot | Out-Null
+          $stdoutPath = Join-Path $capRoot "capability_registry_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --capability-registry-selfcheck --out-dir="$capRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT=$capRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "capability registry selfcheck failed"
+          }
+
+      - name: Run policy decision selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $policyRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "policy_decision_selfcheck"
+          New-Item -ItemType Directory -Force -Path $policyRoot | Out-Null
+          $stdoutPath = Join-Path $policyRoot "policy_decision_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --policy-decision-selfcheck --out-dir="$policyRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_POLICY_DECISION_ROOT=$policyRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "policy decision selfcheck failed"
+          }
+
       - name: Run agent audit selfcheck
         shell: pwsh
         run: |
@@ -419,6 +636,40 @@ jobs:
           "INTEGRITELLENT_AGENT_AUDIT_ROOT=$agentRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
             throw "agent audit selfcheck failed"
+          }
+
+      - name: Run world state selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $worldStateRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "world_state_selfcheck"
+          New-Item -ItemType Directory -Force -Path $worldStateRoot | Out-Null
+          $stdoutPath = Join-Path $worldStateRoot "world_state_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --world-state-selfcheck --out-dir="$worldStateRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_WORLD_STATE_ROOT=$worldStateRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "world state selfcheck failed"
+          }
+
+      - name: Run world events selfcheck
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
+            throw "INTEGRITELLENT_RUN_ROOT not set"
+          }
+          $worldRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "world_events_selfcheck"
+          New-Item -ItemType Directory -Force -Path $worldRoot | Out-Null
+          $stdoutPath = Join-Path $worldRoot "world_events_selfcheck_stdout.txt"
+          & out/build/bin/Release/IntegritellentRunner.exe --world-events-selfcheck --out-dir="$worldRoot" 2>&1 |
+            Tee-Object -FilePath $stdoutPath
+          "INTEGRITELLENT_WORLD_EVENTS_ROOT=$worldRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
+          if ($LASTEXITCODE -ne 0) {
+            throw "world events selfcheck failed"
           }
 
       - name: Run collab selfcheck
@@ -477,6 +728,123 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.PACKAGE_ZIP }}
+
+      - name: Upload legacy write path inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-legacy-write-path-inventory
+          if-no-files-found: warn
+          path: |
+            out/legacy_write_path_inventory.txt
+
+      - name: Upload world envelope client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-world-envelope-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/world_envelope_client_bypass_inventory.txt
+
+      - name: Upload world action helper inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-world-action-helper-inventory
+          if-no-files-found: error
+          path: |
+            out/world_action_helper_inventory.txt
+
+      - name: Upload plugin capability helper inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-plugin-capability-helper-inventory
+          if-no-files-found: error
+          path: |
+            out/plugin_capability_helper_inventory.txt
+
+      - name: Upload handler manifest-read inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-handler-manifest-read-inventory
+          if-no-files-found: error
+          path: |
+            out/handler_manifest_read_inventory.txt
+
+      - name: Upload capability client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-capability-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/capability_client_bypass_inventory.txt
+
+      - name: Upload domain command client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-domain-command-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/domain_command_client_bypass_inventory.txt
+
+      - name: Upload domain command helper inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-domain-command-helper-inventory
+          if-no-files-found: error
+          path: |
+            out/domain_command_helper_inventory.txt
+
+      - name: Upload infrastructure command client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-infrastructure-command-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/infrastructure_command_client_bypass_inventory.txt
+
+      - name: Upload domain query client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-domain-query-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/domain_query_client_bypass_inventory.txt
+
+      - name: Upload infrastructure query client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-infrastructure-query-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/infrastructure_query_client_bypass_inventory.txt
+
+      - name: Upload live runtime helper inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-live-runtime-helper-inventory
+          if-no-files-found: error
+          path: |
+            out/live_runtime_helper_inventory.txt
+
+      - name: Upload workspace-domain query client bypass inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-workspace-domain-query-client-bypass-inventory
+          if-no-files-found: error
+          path: |
+            out/workspace_domain_query_client_bypass_inventory.txt
 
       - name: Upload packaging smoke log (on failure)
         if: failure() && env.PACKAGE_SMOKE_LOG != ''
@@ -656,6 +1024,24 @@ jobs:
           path: |
             ${{ env.INTEGRITELLENT_PLUGIN_ROOT }}
 
+      - name: Upload capability registry selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-capability-registry-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT }}
+
+      - name: Upload policy decision selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_POLICY_DECISION_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-policy-decision-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_POLICY_DECISION_ROOT }}
+
       - name: Upload agent audit selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_AGENT_AUDIT_ROOT != ''
         uses: actions/upload-artifact@v4
@@ -664,6 +1050,24 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_AGENT_AUDIT_ROOT }}
+
+      - name: Upload world state selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_WORLD_STATE_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-world-state-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_WORLD_STATE_ROOT }}
+
+      - name: Upload world events selfcheck artifacts (on failure)
+        if: failure() && env.INTEGRITELLENT_WORLD_EVENTS_ROOT != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-world-events-selfcheck
+          if-no-files-found: warn
+          path: |
+            ${{ env.INTEGRITELLENT_WORLD_EVENTS_ROOT }}
 
       - name: Upload collab selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_COLLAB_ROOT != ''

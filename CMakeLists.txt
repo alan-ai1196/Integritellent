@@ -137,6 +137,36 @@ endif()
 # Targets
 # =========================
 add_executable(Integritellent WIN32
+  engine/contracts/action_envelope.cc
+  engine/contracts/action_envelope.h
+  engine/contracts/capability/builtin_capability_metadata.cc
+  engine/contracts/capability/builtin_capability_metadata.h
+  engine/contracts/discovery_report.cc
+  engine/contracts/discovery_report.h
+  engine/contracts/envelope.cc
+  engine/contracts/envelope.h
+  engine/contracts/capability_descriptor.cc
+  engine/contracts/capability_descriptor.h
+  engine/contracts/command_descriptor.cc
+  engine/contracts/command_descriptor.h
+  engine/contracts/context_action_descriptor.cc
+  engine/contracts/context_action_descriptor.h
+  engine/contracts/plugin_manifest.cc
+  engine/contracts/plugin_manifest.h
+  engine/contracts/settings_descriptor.cc
+  engine/contracts/settings_descriptor.h
+  engine/policy/policy_decision.cc
+  engine/policy/policy_decision.h
+  engine/policy/policy_subject_descriptor.cc
+  engine/policy/policy_subject_descriptor.h
+  engine/runtime/capability_registry.cc
+  engine/runtime/capability_registry.h
+  engine/runtime/command_registry.cc
+  engine/runtime/command_registry.h
+  engine/runtime/context_action_registry.cc
+  engine/runtime/context_action_registry.h
+  engine/runtime/settings_registry.cc
+  engine/runtime/settings_registry.h
   src/app/main.cc
   src/app/offline_cache_manager.cc
   src/app/offline_cache_manager.h
@@ -151,6 +181,69 @@ add_executable(Integritellent WIN32
   src/app/workspace_layout.h
   src/app/cef/client_app.cc
   src/app/cef/client_handler.cc
+  src/app/cef/ipc_desktop_graph_handler.cc
+  src/app/cef/ipc_desktop_graph_handler.h
+  src/app/cef/ipc_live_browser_handler.cc
+  src/app/cef/ipc_live_browser_handler.h
+  src/app/cef/ipc_share_template_handler.cc
+  src/app/cef/ipc_share_template_handler.h
+  src/app/cef/ipc_snapshot_handler.cc
+  src/app/cef/ipc_snapshot_handler.h
+  src/app/cef/ipc_workspace_handler.cc
+  src/app/cef/ipc_workspace_handler.h
+  src/app/cef/agent_state_query.cc
+  src/app/cef/agent_state_query.h
+  src/app/cef/agent_action_command.cc
+  src/app/cef/agent_action_command.h
+  src/app/cef/agent_action_invoke_capability.cc
+  src/app/cef/agent_action_invoke_capability.h
+  src/app/cef/agent_replay_command.cc
+  src/app/cef/agent_replay_command.h
+  src/app/cef/agent_audit_config_command.cc
+  src/app/cef/agent_audit_config_command.h
+  src/app/cef/async_builtin_capability_queries.cc
+  src/app/cef/async_builtin_capability_queries.h
+  src/app/cef/async_builtin_capability_invokes.cc
+  src/app/cef/async_builtin_capability_invokes.h
+  src/app/cef/capability_registry_query.cc
+  src/app/cef/capability_registry_query.h
+  src/app/cef/capability_registry_support.cc
+  src/app/cef/capability_registry_support.h
+  src/app/cef/collab_invoke_capabilities.cc
+  src/app/cef/collab_invoke_capabilities.h
+  src/app/cef/event_stream_query.cc
+  src/app/cef/event_stream_query.h
+  src/app/cef/plugin_registry_query.cc
+  src/app/cef/plugin_registry_query.h
+  src/app/cef/plugin_invoke_capabilities.cc
+  src/app/cef/plugin_invoke_capabilities.h
+  src/app/cef/plugin_registry_policy_projection.cc
+  src/app/cef/plugin_registry_policy_projection.h
+  src/app/cef/policy_runtime_support.cc
+  src/app/cef/policy_runtime_support.h
+  src/app/cef/settings_update_capabilities.cc
+  src/app/cef/settings_update_capabilities.h
+  src/app/cef/sync_capability_invoke.h
+  src/app/cef/sync_capability_query_invoke.cc
+  src/app/cef/sync_capability_query_invoke.h
+  src/app/cef/sync_capability_queries.cc
+  src/app/cef/sync_capability_queries.h
+  src/app/cef/ui_settings_query.cc
+  src/app/cef/ui_settings_query.h
+  src/app/cef/storage_governance_query.cc
+  src/app/cef/storage_governance_query.h
+  src/app/cef/storage_gc_command.cc
+  src/app/cef/storage_gc_command.h
+  src/app/cef/ipc_capability_handler.cc
+  src/app/cef/ipc_capability_handler.h
+  src/app/cef/ipc_env_handler.cc
+  src/app/cef/ipc_env_handler.h
+  src/app/cef/ipc_infrastructure_handler.cc
+  src/app/cef/ipc_infrastructure_handler.h
+  src/app/cef/ipc_handler_support.cc
+  src/app/cef/ipc_handler_support.h
+  src/app/cef/ipc_settings_plugin_storage_handler.cc
+  src/app/cef/ipc_settings_plugin_storage_handler.h
   src/app/cef/scheme_handler.cc
   src/app/cef/ipc_router.cc
   src/bridge/devtools_client.cc
@@ -177,6 +270,12 @@ add_executable(Integritellent WIN32
   src/integrations/agent_runtime.h
   src/integrations/collab_runtime.cc
   src/integrations/collab_runtime.h
+  src/integrations/collab_command_service.cc
+  src/integrations/collab_command_service.h
+  src/integrations/collab_query_service.cc
+  src/integrations/collab_query_service.h
+  src/integrations/collab_session_registry.cc
+  src/integrations/collab_session_registry.h
   src/integrations/ui_settings_schema.cc
   src/integrations/ui_settings_schema.h
   src/integrations/plugin_runtime.cc
@@ -215,12 +314,89 @@ add_executable(Integritellent WIN32
 )
 
 add_executable(IntegritellentRunner
+  engine/contracts/action_envelope.cc
+  engine/contracts/action_envelope.h
+  engine/contracts/capability/builtin_capability_metadata.cc
+  engine/contracts/capability/builtin_capability_metadata.h
+  engine/contracts/discovery_report.cc
+  engine/contracts/discovery_report.h
+  engine/contracts/envelope.cc
+  engine/contracts/envelope.h
+  engine/contracts/capability_descriptor.cc
+  engine/contracts/capability_descriptor.h
+  engine/contracts/command_descriptor.cc
+  engine/contracts/command_descriptor.h
+  engine/contracts/context_action_descriptor.cc
+  engine/contracts/context_action_descriptor.h
+  engine/contracts/plugin_manifest.cc
+  engine/contracts/plugin_manifest.h
+  engine/contracts/settings_descriptor.cc
+  engine/contracts/settings_descriptor.h
+  engine/policy/policy_decision.cc
+  engine/policy/policy_decision.h
+  engine/policy/policy_subject_descriptor.cc
+  engine/policy/policy_subject_descriptor.h
+  engine/runtime/capability_registry.cc
+  engine/runtime/capability_registry.h
+  engine/runtime/command_registry.cc
+  engine/runtime/command_registry.h
+  engine/runtime/context_action_registry.cc
+  engine/runtime/context_action_registry.h
+  engine/runtime/settings_registry.cc
+  engine/runtime/settings_registry.h
   src/runner/main.cc
   src/app/cef/scheme_handler.cc
   src/app/operation_manager.cc
   src/app/operation_manager.h
   src/app/live_browser_manager.cc
   src/app/live_browser_manager.h
+  src/app/cef/agent_state_query.cc
+  src/app/cef/agent_state_query.h
+  src/app/cef/agent_action_command.cc
+  src/app/cef/agent_action_command.h
+  src/app/cef/agent_action_invoke_capability.cc
+  src/app/cef/agent_action_invoke_capability.h
+  src/app/cef/agent_replay_command.cc
+  src/app/cef/agent_replay_command.h
+  src/app/cef/agent_audit_config_command.cc
+  src/app/cef/agent_audit_config_command.h
+  src/app/cef/async_builtin_capability_queries.cc
+  src/app/cef/async_builtin_capability_queries.h
+  src/app/cef/async_builtin_capability_invokes.cc
+  src/app/cef/async_builtin_capability_invokes.h
+  src/app/cef/capability_registry_query.cc
+  src/app/cef/capability_registry_query.h
+  src/app/cef/capability_registry_support.cc
+  src/app/cef/capability_registry_support.h
+  src/app/cef/collab_invoke_capabilities.cc
+  src/app/cef/collab_invoke_capabilities.h
+  src/app/cef/event_stream_query.cc
+  src/app/cef/event_stream_query.h
+  src/app/cef/plugin_registry_query.cc
+  src/app/cef/plugin_registry_query.h
+  src/app/cef/plugin_invoke_capabilities.cc
+  src/app/cef/plugin_invoke_capabilities.h
+  src/app/cef/plugin_registry_policy_projection.cc
+  src/app/cef/plugin_registry_policy_projection.h
+  src/app/cef/policy_runtime_support.cc
+  src/app/cef/policy_runtime_support.h
+  src/app/cef/settings_update_capabilities.cc
+  src/app/cef/settings_update_capabilities.h
+  src/app/cef/sync_capability_invoke.h
+  src/app/cef/sync_capability_query_invoke.cc
+  src/app/cef/sync_capability_query_invoke.h
+  src/app/cef/sync_capability_queries.cc
+  src/app/cef/sync_capability_queries.h
+  src/app/cef/ui_settings_query.cc
+  src/app/cef/ui_settings_query.h
+  src/app/cef/storage_governance_query.cc
+  src/app/cef/storage_governance_query.h
+  src/app/cef/storage_gc_command.cc
+  src/app/cef/storage_gc_command.h
+  src/app/cef/ipc_capability_handler.cc
+  src/app/cef/ipc_capability_handler.h
+  src/app/cef/ipc_handler_support.cc
+  src/app/cef/ipc_handler_support.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
   src/bridge/devtools_client.cc
@@ -245,6 +421,12 @@ add_executable(IntegritellentRunner
   src/integrations/agent_runtime.h
   src/integrations/collab_runtime.cc
   src/integrations/collab_runtime.h
+  src/integrations/collab_command_service.cc
+  src/integrations/collab_command_service.h
+  src/integrations/collab_query_service.cc
+  src/integrations/collab_query_service.h
+  src/integrations/collab_session_registry.cc
+  src/integrations/collab_session_registry.h
   src/integrations/ui_settings_schema.cc
   src/integrations/ui_settings_schema.h
   src/integrations/plugin_runtime.cc
@@ -286,11 +468,13 @@ add_executable(IntegritellentRunner
 # Your own code (fast to parse) -> PRIVATE
 target_include_directories(Integritellent PRIVATE
   "${AW_GENERATED_SRC_DIR}"
+  "${AW_ROOT_DIR}/engine"
   "${AW_ROOT_DIR}/src"
 )
 
 target_include_directories(IntegritellentRunner PRIVATE
   "${AW_GENERATED_SRC_DIR}"
+  "${AW_ROOT_DIR}/engine"
   "${AW_ROOT_DIR}/src"
 )
 

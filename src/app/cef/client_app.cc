@@ -2,11 +2,17 @@
 
 #include <string>
 
+#include "include/cef_browser.h"
+#include "include/cef_frame.h"
 #include "include/cef_parser.h"
+#include "include/cef_process_message.h"
+#include "include/cef_v8.h"
 #include "include/wrapper/cef_message_router.h"
 #include <cstdlib>
 #include <optional>
 
+#include "app/cef/native_bridge_injection.h"
+#include "app/cef/message_names.h"
 #include "include/cef_command_line.h"
 #include "util/fs.h"
 #include "util/json_canon.h"
@@ -16,7 +22,6 @@ namespace aw
 {
   namespace
   {
-
     bool IsUiAppUrl(const CefString &url)
     {
       CefURLParts parts;
@@ -35,44 +40,91 @@ namespace aw
       return true;
     }
 
+    bool IsHttpOrHttpsUrl(const CefString &url)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      const auto scheme = CefString(&parts.scheme).ToString();
+      return scheme == "http" || scheme == "https";
+    }
+
     void InjectNativeBridge(CefRefPtr<CefV8Context> context)
     {
-      static const char kBridgeJs[] = R"JS(
-(() => {
-  if (globalThis.nativeBridge) return;
-  function call(method, params) {
-    return new Promise((resolve, reject) => {
-      const q = globalThis.cefQuery || globalThis.window?.cefQuery;
-      if (!q) {
-        reject(new Error("cefQuery unavailable (MessageRouter not injected)"));
-        return;
-      }
-      q({
-        request: JSON.stringify({ method, params: params ?? {} }),
-        onSuccess: (response) => {
-          try { resolve(JSON.parse(response)); }
-          catch { resolve(response); }
-        },
-        onFailure: (code, msg) => reject(new Error(msg || String(code)))
-      });
-    });
-  }
-  globalThis.nativeBridge = { call };
-})();
-)JS";
+      static const std::string kBridgeJs =
+          cefipc::BuildNativeBridgeScript(cefipc::kAppNativeBridgeCallBody);
 
       CefRefPtr<CefV8Value> retval;
       CefRefPtr<CefV8Exception> exception;
-      context->Eval(kBridgeJs, "app://ui/native_bridge.js", 1, retval, exception);
+      context->Eval(kBridgeJs, cefipc::kAppNativeBridgeSourceUrl, 1, retval, exception);
+    }
+
+    class LinkCaptureV8Handler final : public CefV8Handler
+    {
+    public:
+      explicit LinkCaptureV8Handler(CefRefPtr<CefFrame> frame) : frame_(std::move(frame)) {}
+
+      bool Execute(const CefString &name,
+                   CefRefPtr<CefV8Value> /*object*/,
+                   const CefV8ValueList &arguments,
+                   CefRefPtr<CefV8Value> &retval,
+                   CefString &exception) override
+      {
+        if (name != "__integritellentReportLinkClick")
+        {
+          return false;
+        }
+        if (arguments.empty() || !arguments[0] || !arguments[0]->IsString())
+        {
+          exception = "expected JSON payload string";
+          return true;
+        }
+        if (!frame_)
+        {
+          exception = "frame unavailable";
+          return true;
+        }
+        auto message = CefProcessMessage::Create(cefipc::kLinkClickMessageName);
+        message->GetArgumentList()->SetString(0, arguments[0]->GetStringValue());
+        frame_->SendProcessMessage(PID_BROWSER, message);
+        retval = CefV8Value::CreateBool(true);
+        return true;
+      }
+
+    private:
+      CefRefPtr<CefFrame> frame_;
+
+      IMPLEMENT_REFCOUNTING(LinkCaptureV8Handler);
+    };
+
+    void InjectLinkCaptureReporter(CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context)
+    {
+      if (!frame || !context)
+      {
+        return;
+      }
+      auto global = context->GetGlobal();
+      if (!global)
+      {
+        return;
+      }
+      auto handler = new LinkCaptureV8Handler(frame);
+      auto fn = CefV8Value::CreateFunction("__integritellentReportLinkClick", handler);
+      global->SetValue("__integritellentReportLinkClick", fn, V8_PROPERTY_ATTRIBUTE_NONE);
     }
     std::string GetEnvLower(const char* key)
     {
-      const char* v = std::getenv(key);
-      if (!v)
+      char* value = nullptr;
+      size_t len = 0;
+      if (_dupenv_s(&value, &len, key) != 0 || !value)
       {
         return "";
       }
-      return aw::util::ToLowerAscii(std::string(v));
+      std::string out = aw::util::ToLowerAscii(std::string(value));
+      free(value);
+      return out;
     }
 
     std::filesystem::path GetUiSettingsPathForStartup()
@@ -269,6 +321,10 @@ namespace aw
     const auto url = frame->GetURL();
     if (!IsUiAppUrl(url))
     {
+      if (frame && frame->IsMain() && IsHttpOrHttpsUrl(url))
+      {
+        InjectLinkCaptureReporter(frame, context);
+      }
       return;
     }
 
@@ -292,6 +348,10 @@ namespace aw
                                            CefProcessId source_process,
                                            CefRefPtr<CefProcessMessage> message)
   {
+    if (message && message->GetName() == cefipc::kUiEventMessageName && frame && IsUiAppUrl(frame->GetURL()))
+    {
+      return cefipc::DispatchProcessMessageToNativeBridge(frame, message);
+    }
     return router_->OnProcessMessageReceived(browser, frame, source_process, message);
   }
 

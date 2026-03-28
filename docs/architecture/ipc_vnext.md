@@ -1,52 +1,48 @@
-# IPC vNext Reference
+# IPC vNext Cutoff Note
 
-This document summarizes the active IPC direction for Second Desktop v1.
+This file is retained only as a historical cutoff note.
 
-## Design Goals
+## Status
 
-- Unified state/actions for desktop graph runtime
-- Explicit versioning and deterministic payloads
-- Audit-friendly action boundaries
-- No hidden compatibility behavior in new entry points
+The old `vnext.*` and legacy `agent.*` runtime entry names described in the earlier Second Desktop refactor are no longer the active runtime contract surface.
 
-## Core Patterns
+Removed runtime entry names:
 
-Current UI/native communication relies on method-based IPC calls over the CEF bridge.
-Runtime method groups include:
-- desktop state and action methods
-- live pane operations
-- environment management
-- share/snapshot/storage operations
-- plugin runtime methods
-- agent and collaboration methods
-
-## vNext Skeleton
-
-The vNext contract family introduced:
 - `vnext.getState`
 - `vnext.applyAction`
 - `vnext.subscribeEvents`
+- `world.events.poll`
+- `agent.getState`
+- `agent.applyAction`
+- `agent.subscribeEvents`
+- `agent.replayActions`
+- `agent.configureAudit`
 
-This establishes a normalized shape for state/action/event flow and future protocol upgrades.
+Replacement runtime entry names:
 
-## Agent API v1
+- `world.state.query`
+- `world.action.apply`
+- `capability.query` with `builtin.event.stream.query`
+- `capability.query` with `builtin.agent.state.query`
+- `capability.invoke` with `builtin.agent.action.apply`
+- `capability.invoke` with `builtin.agent.actions.replay`
+- `capability.invoke` with `builtin.agent.audit.configure`
+- `capability.query` with `builtin.collab.peer.discover.query`
+- `capability.query` with `builtin.collab.session.state.query`
+- `capability.invoke` with `builtin.collab.session.host.start`
+- `capability.invoke` with `builtin.collab.session.pair`
+- `capability.invoke` with `builtin.collab.session.policy.set`
+- `capability.invoke` with `builtin.collab.env.access.request`
+- `capability.invoke` with `builtin.collab.event.push`
 
-Agent-focused endpoints support:
-- full state read
-- action submission
-- event subscription
-- replay support
-- audit configuration
+Workspace schema/view/block/run-detail reads remain explicit workspace-domain query names rather than capability ids, but should travel through the shared query plane and return query envelopes.
 
-Agent actions are logged for traceability.
+## Current source of truth
 
-## Eventing Expectations
+Use these files instead:
 
-- deterministic action responses
-- explicit error payloads
-- event stream compatibility for audit and replay consumers
+- `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/ipc-contract-vnext.md`
+- `docs/architecture/world-kernel-and-shell-architecture.md`
 
-## Migration and Compatibility
-
-Legacy pathways were removed as part of refactor cleanup.
-Current docs and CI gate focus on the single active path and legacy-symbol ban enforcement.
+No new implementation work should target the removed names above.

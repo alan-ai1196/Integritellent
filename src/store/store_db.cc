@@ -714,9 +714,26 @@ CREATE TABLE IF NOT EXISTS schema_version (
   bool StoreDb::ApplyMigration(int version, const char *name, const std::string &sql,
                                std::string *error)
   {
+    (void)name;
     if (!ExecSql(db_, "BEGIN IMMEDIATE;", error))
     {
       return false;
+    }
+    bool already_applied = false;
+    if (!HasSchemaVersion(version, &already_applied, error))
+    {
+      ExecSql(db_, "ROLLBACK;", nullptr);
+      return false;
+    }
+    if (already_applied)
+    {
+      if (!ExecSql(db_, "COMMIT;", error))
+      {
+        ExecSql(db_, "ROLLBACK;", nullptr);
+        return false;
+      }
+      spdlog::info("Workspace DB migration {} already applied by another process", version);
+      return true;
     }
     if (!ExecSql(db_, sql, error))
     {
@@ -734,6 +751,43 @@ CREATE TABLE IF NOT EXISTS schema_version (
       return false;
     }
     spdlog::info("Workspace DB migration {} applied", version);
+    return true;
+  }
+
+  bool StoreDb::HasSchemaVersion(int version, bool *out, std::string *error) const
+  {
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "out is null";
+      }
+      return false;
+    }
+    const char *sql = "SELECT 1 FROM schema_version WHERE version=? LIMIT 1";
+    sqlite3_stmt *stmt = nullptr;
+    int rc = sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr);
+    if (rc != SQLITE_OK)
+    {
+      if (error)
+      {
+        *error = sqlite3_errmsg(db_);
+      }
+      return false;
+    }
+    sqlite3_bind_int(stmt, 1, version);
+    rc = sqlite3_step(stmt);
+    *out = (rc == SQLITE_ROW);
+    if (rc != SQLITE_ROW && rc != SQLITE_DONE)
+    {
+      if (error)
+      {
+        *error = sqlite3_errmsg(db_);
+      }
+      sqlite3_finalize(stmt);
+      return false;
+    }
+    sqlite3_finalize(stmt);
     return true;
   }
 

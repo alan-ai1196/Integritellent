@@ -264,7 +264,7 @@ namespace
       Sleep(50);
     }
     spdlog::warn("SingleInstance forward failed pipe={}",
-                 std::string(cfg.pipe_name.begin(), cfg.pipe_name.end()));
+                 PathToUtf8(std::filesystem::path(cfg.pipe_name)));
     return false;
   }
 
@@ -374,7 +374,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   single_instance_server->SetTarget(&main_window);
   single_instance_server->Start();
   spdlog::info("SingleInstance server listening pipe={}",
-               std::string(instance_cfg.pipe_name.begin(), instance_cfg.pipe_name.end()));
+               PathToUtf8(std::filesystem::path(instance_cfg.pipe_name)));
 
   CefRunMessageLoop();
   spdlog::info("SHUTDOWN_SEQUENCE_START");

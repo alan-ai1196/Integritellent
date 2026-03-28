@@ -6,8 +6,11 @@
 #include <utility>
 
 #include "app/cef/ipc_router.h"
+#include "app/cef/message_names.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
+#include "include/cef_parser.h"
+#include "include/cef_process_message.h"
 #include "include/cef_task.h"
 #include "include/cef_request_context.h"
 #include "integrations/log_indexer_service.h"
@@ -85,6 +88,33 @@ namespace aw
     bool IsUiThread()
     {
       return CefCurrentlyOn(TID_UI);
+    }
+
+    bool IsHttpOrHttpsUrl(const CefString &url)
+    {
+      CefURLParts parts;
+      if (!CefParseURL(url, parts))
+      {
+        return false;
+      }
+      const auto scheme = CefString(&parts.scheme).ToString();
+      return scheme == "http" || scheme == "https";
+    }
+
+    nlohmann::json LivePaneStateToJson(const LivePaneState &state)
+    {
+      nlohmann::json out;
+      out["attached"] = state.attached;
+      out["pane_id"] = state.pane_id.empty() ? nullptr : nlohmann::json(state.pane_id);
+      out["tab_id"] = state.tab_id.empty() ? nullptr : nlohmann::json(state.tab_id);
+      out["url"] = state.url.empty() ? nullptr : nlohmann::json(state.url);
+      out["title"] = state.title.empty() ? nullptr : nlohmann::json(state.title);
+      out["can_back"] = state.can_back;
+      out["can_forward"] = state.can_forward;
+      out["loading"] = state.loading;
+      out["attached_count"] = state.attached_count;
+      out["attach_generation"] = state.attach_generation;
+      return out;
     }
 
   } // namespace
@@ -227,7 +257,13 @@ namespace aw
   void MainWindow::RequestClose()
   {
     exit_cache_pending_ = false;
-    CloseBrowsers();
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this]()
+                                         { RequestClose(); }));
+      return;
+    }
+    RequestAppClose();
   }
 
   bool MainWindow::CreateAndShow()
@@ -243,7 +279,8 @@ namespace aw
     RegisterClassExW(&wc);
 
     hwnd_ = CreateWindowExW(0, kWindowClassName, L"Integritellent (MVP)",
-                            WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1400,
+                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+                            CW_USEDEFAULT, CW_USEDEFAULT, 1400,
                             900, nullptr, nullptr, wc.hInstance, this);
     if (!hwnd_)
     {
@@ -322,7 +359,10 @@ namespace aw
                                     CefRefPtr<CefBrowser> browser,
                                     const std::string &pane_id)
   {
-    browser_count_++;
+    if (browser)
+    {
+      browser_entries_[browser->GetIdentifier()] = BrowserEntry{role, pane_id};
+    }
     if (role == BrowserRole::kUi)
     {
       ui_browser_ = browser;
@@ -333,6 +373,7 @@ namespace aw
       const int browser_id = browser->GetIdentifier();
       live_browser_id_to_pane_[browser_id] = pane_id;
       live_active_browser_id_by_pane_[pane_id] = browser_id;
+      NotifyLiveStateChanged(pane_id);
     }
     ResizeBrowsers();
   }
@@ -341,6 +382,12 @@ namespace aw
                                         CefRefPtr<CefBrowser> browser,
                                         const std::string &pane_id)
   {
+    const int browser_id = browser ? browser->GetIdentifier() : -1;
+    if (browser_id > 0)
+    {
+      browser_entries_.erase(browser_id);
+    }
+
     if (role == BrowserRole::kUi)
     {
       ui_browser_ = nullptr;
@@ -350,7 +397,6 @@ namespace aw
     else
     {
       std::string resolved_pane_id = pane_id;
-      const int browser_id = browser ? browser->GetIdentifier() : -1;
       if (browser_id > 0)
       {
         auto id_it = live_browser_id_to_pane_.find(browser_id);
@@ -384,15 +430,11 @@ namespace aw
         {
           live_handlers_.erase(resolved_pane_id);
         }
+        NotifyLiveStateChanged(resolved_pane_id, true);
       }
     }
 
-    browser_count_--;
-    if (browser_count_ <= 0)
-    {
-      hwnd_ = nullptr;
-      CefQuitMessageLoop();
-    }
+    MaybeQuitMessageLoop();
   }
 
   void MainWindow::OnBrowserTitleChange(BrowserRole role,
@@ -406,6 +448,7 @@ namespace aw
     else if (live_manager_ && !pane_id.empty())
     {
       live_manager_->OnTitleChange(pane_id, title);
+      NotifyLiveStateChanged(pane_id);
     }
   }
 
@@ -420,6 +463,7 @@ namespace aw
     if (live_manager_ && !pane_id.empty())
     {
       live_manager_->OnAddressChange(pane_id, url);
+      NotifyLiveStateChanged(pane_id);
     }
   }
 
@@ -445,6 +489,7 @@ namespace aw
     if (live_manager_ && !pane_id.empty())
     {
       live_manager_->OnLoadStateChange(pane_id, is_loading, can_go_back, can_go_forward);
+      NotifyLiveStateChanged(pane_id);
     }
   }
 
@@ -482,6 +527,7 @@ namespace aw
   }
 
   CefRefPtr<CefBrowser> MainWindow::CreateLiveBrowser(const std::string &pane_id,
+                                                      const std::string &env_id,
                                                       const CefRect &bounds,
                                                       std::string *error)
   {
@@ -509,42 +555,6 @@ namespace aw
     CefBrowserSettings web_settings;
     auto handler = new ClientHandler(BrowserRole::kWeb, this, nullptr, pane_id);
     live_handlers_[pane_id] = handler;
-    std::string env_id = "env_default";
-    if (store_worker_ && !pane_id.empty())
-    {
-      auto future = store_worker_->Post([pane_id](store::StoreApi &api)
-                                        {
-        std::string err;
-        const auto binding = api.GetPaneEnvironmentBinding(pane_id, &err);
-        if (binding && !binding->env_id.empty())
-        {
-          return binding->env_id;
-        }
-        std::vector<store::EnvironmentRow> envs;
-        if (api.ListEnvironments(&envs, &err))
-        {
-          for (const auto& env : envs)
-          {
-            if (env.is_default)
-            {
-              return env.env_id;
-            }
-          }
-          if (!envs.empty())
-          {
-            return envs.front().env_id;
-          }
-        }
-        return std::string("env_default"); });
-      try
-      {
-        env_id = future.get();
-      }
-      catch (const std::exception &e)
-      {
-        spdlog::warn("CreateLiveBrowser env lookup failed pane={} err={}", pane_id, e.what());
-      }
-    }
     auto request_context = GetOrCreateEnvRequestContext(env_id);
     auto browser =
         CefBrowserHost::CreateBrowserSync(web_info, handler, "about:blank",
@@ -673,16 +683,27 @@ namespace aw
     }
     case WM_CLOSE:
     {
-      if (TryStartExitCache())
+      if (close_state_ == CloseState::kRunning && TryStartExitCache())
       {
         return 0;
       }
-      CloseBrowsers();
+      RequestAppClose();
       return 0;
     }
     case WM_DESTROY:
     {
-      PostQuitMessage(0);
+      host_window_destroyed_ = true;
+      close_state_ = CloseState::kHostWindowDestroyed;
+      MaybeQuitMessageLoop();
+      return 0;
+    }
+    case WM_NCDESTROY:
+    {
+      SetWindowLongPtrW(hwnd_, GWLP_USERDATA, 0);
+      hwnd_ = nullptr;
+      host_window_destroyed_ = true;
+      close_state_ = CloseState::kHostWindowDestroyed;
+      MaybeQuitMessageLoop();
       return 0;
     }
     case kMsgExternalCommand:
@@ -747,14 +768,56 @@ namespace aw
     }
     nlohmann::json payload;
     payload["url"] = url;
-    const std::string detail = payload.dump();
-    const std::string script =
-        "(function(){ window.__externalOpenUrlQueue = window.__externalOpenUrlQueue || []; "
-        "window.__externalOpenUrlQueue.push(" +
-        detail +
-        "); window.dispatchEvent(new CustomEvent('external-open-url', { detail: " +
-        detail + " })); })();";
-    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    SendUiEvent("external-open-url", payload.dump());
+  }
+
+  void MainWindow::SendUiEvent(const std::string &event_name, const std::string &payload_json)
+  {
+    if (!ui_browser_ || event_name.empty())
+    {
+      return;
+    }
+    auto frame = ui_browser_->GetMainFrame();
+    if (!frame)
+    {
+      return;
+    }
+    auto message = CefProcessMessage::Create(cefipc::kUiEventMessageName);
+    auto args = message->GetArgumentList();
+    args->SetString(0, event_name);
+    args->SetString(1, payload_json);
+    frame->SendProcessMessage(PID_RENDERER, message);
+  }
+
+  void MainWindow::NotifyLiveStateChanged(const std::string &pane_id, bool removed)
+  {
+    if (pane_id.empty())
+    {
+      return;
+    }
+
+    nlohmann::json payload;
+    payload["pane_id"] = pane_id;
+
+    if (!removed && live_manager_)
+    {
+      const auto state = live_manager_->GetState(pane_id);
+      if (state)
+      {
+        payload["state"] = LivePaneStateToJson(*state);
+      }
+      else
+      {
+        removed = true;
+      }
+    }
+
+    if (removed)
+    {
+      payload["removed"] = true;
+    }
+
+    SendUiEvent("live-state-changed", payload.dump());
   }
 
   void MainWindow::OnPopupRequested(const std::string &opener_pane_id,
@@ -773,12 +836,7 @@ namespace aw
     payload["opener_pane_id"] = opener_pane_id;
     payload["disposition"] = disposition;
     payload["user_gesture"] = user_gesture;
-    const std::string detail = payload.dump();
-    // Use a dedicated event name for popup interception
-    const std::string script =
-        "(function(){ window.dispatchEvent(new CustomEvent('popup-open-url', { detail: " +
-        detail + " })); })();";
-    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    SendUiEvent("popup-open-url", payload.dump());
     spdlog::info("OnPopupRequested dispatched to UI url={} opener_pane_id={}", target_url, opener_pane_id);
   }
 
@@ -797,11 +855,7 @@ namespace aw
     payload["opener_pane_id"] = opener_pane_id;
     payload["anchor_text"] = anchor_text;
     payload["source"] = source;
-    const std::string detail = payload.dump();
-    const std::string script =
-        "(function(){ window.dispatchEvent(new CustomEvent('link-click-open-url', { detail: " +
-        detail + " })); })();";
-    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    SendUiEvent("link-click-open-url", payload.dump());
     spdlog::info("OnLinkClickRequested dispatched source={} url={} opener={}",
                  source, target_url, opener_pane_id);
   }
@@ -815,6 +869,10 @@ namespace aw
     }
     auto frame = browser->GetMainFrame();
     if (!frame)
+    {
+      return;
+    }
+    if (!IsHttpOrHttpsUrl(frame->GetURL()))
     {
       return;
     }
@@ -840,8 +898,8 @@ namespace aw
         "let text=(node.textContent||'').trim();"
         "if(text.length>240){text=text.slice(0,240);}"
         "event.preventDefault();"
-        "const payload='pane='+encodeURIComponent(paneId)+'&href='+encodeURIComponent(href)+'&text='+encodeURIComponent(text);"
-        "window.location.href='integritellent-link://click?'+payload;"
+        "if(typeof globalThis.__integritellentReportLinkClick!=='function'){return;}"
+        "globalThis.__integritellentReportLinkClick(JSON.stringify({pane_id:paneId,href,text}));"
         "}, true);"
         "}catch(_err){}"
         "})();";
@@ -899,6 +957,14 @@ namespace aw
         }
       }
 
+      std::vector<store::DesktopNodeRow> nodes;
+      if (!api.ListDesktopNodes(workspace.workspace_id, &nodes, &err))
+      {
+        spdlog::warn("SingleInstance persist: ListDesktopNodes failed: {}",
+                     err.empty() ? "unknown" : err);
+        return;
+      }
+
       nlohmann::json prefs = nlohmann::json::object();
       if (workspace.ui_prefs_json)
       {
@@ -915,53 +981,146 @@ namespace aw
         }
       }
 
-      std::string active_tab_id = prefs.value("active_tab_id", "");
-      if (!active_tab_id.empty())
+      auto logical_tab_id_for = [](const store::DesktopNodeRow &node)
       {
-        const auto tab = api.GetTab(active_tab_id, &err);
-        if (!tab || tab->workspace_id != workspace.workspace_id)
+        if (node.source_tab_id && !node.source_tab_id->empty())
         {
-          active_tab_id.clear();
+          return *node.source_tab_id;
+        }
+        return node.node_id;
+      };
+
+      auto node_order = [](const store::DesktopNodeRow &a, const store::DesktopNodeRow &b)
+      {
+        if (a.is_focused != b.is_focused)
+        {
+          return a.is_focused && !b.is_focused;
+        }
+        if (a.state != b.state)
+        {
+          return a.state == "open" && b.state != "open";
+        }
+        if (a.z_index != b.z_index)
+        {
+          return a.z_index > b.z_index;
+        }
+        return a.updated_at_ms > b.updated_at_ms;
+      };
+
+      const std::string preferred_tab_id = prefs.value("active_tab_id", "");
+      std::sort(nodes.begin(), nodes.end(), node_order);
+
+      store::DesktopNodeRow *target_node = nullptr;
+      for (auto &node : nodes)
+      {
+        if (node.node_type != "pane" || node.state != "open")
+        {
+          continue;
+        }
+        if (!preferred_tab_id.empty() && logical_tab_id_for(node) == preferred_tab_id)
+        {
+          target_node = &node;
+          break;
+        }
+      }
+      if (!target_node)
+      {
+        for (auto &node : nodes)
+        {
+          if (node.node_type != "pane" || node.state != "open")
+          {
+            continue;
+          }
+          target_node = &node;
+          break;
         }
       }
 
-      if (active_tab_id.empty())
+      std::string active_tab_id = preferred_tab_id;
+      std::string target_node_id;
+      if (target_node)
       {
-        std::vector<store::TabRow> tabs;
-        if (api.ListTabs(workspace.workspace_id, &tabs, &err) && !tabs.empty())
+        target_node->url = url;
+        if (!target_node->title || target_node->title->empty())
         {
-          active_tab_id = tabs.front().tab_id;
+          target_node->title = "New tab";
         }
-      }
-
-      if (active_tab_id.empty())
-      {
-        store::TabRow tab;
-        if (!api.CreateTab(workspace.workspace_id, "New tab", url, "#94a3b8",
-                           "unloaded", std::nullopt, std::nullopt, &tab, &err))
+        if (!target_node->color || target_node->color->empty())
         {
-          spdlog::warn("SingleInstance persist: CreateTab failed: {}",
+          target_node->color = "#94a3b8";
+        }
+        if (!target_node->resume_state || target_node->resume_state->empty())
+        {
+          target_node->resume_state = "unloaded";
+        }
+        target_node->state = "open";
+        target_node->is_focused = true;
+        target_node->updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(*target_node, &err))
+        {
+          spdlog::warn("SingleInstance persist: UpsertDesktopNodeRow failed: {}",
                        err.empty() ? "unknown" : err);
           return;
         }
-        active_tab_id = tab.tab_id;
+        target_node_id = target_node->node_id;
+        active_tab_id = logical_tab_id_for(*target_node);
       }
       else
       {
-        auto tab = api.GetTab(active_tab_id, &err);
-        if (tab)
+        std::optional<std::string> source_tab_id;
+        if (!active_tab_id.empty())
         {
-          tab->url_last = url;
-          if (tab->title_last.empty())
+          source_tab_id = active_tab_id;
+        }
+        else
+        {
+          for (const auto &node : nodes)
           {
-            tab->title_last = "New tab";
-          }
-          if (!api.UpsertTabRow(*tab, &err))
-          {
-            spdlog::warn("SingleInstance persist: UpsertTabRow failed: {}",
-                         err.empty() ? "unknown" : err);
+            if (node.node_type != "pane")
+            {
+              continue;
+            }
+            active_tab_id = logical_tab_id_for(node);
+            source_tab_id = active_tab_id;
+            break;
           }
         }
+
+        store::DesktopNodeRow created;
+        if (!api.CreateDesktopNode(workspace.workspace_id,
+                                   "pane",
+                                   "open",
+                                   std::optional<std::string>("New tab"),
+                                   std::optional<std::string>(url),
+                                   std::nullopt,
+                                   std::optional<std::string>("#94a3b8"),
+                                   false,
+                                   std::optional<std::string>("unloaded"),
+                                   std::nullopt,
+                                   std::nullopt,
+                                   std::nullopt,
+                                   40.0,
+                                   40.0,
+                                   420.0,
+                                   280.0,
+                                   std::nullopt,
+                                   true,
+                                   source_tab_id,
+                                   &created,
+                                   &err))
+        {
+          spdlog::warn("SingleInstance persist: CreateDesktopNode failed: {}",
+                       err.empty() ? "unknown" : err);
+          return;
+        }
+        target_node_id = created.node_id;
+        active_tab_id = logical_tab_id_for(created);
+      }
+
+      if (!api.FocusDesktopNode(workspace.workspace_id, target_node_id, &err))
+      {
+        spdlog::warn("SingleInstance persist: FocusDesktopNode failed: {}",
+                     err.empty() ? "unknown" : err);
       }
 
       prefs["active_tab_id"] = active_tab_id;
@@ -972,41 +1131,6 @@ namespace aw
       {
         spdlog::warn("SingleInstance persist: UpsertWorkspace failed: {}",
                      err.empty() ? "unknown" : err);
-      }
-
-      std::vector<store::PaneRow> panes;
-      std::string pane_id;
-      if (api.ListPanes(workspace.workspace_id, &panes, &err))
-      {
-        for (const auto &pane : panes)
-        {
-          if (pane.tab_id == active_tab_id)
-          {
-            pane_id = pane.pane_id;
-            break;
-          }
-        }
-      }
-      if (pane_id.empty())
-      {
-        store::PaneRow pane;
-        if (api.CreatePane(workspace.workspace_id, active_tab_id, 40, 40, 420, 280,
-                           std::nullopt, true, &pane, &err))
-        {
-          pane_id = pane.pane_id;
-        }
-        else
-        {
-          spdlog::warn("SingleInstance persist: CreatePane failed: {}",
-                       err.empty() ? "unknown" : err);
-        }
-      }
-      else
-      {
-        if (!api.FocusPane(workspace.workspace_id, pane_id, &err) && !err.empty())
-        {
-          spdlog::warn("SingleInstance persist: FocusPane failed: {}", err);
-        }
       } });
     spdlog::info("SingleInstance persisted open-url url={}", url);
   }
@@ -1023,7 +1147,7 @@ namespace aw
 
   bool MainWindow::TryStartExitCache()
   {
-    if (closing_ || exit_cache_pending_)
+    if (close_state_ != CloseState::kRunning || exit_cache_pending_)
     {
       return false;
     }
@@ -1056,10 +1180,7 @@ namespace aw
     }
     exit_cache_pending_ = true;
     const auto tab_id = state->tab_id;
-    const std::string script =
-        "window.dispatchEvent(new CustomEvent('app-exit-cache', { detail: { tab_id: '" +
-        tab_id + "', pane_id: '" + pane_id + "' } }));";
-    ui_browser_->GetMainFrame()->ExecuteJavaScript(script, "app://ui/index.html", 0);
+    SendUiEvent("app-exit-cache", nlohmann::json{{"tab_id", tab_id}, {"pane_id", pane_id}}.dump());
     spdlog::info("Exit cache requested tab_id={}", tab_id);
 
     PostDelayedToUi(30000, [this]()
@@ -1069,7 +1190,7 @@ namespace aw
       }
       spdlog::warn("Exit cache timed out, closing window");
       exit_cache_pending_ = false;
-      CloseBrowsers(); });
+      RequestAppClose(); });
     return true;
   }
 
@@ -1119,32 +1240,97 @@ namespace aw
     }
   }
 
-  void MainWindow::CloseBrowsers()
+  void MainWindow::RequestAppClose()
   {
-    if (closing_)
+    if (!IsUiThread())
+    {
+      CefPostTask(TID_UI, new LambdaTask([this]()
+                                         { RequestAppClose(); }));
+      return;
+    }
+
+    if (close_state_ == CloseState::kHostWindowClosing ||
+        close_state_ == CloseState::kHostWindowDestroyed ||
+        close_state_ == CloseState::kMessageLoopQuit)
     {
       return;
     }
+
     exit_cache_pending_ = false;
-    closing_ = true;
 
-    if (live_manager_)
+    if (close_state_ == CloseState::kRunning)
     {
-      live_manager_->DetachAll();
-    }
-    live_handlers_.clear();
-    live_browser_id_to_pane_.clear();
-    live_active_browser_id_by_pane_.clear();
-
-    if (ui_browser_)
-    {
-      ui_browser_->GetHost()->CloseBrowser(false);
+      close_state_ = CloseState::kWaitingForBrowserClose;
+      RequestAllBrowsersClose();
     }
 
     if (!ui_browser_)
     {
-      DestroyWindow(hwnd_);
+      FinalizeHostWindowClose();
+      return;
     }
+
+    auto host = ui_browser_->GetHost();
+    if (!host)
+    {
+      FinalizeHostWindowClose();
+      return;
+    }
+
+    if (host->TryCloseBrowser())
+    {
+      FinalizeHostWindowClose();
+    }
+  }
+
+  void MainWindow::RequestAllBrowsersClose()
+  {
+    if (live_manager_)
+    {
+      live_manager_->DetachAll();
+    }
+  }
+
+  void MainWindow::FinalizeHostWindowClose()
+  {
+    if (close_state_ == CloseState::kHostWindowClosing ||
+        close_state_ == CloseState::kHostWindowDestroyed ||
+        close_state_ == CloseState::kMessageLoopQuit)
+    {
+      return;
+    }
+
+    if (!hwnd_)
+    {
+      host_window_destroyed_ = true;
+      close_state_ = CloseState::kHostWindowDestroyed;
+      MaybeQuitMessageLoop();
+      return;
+    }
+
+    close_state_ = CloseState::kHostWindowClosing;
+    DestroyWindow(hwnd_);
+  }
+
+  void MainWindow::MaybeQuitMessageLoop()
+  {
+    if (close_state_ == CloseState::kMessageLoopQuit)
+    {
+      return;
+    }
+
+    if (!host_window_destroyed_)
+    {
+      return;
+    }
+
+    if (!browser_entries_.empty())
+    {
+      return;
+    }
+
+    close_state_ = CloseState::kMessageLoopQuit;
+    CefQuitMessageLoop();
   }
 
 } // namespace aw
