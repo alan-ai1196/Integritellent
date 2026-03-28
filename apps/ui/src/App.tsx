@@ -189,6 +189,7 @@ import {
   type ShareExportResponse,
   useShareTemplatesState,
 } from "./lib/shareTemplatesState";
+import { useWorkbenchWorkspaceActions } from "./lib/useWorkbenchWorkspaceActions";
 import { useEnvironmentBindingsState } from "./lib/useEnvironmentBindingsState";
 import { useWorkspaceSectionState } from "./lib/workspaceSectionState";
 import {
@@ -2166,6 +2167,43 @@ export function App() {
     return null;
   }
 
+  const resetForWorkspaceSwitch = React.useCallback(
+    (workspaceId: string) => {
+      setActiveWorkspaceId(workspaceId);
+      setActiveTabId("");
+      setWorkbenchTabs([]);
+      setWorkbenchPanes([]);
+      setDesktopNodes([]);
+      setDesktopEdges([]);
+      setPanePreviewModes({});
+      setPaneAutoLiveDisabled({});
+      setPaneIconMenu(null);
+      setOfflineCacheState(null);
+    },
+    [setDesktopEdges, setDesktopNodes, setPaneAutoLiveDisabled]
+  );
+
+  const {
+    createWorkspace,
+    renameWorkspace,
+    copyWorkspace,
+    deleteWorkspace,
+    setDefaultWorkspace,
+    switchWorkspace,
+  } = useWorkbenchWorkspaceActions({
+    activeWorkspaceId,
+    workspaces,
+    workspaceCreating,
+    liveStatesCount: Object.keys(liveStates).length,
+    setWorkspaces,
+    setWorkspaceCreating,
+    setWorkspaceActionError,
+    loadWorkbenchState,
+    maybeCacheLiveTab,
+    detachAllLive,
+    resetForWorkspaceSwitch,
+  });
+
   async function attachLive(pane: WorkbenchPane, opts?: { url?: string; silent?: boolean }) {
     if (!pane?.pane_id || !pane?.tab_id) return;
     if (closingPanesRef.current.has(pane.pane_id)) return;
@@ -2309,117 +2347,6 @@ export function App() {
       url: route.normalized,
       loading: true,
     } as LivePaneState);
-  }
-
-  async function createWorkspace() {
-    console.log("ui:create-workspace:click");
-    if (workspaceCreating) {
-      console.log("ui:create-workspace:already-creating");
-      return;
-    }
-    setWorkspaceCreating(true);
-    setWorkspaceActionError("");
-    try {
-      // Auto-generate workspace name
-      const existingCount = workspaces.length;
-      const autoName = existingCount === 0 ? "My Workspace" : `Workspace ${existingCount + 1}`;
-      console.log("ui:create-workspace:calling-ipc name=", autoName);
-      const resp = await createWorkspaceCommand<{ workspace: WorkbenchWorkspace }>(
-        {
-          name: autoName,
-          set_default: workspaces.length === 0
-        },
-        { timeoutMs: 15000 }
-      );
-      console.log("ui:create-workspace:ipc-success workspace_id=", resp.workspace?.workspace_id);
-      const workspace = resp.workspace;
-      setWorkspaces((prev) => [...prev, workspace]);
-      await switchWorkspace(workspace.workspace_id);
-      console.log("ui:create-workspace:switched");
-    } catch (e) {
-      const errMsg = (e as Error).message || "Failed to create workspace";
-      console.error("ui:create-workspace:error", errMsg);
-      setWorkspaceActionError(errMsg);
-    } finally {
-      setWorkspaceCreating(false);
-    }
-  }
-
-  async function renameWorkspace(workspace: WorkbenchWorkspace) {
-    const name = window.prompt("Rename workspace", workspace.name);
-    if (name === null) return;
-    setWorkspaceActionError("");
-    try {
-      const resp = await updateWorkspaceCommand<{ workspace: WorkbenchWorkspace }>({
-        workspace_id: workspace.workspace_id,
-        name: name.trim() || workspace.name
-      });
-      setWorkspaces((prev) =>
-        prev.map((row) => (row.workspace_id === workspace.workspace_id ? resp.workspace : row))
-      );
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function copyWorkspace(workspace: WorkbenchWorkspace) {
-    const name = window.prompt("Copy workspace as", `Copy of ${workspace.name}`);
-    if (name === null) return;
-    setWorkspaceActionError("");
-    try {
-      await copyWorkspaceCommand(workspace.workspace_id, name.trim());
-      await loadWorkbenchState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function deleteWorkspace(workspace: WorkbenchWorkspace) {
-    if (!window.confirm(`Delete workspace "${workspace.name}"?`)) return;
-    setWorkspaceActionError("");
-    try {
-      await deleteWorkspaceCommand(workspace.workspace_id);
-      await loadWorkbenchState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function setDefaultWorkspace(workspaceId: string) {
-    if (!workspaceId) return;
-    setWorkspaceActionError("");
-    try {
-      await setDefaultWorkspaceCommand(workspaceId);
-      await loadWorkbenchState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function switchWorkspace(workspaceId: string) {
-    if (!workspaceId || workspaceId === activeWorkspaceId) return;
-    setWorkspaceActionError("");
-    if (Object.keys(liveStates).length) {
-      await maybeCacheLiveTab("workspace_switch");
-      await detachAllLive({ skipCache: true });
-    }
-    setActiveWorkspaceId(workspaceId);
-    setActiveTabId("");
-    setWorkbenchTabs([]);
-    setWorkbenchPanes([]);
-    setDesktopNodes([]);
-    setDesktopEdges([]);
-    setPanePreviewModes({});
-    setPaneAutoLiveDisabled({});
-    setPaneIconMenu(null);
-    setOfflineCacheState(null);
-    try {
-      await switchWorkspaceCommand(workspaceId);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    } finally {
-      await loadWorkbenchState();
-    }
   }
 
   function isPaneQuickResumeEnabled(pane: WorkbenchPane): boolean {
