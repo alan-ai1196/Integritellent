@@ -108,6 +108,7 @@ The priority order is now:
 - current landing:
   - `.github/workflows/core-headless.yml` now runs the default no-CEF lane
   - `.github/workflows/e2e.yml` is now a conditional CEF lane
+  - optional CEF targets now link more shared core/support libraries instead of recompiling as much duplicated code
 
 ## Existing Refactor Work That Remains Valid
 

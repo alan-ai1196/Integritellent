@@ -146,8 +146,6 @@ file(GLOB INTEGRI_UTIL_SOURCES CONFIGURE_DEPENDS
 list(REMOVE_ITEM INTEGRI_UTIL_SOURCES
   "${AW_ROOT_DIR}/src/util/build_info.cc"
   "${AW_ROOT_DIR}/src/util/build_info.h"
-  "${AW_ROOT_DIR}/src/util/app_paths.cc"
-  "${AW_ROOT_DIR}/src/util/app_paths.h"
 )
 file(GLOB INTEGRI_STORAGE_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/src/store/*.cc"
@@ -223,6 +221,33 @@ add_library(integri_live_shell STATIC ${INTEGRI_LIVE_SHELL_SOURCES})
 aw_apply_common_includes(integri_live_shell)
 target_link_libraries(integri_live_shell PUBLIC integri_shell_api nlohmann_json::nlohmann_json spdlog::spdlog)
 
+set(INTEGRI_APP_SUPPORT_SOURCES
+  "${AW_ROOT_DIR}/src/app/operation_manager.cc"
+  "${AW_ROOT_DIR}/src/app/operation_manager.h"
+)
+add_library(integri_app_support STATIC ${INTEGRI_APP_SUPPORT_SOURCES})
+aw_apply_common_includes(integri_app_support)
+target_link_libraries(integri_app_support PUBLIC nlohmann_json::nlohmann_json)
+
+set(INTEGRI_BRIDGE_CORE_SOURCES
+  "${AW_ROOT_DIR}/src/bridge/actions.cc"
+  "${AW_ROOT_DIR}/src/bridge/actions.h"
+  "${AW_ROOT_DIR}/src/bridge/interactables.cc"
+  "${AW_ROOT_DIR}/src/bridge/interactables.h"
+  "${AW_ROOT_DIR}/src/bridge/risk_policy.cc"
+  "${AW_ROOT_DIR}/src/bridge/risk_policy.h"
+  "${AW_ROOT_DIR}/src/bridge/snapshot.cc"
+  "${AW_ROOT_DIR}/src/bridge/snapshot.h"
+)
+add_library(integri_bridge_core STATIC ${INTEGRI_BRIDGE_CORE_SOURCES})
+aw_apply_common_includes(integri_bridge_core)
+target_link_libraries(integri_bridge_core
+  PUBLIC
+    integri_shell_api
+    integri_util
+    nlohmann_json::nlohmann_json
+)
+
 if (AW_BUILD_HEADLESS_SHELL)
   add_library(integri_headless_shell STATIC ${INTEGRI_HEADLESS_SHELL_SOURCES})
   aw_apply_common_includes(integri_headless_shell)
@@ -297,44 +322,37 @@ endif()
 # CEF Targets
 # =========================
 if (AW_BUILD_CEF_SHELL AND AW_CEF_AVAILABLE)
+add_library(integri_cef_adapters STATIC
+  shells/cef-shell/cef_browser_surface.cc
+  shells/cef-shell/cef_browser_surface.h
+  shells/cef-shell/cef_json.cc
+  shells/cef-shell/cef_json.h
+  src/bridge/devtools_client.cc
+  src/bridge/devtools_client.h
+)
+aw_apply_common_includes(integri_cef_adapters)
+target_include_directories(integri_cef_adapters SYSTEM PRIVATE "${AW_CEF_ROOT}")
+target_compile_definitions(integri_cef_adapters PRIVATE
+  UNICODE
+  _UNICODE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+)
+target_compile_options(integri_cef_adapters PRIVATE
+  $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
+)
+target_link_libraries(integri_cef_adapters
+  PUBLIC
+    integri_shell_api
+    integri_util
+    nlohmann_json::nlohmann_json
+    spdlog::spdlog
+)
+
 add_executable(Integritellent WIN32
-  engine/contracts/action_envelope.cc
-  engine/contracts/action_envelope.h
-  engine/contracts/capability/builtin_capability_metadata.cc
-  engine/contracts/capability/builtin_capability_metadata.h
-  engine/contracts/discovery_report.cc
-  engine/contracts/discovery_report.h
-  engine/contracts/envelope.cc
-  engine/contracts/envelope.h
-  engine/contracts/capability_descriptor.cc
-  engine/contracts/capability_descriptor.h
-  engine/contracts/command_descriptor.cc
-  engine/contracts/command_descriptor.h
-  engine/contracts/context_action_descriptor.cc
-  engine/contracts/context_action_descriptor.h
-  engine/contracts/plugin_manifest.cc
-  engine/contracts/plugin_manifest.h
-  engine/contracts/settings_descriptor.cc
-  engine/contracts/settings_descriptor.h
-  engine/policy/policy_decision.cc
-  engine/policy/policy_decision.h
-  engine/policy/policy_subject_descriptor.cc
-  engine/policy/policy_subject_descriptor.h
-  engine/runtime/capability_registry.cc
-  engine/runtime/capability_registry.h
-  engine/runtime/command_registry.cc
-  engine/runtime/command_registry.h
-  engine/runtime/context_action_registry.cc
-  engine/runtime/context_action_registry.h
-  engine/runtime/settings_registry.cc
-  engine/runtime/settings_registry.h
   src/app/main.cc
   src/app/offline_cache_manager.cc
   src/app/offline_cache_manager.h
-  src/app/operation_manager.cc
-  src/app/operation_manager.h
-  src/app/live_browser_manager.cc
-  src/app/live_browser_manager.h
   src/app/win/main_window.cc
   src/app/win/main_window.h
   src/app/win/layout.cc
@@ -407,114 +425,19 @@ add_executable(Integritellent WIN32
   src/app/cef/ipc_settings_plugin_storage_handler.h
   src/app/cef/scheme_handler.cc
   src/app/cef/ipc_router.cc
-  shells/cef-shell/cef_browser_surface.cc
-  shells/cef-shell/cef_browser_surface.h
-  shells/cef-shell/cef_json.cc
-  shells/cef-shell/cef_json.h
-  src/bridge/devtools_client.cc
-  src/bridge/devtools_client.h
-  src/bridge/snapshot.cc
-  src/bridge/snapshot.h
-  src/bridge/interactables.cc
-  src/bridge/interactables.h
-  src/bridge/actions.cc
-  src/bridge/actions.h
-  src/bridge/risk_policy.cc
-  src/bridge/risk_policy.h
-  src/integrations/log_indexer.cc
-  src/integrations/log_indexer.h
-  src/integrations/log_indexer_service.cc
-  src/integrations/log_indexer_service.h
   src/integrations/snapshotter.cc
   src/integrations/snapshotter.h
   src/integrations/support_bundle.cc
   src/integrations/support_bundle.h
-  src/integrations/storage_governance.cc
-  src/integrations/storage_governance.h
-  src/integrations/agent_runtime.cc
-  src/integrations/agent_runtime.h
-  src/integrations/collab_runtime.cc
-  src/integrations/collab_runtime.h
-  src/integrations/collab_command_service.cc
-  src/integrations/collab_command_service.h
-  src/integrations/collab_query_service.cc
-  src/integrations/collab_query_service.h
-  src/integrations/collab_session_registry.cc
-  src/integrations/collab_session_registry.h
-  src/integrations/ui_settings_schema.cc
-  src/integrations/ui_settings_schema.h
-  src/integrations/plugin_runtime.cc
-  src/integrations/plugin_runtime.h
   src/integrations/template_share.cc
   src/integrations/template_share.h
-  src/integrations/snapshot_payload.cc
-  src/integrations/snapshot_payload.h
-  src/integrations/workspace_snapshot.cc
-  src/integrations/workspace_snapshot.h
-  src/audit/action_log.cc
-  src/audit/action_log.h
-  src/util/app_paths.cc
-  src/util/app_paths.h
-  src/util/fs.cc
-  src/util/fs.h
-  src/util/runtime_paths.cc
-  src/util/runtime_paths.h
   src/util/build_info.cc
   src/util/build_info.h
-  src/util/json.cc
-  src/util/json.h
-  src/util/json_canon.cc
-  src/util/json_canon.h
-  src/util/hash.cc
-  src/util/hash.h
-  src/store/store_db.cc
-  src/store/store_db.h
-  src/store/store_api.cc
-  src/store/store_api.h
-  src/store/dtos.h
-  src/store/store_seed.cc
-  src/store/store_seed.h
-  src/store/store_worker.cc
-  src/store/store_worker.h
 )
 
 add_executable(IntegritellentRunner
-  engine/contracts/action_envelope.cc
-  engine/contracts/action_envelope.h
-  engine/contracts/capability/builtin_capability_metadata.cc
-  engine/contracts/capability/builtin_capability_metadata.h
-  engine/contracts/discovery_report.cc
-  engine/contracts/discovery_report.h
-  engine/contracts/envelope.cc
-  engine/contracts/envelope.h
-  engine/contracts/capability_descriptor.cc
-  engine/contracts/capability_descriptor.h
-  engine/contracts/command_descriptor.cc
-  engine/contracts/command_descriptor.h
-  engine/contracts/context_action_descriptor.cc
-  engine/contracts/context_action_descriptor.h
-  engine/contracts/plugin_manifest.cc
-  engine/contracts/plugin_manifest.h
-  engine/contracts/settings_descriptor.cc
-  engine/contracts/settings_descriptor.h
-  engine/policy/policy_decision.cc
-  engine/policy/policy_decision.h
-  engine/policy/policy_subject_descriptor.cc
-  engine/policy/policy_subject_descriptor.h
-  engine/runtime/capability_registry.cc
-  engine/runtime/capability_registry.h
-  engine/runtime/command_registry.cc
-  engine/runtime/command_registry.h
-  engine/runtime/context_action_registry.cc
-  engine/runtime/context_action_registry.h
-  engine/runtime/settings_registry.cc
-  engine/runtime/settings_registry.h
   src/runner/main.cc
   src/app/cef/scheme_handler.cc
-  src/app/operation_manager.cc
-  src/app/operation_manager.h
-  src/app/live_browser_manager.cc
-  src/app/live_browser_manager.h
   src/app/cef/agent_state_query.cc
   src/app/cef/agent_state_query.h
   src/app/cef/agent_action_command.cc
@@ -564,71 +487,12 @@ add_executable(IntegritellentRunner
   src/app/cef/ipc_handler_support.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
-  shells/cef-shell/cef_browser_surface.cc
-  shells/cef-shell/cef_browser_surface.h
-  shells/cef-shell/cef_json.cc
-  shells/cef-shell/cef_json.h
-  src/bridge/devtools_client.cc
-  src/bridge/devtools_client.h
-  src/bridge/snapshot.cc
-  src/bridge/snapshot.h
-  src/bridge/interactables.cc
-  src/bridge/interactables.h
-  src/bridge/risk_policy.cc
-  src/bridge/risk_policy.h
-  src/integrations/log_indexer.cc
-  src/integrations/log_indexer.h
-  src/integrations/log_indexer_service.cc
-  src/integrations/log_indexer_service.h
   src/integrations/snapshotter.cc
   src/integrations/snapshotter.h
-  src/integrations/snapshot_payload.cc
-  src/integrations/snapshot_payload.h
-  src/integrations/storage_governance.cc
-  src/integrations/storage_governance.h
-  src/integrations/agent_runtime.cc
-  src/integrations/agent_runtime.h
-  src/integrations/collab_runtime.cc
-  src/integrations/collab_runtime.h
-  src/integrations/collab_command_service.cc
-  src/integrations/collab_command_service.h
-  src/integrations/collab_query_service.cc
-  src/integrations/collab_query_service.h
-  src/integrations/collab_session_registry.cc
-  src/integrations/collab_session_registry.h
-  src/integrations/ui_settings_schema.cc
-  src/integrations/ui_settings_schema.h
-  src/integrations/plugin_runtime.cc
-  src/integrations/plugin_runtime.h
   src/integrations/template_share.cc
   src/integrations/template_share.h
-  src/integrations/workspace_snapshot.cc
-  src/integrations/workspace_snapshot.h
-  src/audit/action_log.cc
-  src/audit/action_log.h
-  src/util/app_paths.cc
-  src/util/app_paths.h
-  src/util/fs.cc
-  src/util/fs.h
-  src/util/runtime_paths.cc
-  src/util/runtime_paths.h
   src/util/build_info.cc
   src/util/build_info.h
-  src/util/json.cc
-  src/util/json.h
-  src/util/json_canon.cc
-  src/util/json_canon.h
-  src/util/hash.cc
-  src/util/hash.h
-  src/store/store_db.cc
-  src/store/store_db.h
-  src/store/store_api.cc
-  src/store/store_api.h
-  src/store/dtos.h
-  src/store/store_seed.cc
-  src/store/store_seed.h
-  src/store/store_worker.cc
-  src/store/store_worker.h
 )
 
 # =========================
@@ -679,6 +543,16 @@ target_compile_definitions(IntegritellentRunner PRIVATE
 # Link libraries
 # =========================
 target_link_libraries(Integritellent PRIVATE
+  integri_contracts
+  integri_policy
+  integri_runtime
+  integri_util
+  integri_storage
+  integri_core_integrations
+  integri_live_shell
+  integri_app_support
+  integri_bridge_core
+  integri_cef_adapters
   libcef_dll_wrapper
   libcef_lib
   ${CEF_STANDARD_LIBS}
@@ -692,6 +566,16 @@ target_link_libraries(Integritellent PRIVATE
 )
 
 target_link_libraries(IntegritellentRunner PRIVATE
+  integri_contracts
+  integri_policy
+  integri_runtime
+  integri_util
+  integri_storage
+  integri_core_integrations
+  integri_live_shell
+  integri_app_support
+  integri_bridge_core
+  integri_cef_adapters
   libcef_dll_wrapper
   libcef_lib
   ${CEF_STANDARD_LIBS}

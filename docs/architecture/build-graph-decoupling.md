@@ -103,6 +103,7 @@ The repository now has a real core/headless path:
 - `IntegritellentRunnerCore`
 
 The optional CEF lane still carries a large shell-specific source aggregation and remains the next cleanup target.
+It now links more of the shared `integri_*` libraries instead of recompiling as much core/support code directly.
 It no longer needs to carry headless shell sources or the old headless selfcheck entrypoint.
 
 The shared-header situation is better than before:
@@ -264,13 +265,7 @@ CI must still split into two main lines:
 The most immediate technical hotspots are now:
 
 - `CMakeLists.txt`
-  - unconditional CEF discovery
-  - unconditional CEF wrapper target inclusion
-  - monolithic source lists
-- `cmake/FindCEF.cmake`
-  - unconditional failure when CEF is absent
-- `scripts/configure.ps1`
-  - unconditional CEF presence check
+  - optional CEF lane still carries a large shell-specific source list even though it now links shared core/support libraries
 - `.github/workflows/e2e.yml`
   - still carries the older large CEF integration lane
 - `src/app/win/main_window.h`

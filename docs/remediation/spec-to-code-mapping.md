@@ -30,6 +30,19 @@ The repository now has a real default no-CEF lane:
 - `./scripts/build.ps1 -BuildDir out/build-core -Config Release`
 - `IntegritellentRunnerCore`
 
+The optional CEF lane now also links more shared support instead of recompiling all of it:
+
+- `integri_contracts`
+- `integri_policy`
+- `integri_runtime`
+- `integri_util`
+- `integri_storage`
+- `integri_core_integrations`
+- `integri_live_shell`
+- `integri_app_support`
+- `integri_bridge_core`
+- `integri_cef_adapters`
+
 Migrated selfchecks on that lane:
 
 - `--headless-shell-selfcheck`
@@ -43,7 +56,7 @@ Migrated selfchecks on that lane:
 
 | Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
-| Optional CEF lane still owns a large shell-specific source aggregation | `CMakeLists.txt` | The default path is fixed, but the optional CEF lane still needs cleaner support-library boundaries | Continue decomposing optional CEF targets around the new core libs |
+| Optional CEF lane still owns a large shell-specific source aggregation | `CMakeLists.txt` | The default path is fixed, and the optional CEF lane now links more shared libs, but it still needs cleaner shell-only boundaries | Continue decomposing optional CEF targets around the new core libs |
 | `MainWindow` still lives in the old shell location | `src/app/win/main_window.h`, `src/app/win/main_window.cc` | The header is shell-specific and still sits outside the final shell target layout | Keep shrinking/moving Win32+CEF host ownership into shell-only target structure |
 | `DevToolsClient` still exists as a CEF implementation header | `src/bridge/devtools_client.h` | It no longer leaks through shared seams, but it is still not in the final shell-owned location | Continue consolidating CEF implementation headers under shell-only ownership |
 
