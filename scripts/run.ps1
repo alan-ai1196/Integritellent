@@ -1,5 +1,5 @@
 param(
-  [string]$BuildDir = "out/build",
+  [string]$BuildDir = "out/build-cef",
   [ValidateSet("Debug", "Release", "RelWithDebInfo", "MinSizeRel")]
   [string]$Config = "Debug",
   [string]$Url = "https://example.com"
@@ -14,7 +14,9 @@ function Resolve-RepoRoot {
 
 $root = Resolve-RepoRoot
 $exe = Join-Path $root "$BuildDir\\bin\\$Config\\Integritellent.exe"
-if (-not (Test-Path $exe)) { throw "Executable not found: $exe (run build.ps1 first)" }
+if (-not (Test-Path $exe)) {
+  throw "Executable not found: $exe (configure with -BuildCefShell and build that shell lane first)"
+}
 
 $exeDir = Split-Path -Parent $exe
 Push-Location $exeDir

@@ -9,9 +9,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  windows-core-headless:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  matrix-core-headless:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            shell: pwsh
+            runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore.exe
+            configure_cmd: "$env:VCPKG_ROOT='${{ github.workspace }}\\vcpkg'; ./scripts/configure.ps1 -BuildDir out/build-core -Config Release"
+            build_cmd: "./scripts/build.ps1 -BuildDir out/build-core -Config Release"
+          - os: ubuntu-latest
+            shell: bash
+            runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore
+            configure_cmd: "export VCPKG_ROOT='${{ github.workspace }}/vcpkg'; bash ./scripts/configure.sh --build-dir out/build-core --config Release"
+            build_cmd: "bash ./scripts/build.sh --build-dir out/build-core --config Release"
+          - os: macos-latest
+            shell: bash
+            runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore
+            configure_cmd: "export VCPKG_ROOT='${{ github.workspace }}/vcpkg'; bash ./scripts/configure.sh --build-dir out/build-core --config Release"
+            build_cmd: "bash ./scripts/build.sh --build-dir out/build-core --config Release"
 
     steps:
       - name: Checkout
@@ -30,13 +49,13 @@ jobs:
             apps/ui/pnpm-lock.yaml
 
       - name: Build UI
-        shell: pwsh
+        shell: ${{ matrix.shell }}
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
 
       - name: Run UI native bridge tests
-        shell: pwsh
+        shell: ${{ matrix.shell }}
         run: |
           pnpm -C apps/ui test:native-bridge
 
@@ -45,18 +64,15 @@ jobs:
         with:
           vcpkgJsonGlob: "vcpkg.json"
           runVcpkgInstall: true
-          vcpkgDirectory: "${{ github.workspace }}\\vcpkg"
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
 
       - name: Configure core/headless
-        shell: pwsh
-        run: |
-          $env:VCPKG_ROOT = "${{ github.workspace }}\\vcpkg"
-          ./scripts/configure.ps1 -BuildDir out/build-core
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.configure_cmd }}
 
       - name: Build core/headless
-        shell: pwsh
-        run: |
-          ./scripts/build.ps1 -BuildDir out/build-core -Config Release
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.build_cmd }}
 
       - name: Enforce no legacy IPC symbols
         shell: pwsh
@@ -79,40 +95,34 @@ jobs:
           ./scripts/check_no_legacy_api.ps1 -EnforceBuildGraphConsistency
 
       - name: Run headless shell selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --headless-shell-selfcheck --out-dir="out/core-selfchecks/headless"
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.runner_bin }} --headless-shell-selfcheck --out-dir=out/core-selfchecks/headless
 
       - name: Run plugin selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --plugin-selfcheck --out-dir="out/core-selfchecks/plugin"
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.runner_bin }} --plugin-selfcheck --out-dir=out/core-selfchecks/plugin
 
       - name: Run capability registry selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --capability-registry-selfcheck --out-dir="out/core-selfchecks/capability"
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.runner_bin }} --capability-registry-selfcheck --out-dir=out/core-selfchecks/capability
 
       - name: Run policy decision selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --policy-decision-selfcheck --out-dir="out/core-selfchecks/policy"
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.runner_bin }} --policy-decision-selfcheck --out-dir=out/core-selfchecks/policy
 
       - name: Run storage GC selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --storage-gc-selfcheck --out-dir="out/core-selfchecks/storage_gc"
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.runner_bin }} --storage-gc-selfcheck --out-dir=out/core-selfchecks/storage_gc
 
       - name: Run env isolation selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfcheck --out-dir="out/core-selfchecks/env_isolation"
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.runner_bin }} --env-isolation-selfcheck --out-dir=out/core-selfchecks/env_isolation
 
       - name: Upload engine CEF leak inventory
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: integritellent-engine-cef-leak-inventory
+          name: integritellent-engine-cef-leak-inventory-${{ matrix.os }}
           if-no-files-found: warn
           path: |
             out/engine_cef_leak_inventory.txt
@@ -121,7 +131,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: integritellent-core-headless-selfchecks
+          name: integritellent-core-headless-selfchecks-${{ matrix.os }}
           if-no-files-found: warn
           path: |
             out/core-selfchecks

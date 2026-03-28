@@ -1,9 +1,8 @@
 #include "util/fs.h"
 
-#include <windows.h>
-
 #include <algorithm>
 #include <cstdlib>
+#include <fstream>
 #include <stdexcept>
 
 #include "util/runtime_paths.h"
@@ -48,16 +47,14 @@ std::optional<std::vector<uint8_t>> ReadFileBytes(const std::filesystem::path& p
     return std::nullopt;
   }
 
-  FILE* fp = nullptr;
-  _wfopen_s(&fp, path.c_str(), L"rb");
-  if (!fp) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in.is_open()) {
     return std::nullopt;
   }
   std::vector<uint8_t> data;
   data.resize(static_cast<size_t>(size));
-  const auto read = fread(data.data(), 1, data.size(), fp);
-  fclose(fp);
-  if (read != data.size()) {
+  in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()));
+  if (!in || static_cast<size_t>(in.gcount()) != data.size()) {
     return std::nullopt;
   }
   return data;
@@ -74,6 +71,7 @@ std::optional<std::filesystem::path> TryCanonicalize(const std::filesystem::path
 
 bool IsPathWithinRoot(const std::filesystem::path& path,
                       const std::filesystem::path& root) {
+#if defined(_WIN32)
   auto normalize = [](const std::filesystem::path& input) {
     std::error_code ec;
     auto value = std::filesystem::weakly_canonical(input, ec);
@@ -116,6 +114,37 @@ bool IsPathWithinRoot(const std::filesystem::path& path,
     }
   }
   return true;
+#else
+  auto normalize = [](const std::filesystem::path& input) {
+    std::error_code ec;
+    auto value = std::filesystem::weakly_canonical(input, ec);
+    if (ec) {
+      ec.clear();
+      value = std::filesystem::absolute(input, ec);
+      if (ec) {
+        value = input;
+      }
+    }
+    value.make_preferred();
+    return value.string();
+  };
+
+  const auto p_str = normalize(path);
+  const auto r_str = normalize(root);
+  if (p_str.size() < r_str.size()) {
+    return false;
+  }
+  if (p_str.compare(0, r_str.size(), r_str) != 0) {
+    return false;
+  }
+  if (p_str.size() > r_str.size()) {
+    const char next = p_str[r_str.size()];
+    if (next != '/' && next != '\\') {
+      return false;
+    }
+  }
+  return true;
+#endif
 }
 
 }  // namespace aw::util

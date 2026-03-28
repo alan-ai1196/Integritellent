@@ -48,7 +48,7 @@ This is enough to validate the shell-api seam and to support future migration of
 
 ## 4. Current Selfcheck
 
-`IntegritellentRunner` now exposes:
+`IntegritellentRunnerCore` now exposes:
 
 - `--headless-shell-selfcheck`
 
@@ -79,11 +79,18 @@ The current headless shell is intentionally minimal.
 It does not yet provide:
 
 - a separate event loop target
-- a dedicated no-CEF runner executable
-- a no-CEF default CI lane
 - a full replacement for CEF request-context/browser-lifecycle integration checks
 
 Those remain future decoupling steps.
+
+What already exists now:
+
+- a dedicated no-CEF runner executable: `IntegritellentRunnerCore`
+- a cross-platform default CI lane: `.github/workflows/core-headless.yml`
+- a Ninja-only shell-off configure/build path driven by:
+  - `scripts/configure.ps1` / `scripts/build.ps1`
+  - `scripts/configure.sh` / `scripts/build.sh`
+  - `CMakePresets.json`
 
 ## 6. Boundary Rule
 

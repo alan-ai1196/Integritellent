@@ -28,6 +28,20 @@ It is defined by a world-kernel-first contract stack:
 The current desktop application is the first official reference shell.
 It is important, but it is not the product truth.
 
+The official default development path is now:
+
+- cross-platform
+- Ninja-only
+- no-shell by default
+- shell lanes opt-in
+
+In concrete repository terms, that means:
+
+- default configure/build uses the `ninja-debug` / `ninja-release` preset family or the matching `scripts/configure.*` + `scripts/build.*` entry points
+- default builds target `out/build-core`
+- default validation runs `IntegritellentRunnerCore`
+- shell-specific lanes such as CEF move to explicit opt-in build directories such as `out/build-cef`
+
 ## 2. Architectural Split
 
 ### 2.1 World Kernel
@@ -75,8 +89,21 @@ In the current repository, the reference shell is primarily:
 - `apps/ui/src/*`
 - `shells/cef-shell/*`
 - `shells/headless-shell/*`
+- `shells/swift-shell/*`
 - `src/app/cef/*`
 - `src/app/win/*`
+
+Current planned shell set is:
+
+- `cef-shell`
+  - current reference shell
+  - explicit opt-in shell lane
+- `headless-shell`
+  - default validation shell
+- `swift-shell`
+  - planned Apple-native shell placeholder
+- `web-shell` / `unity-shell`
+  - future shells, still placeholder-only
 
 ### 2.3 Distro
 
@@ -247,10 +274,10 @@ The following statements are true as of the current repository state:
 - UI helper modules now own most migrated command/query/capability client paths
 - `App.tsx` is materially smaller than the original audit snapshot, but Workbench orchestration is still concentrated there
 - `ipc_capability_handler.cc` is materially smaller than the original audit snapshot, but final dispatch glue still remains there
-- the semantic split is ahead of the build graph: CEF is still a hard configure/build dependency until the decoupling track lands
+- the build graph now has a real no-CEF default lane and an opt-in CEF lane; remaining decoupling work is concentrated in optional shell cleanup
 - `LiveBrowserManager` and generic JSON utilities no longer expose CEF types in their public headers
-- a real headless shell now exists, but it still rides inside the old monolithic targets rather than a standalone core/headless build lane
-- a standalone no-CEF runner now exists (`IntegritellentRunnerCore`), but CI still needs to adopt it as the default validation lane
+- a real headless shell now exists and is linked into the standalone core/headless lane
+- a standalone no-CEF runner now exists (`IntegritellentRunnerCore`) and CI now uses it as the default validation lane via `core-headless.yml`
 
 ## 8. Active Technical Debt
 
@@ -260,8 +287,8 @@ The main shell-side debt is now concentrated in a few places rather than spread 
   - remaining Workbench orchestration cluster
 - `src/app/cef/ipc_capability_handler.cc`
   - remaining dispatch glue and registration shell for extracted services
-- `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1`, `.github/workflows/e2e.yml`
-  - build-graph level CEF hard dependency that still prevents core/headless development without fetched CEF
+- `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/package.ps1`, `.github/workflows/e2e.yml`
+  - optional shell lane cleanup and packaging/release wiring still concentrate CEF-specific ownership
 - `src/app/cef/ipc_workspace_handler.cc`
   - shell projection commands still carry final shell-specific tab/pane controls
 - `src/app/cef/ipc_snapshot_handler.cc`

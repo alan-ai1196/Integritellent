@@ -2,6 +2,7 @@ param(
   [ValidateSet("Debug", "Release", "RelWithDebInfo", "MinSizeRel")]
   [string]$Config = "Release",
   [string]$Version = "",
+  [string]$BuildDir = "out/build-cef",
   [string]$OutDir = "out/packages"
 )
 
@@ -60,16 +61,16 @@ function Ensure-UiBuild {
 }
 
 function Ensure-NativeBuild {
-  param([string]$Root, [string]$ConfigName)
-  $buildRoot = Join-Path $Root "out/build"
+  param([string]$Root, [string]$ConfigName, [string]$BuildDirPath)
+  $buildRoot = Join-Path $Root $BuildDirPath
   if (-not (Test-Path $buildRoot)) {
-    & (Join-Path $Root "scripts/configure.ps1") -BuildDir "out/build"
+    & (Join-Path $Root "scripts/configure.ps1") -BuildDir $BuildDirPath -Config $ConfigName -BuildCefShell
   }
   $binDir = Join-Path $buildRoot "bin/$ConfigName"
   $appExe = Join-Path $binDir "Integritellent.exe"
   $runnerExe = Join-Path $binDir "IntegritellentRunner.exe"
   if ((-not (Test-Path $appExe)) -or (-not (Test-Path $runnerExe))) {
-    & (Join-Path $Root "scripts/build.ps1") -BuildDir "out/build" -Config $ConfigName
+    & (Join-Path $Root "scripts/build.ps1") -BuildDir $BuildDirPath -Config $ConfigName
   }
 }
 
@@ -102,11 +103,12 @@ function Ensure-Templates {
 function Write-BuildInfo {
   param(
     [string]$Root,
+    [string]$BuildDirPath,
     [string]$ConfigName,
     [string]$VersionValue,
     [string]$OutPath
   )
-  $generatedHeader = Join-Path $Root "out/build/generated/src/util/build_info_generated.h"
+  $generatedHeader = Join-Path $Root (Join-Path $BuildDirPath "generated/src/util/build_info_generated.h")
   $headerLines = @()
   if (Test-Path $generatedHeader) {
     $headerLines = Get-Content -Path $generatedHeader
@@ -156,7 +158,7 @@ $absOut = Join-Path $root $OutDir
 New-Item -ItemType Directory -Force -Path $absOut | Out-Null
 
 Ensure-UiBuild -Root $root
-Ensure-NativeBuild -Root $root -ConfigName $Config
+Ensure-NativeBuild -Root $root -ConfigName $Config -BuildDirPath $BuildDir
 Ensure-Templates -Root $root
 
 $stageName = "Integritellent-v$Version-windows-x64"
@@ -166,7 +168,7 @@ if (Test-Path $stageRoot) {
 }
 New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
 
-$buildBin = Join-Path $root "out/build/bin/$Config"
+$buildBin = Join-Path $root (Join-Path $BuildDir "bin/$Config")
 $uiDist = Join-Path $root "apps/ui/dist"
 
 Copy-Item -Path (Join-Path $buildBin "Integritellent.exe") -Destination (Join-Path $stageRoot "Integritellent.exe") -Force
@@ -229,7 +231,7 @@ Copy-Item -Path $quickstartTxt -Destination (Join-Path $stageRoot "QUICKSTART.tx
 Copy-Item -Path (Join-Path $root "VERSION") -Destination (Join-Path $stageRoot "VERSION") -Force
 
 $buildInfoPath = Join-Path $stageRoot "build_info.txt"
-Write-BuildInfo -Root $root -ConfigName $Config -VersionValue $Version -OutPath $buildInfoPath
+Write-BuildInfo -Root $root -BuildDirPath $BuildDir -ConfigName $Config -VersionValue $Version -OutPath $buildInfoPath
 
 $requiredBins = @("Integritellent.exe", "IntegritellentRunner.exe")
 foreach ($bin in $requiredBins) {

@@ -3,12 +3,13 @@
 ## Build and Package
 
 ```powershell
-./scripts/configure.ps1 -BuildDir out/build
-./scripts/build.ps1 -BuildDir out/build -Config Release
+# Packaging is a shell-on Windows lane.
+./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
+./scripts/build.ps1 -BuildDir out/build-cef -Config Release
 pnpm -C apps/ui install --frozen-lockfile
 pnpm -C apps/ui build
 python scripts/build_templates.py
-./scripts/package.ps1 -Config Release -OutDir out/packages
+./scripts/package.ps1 -BuildDir out/build-cef -Config Release -OutDir out/packages
 ```
 
 ## Expected Outputs

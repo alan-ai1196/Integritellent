@@ -3,29 +3,42 @@
 ## Recommended Maintenance Commands
 
 ```powershell
-# Full build gate
-./scripts/build.ps1 -BuildDir out/build -Config Release
+# Default core/headless build gate
+./scripts/configure.ps1 -BuildDir out/build-core -Config Release
+./scripts/build.ps1 -BuildDir out/build-core -Config Release
 
 # Legacy symbol ban
 ./scripts/check_no_legacy_api.ps1
 
 # Core data/layout checks
-out/build/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir=out/selfcheck/workspace
-out/build/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir=out/selfcheck/node_migration
+out/build-core/bin/Release/IntegritellentRunnerCore.exe --plugin-selfcheck --out-dir=out/selfcheck/plugin
+out/build-core/bin/Release/IntegritellentRunnerCore.exe --capability-registry-selfcheck --out-dir=out/selfcheck/capability
+out/build-core/bin/Release/IntegritellentRunnerCore.exe --policy-decision-selfcheck --out-dir=out/selfcheck/policy
+out/build-core/bin/Release/IntegritellentRunnerCore.exe --storage-gc-selfcheck --out-dir=out/selfcheck/storage_gc
+out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfcheck --out-dir=out/selfcheck/env
+```
+
+## Shell-Specific Workspace Validation
+
+```powershell
+./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
+./scripts/build.ps1 -BuildDir out/build-cef -Config Release
+out/build-cef/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir=out/selfcheck/workspace
+out/build-cef/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir=out/selfcheck/node_migration
 ```
 
 ## Snapshot and Resume Validation
 
 ```powershell
-out/build/bin/Release/IntegritellentRunner.exe --snapshot-selfcheck --out-dir=out/selfcheck/snapshot
-out/build/bin/Release/IntegritellentRunner.exe --quick-resume-selfcheck --out-dir=out/selfcheck/quick_resume
+out/build-cef/bin/Release/IntegritellentRunner.exe --snapshot-selfcheck --out-dir=out/selfcheck/snapshot
+out/build-cef/bin/Release/IntegritellentRunner.exe --quick-resume-selfcheck --out-dir=out/selfcheck/quick_resume
 ```
 
 ## Environment and Share Validation
 
 ```powershell
-out/build/bin/Release/IntegritellentRunner.exe --env-isolation-selfcheck --out-dir=out/selfcheck/env
-out/build/bin/Release/IntegritellentRunner.exe --share-selfcheck --out-dir=out/selfcheck/share
+out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfcheck --out-dir=out/selfcheck/env
+out/build-cef/bin/Release/IntegritellentRunner.exe --share-selfcheck --out-dir=out/selfcheck/share
 ```
 
 ## Repair and Recovery Guidance

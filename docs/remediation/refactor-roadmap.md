@@ -25,9 +25,10 @@ This is not a pause in the AUTO refactor line; it is the current phase of that l
 The priority order is now:
 
 1. split core from CEF at configure/build/link/runtime boundaries
-2. introduce a real shell API and headless shell
-3. make core/headless validation the default CI path
-4. continue shell decomposition only after the build graph stops requiring CEF
+2. make the default path cross-platform, Ninja-only, and no-shell
+3. keep headless shell as the default validation host
+4. keep shell lanes explicit opt-in
+5. continue shell decomposition only after the build graph stops requiring CEF
 
 ## Non-Negotiable Rules
 
@@ -110,6 +111,47 @@ The priority order is now:
   - `.github/workflows/e2e.yml` is now a conditional CEF lane
   - optional CEF targets now link more shared core/support libraries instead of recompiling as much duplicated code
   - optional CEF app/runner now route more of their shared shell support through `integri_cef_shared`
+
+### AUTO-DECOUPLE-X1
+
+- formalize the official default path as:
+  - cross-platform
+  - Ninja-only
+  - no-shell by default
+  - headless/core first
+- keep shell lanes opt-in
+
+### AUTO-DECOUPLE-X2
+
+- remove Visual Studio generator as an official configure path
+- keep `CMakePresets.json` Ninja-only
+- standardize around:
+  - `ninja-debug`
+  - `ninja-release`
+  - `ninja-debug-cef`
+  - `ninja-release-cef`
+
+### AUTO-DECOUPLE-X3
+
+- make `scripts/configure.ps1`, `scripts/build.ps1`, `scripts/configure.sh`, and `scripts/build.sh` share the same semantics
+- default to `out/build-core`
+- require explicit opt-in for shell builds such as `out/build-cef`
+
+### AUTO-DECOUPLE-X4
+
+- keep `.github/workflows/core-headless.yml` as the default lane
+- run it as a Windows / macOS / Linux matrix
+- keep `.github/workflows/e2e.yml` shell-specific and opt-in
+
+### AUTO-DECOUPLE-X5
+
+- reserve `shells/swift-shell/` as the Apple-native shell placeholder
+- document the future shell boundary without pretending the implementation already exists
+
+### AUTO-DECOUPLE-X6
+
+- remove old docs that still describe Visual Studio, default CEF, or single-platform defaults as official
+- keep build-graph and shell-boundary docs aligned with the actual code and workflows
 
 ## Existing Refactor Work That Remains Valid
 

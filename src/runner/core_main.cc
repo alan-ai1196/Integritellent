@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <cstdlib>
 
 #include "../../shells/headless-shell/headless_live_browser_host.h"
 #include "../../shells/headless-shell/headless_shell_services.h"
@@ -34,50 +35,44 @@ namespace aw::runner::core
     std::string error;
   };
 
-  std::string NarrowAscii(std::wstring_view value)
+  std::string NarrowAscii(std::string_view value)
   {
-    std::string out;
-    out.reserve(value.size());
-    for (wchar_t c : value)
-    {
-      out.push_back((c <= 0x7f) ? static_cast<char>(c) : '?');
-    }
-    return out;
+    return std::string(value);
   }
 
-  Args ParseArgs(int argc, wchar_t *argv[])
+  Args ParseArgs(int argc, char *argv[])
   {
     Args out;
     for (int index = 1; index < argc; ++index)
     {
-      std::wstring_view arg(argv[index]);
-      if (arg == L"--headless-shell-selfcheck")
+      std::string_view arg(argv[index]);
+      if (arg == "--headless-shell-selfcheck")
       {
         out.headless_shell_selfcheck = true;
       }
-      else if (arg == L"--plugin-selfcheck")
+      else if (arg == "--plugin-selfcheck")
       {
         out.plugin_selfcheck = true;
       }
-      else if (arg == L"--capability-registry-selfcheck")
+      else if (arg == "--capability-registry-selfcheck")
       {
         out.capability_registry_selfcheck = true;
       }
-      else if (arg == L"--policy-decision-selfcheck")
+      else if (arg == "--policy-decision-selfcheck")
       {
         out.policy_decision_selfcheck = true;
       }
-      else if (arg == L"--storage-gc-selfcheck")
+      else if (arg == "--storage-gc-selfcheck")
       {
         out.storage_gc_selfcheck = true;
       }
-      else if (arg == L"--env-isolation-selfcheck")
+      else if (arg == "--env-isolation-selfcheck")
       {
         out.env_isolation_selfcheck = true;
       }
-      else if (arg.rfind(L"--out-dir=", 0) == 0)
+      else if (arg.rfind("--out-dir=", 0) == 0)
       {
-        out.out_dir = std::filesystem::path(arg.substr(10));
+        out.out_dir = std::filesystem::path(std::string(arg.substr(10)));
       }
       else
       {
@@ -612,24 +607,47 @@ namespace aw::runner::core
   {
     struct ScopedEnvVar
     {
-      ScopedEnvVar(const wchar_t *name, const std::wstring &value) : name_(name)
+      ScopedEnvVar(const char *name, const std::string &value) : name_(name)
       {
-        const wchar_t *current = _wgetenv(name);
+      #if defined(_WIN32)
+        char *current = nullptr;
+        size_t current_len = 0;
+        if (_dupenv_s(&current, &current_len, name) == 0 && current)
+        {
+          had_old_ = true;
+          old_value_ = current;
+          free(current);
+        }
+        _putenv_s(name, value.c_str());
+      #else
+        const char *current = std::getenv(name);
         if (current)
         {
           had_old_ = true;
           old_value_ = current;
         }
-        _wputenv_s(name, value.c_str());
+        setenv(name, value.c_str(), 1);
+      #endif
       }
       ~ScopedEnvVar()
       {
-        _wputenv_s(name_, had_old_ ? old_value_.c_str() : L"");
+      #if defined(_WIN32)
+        _putenv_s(name_, had_old_ ? old_value_.c_str() : "");
+      #else
+        if (had_old_)
+        {
+          setenv(name_, old_value_.c_str(), 1);
+        }
+        else
+        {
+          unsetenv(name_);
+        }
+      #endif
       }
 
-      const wchar_t *name_;
+      const char *name_;
       bool had_old_ = false;
-      std::wstring old_value_;
+      std::string old_value_;
     };
 
     const auto base = std::filesystem::temp_directory_path() / "core_env_isolation_selfcheck";
@@ -646,7 +664,7 @@ namespace aw::runner::core
       return false;
     }
 
-    ScopedEnvVar scoped_appdata(L"APPDATA", base.wstring());
+    ScopedEnvVar scoped_appdata("APPDATA", base.string());
     aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
     auto future = worker.Post([](aw::store::StoreApi &api)
                               {
@@ -832,7 +850,7 @@ namespace aw::runner::core
 
 } // namespace aw::runner::core
 
-int wmain(int argc, wchar_t *argv[])
+int main(int argc, char *argv[])
 {
   const auto args = aw::runner::core::ParseArgs(argc, argv);
   if (!args.ok)

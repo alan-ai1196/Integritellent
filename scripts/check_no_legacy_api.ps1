@@ -1237,6 +1237,9 @@ if ($EnforceEngineCefLeakPaths) {
 
 if ($EnforceBuildGraphConsistency) {
   $cmakeText = Get-Content -Path "CMakeLists.txt" -Raw
+  $presetText = Get-Content -Path "CMakePresets.json" -Raw
+  $coreWorkflowText = Get-Content -Path ".github/workflows/core-headless.yml" -Raw
+  $cefWorkflowText = Get-Content -Path ".github/workflows/e2e.yml" -Raw
   $requiredFragments = @(
     'option(AW_BUILD_CEF_SHELL',
     'option(AW_BUILD_HEADLESS_SHELL',
@@ -1256,6 +1259,62 @@ if ($EnforceBuildGraphConsistency) {
   if ($missing.Count -gt 0) {
     Write-Host "Build graph consistency check failed. Missing fragments:"
     $missing | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+  $requiredPresetFragments = @(
+    '"generator": "Ninja"',
+    '"name": "ninja-debug"',
+    '"name": "ninja-release"',
+    '"AW_BUILD_CEF_SHELL": "OFF"',
+    '"AW_BUILD_HEADLESS_SHELL": "ON"'
+  )
+  $missingPresets = @()
+  foreach ($fragment in $requiredPresetFragments) {
+    if (-not $presetText.Contains($fragment)) {
+      $missingPresets += $fragment
+    }
+  }
+  if ($presetText -match '"generator"\s*:\s*"Visual Studio') {
+    Write-Host "Build graph consistency check failed: Visual Studio generator preset remains in CMakePresets.json"
+    exit 1
+  }
+  if ($missingPresets.Count -gt 0) {
+    Write-Host "Build graph consistency check failed. Missing preset fragments:"
+    $missingPresets | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+  $requiredCoreWorkflowFragments = @(
+    'windows-latest',
+    'ubuntu-latest',
+    'macos-latest',
+    'out/build-core',
+    'IntegritellentRunnerCore'
+  )
+  $missingCoreWorkflow = @()
+  foreach ($fragment in $requiredCoreWorkflowFragments) {
+    if (-not $coreWorkflowText.Contains($fragment)) {
+      $missingCoreWorkflow += $fragment
+    }
+  }
+  if ($missingCoreWorkflow.Count -gt 0) {
+    Write-Host "Build graph consistency check failed. Missing core workflow fragments:"
+    $missingCoreWorkflow | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+  $requiredCefWorkflowFragments = @(
+    'vars.AW_ENABLE_CEF_E2E == ''true''',
+    'out/build-cef',
+    '-BuildCefShell'
+  )
+  $missingCefWorkflow = @()
+  foreach ($fragment in $requiredCefWorkflowFragments) {
+    if (-not $cefWorkflowText.Contains($fragment)) {
+      $missingCefWorkflow += $fragment
+    }
+  }
+  if ($missingCefWorkflow.Count -gt 0) {
+    Write-Host "Build graph consistency check failed. Missing optional CEF workflow fragments:"
+    $missingCefWorkflow | ForEach-Object { Write-Host $_ }
     exit 1
   }
   Write-Host "Build graph consistency check passed."

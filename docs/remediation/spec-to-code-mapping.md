@@ -18,7 +18,13 @@ If this file conflicts with older remediation notes or historical reviews, the f
 ## Current Priority Override
 
 The immediate priority is still build-graph decoupling.
-The current repository now has a real no-CEF configure/build path and a default core/headless workflow, so the next work item is optional CEF lane cleanup.
+The current repository now has a real no-CEF configure/build path and a default core/headless workflow, so the current extension work item is:
+
+- cross-platform default no-shell development
+- Ninja-only official configure/build entry points
+- explicit shell opt-in lanes
+- `swift-shell` placeholder placement
+- continued optional CEF lane cleanup
 
 ## Build Graph Coupling Map
 
@@ -26,9 +32,21 @@ The current repository now has a real no-CEF configure/build path and a default 
 
 The repository now has a real default no-CEF lane:
 
-- `./scripts/configure.ps1 -BuildDir out/build-core`
+- `./scripts/configure.ps1 -BuildDir out/build-core -Config Release`
 - `./scripts/build.ps1 -BuildDir out/build-core -Config Release`
+- `bash ./scripts/configure.sh --build-dir out/build-core --config Release`
+- `bash ./scripts/build.sh --build-dir out/build-core --config Release`
+- `cmake --preset ninja-release`
 - `IntegritellentRunnerCore`
+
+The official shell-on lane is now explicit:
+
+- `./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell`
+- `./scripts/build.ps1 -BuildDir out/build-cef -Config Release`
+- `cmake --preset ninja-release-cef`
+
+Direct `cmake --preset ...` invocation assumes CMake, Ninja, and the host compiler environment are already available in the current shell.
+On Windows, the wrapper scripts remain the supported way to provision that environment automatically.
 
 The optional CEF lane now also links more shared support instead of recompiling all of it:
 
@@ -72,7 +90,7 @@ Migrated selfchecks on that lane:
 | Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
 | Optional CEF workflow still carries the old large shell lane | `.github/workflows/e2e.yml` | Core/headless is now the default lane, but the optional CEF job still needs cleanup | Continue reducing the CEF workflow to true shell integration checks |
-| Scripts beyond configure/build still assume legacy target names in some paths | workflow/script surface | The local default path is fixed, but remaining packaging/release surfaces still need target-awareness updates | Update remaining scripts to understand `IntegritellentRunnerCore` vs optional CEF targets |
+| Shell-specific packaging and launch flows still need explicit shell ownership | `scripts/package.ps1`, `scripts/run.ps1`, release workflow/script surface | The default path is fixed, but shell-on flows must stay explicit and must not drift back into the default lane | Keep packaging/run scripts pinned to `out/build-cef` and explicit shell opt-in |
 
 ## Shell Reality Check
 
@@ -83,6 +101,9 @@ Current shell status:
 - `shells/headless-shell/`
   - real shell implementation exists
   - backed by `IntegritellentRunnerCore`
+- `shells/swift-shell/`
+  - formal placeholder for a future Apple-native shell
+  - documentation only, no production target yet
 - `shells/web-shell/`
   - placeholder
 - `shells/unity-shell/`

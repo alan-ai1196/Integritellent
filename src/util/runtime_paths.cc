@@ -1,9 +1,16 @@
 #include "util/runtime_paths.h"
 
+#if defined(_WIN32)
 #include <windows.h>
-
 #include <shellapi.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <unistd.h>
+#else
+#include <unistd.h>
+#endif
 
+#include <cstdlib>
 #include <fstream>
 #include <optional>
 #include <stdexcept>
@@ -24,6 +31,7 @@ namespace aw::util
 
     std::filesystem::path GetExePathPath()
     {
+#if defined(_WIN32)
       wchar_t buffer[MAX_PATH] = {};
       const DWORD len = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
       if (len == 0 || len >= MAX_PATH)
@@ -31,12 +39,32 @@ namespace aw::util
         throw std::runtime_error("GetModuleFileNameW failed");
       }
       return std::filesystem::path(buffer);
+#elif defined(__APPLE__)
+      uint32_t size = 0;
+      _NSGetExecutablePath(nullptr, &size);
+      std::string buffer(size + 1, '\0');
+      if (_NSGetExecutablePath(buffer.data(), &size) != 0)
+      {
+        throw std::runtime_error("_NSGetExecutablePath failed");
+      }
+      return std::filesystem::weakly_canonical(std::filesystem::path(buffer.c_str()));
+#else
+      std::string buffer(4096, '\0');
+      const auto len = readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
+      if (len <= 0)
+      {
+        throw std::runtime_error("readlink(/proc/self/exe) failed");
+      }
+      buffer[static_cast<size_t>(len)] = '\0';
+      return std::filesystem::path(buffer.c_str());
+#endif
     }
 
     const std::vector<std::wstring> &GetCommandLineArgs()
     {
       static std::vector<std::wstring> args = []()
       {
+#if defined(_WIN32)
         int argc = 0;
         LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
         std::vector<std::wstring> out;
@@ -53,6 +81,9 @@ namespace aw::util
           LocalFree(argv);
         }
         return out;
+#else
+        return std::vector<std::wstring>{};
+#endif
       }();
       return args;
     }
@@ -364,6 +395,7 @@ namespace aw::util
 
     std::filesystem::path ResolveAppDataBase()
     {
+#if defined(_WIN32)
       const DWORD required = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
       if (required == 0)
       {
@@ -381,6 +413,21 @@ namespace aw::util
         buffer.pop_back();
       }
       return std::filesystem::path(buffer);
+#else
+      if (const char *appdata = std::getenv("APPDATA"))
+      {
+        return std::filesystem::path(appdata);
+      }
+      if (const char *xdg = std::getenv("XDG_DATA_HOME"))
+      {
+        return std::filesystem::path(xdg);
+      }
+      if (const char *home = std::getenv("HOME"))
+      {
+        return std::filesystem::path(home) / ".local" / "share";
+      }
+      return GetExePathPath().parent_path() / "appdata";
+#endif
     }
 
     AppDataState ComputeAppDataState(const std::filesystem::path &base)

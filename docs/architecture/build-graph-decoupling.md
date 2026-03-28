@@ -1,6 +1,6 @@
 # Build Graph Decoupling
 
-**Status**: Active draft
+**Status**: Active
 **Source of Truth**:
 - `docs/architecture/world-kernel-and-shell-architecture.md`
 - `docs/contracts/command-query-event-envelope.md`
@@ -68,6 +68,14 @@ The build graph now has an initial split:
 
 This is not the final graph, but it is a real default no-CEF build path.
 
+The official default developer path is now:
+
+- cross-platform
+- Ninja-only
+- no-shell by default
+- shell lanes opt-in
+- `swift-shell` reserved as an Apple-native placeholder shell
+
 The current migrated no-CEF selfcheck set on `IntegritellentRunnerCore` includes:
 
 - `--headless-shell-selfcheck`
@@ -89,6 +97,19 @@ Current behavior:
 - `AW_BUILD_HEADLESS_SHELL` defaults to `ON`
 - configure succeeds without fetched CEF
 - CEF discovery only runs when the optional CEF lane is explicitly enabled
+- the official preset/script path is now Ninja-only rather than IDE-specific generators
+- the official presets are:
+  - `ninja-debug`
+  - `ninja-release`
+  - `ninja-debug-cef`
+  - `ninja-release-cef`
+- the official script entry points are:
+  - `scripts/configure.ps1`
+  - `scripts/build.ps1`
+  - `scripts/configure.sh`
+  - `scripts/build.sh`
+- on Windows, the PowerShell wrappers also provision the MSVC + Ninja environment when `cmake` or `ninja` are not already on `PATH`
+- direct `cmake --preset ...` invocation assumes CMake, Ninja, and the host compiler environment are already available in the current shell
 
 ### 3.2 Compile-Time Coupling
 
@@ -133,11 +154,14 @@ CI is now split into two shapes:
 
 - `.github/workflows/core-headless.yml`
   - default no-CEF lane
+  - Windows / macOS / Linux matrix
+  - Ninja-only
   - configures/builds `out/build-core`
   - runs `IntegritellentRunnerCore`
 - `.github/workflows/e2e.yml`
   - conditional CEF shell lane
   - guarded by `vars.AW_ENABLE_CEF_E2E == 'true'`
+  - configures/builds `out/build-cef`
 
 ## 4. Allowed vs Forbidden Dependencies
 
@@ -164,6 +188,7 @@ CEF may appear only in:
 Current repository status against this rule:
 
 - `shells/cef-shell/*` is now real and no longer only a placeholder
+- `shells/swift-shell/*` now exists as an Apple-native shell placeholder
 - `src/bridge/devtools_client.h` is still a CEF implementation header and should continue moving toward shell-only ownership
 - `src/app/win/main_window.h` still mixes Win32/CEF host responsibilities inside `src/app`
 
@@ -268,8 +293,13 @@ The most immediate technical hotspots are now:
 
 - `CMakeLists.txt`
   - optional CEF lane still carries a large shell-specific source list even though it now links shared core/support libraries
+- `CMakePresets.json`
+  - now the official Ninja-only preset surface
+  - must not reintroduce Visual Studio generator presets
 - `.github/workflows/e2e.yml`
   - still carries the older large CEF integration lane
+- `scripts/package.ps1`
+  - intentionally remains a shell-on Windows packaging path and must continue opting into `out/build-cef`
 - `src/app/win/main_window.h`
   - still a shell-specific host header in the old location
 - `src/bridge/devtools_client.h`
@@ -288,3 +318,5 @@ Other docs should reference it instead of restating the same build-graph rules i
 - `docs/remediation/spec-to-code-mapping.md`
 - `docs/remediation/refactor-roadmap.md`
 - `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/architecture/headless-shell.md`
+- `docs/CI.md`

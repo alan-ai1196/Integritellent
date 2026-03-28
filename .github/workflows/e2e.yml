@@ -1,4 +1,4 @@
-name: e2e
+name: cef-shell-e2e
 
 on:
   push:
@@ -91,12 +91,12 @@ jobs:
         shell: pwsh
         run: |
           $env:VCPKG_ROOT = "${{ github.workspace }}\\vcpkg"
-          ./scripts/configure.ps1 -BuildDir out/build -BuildCefShell
+          ./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
 
       - name: Build (Release)
         shell: pwsh
         run: |
-          ./scripts/build.ps1 -BuildDir out/build -Config Release
+          ./scripts/build.ps1 -BuildDir out/build-cef -Config Release
 
       - name: Enforce no legacy IPC symbols
         shell: pwsh
@@ -255,7 +255,7 @@ jobs:
           $ErrorActionPreference = "Stop"
           $runRoot = Join-Path $PWD "out/e2e_runs/base"
           New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
-          & out/build/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir="$runRoot"
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir="$runRoot"
 
       - name: Resolve E2E run root
         if: always()
@@ -282,7 +282,7 @@ jobs:
           }
           $reportPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "snapshot_selfcheck.txt"
           $stdoutPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "snapshot_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --snapshot-selfcheck --out-dir="$env:INTEGRITELLENT_RUN_ROOT" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --snapshot-selfcheck --out-dir="$env:INTEGRITELLENT_RUN_ROOT" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           if (-not (Test-Path $reportPath)) {
             Copy-Item -Force $stdoutPath $reportPath
@@ -303,7 +303,7 @@ jobs:
           $nodeMigrationRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "node_migration_selfcheck"
           New-Item -ItemType Directory -Force -Path $nodeMigrationRoot | Out-Null
           $stdoutPath = Join-Path $nodeMigrationRoot "node_migration_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir="$nodeMigrationRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir="$nodeMigrationRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_NODE_MIGRATION_ROOT=$nodeMigrationRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -322,7 +322,7 @@ jobs:
           $cameraRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "desktop_camera_selfcheck"
           New-Item -ItemType Directory -Force -Path $cameraRoot | Out-Null
           $stdoutPath = Join-Path $cameraRoot "desktop_camera_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --desktop-camera-selfcheck --out-dir="$cameraRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --desktop-camera-selfcheck --out-dir="$cameraRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_DESKTOP_CAMERA_ROOT=$cameraRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -341,7 +341,7 @@ jobs:
           $perfRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "desktop_perf_selfcheck"
           New-Item -ItemType Directory -Force -Path $perfRoot | Out-Null
           $stdoutPath = Join-Path $perfRoot "desktop_perf_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --desktop-perf-selfcheck --out-dir="$perfRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --desktop-perf-selfcheck --out-dir="$perfRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_DESKTOP_PERF_ROOT=$perfRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -360,7 +360,7 @@ jobs:
           $nativeRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "native_lifecycle_selfcheck"
           New-Item -ItemType Directory -Force -Path $nativeRoot | Out-Null
           $stdoutPath = Join-Path $nativeRoot "native_lifecycle_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --native-lifecycle-selfcheck --out-dir="$nativeRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --native-lifecycle-selfcheck --out-dir="$nativeRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_NATIVE_LIFECYCLE_ROOT=$nativeRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -379,7 +379,7 @@ jobs:
           $iconRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "icon_state_selfcheck"
           New-Item -ItemType Directory -Force -Path $iconRoot | Out-Null
           $stdoutPath = Join-Path $iconRoot "icon_state_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --icon-state-selfcheck --out-dir="$iconRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --icon-state-selfcheck --out-dir="$iconRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_ICON_STATE_ROOT=$iconRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -398,7 +398,7 @@ jobs:
           $dockRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "dock_selfcheck"
           New-Item -ItemType Directory -Force -Path $dockRoot | Out-Null
           $stdoutPath = Join-Path $dockRoot "dock_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --dock-selfcheck --out-dir="$dockRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --dock-selfcheck --out-dir="$dockRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_DOCK_ROOT=$dockRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -417,7 +417,7 @@ jobs:
           $sidebarRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "sidebar_absent_selfcheck"
           New-Item -ItemType Directory -Force -Path $sidebarRoot | Out-Null
           $stdoutPath = Join-Path $sidebarRoot "sidebar_absent_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --sidebar-absent-selfcheck --out-dir="$sidebarRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --sidebar-absent-selfcheck --out-dir="$sidebarRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_SIDEBAR_ABSENT_ROOT=$sidebarRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -436,7 +436,7 @@ jobs:
           $newtabRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "newtab_default_selfcheck"
           New-Item -ItemType Directory -Force -Path $newtabRoot | Out-Null
           $stdoutPath = Join-Path $newtabRoot "newtab_default_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --newtab-default-selfcheck --out-dir="$newtabRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --newtab-default-selfcheck --out-dir="$newtabRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_NEWTAB_DEFAULT_ROOT=$newtabRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -455,7 +455,7 @@ jobs:
           $emptyRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "empty_workspace_auto_newtab_selfcheck"
           New-Item -ItemType Directory -Force -Path $emptyRoot | Out-Null
           $stdoutPath = Join-Path $emptyRoot "empty_workspace_auto_newtab_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --empty-workspace-auto-newtab-selfcheck --out-dir="$emptyRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --empty-workspace-auto-newtab-selfcheck --out-dir="$emptyRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_EMPTY_WORKSPACE_NEWTAB_ROOT=$emptyRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -474,7 +474,7 @@ jobs:
           $graphRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "graph_link_spawn_selfcheck"
           New-Item -ItemType Directory -Force -Path $graphRoot | Out-Null
           $stdoutPath = Join-Path $graphRoot "graph_link_spawn_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --graph-link-spawn-selfcheck --out-dir="$graphRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --graph-link-spawn-selfcheck --out-dir="$graphRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_GRAPH_LINK_ROOT=$graphRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -493,7 +493,7 @@ jobs:
           $envRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "env_isolation_selfcheck"
           New-Item -ItemType Directory -Force -Path $envRoot | Out-Null
           $stdoutPath = Join-Path $envRoot "env_isolation_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --env-isolation-selfcheck --out-dir="$envRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --env-isolation-selfcheck --out-dir="$envRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_ENV_ISOLATION_ROOT=$envRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -512,7 +512,7 @@ jobs:
           $storageRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "storage_gc_selfcheck"
           New-Item -ItemType Directory -Force -Path $storageRoot | Out-Null
           $stdoutPath = Join-Path $storageRoot "storage_gc_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --storage-gc-selfcheck --out-dir="$storageRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --storage-gc-selfcheck --out-dir="$storageRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_STORAGE_GC_ROOT=$storageRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -531,7 +531,7 @@ jobs:
           $shareRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "share_selfcheck"
           New-Item -ItemType Directory -Force -Path $shareRoot | Out-Null
           $stdoutPath = Join-Path $shareRoot "share_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --share-selfcheck --out-dir="$shareRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --share-selfcheck --out-dir="$shareRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_SHARE_ROOT=$shareRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -548,7 +548,7 @@ jobs:
           $livepaneRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "livepane_selfcheck"
           New-Item -ItemType Directory -Force -Path $livepaneRoot | Out-Null
           $stdoutPath = Join-Path $livepaneRoot "livepane_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --livepane-selfcheck --out-dir="$livepaneRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --livepane-selfcheck --out-dir="$livepaneRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_LIVEPANE_ROOT=$livepaneRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -565,7 +565,7 @@ jobs:
           $qrRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "quick_resume_selfcheck"
           New-Item -ItemType Directory -Force -Path $qrRoot | Out-Null
           $stdoutPath = Join-Path $qrRoot "quick_resume_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --quick-resume-selfcheck --out-dir="$qrRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --quick-resume-selfcheck --out-dir="$qrRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_QUICK_RESUME_ROOT=$qrRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -582,7 +582,7 @@ jobs:
           $pluginRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "plugin_selfcheck"
           New-Item -ItemType Directory -Force -Path $pluginRoot | Out-Null
           $stdoutPath = Join-Path $pluginRoot "plugin_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --plugin-selfcheck --out-dir="$pluginRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --plugin-selfcheck --out-dir="$pluginRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_PLUGIN_ROOT=$pluginRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -599,7 +599,7 @@ jobs:
           $capRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "capability_registry_selfcheck"
           New-Item -ItemType Directory -Force -Path $capRoot | Out-Null
           $stdoutPath = Join-Path $capRoot "capability_registry_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --capability-registry-selfcheck --out-dir="$capRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --capability-registry-selfcheck --out-dir="$capRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT=$capRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -616,7 +616,7 @@ jobs:
           $policyRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "policy_decision_selfcheck"
           New-Item -ItemType Directory -Force -Path $policyRoot | Out-Null
           $stdoutPath = Join-Path $policyRoot "policy_decision_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --policy-decision-selfcheck --out-dir="$policyRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --policy-decision-selfcheck --out-dir="$policyRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_POLICY_DECISION_ROOT=$policyRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -633,7 +633,7 @@ jobs:
           $agentRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "agent_audit_selfcheck"
           New-Item -ItemType Directory -Force -Path $agentRoot | Out-Null
           $stdoutPath = Join-Path $agentRoot "agent_audit_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --agent-audit-selfcheck --out-dir="$agentRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --agent-audit-selfcheck --out-dir="$agentRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_AGENT_AUDIT_ROOT=$agentRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -650,7 +650,7 @@ jobs:
           $worldStateRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "world_state_selfcheck"
           New-Item -ItemType Directory -Force -Path $worldStateRoot | Out-Null
           $stdoutPath = Join-Path $worldStateRoot "world_state_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --world-state-selfcheck --out-dir="$worldStateRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --world-state-selfcheck --out-dir="$worldStateRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_WORLD_STATE_ROOT=$worldStateRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -667,7 +667,7 @@ jobs:
           $worldRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "world_events_selfcheck"
           New-Item -ItemType Directory -Force -Path $worldRoot | Out-Null
           $stdoutPath = Join-Path $worldRoot "world_events_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --world-events-selfcheck --out-dir="$worldRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --world-events-selfcheck --out-dir="$worldRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_WORLD_EVENTS_ROOT=$worldRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -684,7 +684,7 @@ jobs:
           $collabRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "collab_selfcheck"
           New-Item -ItemType Directory -Force -Path $collabRoot | Out-Null
           $stdoutPath = Join-Path $collabRoot "collab_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --collab-selfcheck --out-dir="$collabRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --collab-selfcheck --out-dir="$collabRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_COLLAB_ROOT=$collabRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {
@@ -701,7 +701,7 @@ jobs:
           $siRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "single_instance_selfcheck"
           New-Item -ItemType Directory -Force -Path $siRoot | Out-Null
           $stdoutPath = Join-Path $siRoot "single_instance_selfcheck_stdout.txt"
-          & out/build/bin/Release/IntegritellentRunner.exe --single-instance-selfcheck --out-dir="$siRoot" 2>&1 |
+          & out/build-cef/bin/Release/IntegritellentRunner.exe --single-instance-selfcheck --out-dir="$siRoot" 2>&1 |
             Tee-Object -FilePath $stdoutPath
           "INTEGRITELLENT_SINGLE_INSTANCE_ROOT=$siRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
           if ($LASTEXITCODE -ne 0) {

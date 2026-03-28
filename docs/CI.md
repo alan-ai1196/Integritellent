@@ -1,13 +1,22 @@
 # CI and Selfchecks
 
-## Primary Workflow
+## Primary Workflows
 
-GitHub Actions workflow: `.github/workflows/e2e.yml`
+Default workflow: `.github/workflows/core-headless.yml`
 
-Pipeline highlights:
+Default lane highlights:
+- Windows / macOS / Linux matrix
+- Ninja-only configure/build
+- no fetched CEF
+- `out/build-core`
+- `IntegritellentRunnerCore`
+
+Optional shell workflow: `.github/workflows/e2e.yml`
+
+Optional shell lane highlights:
 - Build UI (`apps/ui`)
 - Fetch/cache CEF
-- Configure and build native Release
+- Configure and build the explicit CEF lane in `out/build-cef`
 - Enforce legacy symbol gate (`scripts/check_no_legacy_api.ps1`)
 - Run E2E runner flow and targeted selfchecks
 - Upload diagnostics artifacts on failure
@@ -15,14 +24,28 @@ Pipeline highlights:
 ## Recommended Local Commands
 
 ```powershell
-./scripts/configure.ps1 -BuildDir out/build
-./scripts/build.ps1 -BuildDir out/build -Config Release
+# Default core/headless lane
+./scripts/configure.ps1 -BuildDir out/build-core -Config Release
+./scripts/build.ps1 -BuildDir out/build-core -Config Release
+
+# Optional CEF shell lane
+./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
+./scripts/build.ps1 -BuildDir out/build-cef -Config Release
+
 ./scripts/check_no_legacy_api.ps1
 ```
 
 ## Selfchecks Covered in CI
 
-Core:
+Core/headless default lane:
+- `--headless-shell-selfcheck`
+- `--plugin-selfcheck`
+- `--capability-registry-selfcheck`
+- `--policy-decision-selfcheck`
+- `--storage-gc-selfcheck`
+- `--env-isolation-selfcheck`
+
+CEF shell lane:
 - `--workspace-selfcheck`
 - `--node-migration-selfcheck`
 - `--desktop-camera-selfcheck`
