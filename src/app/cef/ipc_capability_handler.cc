@@ -15,6 +15,7 @@
 #include "app/cef/plugin_invoke_capabilities.h"
 #include "app/cef/policy_runtime_support.h"
 #include "app/cef/settings_update_capabilities.h"
+#include "app/cef/sync_capability_invoke.h"
 #include "app/cef/sync_capability_query_invoke.h"
 #include "app/cef/sync_capability_queries.h"
 #include "app/cef/storage_gc_command.h"
@@ -279,59 +280,24 @@ namespace aw
         return EnforcePolicyDecision(
             source_method, nested_descriptor, branch_params, branch_deps, branch_callback);
       };
-      const auto plugin_invoke_result =
-          TryHandlePluginCapabilityInvoke(
-              capability_id, input, params, callback, deps, plugin_invoke_deps);
-      if (plugin_invoke_result.handled)
+      const auto sync_invoke_result =
+          TryHandleSyncCapabilityInvoke(
+              capability_id, descriptor, input, params, callback, deps, plugin_invoke_deps);
+      if (sync_invoke_result.handled)
       {
-        if (plugin_invoke_result.should_return)
+        if (sync_invoke_result.should_return)
         {
           return;
         }
-        ok = plugin_invoke_result.ok;
-        result = plugin_invoke_result.result;
-        error_code = plugin_invoke_result.error_code;
-        invoke_error = plugin_invoke_result.invoke_error;
-      }
-      else if (capability_id == "builtin.ui.settings.update")
-      {
-        std::string update_err;
-        ok = UpdateUiSettingsCapability(input, deps, &result, &update_err);
-        if (!ok)
-        {
-          error_code = 400;
-          invoke_error = update_err.empty() ? std::optional<std::string>("ui settings update failed")
-                                            : std::optional<std::string>(update_err);
-        }
+        ok = sync_invoke_result.ok;
+        result = sync_invoke_result.result;
+        error_code = sync_invoke_result.error_code;
+        invoke_error = sync_invoke_result.invoke_error;
       }
       else
       {
-        const auto collab_invoke_result =
-            TryHandleCollabCapabilityInvoke(capability_id, input, deps);
-        if (collab_invoke_result.handled)
-        {
-          ok = collab_invoke_result.ok;
-          result = collab_invoke_result.result;
-          error_code = collab_invoke_result.error_code;
-          invoke_error = collab_invoke_result.invoke_error;
-        }
-        else if (descriptor.provider_kind == "plugin")
-      {
-        std::string invoke_cap_err;
-        ok = integrations::ResolvePluginCapabilityInvocation(
-            capability_id, input, &result, &invoke_cap_err);
-        if (!ok)
-        {
-          error_code = 400;
-          invoke_error = invoke_cap_err.empty() ? std::optional<std::string>("plugin capability invoke failed")
-                                                : std::optional<std::string>(invoke_cap_err);
-        }
-      }
-        else
-        {
-          error_code = 501;
-          invoke_error = "capability invocation not implemented";
-        }
+        error_code = 501;
+        invoke_error = "capability invocation not implemented";
       }
 
       const auto payload = nlohmann::json{

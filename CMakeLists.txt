@@ -223,6 +223,7 @@ add_executable(Integritellent WIN32
   src/app/cef/policy_runtime_support.h
   src/app/cef/settings_update_capabilities.cc
   src/app/cef/settings_update_capabilities.h
+  src/app/cef/sync_capability_invoke.h
   src/app/cef/sync_capability_query_invoke.cc
   src/app/cef/sync_capability_query_invoke.h
   src/app/cef/sync_capability_queries.cc
@@ -381,6 +382,7 @@ add_executable(IntegritellentRunner
   src/app/cef/policy_runtime_support.h
   src/app/cef/settings_update_capabilities.cc
   src/app/cef/settings_update_capabilities.h
+  src/app/cef/sync_capability_invoke.h
   src/app/cef/sync_capability_query_invoke.cc
   src/app/cef/sync_capability_query_invoke.h
   src/app/cef/sync_capability_queries.cc
