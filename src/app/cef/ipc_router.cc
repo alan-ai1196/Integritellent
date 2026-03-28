@@ -34,6 +34,7 @@
 #include "bridge/devtools_client.h"
 #include "bridge/snapshot.h"
 #include "contracts/envelope.h"
+#include "shell_api/devtools_host.h"
 #include "include/cef_task.h"
 #include "include/cef_command_line.h"
 #include "integrations/log_indexer.h"
@@ -108,8 +109,8 @@ namespace aw
 
     std::string SelectLivePaneId(MainWindow *main_window, const nlohmann::json &params);
     CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id);
-    CefRefPtr<bridge::DevToolsClient> GetLiveDevTools(MainWindow *main_window,
-                                                      const std::string &pane_id);
+    std::shared_ptr<shell_api::IDevtoolsHost> GetLiveDevTools(MainWindow *main_window,
+                                                              const std::string &pane_id);
     IpcResponse BuildWorldStateResponse(aw::store::StoreApi &api,
                                         const std::string &requested_workspace_id);
     IpcResponse ApplyWorldAction(aw::store::StoreApi &api, const nlohmann::json &action);
@@ -3046,8 +3047,8 @@ namespace aw
       return main_window->live_manager()->GetBrowser(pane_id);
     }
 
-    CefRefPtr<bridge::DevToolsClient> GetLiveDevTools(MainWindow *main_window,
-                                                      const std::string &pane_id)
+    std::shared_ptr<shell_api::IDevtoolsHost> GetLiveDevTools(MainWindow *main_window,
+                                                              const std::string &pane_id)
     {
       if (!main_window || !main_window->live_manager())
       {

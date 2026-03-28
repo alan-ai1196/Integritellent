@@ -52,6 +52,10 @@ The priority order is now:
 - introduce a CEF-free shell API layer
 - start with window/file/devtools/external-open/browser abstractions
 - keep the interface vocabulary minimal and tied to current needs
+- current landing:
+  - `engine/shell_api/*` exists
+  - the devtools seam now routes through `shell_api::IDevtoolsHost`
+  - browser surface and shared CEF value conversion remain for the next slice
 
 ### AUTO-DECOUPLE-2
 

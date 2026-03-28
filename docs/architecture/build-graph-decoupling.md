@@ -30,9 +30,33 @@ That blocks:
 
 This document defines the build-graph split required to fix that.
 
-## 2. Current State
+## 2. Current Progress Marker
 
-### 2.1 Configure-Time Coupling
+The first shell-api slice is now in the repository:
+
+- `engine/shell_api/geometry.h`
+- `engine/shell_api/devtools_host.h`
+- `engine/shell_api/browser_surface.h`
+- `engine/shell_api/window_host.h`
+- `engine/shell_api/file_picker.h`
+- `engine/shell_api/external_open.h`
+- `engine/shell_api/shell_services.h`
+
+The live/devtools seam now routes through `shell_api::IDevtoolsHost` in shared logic, including:
+
+- `src/app/live_browser_manager.h`
+- `src/app/offline_cache_manager.cc`
+- `src/integrations/snapshotter.cc`
+- `src/bridge/actions.h`
+- `src/app/cef/ipc_live_browser_handler.cc`
+- `src/app/cef/ipc_router.cc`
+
+This is only the first seam.
+Browser surface, file/open/window services, CEF value conversion, and target-level separation still need to follow.
+
+## 3. Current State
+
+### 3.1 Configure-Time Coupling
 
 The repository currently hard-requires CEF during configure:
 
@@ -43,7 +67,7 @@ The repository currently hard-requires CEF during configure:
 
 This means the repository does not currently have a valid no-CEF configure path.
 
-### 2.2 Compile-Time Coupling
+### 3.2 Compile-Time Coupling
 
 The main targets are still monolithic source aggregates:
 
@@ -59,7 +83,7 @@ Both targets currently compile a mixture of:
 
 The result is that core code may be semantically separate, but it is not build-graph separate.
 
-### 2.3 Link-Time Coupling
+### 3.3 Link-Time Coupling
 
 Both main executables currently link:
 
@@ -72,7 +96,7 @@ This means:
 - core selfchecks cannot be built as a CEF-free executable
 - future shells cannot reuse the current core graph without inheriting the CEF linkage pattern
 
-### 2.4 Runtime Coupling
+### 3.4 Runtime Coupling
 
 After build, both executables always receive CEF binaries/resources through post-build copy steps.
 
@@ -85,9 +109,9 @@ CI also assumes this runtime shape:
 
 There is no default core/headless runtime path yet.
 
-## 3. Allowed vs Forbidden Dependencies
+## 4. Allowed vs Forbidden Dependencies
 
-### 3.1 Forbidden In Core/Public Layers
+### 4.1 Forbidden In Core/Public Layers
 
 The following are forbidden in `engine/*` public headers and contract-facing public interfaces:
 
@@ -100,7 +124,7 @@ The following are forbidden in `engine/*` public headers and contract-facing pub
 
 The same rule applies to shared contracts that future shells must consume.
 
-### 3.2 Allowed In Shell-Specific Layers
+### 4.2 Allowed In Shell-Specific Layers
 
 CEF may appear only in:
 
@@ -111,7 +135,7 @@ CEF may appear only in:
 
 Win32 host code that exists only to serve the CEF shell may remain there too, but it should stop leaking shell-specific types into shared headers.
 
-## 4. Required Target Model
+## 5. Required Target Model
 
 The repository should move toward a target graph shaped like:
 
@@ -130,7 +154,7 @@ The repository should move toward a target graph shaped like:
 Not every one of these needs to appear in the first decoupling commit.
 But the graph must move in this direction, and new work should reinforce that direction instead of expanding the current monolith.
 
-## 5. Shell API Rule
+## 6. Shell API Rule
 
 Kernel/runtime code may require host services.
 That is acceptable.
@@ -148,7 +172,10 @@ The initial interface set should stay narrow and practical, for example:
 
 These interfaces must describe behavior, not CEF objects.
 
-## 6. Headless Shell Rule
+The repository now satisfies that rule for the devtools seam.
+It does not yet satisfy it for browser surface creation/control or shared CEF value conversion.
+
+## 7. Headless Shell Rule
 
 Headless shell is not a placeholder.
 It is the minimal host that lets core and runner logic continue without CEF.
@@ -163,7 +190,7 @@ It should provide at least:
 
 The headless shell exists to preserve real validation, not to hide missing work behind empty stubs.
 
-## 7. Runner Split Rule
+## 8. Runner Split Rule
 
 `src/runner/main.cc` currently mixes:
 
@@ -177,7 +204,7 @@ This must split into:
 - core/headless selfchecks that build without CEF
 - CEF-only integration selfchecks that remain in a shell lane
 
-### 7.1 First Headless Candidates
+### 8.1 First Headless Candidates
 
 The highest-value early candidates are:
 
@@ -190,7 +217,7 @@ The highest-value early candidates are:
 - storage governance
 - snapshot/share logic that does not require a real browser engine
 
-### 7.2 CEF-Only Candidates
+### 8.2 CEF-Only Candidates
 
 These remain CEF-bound:
 
@@ -199,11 +226,11 @@ These remain CEF-bound:
 - native bridge browser harness checks
 - single-instance behaviors that depend on the current shell runtime
 
-## 8. CI Rule
+## 9. CI Rule
 
 CI must split into two main lines:
 
-### 8.1 Default Core/Headless Line
+### 9.1 Default Core/Headless Line
 
 This line must:
 
@@ -213,7 +240,7 @@ This line must:
 - run the migrated selfcheck subset
 - enforce no-CEF header and target-boundary gates
 
-### 8.2 Conditional CEF Line
+### 9.2 Conditional CEF Line
 
 This line may:
 
@@ -222,7 +249,7 @@ This line may:
 - run browser/request-context/devtools/live-pane integration checks
 - upload shell-specific failure artifacts
 
-## 9. Current Concrete Coupling Hotspots
+## 10. Current Concrete Coupling Hotspots
 
 The most immediate technical hotspots are:
 
@@ -237,15 +264,16 @@ The most immediate technical hotspots are:
 - `.github/workflows/e2e.yml`
   - unconditional CEF fetch/build path
 - `src/util/json.h`
-  - shared utility header exposing CEF value types
+  - shared utility header still exposing CEF value types
 - `src/app/live_browser_manager.h`
-  - reusable manager header exposing browser/devtools CEF types
+  - reusable manager header still exposing browser and geometry CEF types
+  - devtools exposure has already moved to `shell_api::IDevtoolsHost`
 - `src/bridge/devtools_client.h`
-  - CEF bridge header visible outside shell-only code
+  - still CEF-specific, but it is now an implementation detail for the migrated devtools seam
 - `src/runner/main.cc`
   - mixed core and CEF harness implementation
 
-## 10. Documentation Policy
+## 11. Documentation Policy
 
 This file is the technical source of truth for build-graph and shell decoupling.
 

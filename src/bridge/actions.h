@@ -1,10 +1,11 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <string>
 
-#include "bridge/devtools_client.h"
 #include "nlohmann/json.hpp"
+#include "shell_api/devtools_host.h"
 
 namespace aw::bridge {
 
@@ -14,7 +15,7 @@ class Actions {
   using Callback =
       std::function<void(bool ok, const nlohmann::json& payload, const std::string& error)>;
 
-  explicit Actions(CefRefPtr<DevToolsClient> devtools);
+  explicit Actions(std::shared_ptr<shell_api::IDevtoolsHost> devtools);
 
   // Locator helpers (return {rect:{x,y,width,height}} on success).
   void GetRectByCss(const std::string& selector, Callback cb);
@@ -32,7 +33,7 @@ class Actions {
   void TypeByCss(const std::string& selector, const std::string& text, Callback cb);
 
  private:
-  CefRefPtr<DevToolsClient> devtools_;
+  std::shared_ptr<shell_api::IDevtoolsHost> devtools_;
 };
 
 }  // namespace aw::bridge

@@ -27,7 +27,8 @@ void ParseRectAndRun(const nlohmann::json& payload, Actions::Callback cb) {
 
 }  // namespace
 
-Actions::Actions(CefRefPtr<DevToolsClient> devtools) : devtools_(std::move(devtools)) {}
+Actions::Actions(std::shared_ptr<shell_api::IDevtoolsHost> devtools)
+    : devtools_(std::move(devtools)) {}
 
 void Actions::GetRectByCss(const std::string& selector, Callback cb) {
   nlohmann::json p;

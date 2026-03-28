@@ -7,9 +7,9 @@
 
 #include "app/win/main_window.h"
 #include "app/workspace_layout.h"
-#include "bridge/devtools_client.h"
 #include "include/cef_task.h"
 #include "integrations/workspace_snapshot.h"
+#include "shell_api/devtools_host.h"
 #include "store/store_worker.h"
 #include "util/json_canon.h"
 
@@ -117,7 +117,7 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
     web_state["block_id"] = kWorkspaceWebPanelId;
     std::string pane_id;
     CefRefPtr<CefBrowser> web;
-    CefRefPtr<bridge::DevToolsClient> devtools;
+    std::shared_ptr<shell_api::IDevtoolsHost> devtools;
     if (main_window) {
       if (auto* live_manager = main_window->live_manager()) {
         pane_id = live_manager->focused_pane_id();

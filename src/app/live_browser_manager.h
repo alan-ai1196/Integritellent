@@ -1,20 +1,16 @@
 #pragma once
 
 #include <optional>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "include/cef_browser.h"
-#include "bridge/devtools_client.h"
+#include "shell_api/devtools_host.h"
 
 namespace aw
 {
-  namespace bridge
-  {
-    class DevToolsClient;
-  }
-
   struct LivePaneState
   {
     bool attached = false;
@@ -72,7 +68,7 @@ namespace aw
     void FocusPane(const std::string &pane_id);
     std::string focused_pane_id() const { return focused_pane_id_; }
     CefRefPtr<CefBrowser> GetBrowser(const std::string &pane_id) const;
-    CefRefPtr<bridge::DevToolsClient> GetDevTools(const std::string &pane_id) const;
+    std::shared_ptr<shell_api::IDevtoolsHost> GetDevTools(const std::string &pane_id) const;
 
     void OnAddressChange(const std::string &pane_id, const std::string &url);
     void OnTitleChange(const std::string &pane_id, const std::string &title);
@@ -88,7 +84,7 @@ namespace aw
     {
       LivePaneState state;
       CefRefPtr<CefBrowser> browser;
-      CefRefPtr<bridge::DevToolsClient> devtools;
+      std::shared_ptr<shell_api::IDevtoolsHost> devtools;
       std::string env_id = "env_default";
       CefRect last_bounds{0, 0, 1, 1};
       bool close_requested = false;

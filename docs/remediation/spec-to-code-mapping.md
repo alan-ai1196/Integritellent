@@ -1,6 +1,6 @@
 # Spec To Code Mapping
 
-This file maps the active architecture and contract documents to the current codebase, with special focus on the current build-graph and CEF decoupling work.
+This file maps the active architecture and contract documents to the current codebase, with special focus on build-graph decoupling and shell-boundary enforcement.
 
 ## Source Of Truth Inputs
 
@@ -16,11 +16,10 @@ If this file conflicts with older remediation notes or historical reviews, the f
 
 ## Current Priority Override
 
-The immediate priority is no longer further business-surface expansion.
-It is build-graph decoupling:
+The immediate priority is build-graph decoupling:
 
 1. make core code build without fetched CEF
-2. introduce a CEF-free shell API
+2. introduce and use a CEF-free shell API
 3. move CEF-specific code behind shell adapters
 4. add a real headless shell/test host
 5. split CI into core/headless vs CEF shell lanes
@@ -36,8 +35,8 @@ This priority overrides older roadmap wording that placed UI decomposition ahead
 | CEF required at configure time | `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1` | Configure fails when `third_party/cef` is absent, so core work cannot proceed without fetched CEF | Make CEF optional and move it behind `AW_BUILD_CEF_SHELL` / `AW_FETCH_CEF` style switches |
 | Engine/core and shell sources compiled into the same targets | `CMakeLists.txt` | `Integritellent` and `IntegritellentRunner` compile engine, storage, runtime, CEF handlers, and Win32 shell sources together | Split into target-based core libraries plus optional shell targets |
 | Shared utility header leaks CEF value types | `src/util/json.h` | A generic utility header exports `CefRefPtr<CefValue>` in a non-shell namespace | Split generic JSON helpers from CEF conversion helpers |
-| Live browser contract leaks CEF browser types | `src/app/live_browser_manager.h` | A reusable manager header exposes `CefBrowser`, `CefRect`, and `DevToolsClient` directly | Replace with shell-api browser-surface interfaces and shell-only adapter types |
-| Shared bridge header leaks CEF types | `src/bridge/devtools_client.h` | Devtools bridge is publicly typed in CEF instead of sitting behind a shell adapter boundary | Move into CEF shell adapter or a CEF-only bridge target |
+| Live browser contract leaks CEF browser types | `src/app/live_browser_manager.h` | The devtools seam is abstracted now, but the manager header still exposes `CefBrowser` and `CefRect` directly | Replace the remaining browser/geometry surface with shell-api interfaces and shell-only adapter types |
+| Shared bridge header still owns CEF devtools implementation | `src/bridge/devtools_client.h` | Shared call paths now see `shell_api::IDevtoolsHost`, but the implementation still lives in shared bridge code | Move the CEF implementation into shell-only adapter code |
 | Runner compiles CEF harness alongside pure logic selfchecks | `src/runner/main.cc`, `CMakeLists.txt` | Core-only selfchecks cannot be built without CEF because they live in the same CEF-linked binary | Split runner core from CEF-only selfcheck host code |
 
 ### Link-Time Coupling
@@ -65,9 +64,11 @@ These are the current non-engine public headers that still drag CEF types outsid
   - exports `JsonToCefValue(...)` and `CefValueToJson(...)`
 - `src/app/live_browser_manager.h`
   - includes `include/cef_browser.h`
-  - exposes `LiveBrowserHost` in terms of `CefBrowser`, `CefRect`, and `DevToolsClient`
+  - exposes `LiveBrowserHost` in terms of `CefBrowser` and `CefRect`
+  - devtools exposure has already moved to `shell_api::IDevtoolsHost`
 - `src/bridge/devtools_client.h`
   - includes `cef_browser.h`, `cef_devtools_message_observer.h`, and `cef_registration.h`
+  - now sits behind `shell_api::IDevtoolsHost` for migrated call paths
   - should become CEF-shell-only implementation detail
 
 `engine/*` does not currently expose raw CEF includes in its public headers, which is good, but the build graph still prevents engine from compiling independently.
@@ -87,6 +88,8 @@ However, real shell code still lives under:
 
 This means the architectural naming is ahead of the actual build graph.
 The decoupling track must move real shell adapters and targets into `shells/cef-shell` and introduce `shells/headless-shell`, rather than leaving `shells/*` as placeholders.
+
+The first concrete shared boundary now exists under `engine/shell_api/*`.
 
 ## Runner / Selfcheck Decoupling Map
 
@@ -131,22 +134,22 @@ These should remain in a shell/integration lane after the runner split.
 | Configure-time coupling | `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1` | Make CEF optional and allow a core/headless configure path when CEF is absent |
 | Mixed compile targets | `CMakeLists.txt` | Break monolithic app/runner source lists into core libraries plus shell-specific executables |
 | Utility/header leakage | `src/util/json.h`, `src/app/live_browser_manager.h`, `src/bridge/devtools_client.h` | Replace public CEF types with shell-api interfaces or move CEF-only helpers behind shell targets |
-| Missing shell-api boundary | no current `engine/shell_api/*` or equivalent | Add a CEF-free interface layer for browser/window/file/devtools/external-open services |
+| Partial shell-api boundary | `engine/shell_api/*`, `src/app/live_browser_manager.h`, `src/util/json.h`, `src/bridge/devtools_client.h` | The devtools seam is abstracted, but browser surface and CEF value conversion still leak into shared code | Continue migrating browser/value-conversion/file/window seams behind `engine/shell_api/*` and shell-only adapters |
 | Missing headless host | `shells/headless-shell/` does not exist | Add a real minimal shell host for no-CEF runner and contract validation |
 | Runner split absent | `src/runner/main.cc`, `CMakeLists.txt` | Partition CEF-bound harness code from core/headless selfcheck code |
 | CI hard-requires CEF | `.github/workflows/e2e.yml` | Split workflows and make core/headless the default lane |
 
 ## Immediate Next Code Moves
 
-1. Land the coupling-map docs and local state update as `AUTO-DECOUPLE-0`.
-2. Introduce a CEF-free shell API with at least:
+1. Commit the first shell-api seam landing.
+2. Continue landing the CEF-free shell API with at least:
    - `IWindowHost`
    - `IFilePicker`
    - `IExternalOpen`
    - `IDevtoolsHost`
    - `IBrowserSurface`
    - `IShellServices` if aggregation is needed
-3. Move the first public CEF leakage points behind that boundary:
+3. Move the next public CEF leakage points behind that boundary:
    - `src/util/json.h`
    - `src/app/live_browser_manager.h`
    - `src/bridge/devtools_client.h`

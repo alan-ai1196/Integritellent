@@ -18,6 +18,7 @@
 #include "audit/action_log.h"
 #include "bridge/snapshot.h"
 #include "contracts/envelope.h"
+#include "shell_api/devtools_host.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
@@ -170,8 +171,8 @@ namespace aw
       return main_window->live_manager()->GetBrowser(pane_id);
     }
 
-    CefRefPtr<bridge::DevToolsClient> GetLiveDevTools(MainWindow *main_window,
-                                                      const std::string &pane_id)
+    std::shared_ptr<shell_api::IDevtoolsHost> GetLiveDevTools(MainWindow *main_window,
+                                                              const std::string &pane_id)
     {
       if (!main_window || !main_window->live_manager())
       {

@@ -10,6 +10,47 @@ namespace aw
 
   namespace
   {
+    class DevtoolsHostAdapter final : public shell_api::IDevtoolsHost
+    {
+    public:
+      explicit DevtoolsHostAdapter(CefRefPtr<bridge::DevToolsClient> impl)
+          : impl_(std::move(impl))
+      {
+      }
+
+      void Execute(const std::string &method,
+                   const nlohmann::json &params,
+                   ResultCallback callback) override
+      {
+        if (!impl_)
+        {
+          callback(false, nlohmann::json::object(), "devtools unavailable");
+          return;
+        }
+        impl_->Execute(method, params, std::move(callback));
+      }
+
+      void Detach() override
+      {
+        if (impl_)
+        {
+          impl_->Detach();
+        }
+      }
+
+    private:
+      CefRefPtr<bridge::DevToolsClient> impl_;
+    };
+
+    std::shared_ptr<shell_api::IDevtoolsHost> CreateDevtoolsHost(CefRefPtr<CefBrowser> browser)
+    {
+      if (!browser)
+      {
+        return nullptr;
+      }
+      return std::make_shared<DevtoolsHostAdapter>(new bridge::DevToolsClient(browser));
+    }
+
     CefRect NormalizeBounds(const CefRect &bounds)
     {
       const int width = std::max(1, bounds.width);
@@ -131,7 +172,7 @@ namespace aw
         return false;
       }
       entry->browser = browser;
-      entry->devtools = new bridge::DevToolsClient(browser);
+      entry->devtools = CreateDevtoolsHost(browser);
       entry->last_bounds = normalized;
     }
     if (out)
@@ -497,11 +538,11 @@ namespace aw
     return entry ? entry->browser : nullptr;
   }
 
-  CefRefPtr<bridge::DevToolsClient> LiveBrowserManager::GetDevTools(
+  std::shared_ptr<shell_api::IDevtoolsHost> LiveBrowserManager::GetDevTools(
       const std::string &pane_id) const
   {
     const auto *entry = GetEntry(pane_id);
-    return entry ? entry->devtools : nullptr;
+    return entry ? entry->devtools : std::shared_ptr<shell_api::IDevtoolsHost>();
   }
 
   void LiveBrowserManager::OnAddressChange(const std::string &pane_id,
