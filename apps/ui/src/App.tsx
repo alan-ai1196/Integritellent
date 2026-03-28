@@ -194,6 +194,7 @@ import {
   loadWorkbenchStateWithProjection,
   markWorkspaceAutoBootstrapWithProjection,
 } from "./lib/workbenchBootstrap";
+import { useWorkbenchPaneHeaderEdit, type PaneHeaderEdit } from "./lib/useWorkbenchPaneHeaderEdit";
 import { useWorkbenchWorkspaceActions } from "./lib/useWorkbenchWorkspaceActions";
 import { useEnvironmentBindingsState } from "./lib/useEnvironmentBindingsState";
 import { useWorkspaceSectionState } from "./lib/workspaceSectionState";
@@ -235,11 +236,6 @@ type DesktopPanState = {
   startCameraX: number;
   startCameraY: number;
 };
-
-type PaneHeaderEdit =
-  | { kind: "none" }
-  | { kind: "address"; pane_id: string; value: string }
-  | { kind: "note"; pane_id: string; value: string };
 
 type PanePreviewMode = "screenshot" | "offline";
 
@@ -453,7 +449,6 @@ export function App() {
   const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
   const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
-  const [paneHeaderEdit, setPaneHeaderEdit] = useState<PaneHeaderEdit>({ kind: "none" });
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
     null
@@ -1078,16 +1073,36 @@ export function App() {
   const desktopWasdKeysRef = React.useRef<Set<string>>(new Set());
   const desktopWasdRafRef = React.useRef<number | null>(null);
   const desktopWasdLastTsRef = React.useRef<number>(0);
-  const paneHeaderEditRef = React.useRef<PaneHeaderEdit>({ kind: "none" });
-  const paneHeaderEditInputRef = React.useRef<HTMLInputElement | null>(null);
   const dockInputRef = React.useRef<HTMLInputElement | null>(null);
-  const paneHeaderClickTimerRef = React.useRef<number | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
   const emptyWorkspaceBootstrapInFlightRef = React.useRef<Set<string>>(new Set());
   // Guardrails against ghost re-attachment during pane/tab deletion.
   const closingPanesRef = React.useRef<Set<string>>(new Set());
   const closingTabsRef = React.useRef<Set<string>>(new Set());
+  const {
+    paneHeaderEdit,
+    paneHeaderEditInputRef,
+    clearPaneHeaderEdit,
+    isPaneHeaderEditing,
+    updatePaneHeaderEditValue,
+    commitAddressForPane,
+    commitPaneAddressEdit,
+    commitPaneNoteEdit,
+    handlePaneTitleClick,
+    handlePaneTitleDoubleClick,
+  } = useWorkbenchPaneHeaderEdit({
+    panesRef,
+    liveStatesRef,
+    workbenchTabs,
+    setWorkbenchPanes,
+    setWorkspaceActionError,
+    focusPane,
+    updateTabUrl,
+    navigateLive,
+    updateDesktopNode,
+    normalizeUrlInput,
+  });
 
   const queueDesktopCameraUpdate = React.useCallback(
     (updater: (prev: DesktopCameraState) => DesktopCameraState) => {
@@ -1298,19 +1313,6 @@ export function App() {
       }
     }
   }, [liveStates]);
-
-  useEffect(() => {
-    paneHeaderEditRef.current = paneHeaderEdit;
-  }, [paneHeaderEdit]);
-
-  useEffect(() => {
-    if (paneHeaderEdit.kind === "none") return;
-    const input = paneHeaderEditInputRef.current;
-    if (input) {
-      input.focus();
-      input.select();
-    }
-  }, [paneHeaderEdit]);
 
   useEffect(() => {
     if (!dockOpen) return;
@@ -2964,128 +2966,6 @@ export function App() {
   function isInteractiveTarget(target: EventTarget | null) {
     if (!(target instanceof HTMLElement)) return false;
     return Boolean(target.closest("button, input, textarea, select, .pane-title, .tab-title"));
-  }
-
-  function clearPaneHeaderClickTimer() {
-    if (paneHeaderClickTimerRef.current !== null) {
-      window.clearTimeout(paneHeaderClickTimerRef.current);
-      paneHeaderClickTimerRef.current = null;
-    }
-  }
-
-  function clearPaneHeaderEdit() {
-    clearPaneHeaderClickTimer();
-    paneHeaderEditRef.current = { kind: "none" };
-    setPaneHeaderEdit({ kind: "none" });
-  }
-
-  function isPaneHeaderEditing(paneId: string) {
-    const edit = paneHeaderEditRef.current;
-    return edit.kind !== "none" && edit.pane_id === paneId;
-  }
-
-  function beginPaneAddressEdit(pane: WorkbenchPane, tab: WorkbenchTab | null) {
-    if (!pane?.pane_id) return;
-    const initial = tab?.url_last || "";
-    const next: PaneHeaderEdit = {
-      kind: "address",
-      pane_id: pane.pane_id,
-      value: initial
-    };
-    paneHeaderEditRef.current = next;
-    setPaneHeaderEdit(next);
-    void focusPane(pane.pane_id);
-  }
-
-  function beginPaneNoteEdit(pane: WorkbenchPane) {
-    if (!pane?.pane_id) return;
-    const initial = typeof pane.note === "string" ? pane.note : "";
-    const next: PaneHeaderEdit = {
-      kind: "note",
-      pane_id: pane.pane_id,
-      value: initial
-    };
-    paneHeaderEditRef.current = next;
-    setPaneHeaderEdit(next);
-    void focusPane(pane.pane_id);
-  }
-
-  function updatePaneHeaderEditValue(value: string) {
-    setPaneHeaderEdit((prev) => {
-      if (prev.kind === "none") return prev;
-      const next = { ...prev, value };
-      paneHeaderEditRef.current = next;
-      return next;
-    });
-  }
-
-  async function commitAddressForPane(paneId: string, rawValue: string) {
-    if (!paneId) return;
-    const normalized = normalizeUrlInput(rawValue);
-    if (!normalized) return;
-    const pane = panesRef.current.find((item) => item.pane_id === paneId);
-    if (!pane?.tab_id) return;
-    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
-    if (tab?.url_last === normalized) return;
-    await updateTabUrl(pane.tab_id, normalized);
-    const paneLive = liveStatesRef.current[paneId];
-    if (paneLive?.attached && paneLive.tab_id === pane.tab_id) {
-      await navigateLive(paneId, normalized);
-    }
-  }
-
-  async function commitPaneAddressEdit() {
-    const edit = paneHeaderEditRef.current;
-    if (edit.kind !== "address") return;
-    clearPaneHeaderEdit();
-    await commitAddressForPane(edit.pane_id, edit.value);
-  }
-
-  async function updatePaneNote(paneId: string, note: string) {
-    if (!paneId) return;
-    setWorkbenchPanes((prev) =>
-      prev.map((pane) => (pane.pane_id === paneId ? { ...pane, note } : pane))
-    );
-    try {
-      await updateDesktopNode(paneId, { note });
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function commitPaneNoteEdit() {
-    const edit = paneHeaderEditRef.current;
-    if (edit.kind !== "note") return;
-    const paneId = edit.pane_id;
-    const currentNote =
-      panesRef.current.find((pane) => pane.pane_id === paneId)?.note ?? "";
-    clearPaneHeaderEdit();
-    if (currentNote === edit.value) return;
-    await updatePaneNote(paneId, edit.value);
-  }
-
-  function handlePaneTitleClick(
-    event: React.MouseEvent,
-    pane: WorkbenchPane,
-    tab: WorkbenchTab | null
-  ) {
-    event.stopPropagation();
-    if (paneHeaderEditRef.current.kind !== "none") return;
-    clearPaneHeaderClickTimer();
-    void focusPane(pane.pane_id);
-    // Delay single-click to avoid conflicting with double-click note editing.
-    paneHeaderClickTimerRef.current = window.setTimeout(() => {
-      paneHeaderClickTimerRef.current = null;
-      if (paneHeaderEditRef.current.kind !== "none") return;
-      beginPaneAddressEdit(pane, tab);
-    }, 200);
-  }
-
-  function handlePaneTitleDoubleClick(event: React.MouseEvent, pane: WorkbenchPane) {
-    event.stopPropagation();
-    // Double-click should cancel the pending single-click timer.
-    clearPaneHeaderClickTimer();
-    beginPaneNoteEdit(pane);
   }
 
   function handlePaneHeaderMouseDown(event: React.MouseEvent, pane: WorkbenchPane) {
