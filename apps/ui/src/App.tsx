@@ -180,6 +180,7 @@ import { useAboutSupportState } from "./lib/aboutSupportState";
 import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
 import { TemplatesSection } from "./components/TemplatesSection";
 import { WorkbenchPaneBody } from "./components/WorkbenchPaneBody";
+import { WorkbenchPaneHeader } from "./components/WorkbenchPaneHeader";
 import { WorkbenchPaneIconMenu } from "./components/WorkbenchPaneIconMenu";
 import { WorkbenchSection } from "./components/WorkbenchSection";
 import { WorkspaceSection } from "./components/WorkspaceSection";
@@ -3799,247 +3800,90 @@ export function App() {
                       data-pane-id={pane.pane_id}
                       onMouseDown={() => void focusPane(pane.pane_id)}
                     >
-                      <div
+                      <WorkbenchPaneHeader
                         className={`pane-header ${isHeaderEditing ? "editing" : ""}`}
-                        onMouseDown={(event) => handlePaneHeaderMouseDown(event, pane)}
-                      >
-                        {isAddressEditing ? (
-                          <div className="pane-address-line">
-                            <input
-                              ref={paneHeaderEditInputRef}
-                              className="pane-address-input"
-                              value={
-                                paneHeaderEdit.kind === "address" ? paneHeaderEdit.value : ""
-                              }
-                              onChange={(event) => updatePaneHeaderEditValue(event.target.value)}
-                              onKeyDown={(event) => {
-                                if (event.key === "Enter") {
-                                  event.preventDefault();
-                                  void commitPaneAddressEdit();
-                                } else if (event.key === "Escape") {
-                                  event.preventDefault();
-                                  clearPaneHeaderEdit();
-                                }
-                              }}
-                              onBlur={() => {
-                                // Blur submits to match address editing behavior elsewhere in the app.
-                                void commitPaneAddressEdit();
-                              }}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              spellCheck={false}
-                              aria-label="Enter address"
-                              placeholder="https://example.com"
-                            />
-                          </div>
-                        ) : null}
-                        {!isAddressEditing ? (
-                          <div className="pane-header-left">
-                            <span
-                              className="pane-color"
-                              style={{ background: tab?.color || "#94a3b8" }}
-                            />
-                            {isNoteEditing ? (
-                              <input
-                                ref={paneHeaderEditInputRef}
-                                className="pane-note-input"
-                                value={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
-                                onChange={(event) => updatePaneHeaderEditValue(event.target.value)}
-                                onKeyDown={(event) => {
-                                  if (event.key === "Enter") {
-                                    event.preventDefault();
-                                    void commitPaneNoteEdit();
-                                  } else if (event.key === "Escape") {
-                                    event.preventDefault();
-                                    clearPaneHeaderEdit();
-                                  }
-                                }}
-                                onBlur={() => {
-                                  void commitPaneNoteEdit();
-                                }}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                spellCheck={false}
-                                aria-label="Edit pane note"
-                                placeholder="Add note"
-                              />
-                            ) : (
-                              <span
-                                className="pane-title"
-                                onClick={(event) => handlePaneTitleClick(event, pane, tab)}
-                                onDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
-                                title={paneDisplayName}
-                              >
-                                {paneDisplayName}
-                              </span>
-                            )}
-                          </div>
-                        ) : null}
-                        {!isAddressEditing ? (
-                          <div className="pane-header-center">
-                            <span className="pane-nav-wrap" title={backTitle}>
-                              <button
-                                className="pane-nav-button"
-                                aria-label="Back"
-                                disabled={!canBack}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (!canBack) return;
-                                  void focusPane(pane.pane_id);
-                                  void runLiveCommand(goBackRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
-                                    silent: true
-                                  });
-                                }}
-                              >
-                                <span className="pane-nav-icon" aria-hidden="true">&#8592;</span>
-                              </button>
-                            </span>
-                            <span className="pane-nav-wrap" title={forwardTitle}>
-                              <button
-                                className="pane-nav-button"
-                                aria-label="Forward"
-                                disabled={!canForward}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (!canForward) return;
-                                  void focusPane(pane.pane_id);
-                                  void runLiveCommand(goForwardRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
-                                    silent: true
-                                  });
-                                }}
-                              >
-                                <span className="pane-nav-icon" aria-hidden="true">&#8594;</span>
-                              </button>
-                            </span>
-                            <span className="pane-nav-wrap" title={reloadTitle}>
-                              <button
-                                className="pane-nav-button"
-                                aria-label="Reload"
-                                disabled={!canReload}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (!canReload) return;
-                                  void focusPane(pane.pane_id);
-                                  void runLiveCommand(reloadRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
-                                    silent: true
-                                  });
-                                }}
-                              >
-                                <span className="pane-nav-icon" aria-hidden="true">&#8635;</span>
-                              </button>
-                            </span>
-                          </div>
-                        ) : null}
-                        {!isAddressEditing ? (
-                          <div className="pane-header-right">
-                            {pluginToolbarItems.length ? (
-                              <button
-                                className="pane-control-button"
-                                aria-label="Plugin toolbar action"
-                                title={pluginToolbarItems[0].item.title || "Plugin Action"}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  const first = pluginToolbarItems[0];
-                                  void executePluginMenuAction(first.pluginId, first.item, pane);
-                                }}
-                              >
-                                <span className="pane-control-icon" aria-hidden="true">PLG</span>
-                              </button>
-                            ) : null}
-                            {isWebRoute ? (
-                              <button
-                                className={`pane-control-button ${quickResumeEnabled ? "active" : ""}`}
-                                aria-label="Toggle Quick Resume"
-                                title={quickResumeTitle}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void focusPane(pane.pane_id);
-                                  void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
-                                }}
-                              >
-                                <span className="pane-control-icon" aria-hidden="true">QR</span>
-                              </button>
-                            ) : null}
-                            {showLiveAttach ? (
-                              <button
-                                className="pane-control-button"
-                                aria-label="Live view"
-                                title="Live view"
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void focusPane(pane.pane_id);
-                                  void attachLive(pane);
-                                }}
-                              >
-                                <span className="pane-control-icon" aria-hidden="true">&#9654;</span>
-                              </button>
-                            ) : null}
-                            {showPreviewToggle ? (
-                              <button
-                                className="pane-control-button"
-                                aria-label={previewToggleTitle}
-                                title={previewToggleTitle}
-                                onMouseDown={(event) => event.stopPropagation()}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  void focusPane(pane.pane_id);
-                                  setPanePreviewModes((prev) => ({
-                                    ...prev,
-                                    [pane.pane_id]:
-                                      previewMode === "offline" ? "screenshot" : "offline"
-                                  }));
-                                }}
-                              >
-                                <span className="pane-control-icon" aria-hidden="true">&#9729;</span>
-                              </button>
-                            ) : null}
-                            <button
-                              className="pane-control-button"
-                              aria-label="Minimize"
-                              title="Minimize"
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void minimizePane(pane);
-                              }}
-                            >
-                              <span className="pane-control-icon" aria-hidden="true">&#8211;</span>
-                            </button>
-                            <button
-                              className="pane-control-button"
-                              aria-label={isMaximized ? "Restore" : "Maximize"}
-                              title={isMaximized ? "Restore" : "Maximize"}
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void toggleMaximizePane(pane);
-                              }}
-                            >
-                              {isMaximized ? (
-                                <span className="pane-control-icon" aria-hidden="true">&#9632;</span>
-                              ) : (
-                                <span className="pane-control-icon" aria-hidden="true">&#9633;</span>
-                              )}
-                            </button>
-                            <button
-                              className="pane-control-button close"
-                              aria-label="Close pane"
-                              title="Close pane"
-                              onMouseDown={(event) => event.stopPropagation()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                void closePaneToIcon(pane);
-                              }}
-                            >
-                              <span className="pane-control-icon" aria-hidden="true">&#10005;</span>
-                            </button>
-                          </div>
-                        ) : null}
-                      </div>
+                        paneColor={tab?.color || "#94a3b8"}
+                        paneDisplayName={paneDisplayName}
+                        isAddressEditing={isAddressEditing}
+                        isNoteEditing={isNoteEditing}
+                        addressValue={paneHeaderEdit.kind === "address" ? paneHeaderEdit.value : ""}
+                        noteValue={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
+                        inputRef={paneHeaderEditInputRef}
+                        backTitle={backTitle}
+                        forwardTitle={forwardTitle}
+                        reloadTitle={reloadTitle}
+                        canBack={canBack}
+                        canForward={canForward}
+                        canReload={canReload}
+                        showPluginToolbarAction={pluginToolbarItems.length > 0}
+                        pluginToolbarTitle={pluginToolbarItems[0]?.item.title || "Plugin Action"}
+                        showQuickResumeToggle={isWebRoute}
+                        quickResumeEnabled={quickResumeEnabled}
+                        quickResumeTitle={quickResumeTitle}
+                        showLiveAttach={showLiveAttach}
+                        showPreviewToggle={showPreviewToggle}
+                        previewToggleTitle={previewToggleTitle}
+                        isMaximized={isMaximized}
+                        onHeaderMouseDown={(event) => handlePaneHeaderMouseDown(event, pane)}
+                        onAddressValueChange={updatePaneHeaderEditValue}
+                        onNoteValueChange={updatePaneHeaderEditValue}
+                        onCommitAddressEdit={() => {
+                          void commitPaneAddressEdit();
+                        }}
+                        onCommitNoteEdit={() => {
+                          void commitPaneNoteEdit();
+                        }}
+                        onClearEdit={clearPaneHeaderEdit}
+                        onTitleClick={(event) => handlePaneTitleClick(event, pane, tab)}
+                        onTitleDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
+                        onBack={() => {
+                          void focusPane(pane.pane_id);
+                          void runLiveCommand(goBackRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
+                            silent: true,
+                          });
+                        }}
+                        onForward={() => {
+                          void focusPane(pane.pane_id);
+                          void runLiveCommand(goForwardRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
+                            silent: true,
+                          });
+                        }}
+                        onReload={() => {
+                          void focusPane(pane.pane_id);
+                          void runLiveCommand(reloadRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
+                            silent: true,
+                          });
+                        }}
+                        onPluginToolbarAction={() => {
+                          const first = pluginToolbarItems[0];
+                          if (!first) return;
+                          void executePluginMenuAction(first.pluginId, first.item, pane);
+                        }}
+                        onToggleQuickResume={() => {
+                          void focusPane(pane.pane_id);
+                          void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
+                        }}
+                        onAttachLive={() => {
+                          void focusPane(pane.pane_id);
+                          void attachLive(pane);
+                        }}
+                        onTogglePreview={() => {
+                          void focusPane(pane.pane_id);
+                          setPanePreviewModes((prev) => ({
+                            ...prev,
+                            [pane.pane_id]: previewMode === "offline" ? "screenshot" : "offline",
+                          }));
+                        }}
+                        onMinimize={() => {
+                          void minimizePane(pane);
+                        }}
+                        onToggleMaximize={() => {
+                          void toggleMaximizePane(pane);
+                        }}
+                        onClose={() => {
+                          void closePaneToIcon(pane);
+                        }}
+                      />
                       <WorkbenchPaneBody
                         className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${
                           isLivePane ? "live-active" : ""
