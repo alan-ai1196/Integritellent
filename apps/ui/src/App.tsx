@@ -136,12 +136,12 @@ import {
 } from "./lib/operationPolling";
 import { useUiSettingsState, type RenderBackend } from "./lib/uiSettingsState";
 import { runUrlOpenAction } from "./lib/urlOpenActions";
+import { buildWorkbenchPaneViewModel } from "./lib/workbenchPaneViewModel";
 import {
   buildPaneAutoLiveDisabledFromNodes,
   buildWorkbenchProjection,
   getOfflineArtifacts,
   hasOfflineMhtml,
-  offlineAssetUrl,
   offlinePreviewUrl,
   offlineUnavailableReason,
   workbenchPaneFromDesktopNode,
@@ -1845,17 +1845,6 @@ export function App() {
       .filter((node) => node.node_type === "pane")
       .map((node) => node.z_index);
     return Math.max(-1, ...paneZ, ...nodeZ) + 1;
-  }
-
-  function getEffectiveResumeState(tab?: WorkbenchTab | null) {
-    if (!tab) return "unloaded";
-    const state = tab.resume_state || "unloaded";
-    if (state.startsWith("live_")) {
-      if (!liveTabIds.has(tab.tab_id)) {
-        return hasOfflineMhtml(tab) ? "offline_ready" : "unloaded";
-      }
-    }
-    return state;
   }
 
   async function createNodeBackedPaneForTab(options: {
@@ -3639,80 +3628,28 @@ export function App() {
                 {openWorkbenchPanes.map((pane) => {
                   const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
                   const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
-                  const resumeState = getEffectiveResumeState(tab);
                   const paneLive = liveStates[pane.pane_id] ?? null;
-                  const isLivePane = Boolean(paneLive?.attached);
-                  const isMaximized = Boolean(maximizedPanes[pane.pane_id]);
-                  const canBack = Boolean(paneLive?.attached && paneLive.can_back);
-                  const canForward = Boolean(paneLive?.attached && paneLive.can_forward);
-                  const canReload = Boolean(paneLive?.attached);
-                  const backTitle = !paneLive?.attached
-                    ? "Back disabled: pane is not live."
-                    : canBack
-                      ? "Back"
-                      : "No back history.";
-                  const forwardTitle = !paneLive?.attached
-                    ? "Forward disabled: pane is not live."
-                    : canForward
-                      ? "Forward"
-                      : "No forward history.";
-                  const reloadTitle = !paneLive?.attached
-                    ? "Reload disabled: pane is not live."
-                    : "Reload";
-                  const artifacts = getOfflineArtifacts(tab);
-                  const route = parseNavigablePaneRoute(tab?.url_last || "");
-                  const isWebRoute = isWebPaneRoute(route);
-                  const isInternalRoute = route.kind === "internal";
-                  const isPluginRoute = route.kind === "plugin";
-                  const screenshotRel =
-                    artifacts && typeof artifacts.screenshot_relpath === "string"
-                      ? artifacts.screenshot_relpath
-                      : "";
-                  const screenshotUrl =
-                    screenshotRel && activeWorkspaceId
-                      ? offlineAssetUrl(activeWorkspaceId, screenshotRel)
-                      : "";
-                  const canOfflinePreview =
-                    isWebRoute &&
-                    resumeState === "offline_ready" &&
-                    artifacts &&
-                    typeof artifacts.mhtml_relpath === "string";
                   const previewMode = panePreviewModes[pane.pane_id] ?? "screenshot";
-                  const showOfflinePreview =
-                    Boolean(canOfflinePreview) &&
-                    previewMode === "offline" &&
-                    !isLivePane &&
-                    Boolean(activeWorkspaceId);
-                  const paneNote = typeof pane.note === "string" ? pane.note : "";
-                  const routeTitle =
-                    route.kind === "internal"
-                      ? `app://${route.page}`
-                      : route.kind === "plugin"
-                        ? `plugin://${route.pluginId}`
-                        : "Untitled tab";
-                  const paneTitleText = tab?.title_last || routeTitle;
-                  const paneDisplayName =
-                    paneNote.trim().length > 0 ? paneNote : paneTitleText;
-                  const isAddressEditing =
-                    paneHeaderEdit.kind === "address" && paneHeaderEdit.pane_id === pane.pane_id;
-                  const isNoteEditing =
-                    paneHeaderEdit.kind === "note" && paneHeaderEdit.pane_id === pane.pane_id;
-                  const isHeaderEditing = isAddressEditing || isNoteEditing;
                   const quickResumeEnabled = isPaneQuickResumeEnabled(pane);
-                  const quickResumeTitle = quickResumeEnabled
-                    ? "Quick Resume enabled (click to disable)"
-                    : "Quick Resume disabled (click to enable)";
-                  const showLiveAttach = isWebRoute && !isLivePane;
-                  const showPreviewToggle = Boolean(canOfflinePreview) && !isLivePane;
-                  const previewToggleTitle = showOfflinePreview
-                    ? "Show screenshot"
-                    : "Offline preview";
+                  const paneView = buildWorkbenchPaneViewModel({
+                    pane,
+                    tab,
+                    liveState: paneLive,
+                    liveTabIds,
+                    activeWorkspaceId,
+                    previewMode,
+                    quickResumeEnabled,
+                    isMaximized: Boolean(maximizedPanes[pane.pane_id]),
+                    headerEditKind: paneHeaderEdit.kind,
+                    headerEditPaneId:
+                      paneHeaderEdit.kind === "none" ? undefined : paneHeaderEdit.pane_id,
+                  });
                   const internalPaneContext =
-                    isInternalRoute && route.kind === "internal"
+                    paneView.isInternalRoute && paneView.route.kind === "internal"
                       ? buildInternalPaneContext({
                           paneId: pane.pane_id,
                           tabId: pane.tab_id,
-                          route,
+                          route: paneView.route,
                           workspaces,
                           activeWorkspaceId,
                           environments,
@@ -3779,11 +3716,11 @@ export function App() {
                         })
                       : null;
                   const pluginPaneContext =
-                    isPluginRoute && route.kind === "plugin"
+                    paneView.isPluginRoute && paneView.route.kind === "plugin"
                       ? {
                           paneId: pane.pane_id,
                           tabId: pane.tab_id,
-                          route,
+                          route: paneView.route,
                         }
                       : null;
                   return (
@@ -3791,7 +3728,7 @@ export function App() {
                       key={pane.pane_id}
                       paneId={pane.pane_id}
                       className={`pane ${pane.is_focused ? "focused" : ""} ${
-                        isLivePane ? "live" : ""
+                        paneView.isLivePane ? "live" : ""
                       }`}
                       left={paneScreen.x}
                       top={paneScreen.y}
@@ -3803,33 +3740,33 @@ export function App() {
                       }}
                       header={
                         <WorkbenchPaneHeader
-                          className={`pane-header ${isHeaderEditing ? "editing" : ""}`}
+                          className={`pane-header ${paneView.isHeaderEditing ? "editing" : ""}`}
                           paneColor={tab?.color || "#94a3b8"}
-                          paneDisplayName={paneDisplayName}
-                          isAddressEditing={isAddressEditing}
-                          isNoteEditing={isNoteEditing}
+                          paneDisplayName={paneView.paneDisplayName}
+                          isAddressEditing={paneView.isAddressEditing}
+                          isNoteEditing={paneView.isNoteEditing}
                           addressValue={
                             paneHeaderEdit.kind === "address" ? paneHeaderEdit.value : ""
                           }
                           noteValue={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
                           inputRef={paneHeaderEditInputRef}
-                          backTitle={backTitle}
-                          forwardTitle={forwardTitle}
-                          reloadTitle={reloadTitle}
-                          canBack={canBack}
-                          canForward={canForward}
-                          canReload={canReload}
+                          backTitle={paneView.backTitle}
+                          forwardTitle={paneView.forwardTitle}
+                          reloadTitle={paneView.reloadTitle}
+                          canBack={paneView.canBack}
+                          canForward={paneView.canForward}
+                          canReload={paneView.canReload}
                           showPluginToolbarAction={pluginToolbarItems.length > 0}
                           pluginToolbarTitle={
                             pluginToolbarItems[0]?.item.title || "Plugin Action"
                           }
-                          showQuickResumeToggle={isWebRoute}
+                          showQuickResumeToggle={paneView.isWebRoute}
                           quickResumeEnabled={quickResumeEnabled}
-                          quickResumeTitle={quickResumeTitle}
-                          showLiveAttach={showLiveAttach}
-                          showPreviewToggle={showPreviewToggle}
-                          previewToggleTitle={previewToggleTitle}
-                          isMaximized={isMaximized}
+                          quickResumeTitle={paneView.quickResumeTitle}
+                          showLiveAttach={paneView.showLiveAttach}
+                          showPreviewToggle={paneView.showPreviewToggle}
+                          previewToggleTitle={paneView.previewToggleTitle}
+                          isMaximized={paneView.isMaximized}
                           onHeaderMouseDown={(event) => handlePaneHeaderMouseDown(event, pane)}
                           onAddressValueChange={updatePaneHeaderEditValue}
                           onNoteValueChange={updatePaneHeaderEditValue}
@@ -3903,16 +3840,16 @@ export function App() {
                       }
                       body={
                         <WorkbenchPaneBody
-                          className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${
-                            isLivePane ? "live-active" : ""
+                          className={`pane-body ${paneView.showOfflinePreview ? "offline-preview" : ""} ${
+                            paneView.isLivePane ? "live-active" : ""
                           }`}
-                          isLivePane={isLivePane}
+                          isLivePane={paneView.isLivePane}
                           showOfflinePreview={Boolean(
-                            showOfflinePreview && tab && activeWorkspaceId
+                            paneView.showOfflinePreview && tab && activeWorkspaceId
                           )}
-                          screenshotUrl={screenshotUrl}
+                          screenshotUrl={paneView.screenshotUrl}
                           offlinePreviewSrc={
-                            showOfflinePreview && tab && activeWorkspaceId
+                            paneView.showOfflinePreview && tab && activeWorkspaceId
                               ? offlinePreviewUrl(activeWorkspaceId, tab)
                               : ""
                           }
@@ -3924,7 +3861,7 @@ export function App() {
                           pluginCatalog={pluginCatalog}
                           translate={t}
                           onActivateOfflinePreview={() => {
-                            if (canOfflinePreview && !isLivePane) {
+                            if (paneView.canOfflinePreview && !paneView.isLivePane) {
                               setPanePreviewModes((prev) => ({
                                 ...prev,
                                 [pane.pane_id]: "offline",
