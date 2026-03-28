@@ -1,3 +1,17 @@
+# Historical Architecture Audit
+
+**Status**: Historical review snapshot
+**Superseded by**:
+- `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/remediation/spec-to-code-mapping.md`
+- `docs/contracts/capability-plane.md`
+- `docs/architecture/plugin-runtime-and-manifest.md`
+
+This document records an earlier audit snapshot from before the current contract, registry, and shell-decomposition work completed.
+It is kept for historical context only.
+
+Do not use this file as the current source of truth for active architecture decisions.
+
 # Integritellent 系统级架构审查（CEF + C++20 + React + SQLite）
 
 > 审查方式：先扫描仓库，再下结论；尽量基于实际代码路径、符号、调用链，而非命名猜测。  

@@ -1,138 +1,97 @@
 # Spec To Code Mapping
 
-This file translates the latest architecture/philosophy/contract docs into concrete code obligations.
+This file translates the active architecture and contract documents into concrete code obligations for the current repository state.
+
+**Source of Truth Inputs**:
+- `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/architecture/workflow-graph-domain-model.md`
+- `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/ipc-contract-vnext.md`
+- `docs/contracts/capability-plane.md`
+- `docs/architecture/plugin-runtime-and-manifest.md`
+
+If this file conflicts with older remediation notes or review snapshots, the source-of-truth documents above win.
 
 ## Mapping Table
 
 | Spec doc | Required constraint | Current conflict files | Mandatory code action |
 | --- | --- | --- | --- |
-| `docs/architecture/world-kernel-and-shell-architecture.md` | Shell consumes world contracts; shell must not define product truth | `src/app/cef/ipc_router.cc`, `apps/ui/src/App.tsx`, `src/app/cef/ipc_workspace_handler.cc`, `src/app/cef/ipc_snapshot_handler.cc` | Move shared contracts/domain descriptors under `engine/*`, reduce shell handlers to contract consumers, and rename shell-era surfaces that still define domain semantics |
-| `docs/philosophy/design-philosophy.md` | System centers on method externalization, auditable capability execution, and human/agent collaboration under shared rules | `apps/ui/src/App.tsx`, `src/integrations/agent_runtime.cc`, `src/integrations/collab_runtime.cc`, `src/integrations/plugin_runtime.cc` | Remove parallel behavior paths and make agent/plugin/collab actions visible through shared capability + audit contracts |
-| `docs/architecture/workflow-graph-domain-model.md` | Node / Interface / Edge / Capability / Policy / Run / Artifact / AuditRecord are the domain core | `src/store/dtos.h`, `src/store/store_api.cc`, `apps/ui/src/App.tsx`, `src/app/cef/ipc_workspace_handler.cc` | Remove `TabRow` / `PaneRow` from runtime-facing DTO surfaces, align handler names and projections to world objects, and treat tab/pane as shell projection only |
-| `docs/contracts/capability-plane.md` | Unified capability descriptors, registry, invocation, policy checks, and audit hooks | `src/integrations/plugin_runtime.h`, `src/integrations/plugin_runtime.cc`, `src/integrations/agent_runtime.cc`, `src/integrations/collab_runtime.cc`, `apps/ui/src/routing/pluginRegistry.tsx` | Add capability descriptor/registry contract, register builtin and plugin capabilities, and stop allowing direct private mutation paths |
-| `docs/architecture/world-service-evolution.md` | Service-ready boundaries for event plane, registry, policy, and audit without turning local runtime into a fake backend | `src/app/cef/ipc_router.cc`, `src/integrations/log_indexer_service.cc`, `src/integrations/collab_runtime.cc`, `src/integrations/agent_runtime.cc` | Define shared envelope/event/registry boundaries that can later back a world service while keeping local browser/env ownership local |
-| `docs/contracts/command-query-event-envelope.md` | One envelope for commands, queries, and events with correlation/causation/source/actor/context/target/meta fields | `src/app/cef/ipc_desktop_graph_handler.cc`, `src/app/cef/ipc_capability_handler.cc`, `src/app/cef/ipc_settings_plugin_storage_handler.cc`, `apps/ui/src/lib/nativeBridge.ts` | Add shared envelope types/helpers, replace duplicated `contract_version` payload shaping, and migrate method-string paths to named envelope messages |
-| `docs/architecture/plugin-runtime-and-manifest.md` | Manifest is the plugin contract and must include permissions, audit, storage, docs, commands, panes, settings, and capabilities | `src/integrations/plugin_runtime.h`, `src/integrations/plugin_runtime.cc`, `plugins/official/sample-plugin/manifest.json`, `apps/ui/src/routing/pluginRegistry.tsx` | Replace current plugin schema and runtime structs with manifest-governed descriptors, validate them in runtime and CI, and expose capabilities to registry discovery |
+| `docs/architecture/world-kernel-and-shell-architecture.md` | Shell consumes contracts and projections; shell must not become product truth | `apps/ui/src/App.tsx`, `src/app/cef/ipc_capability_handler.cc`, `src/app/cef/ipc_workspace_handler.cc`, `src/app/cef/ipc_snapshot_handler.cc` | Continue decomposing shell orchestration into hooks/services/components and keep shell handlers as contract consumers rather than semantic owners |
+| `docs/architecture/workflow-graph-domain-model.md` | Node / Interface / Edge / Capability / Policy / Run / Artifact / AuditRecord remain the domain core | `apps/ui/src/App.tsx`, `src/app/cef/ipc_workspace_handler.cc`, `src/store/store_api.cc` | Keep tab/pane as shell projection only, prevent reintroduction of runtime-facing legacy tab/pane models, and keep workspace/page editing routed through `node.*` commands |
+| `docs/contracts/command-query-event-envelope.md` | One command/query/event transport with shared envelope metadata | `apps/ui/src/lib/nativeBridge.ts`, `src/app/cef/ipc_desktop_graph_handler.cc`, `src/app/cef/ipc_workspace_handler.cc`, `src/app/cef/ipc_snapshot_handler.cc` | Finish reducing ad hoc handler shaping and continue moving UI access through typed helper modules |
+| `docs/contracts/capability-plane.md` | Capability discovery, invocation, policy, and reporting use shared descriptor/policy/report contracts | `src/app/cef/ipc_capability_handler.cc`, `src/integrations/plugin_runtime.cc`, `src/integrations/agent_runtime.cc`, `src/integrations/collab_runtime.cc`, `apps/ui/src/routing/pluginRegistry.tsx` | Keep remaining capability glue thin, prevent raw manifest reads in handlers, and widen registry-driven coverage where new surfaces appear |
+| `docs/architecture/plugin-runtime-and-manifest.md` | Plugin manifest is normalized into runtime descriptors before registry/policy/UI consumption | `src/integrations/plugin_runtime.cc`, `plugins/official/sample-plugin/manifest.json`, `apps/ui/src/routing/pluginRegistry.tsx` | Preserve the normalized-descriptor pipeline and avoid UI/runtime paths that read raw manifest semantics directly |
 
 ## Current Conflict Inventory By Area
 
 ### Native / CEF
 
 - `src/app/cef/ipc_router.cc`
-  - Still acts as top-level shell coordinator for a large method-string space.
-  - Still carries duplicated contract logic for graph/action state payloads, but pane snapshot read/write now updates `DesktopNodeRow` directly instead of tab shadow rows.
-- `src/app/offline_cache_manager.cc`
-  - Quick-resume/offline-cache persistence now updates pane nodes directly instead of writing through `GetTab` / `UpsertTabRow`.
-- `src/app/cef/ipc_desktop_graph_handler.cc`
-  - Still exposes `vnext.*` as shell-specific method names instead of a shared envelope surface.
-  - Still serializes `contract_version` and `correlation_id` ad hoc.
-- `src/app/cef/event_stream_query.cc`
-  - Now centralizes the unified runtime event stream query path; remaining work is about richer filters/policy, not separate world-vs-agent subscription families.
-- `src/app/cef/ipc_snapshot_handler.cc`
-  - Still exposes `desktop.*` snapshot method names, preserving shell-era contracts.
+  - Still owns top-level method registration and dispatch ordering.
+  - No longer owns the full product runtime, but remains a coordination shell that should keep shrinking.
+- `src/app/cef/ipc_capability_handler.cc`
+  - Now routes most heavy branches through extracted services.
+  - Remaining work is about final dispatch glue, not rebuilding the old giant inline implementation.
 - `src/app/cef/ipc_workspace_handler.cc`
-  - Shell projection methods now use `shell.tabs.*` and `shell.panes.*`, which is better than `desktop.*` but still not a final world-kernel contract surface.
-  - `workspace.copy` now clones desktop nodes/edges/folder items instead of legacy tab/pane rows.
-  - Live shell tab/pane handlers now operate through desktop nodes and workspace prefs rather than `GetTab` / `ListTabs` / `ReorderPanes` / `FocusPane` runtime APIs.
-
-### Store / DB
-
-- `src/store/dtos.h`
-  - Legacy `TabRow` and `PaneRow` carriers have been deleted; remaining store cleanup is now about keeping legacy mapping explicitly migration-scoped.
-- `src/store/store_api.cc`
-  - Legacy tab/pane CRUD helpers have been deleted.
-  - Still keeps migration-era legacy mapping visible above a pure migration boundary via explicit mapping helpers.
-- `src/store/migrations/012_drop_legacy_tab_pane_tables.sql`
-  - Confirms the schema already cut over; runtime headers and APIs are behind the schema direction.
+  - Still exposes shell projection controls such as `shell.tabs.*` and `shell.panes.*`.
+  - This is acceptable as shell scope, but the handler must not regain domain-truth ownership.
+- `src/app/cef/ipc_snapshot_handler.cc`
+  - Still owns shell snapshot entrypoints.
+  - Contract cleanup is largely done; remaining work is structural decomposition rather than semantic redesign.
 
 ### UI / Shell
 
 - `apps/ui/src/App.tsx`
-  - Still carries direct native method strings for workspaces, snapshots, plugins, env, live panes, shell file actions, and desktop snapshot methods.
-  - World graph query/action calls now route through `apps/ui/src/lib/worldContracts.ts`, but the rest of the shell still bypasses contract-specific helpers.
-  - Still owns many derived shell projections that should be moved to dedicated hooks or derived from canonical graph/runtime inputs.
-- `apps/ui/src/lib/workspaceQueryContracts.ts`
-  - Centralizes explicit workspace-domain schema/view/block/run-detail reads while keeping them out of the capability plane.
+  - No longer carries the old direct `nativeCall(...)` sprawl for migrated paths.
+  - No longer owns plugin discovery state, share/template state, about/support state, workspace explorer state, or several settings panels inline.
+  - Still owns the largest remaining Workbench orchestration cluster: pane lifecycle, live pane hosting, shell tab/pane projection, canvas interaction, dock orchestration, and workspace switching flow.
 - `apps/ui/src/lib/nativeBridge.ts`
-  - Still exposes stringly-typed `nativeCall(method, params)` rather than envelope-oriented client helpers.
-- `apps/ui/src/lib/worldContracts.ts`
-  - Now centralizes `world.state.query` and `world.action.apply`, and should be the only UI entry for those runtime surfaces.
-- `apps/ui/src/lib/capabilityContracts.ts`
-  - Now centralizes `capability.invoke`, `capability.query`, and `registry.*`, and should be the only UI entry for those runtime surfaces.
-- `apps/ui/src/routing/pluginRegistry.tsx`
-  - Still models plugin metadata as UI-facing panes/commands/settings only, with no capability contract.
+  - Still provides the low-level stringly bridge primitive.
+  - This is acceptable only as a substrate under typed helper modules.
 - `apps/ui/src/lib/desktopGraphState.ts`
-  - Correctly derives graph state from `world.state.query`, but still treats node data as shell-local shape instead of consuming shared contract types.
+  - Correctly derives graph state from `world.state.query`, but still represents shell-facing projections rather than shared runtime contract types.
+- `apps/ui/src/components/WorkspaceSection.tsx`
+  - Now renders the explicit workspace explorer surface.
+  - `apps/ui/src/lib/workspaceSectionState.ts` now owns its state/effect/action lifecycle.
 
-#### Direct method inventory still present in `apps/ui/src/App.tsx`
+### Integrations / Runtime
 
-- replaced by `capability.query("builtin.plugin.registry.query")`
-- replaced by `capability.invoke` for plugin settings updates
-- replaced by `snapshot.pane.create`
-- replaced by `snapshot.pane.list`
-- replaced by `snapshot.pane.restore`
-- replaced by `shell.panes.focus`
-- replaced by `shell.tabs.reorder`
-- replaced by `shell.tabs.setActive`
-- workspace CRUD/query methods via direct strings instead of a typed envelope client
-- env/live/share/template/native shell methods via direct strings instead of typed envelope client
-- UI settings writes replaced by `capability.invoke`
-
-### Integrations
-
-- `src/integrations/plugin_runtime.{h,cc}`
-  - Plugin manifest lacks permissions, audit profile, storage profile, documentation refs, compatibility metadata, and capabilities.
+- `src/integrations/plugin_runtime.cc`
+  - Already normalizes plugin capabilities, commands, context actions, and settings descriptors.
+  - Remaining risk is future drift if new plugin surfaces bypass normalization.
 - `src/integrations/agent_runtime.cc`
-  - Uses separate audit/event conventions and replay helpers outside a shared capability invocation model.
+  - Capability-plane alignment is much better than the earlier review snapshot, but runtime-specific coordination logic still exists outside a fully generated contract matrix.
 - `src/integrations/collab_runtime.cc`
-  - Models collab events locally and pushes them through separate `collab.*` routes rather than a shared event plane contract.
-- `src/app/cef/ipc_capability_handler.cc`
-  - Now owns builtin command/query capabilities for plugin settings, plugin commands, UI settings, agent state/action, and collab write/query paths.
-
-#### Parallel subscription and contract families still active
-
-- `src/app/cef/ipc_capability_handler.cc`
-  - Owns the remaining world/agent/collab capability entrypoints, with one unified runtime event subscription surface.
-- `src/app/cef/ipc_capability_handler.cc`
-  - plugin registry discovery and plugin settings writes now both flow through capability-plane contracts, but `App.tsx` still mixes those helpers with broader shell orchestration.
-- `src/app/cef/ipc_snapshot_handler.cc`
-  - legacy pane snapshot shell methods replaced by `snapshot.pane.*`
+  - Core write/query surfaces are capability-backed now.
+  - Remaining work is structural cleanup and continued event/policy tightening.
 
 ### CI / Runner
 
 - `.github/workflows/e2e.yml`
-  - Already has concurrency, UI world-contract tests, and a world-envelope bypass gate, but still lacks full envelope schema/capability/world-kernel gates.
+  - Already enforces many typed helper and legacy-ban gates.
+  - Still lacks a fully generated contract completeness matrix from the active runtime registries.
 - `src/runner/main.cc`
-  - Selfchecks are strong, but capability-plane coverage still leans on specialized plugin/agent/collab checks rather than one generated contract matrix from the active registry.
+  - Selfchecks are strong and now validate discovery/reporting/policy flows.
+  - Remaining work is broader contract-matrix generation rather than hand-maintained per-surface coverage.
 - `scripts/check_no_legacy_api.ps1`
-  - Now bans direct UI bypasses of `world.state.query` / `world.action.apply` and bans reintroducing `TabRow` / `PaneRow` plus the removed tab/pane store API surface, but still does not cover the broader ad-hoc IPC family inventory.
+  - Now bans many bypass paths.
+  - Should keep expanding where new helper families or handler bypass patterns appear.
 
-## Mandatory Deletions or Replacements
+## Current Wins That Replace Older Conflict Notes
 
-### Delete
+The following older remediation statements are now outdated and should not be copied forward:
 
-- runtime-facing use of `TabRow` and `PaneRow`
-- old lightweight sample plugin manifest
-- shell-era snapshot method names under `desktop.*`
-- duplicated contract shaping logic in handlers once shared helpers exist
+- `App.tsx` still carries broad direct method-string sprawl for migrated paths
+- plugin and capability discovery use parallel reporting contracts
+- handlers still read raw plugin manifest structures directly
+- legacy runtime-facing `TabRow` / `PaneRow` models remain active runtime truth
+- plugin/collab/agent capability paths are still mostly ad hoc
 
-### Replace
-
-- stringly-typed plugin metadata with manifest schema + capability descriptors
-- `nativeCall(method, params)` call sites on critical runtime paths with envelope-oriented client helpers
-- `plugin.*`, `agent.*`, and `collab.*` parallel event surfaces with shared envelope/capability routing
-- legacy symbol gate with broader contract-shape gate
-
-### Keep only as one-time migration or cutoff note
-
-- legacy id maps needed to import old workspaces
-- historical docs that explain removed contracts
-- schema migration notes tied to a specific cutoff
+Those statements described earlier audit snapshots, not the current branch.
 
 ## Immediate Next Code Moves
 
-1. Add `engine/contracts` envelope and capability contracts plus plugin manifest schema types.
-2. Add `engine/runtime` capability registry scaffolding.
-3. Move current plugin runtime parsing onto the new manifest contract.
-4. Update UI bridge code to consume typed envelope/capability helpers instead of open method strings on migrated paths.
-5. Expand CI and runner to validate the new contracts and ban the old ones.
+1. Continue decomposing the Workbench shell from `apps/ui/src/App.tsx` into dedicated state hooks and render sections.
+2. Continue shrinking `src/app/cef/ipc_capability_handler.cc` so it remains a dispatch shell over extracted services.
+3. Translate or retire historical mixed-language review documents that still describe pre-refactor behavior as if it were current truth.
+4. Expand CI and runner checks from explicit surface lists toward more registry-driven completeness validation.
