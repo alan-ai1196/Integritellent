@@ -197,6 +197,7 @@ import {
 import { useWorkbenchTabDragDrop } from "./lib/useWorkbenchTabDragDrop";
 import { useWorkbenchPaneLifecycleActions } from "./lib/useWorkbenchPaneLifecycleActions";
 import { useWorkbenchPaneHeaderEdit, type PaneHeaderEdit } from "./lib/useWorkbenchPaneHeaderEdit";
+import { useWorkbenchTabActions } from "./lib/useWorkbenchTabActions";
 import { useWorkbenchWorkspaceActions } from "./lib/useWorkbenchWorkspaceActions";
 import { useEnvironmentBindingsState } from "./lib/useEnvironmentBindingsState";
 import { useWorkspaceSectionState } from "./lib/workspaceSectionState";
@@ -1085,30 +1086,6 @@ export function App() {
   // Guardrails against ghost re-attachment during pane/tab deletion.
   const closingPanesRef = React.useRef<Set<string>>(new Set());
   const closingTabsRef = React.useRef<Set<string>>(new Set());
-  const {
-    paneHeaderEdit,
-    paneHeaderEditInputRef,
-    clearPaneHeaderEdit,
-    isPaneHeaderEditing,
-    updatePaneHeaderEditValue,
-    commitAddressForPane,
-    commitPaneAddressEdit,
-    commitPaneNoteEdit,
-    handlePaneTitleClick,
-    handlePaneTitleDoubleClick,
-  } = useWorkbenchPaneHeaderEdit({
-    panesRef,
-    liveStatesRef,
-    workbenchTabs,
-    setWorkbenchPanes,
-    setWorkspaceActionError,
-    focusPane,
-    updateTabUrl,
-    navigateLive,
-    updateDesktopNode,
-    normalizeUrlInput,
-  });
-
   const queueDesktopCameraUpdate = React.useCallback(
     (updater: (prev: DesktopCameraState) => DesktopCameraState) => {
       const base = desktopCameraPendingRef.current ?? desktopCameraRef.current;
@@ -2137,6 +2114,44 @@ export function App() {
     resetForWorkspaceSwitch,
   });
   const {
+    setActiveTabRaw,
+    selectTab,
+    updateTabUrl,
+    updateTabTitle,
+    updateTabResumeState,
+  } = useWorkbenchTabActions({
+    activeWorkspaceId,
+    activeTabId,
+    setActiveTabId,
+    setWorkbenchTabs,
+    setWorkspaceActionError,
+    updateDesktopNodesForTab,
+    reconcileEdgeDriftForTab,
+  });
+  const {
+    paneHeaderEdit,
+    paneHeaderEditInputRef,
+    clearPaneHeaderEdit,
+    isPaneHeaderEditing,
+    updatePaneHeaderEditValue,
+    commitAddressForPane,
+    commitPaneAddressEdit,
+    commitPaneNoteEdit,
+    handlePaneTitleClick,
+    handlePaneTitleDoubleClick,
+  } = useWorkbenchPaneHeaderEdit({
+    panesRef,
+    liveStatesRef,
+    workbenchTabs,
+    setWorkbenchPanes,
+    setWorkspaceActionError,
+    focusPane,
+    updateTabUrl,
+    navigateLive,
+    updateDesktopNode,
+    normalizeUrlInput,
+  });
+  const {
     draggingTabId,
     tabDropTargetId,
     getDraggedTabId,
@@ -2644,58 +2659,6 @@ export function App() {
       console.debug("ui:create-tab:done activeTabId=", tab.tab_id);
     } catch (e) {
       console.error("ui:create-tab:error", e);
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function setActiveTabRaw(tabId: string) {
-    setActiveTabId(tabId);
-    if (!activeWorkspaceId || !tabId) return;
-    try {
-      await setActiveShellTabCommand(activeWorkspaceId, tabId);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function selectTab(tabId: string, opts?: { skipCache?: boolean }) {
-    if (!tabId || tabId === activeTabId) return;
-    await setActiveTabRaw(tabId);
-  }
-
-  async function updateTabUrl(tabId: string, nextUrl: string) {
-    if (!tabId) return;
-    setWorkbenchTabs((prev) =>
-      prev.map((tab) => (tab.tab_id === tabId ? { ...tab, url_last: nextUrl } : tab))
-    );
-    try {
-      await updateDesktopNodesForTab(tabId, { url: nextUrl });
-      await reconcileEdgeDriftForTab(tabId, nextUrl);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function updateTabTitle(tabId: string, nextTitle: string) {
-    if (!tabId) return;
-    setWorkbenchTabs((prev) =>
-      prev.map((tab) => (tab.tab_id === tabId ? { ...tab, title_last: nextTitle } : tab))
-    );
-    try {
-      await updateDesktopNodesForTab(tabId, { title: nextTitle });
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function updateTabResumeState(tabId: string, resumeState: string) {
-    if (!tabId) return;
-    setWorkbenchTabs((prev) =>
-      prev.map((tab) => (tab.tab_id === tabId ? { ...tab, resume_state: resumeState } : tab))
-    );
-    try {
-      await updateDesktopNodesForTab(tabId, { resume_state: resumeState });
-    } catch (e) {
       setWorkspaceActionError((e as Error).message);
     }
   }
