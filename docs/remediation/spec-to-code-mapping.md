@@ -1,97 +1,153 @@
 # Spec To Code Mapping
 
-This file translates the active architecture and contract documents into concrete code obligations for the current repository state.
+This file maps the active architecture and contract documents to the current codebase, with special focus on the current build-graph and CEF decoupling work.
 
-**Source of Truth Inputs**:
+## Source Of Truth Inputs
+
 - `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/architecture/world-service-evolution.md`
 - `docs/architecture/workflow-graph-domain-model.md`
 - `docs/contracts/command-query-event-envelope.md`
-- `docs/contracts/ipc-contract-vnext.md`
 - `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
+- `docs/architecture/build-graph-decoupling.md`
 
-If this file conflicts with older remediation notes or review snapshots, the source-of-truth documents above win.
+If this file conflicts with older remediation notes or historical reviews, the files above win.
 
-## Mapping Table
+## Current Priority Override
 
-| Spec doc | Required constraint | Current conflict files | Mandatory code action |
+The immediate priority is no longer further business-surface expansion.
+It is build-graph decoupling:
+
+1. make core code build without fetched CEF
+2. introduce a CEF-free shell API
+3. move CEF-specific code behind shell adapters
+4. add a real headless shell/test host
+5. split CI into core/headless vs CEF shell lanes
+
+This priority overrides older roadmap wording that placed UI decomposition ahead of build-graph separation.
+
+## Build Graph Coupling Map
+
+### Compile-Time Coupling
+
+| Coupling point | Current files | Why it violates the target state | Required move |
 | --- | --- | --- | --- |
-| `docs/architecture/world-kernel-and-shell-architecture.md` | Shell consumes contracts and projections; shell must not become product truth | `apps/ui/src/App.tsx`, `src/app/cef/ipc_capability_handler.cc`, `src/app/cef/ipc_workspace_handler.cc`, `src/app/cef/ipc_snapshot_handler.cc` | Continue decomposing shell orchestration into hooks/services/components and keep shell handlers as contract consumers rather than semantic owners |
-| `docs/architecture/workflow-graph-domain-model.md` | Node / Interface / Edge / Capability / Policy / Run / Artifact / AuditRecord remain the domain core | `apps/ui/src/App.tsx`, `src/app/cef/ipc_workspace_handler.cc`, `src/store/store_api.cc` | Keep tab/pane as shell projection only, prevent reintroduction of runtime-facing legacy tab/pane models, and keep workspace/page editing routed through `node.*` commands |
-| `docs/contracts/command-query-event-envelope.md` | One command/query/event transport with shared envelope metadata | `apps/ui/src/lib/nativeBridge.ts`, `src/app/cef/ipc_desktop_graph_handler.cc`, `src/app/cef/ipc_workspace_handler.cc`, `src/app/cef/ipc_snapshot_handler.cc` | Finish reducing ad hoc handler shaping and continue moving UI access through typed helper modules |
-| `docs/contracts/capability-plane.md` | Capability discovery, invocation, policy, and reporting use shared descriptor/policy/report contracts | `src/app/cef/ipc_capability_handler.cc`, `src/integrations/plugin_runtime.cc`, `src/integrations/agent_runtime.cc`, `src/integrations/collab_runtime.cc`, `apps/ui/src/routing/pluginRegistry.tsx` | Keep remaining capability glue thin, prevent raw manifest reads in handlers, and widen registry-driven coverage where new surfaces appear |
-| `docs/architecture/plugin-runtime-and-manifest.md` | Plugin manifest is normalized into runtime descriptors before registry/policy/UI consumption | `src/integrations/plugin_runtime.cc`, `plugins/official/sample-plugin/manifest.json`, `apps/ui/src/routing/pluginRegistry.tsx` | Preserve the normalized-descriptor pipeline and avoid UI/runtime paths that read raw manifest semantics directly |
+| CEF required at configure time | `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1` | Configure fails when `third_party/cef` is absent, so core work cannot proceed without fetched CEF | Make CEF optional and move it behind `AW_BUILD_CEF_SHELL` / `AW_FETCH_CEF` style switches |
+| Engine/core and shell sources compiled into the same targets | `CMakeLists.txt` | `Integritellent` and `IntegritellentRunner` compile engine, storage, runtime, CEF handlers, and Win32 shell sources together | Split into target-based core libraries plus optional shell targets |
+| Shared utility header leaks CEF value types | `src/util/json.h` | A generic utility header exports `CefRefPtr<CefValue>` in a non-shell namespace | Split generic JSON helpers from CEF conversion helpers |
+| Live browser contract leaks CEF browser types | `src/app/live_browser_manager.h` | A reusable manager header exposes `CefBrowser`, `CefRect`, and `DevToolsClient` directly | Replace with shell-api browser-surface interfaces and shell-only adapter types |
+| Shared bridge header leaks CEF types | `src/bridge/devtools_client.h` | Devtools bridge is publicly typed in CEF instead of sitting behind a shell adapter boundary | Move into CEF shell adapter or a CEF-only bridge target |
+| Runner compiles CEF harness alongside pure logic selfchecks | `src/runner/main.cc`, `CMakeLists.txt` | Core-only selfchecks cannot be built without CEF because they live in the same CEF-linked binary | Split runner core from CEF-only selfcheck host code |
 
-## Current Conflict Inventory By Area
+### Link-Time Coupling
 
-### Native / CEF
+| Coupling point | Current files | Why it violates the target state | Required move |
+| --- | --- | --- | --- |
+| App hard-links CEF | `CMakeLists.txt` target `Integritellent` | Core logic cannot be linked independently from `libcef_dll_wrapper` and `libcef_lib` | Create `integri_cef_shell` or equivalent separate target |
+| Runner hard-links CEF | `CMakeLists.txt` target `IntegritellentRunner` | Core selfchecks and registry/policy/storage validation cannot run on a no-CEF binary | Create `integri_runner_core` and optional CEF integration runner/host |
+| Shared wrapper include path forced onto core executables | `CMakeLists.txt` target include dirs | CEF usage requirements are attached to the full executables rather than to shell-specific adapter libraries | Push CEF includes and link requirements down to shell-only targets |
 
-- `src/app/cef/ipc_router.cc`
-  - Still owns top-level method registration and dispatch ordering.
-  - No longer owns the full product runtime, but remains a coordination shell that should keep shrinking.
-- `src/app/cef/ipc_capability_handler.cc`
-  - Now routes most heavy branches through extracted services.
-  - Remaining work is about final dispatch glue, not rebuilding the old giant inline implementation.
-- `src/app/cef/ipc_workspace_handler.cc`
-  - Still exposes shell projection controls such as `shell.tabs.*` and `shell.panes.*`.
-  - This is acceptable as shell scope, but the handler must not regain domain-truth ownership.
-- `src/app/cef/ipc_snapshot_handler.cc`
-  - Still owns shell snapshot entrypoints.
-  - Contract cleanup is largely done; remaining work is structural decomposition rather than semantic redesign.
+### Runtime Coupling
 
-### UI / Shell
+| Coupling point | Current files | Why it violates the target state | Required move |
+| --- | --- | --- | --- |
+| CEF resources always copied after build | `CMakeLists.txt` post-build commands | Even core-only binaries inherit CEF runtime packaging logic | Attach resource sync only to the optional CEF shell/subprocess targets |
+| CI always fetches CEF | `.github/workflows/e2e.yml` | No default no-CEF core lane exists | Split into core/headless default workflow and conditional CEF workflow |
+| Configure/build scripts always assume CEF | `scripts/configure.ps1`, `scripts/build.ps1` | Local developers cannot configure/build core-only targets without fetching CEF first | Add a no-CEF default configure path and only require CEF when the CEF shell is explicitly enabled |
 
-- `apps/ui/src/App.tsx`
-  - No longer carries the old direct `nativeCall(...)` sprawl for migrated paths.
-  - No longer owns plugin discovery state, share/template state, about/support state, workspace explorer state, or several settings panels inline.
-  - Still owns the largest remaining Workbench orchestration cluster: pane lifecycle, live pane hosting, shell tab/pane projection, canvas interaction, dock orchestration, and workspace switching flow.
-- `apps/ui/src/lib/nativeBridge.ts`
-  - Still provides the low-level stringly bridge primitive.
-  - This is acceptable only as a substrate under typed helper modules.
-- `apps/ui/src/lib/desktopGraphState.ts`
-  - Correctly derives graph state from `world.state.query`, but still represents shell-facing projections rather than shared runtime contract types.
-- `apps/ui/src/components/WorkspaceSection.tsx`
-  - Now renders the explicit workspace explorer surface.
-  - `apps/ui/src/lib/workspaceSectionState.ts` now owns its state/effect/action lifecycle.
+## Public Header Leakage Inventory
 
-### Integrations / Runtime
+These are the current non-engine public headers that still drag CEF types outside shell-only code:
 
-- `src/integrations/plugin_runtime.cc`
-  - Already normalizes plugin capabilities, commands, context actions, and settings descriptors.
-  - Remaining risk is future drift if new plugin surfaces bypass normalization.
-- `src/integrations/agent_runtime.cc`
-  - Capability-plane alignment is much better than the earlier review snapshot, but runtime-specific coordination logic still exists outside a fully generated contract matrix.
-- `src/integrations/collab_runtime.cc`
-  - Core write/query surfaces are capability-backed now.
-  - Remaining work is structural cleanup and continued event/policy tightening.
+- `src/util/json.h`
+  - includes `include/cef_values.h`
+  - exports `JsonToCefValue(...)` and `CefValueToJson(...)`
+- `src/app/live_browser_manager.h`
+  - includes `include/cef_browser.h`
+  - exposes `LiveBrowserHost` in terms of `CefBrowser`, `CefRect`, and `DevToolsClient`
+- `src/bridge/devtools_client.h`
+  - includes `cef_browser.h`, `cef_devtools_message_observer.h`, and `cef_registration.h`
+  - should become CEF-shell-only implementation detail
 
-### CI / Runner
+`engine/*` does not currently expose raw CEF includes in its public headers, which is good, but the build graph still prevents engine from compiling independently.
 
-- `.github/workflows/e2e.yml`
-  - Already enforces many typed helper and legacy-ban gates.
-  - Still lacks a fully generated contract completeness matrix from the active runtime registries.
-- `src/runner/main.cc`
-  - Selfchecks are strong and now validate discovery/reporting/policy flows.
-  - Remaining work is broader contract-matrix generation rather than hand-maintained per-surface coverage.
-- `scripts/check_no_legacy_api.ps1`
-  - Now bans many bypass paths.
-  - Should keep expanding where new helper families or handler bypass patterns appear.
+## Shell Placeholder Reality Check
 
-## Current Wins That Replace Older Conflict Notes
+The repository already has placeholder directories:
 
-The following older remediation statements are now outdated and should not be copied forward:
+- `shells/cef-shell/`
+- `shells/web-shell/`
+- `shells/unity-shell/`
 
-- `App.tsx` still carries broad direct method-string sprawl for migrated paths
-- plugin and capability discovery use parallel reporting contracts
-- handlers still read raw plugin manifest structures directly
-- legacy runtime-facing `TabRow` / `PaneRow` models remain active runtime truth
-- plugin/collab/agent capability paths are still mostly ad hoc
+However, real shell code still lives under:
 
-Those statements described earlier audit snapshots, not the current branch.
+- `src/app/cef/*`
+- `src/app/win/*`
+
+This means the architectural naming is ahead of the actual build graph.
+The decoupling track must move real shell adapters and targets into `shells/cef-shell` and introduce `shells/headless-shell`, rather than leaving `shells/*` as placeholders.
+
+## Runner / Selfcheck Decoupling Map
+
+### Likely Core / Headless Candidates
+
+These selfchecks are primarily contract, storage, policy, registry, or runtime logic and should move first to a no-CEF runner lane:
+
+- `--plugin-selfcheck`
+- `--capability-registry-selfcheck`
+- `--policy-decision-selfcheck`
+- `--world-state-selfcheck`
+- `--world-events-selfcheck`
+- `--collab-selfcheck`
+- `--agent-audit-selfcheck`
+- `--storage-gc-selfcheck`
+- `--snapshot-selfcheck`
+- `--share-selfcheck`
+- `--workspace-selfcheck`
+- `--node-migration-selfcheck`
+- `--env-isolation-selfcheck`
+- `--indexer-selfcheck`
+
+These are not yet no-CEF in practice because `src/runner/main.cc` and the `IntegritellentRunner` target still include/link CEF.
+
+### Definitely CEF-Bound
+
+These paths currently depend on a real CEF browser host, render process glue, or CEF lifecycle semantics:
+
+- `--livepane-selfcheck`
+- `--native-lifecycle-selfcheck`
+- `--ui-ops-selfcheck`
+- `--ui-freeze-selfcheck`
+- `--single-instance-selfcheck`
+- native bridge dispatch browser harness paths inside `src/runner/main.cc`
+
+These should remain in a shell/integration lane after the runner split.
+
+## Active File-Level Conflicts
+
+| Area | Current conflict files | Mandatory code move |
+| --- | --- | --- |
+| Configure-time coupling | `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1` | Make CEF optional and allow a core/headless configure path when CEF is absent |
+| Mixed compile targets | `CMakeLists.txt` | Break monolithic app/runner source lists into core libraries plus shell-specific executables |
+| Utility/header leakage | `src/util/json.h`, `src/app/live_browser_manager.h`, `src/bridge/devtools_client.h` | Replace public CEF types with shell-api interfaces or move CEF-only helpers behind shell targets |
+| Missing shell-api boundary | no current `engine/shell_api/*` or equivalent | Add a CEF-free interface layer for browser/window/file/devtools/external-open services |
+| Missing headless host | `shells/headless-shell/` does not exist | Add a real minimal shell host for no-CEF runner and contract validation |
+| Runner split absent | `src/runner/main.cc`, `CMakeLists.txt` | Partition CEF-bound harness code from core/headless selfcheck code |
+| CI hard-requires CEF | `.github/workflows/e2e.yml` | Split workflows and make core/headless the default lane |
 
 ## Immediate Next Code Moves
 
-1. Continue decomposing the Workbench shell from `apps/ui/src/App.tsx` into dedicated state hooks and render sections.
-2. Continue shrinking `src/app/cef/ipc_capability_handler.cc` so it remains a dispatch shell over extracted services.
-3. Translate or retire historical mixed-language review documents that still describe pre-refactor behavior as if it were current truth.
-4. Expand CI and runner checks from explicit surface lists toward more registry-driven completeness validation.
+1. Land the coupling-map docs and local state update as `AUTO-DECOUPLE-0`.
+2. Introduce a CEF-free shell API with at least:
+   - `IWindowHost`
+   - `IFilePicker`
+   - `IExternalOpen`
+   - `IDevtoolsHost`
+   - `IBrowserSurface`
+   - `IShellServices` if aggregation is needed
+3. Move the first public CEF leakage points behind that boundary:
+   - `src/util/json.h`
+   - `src/app/live_browser_manager.h`
+   - `src/bridge/devtools_client.h`
+4. Add a headless shell implementation and then split the top-level CMake graph accordingly.

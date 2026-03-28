@@ -1,159 +1,123 @@
 # Refactor Roadmap
 
-This roadmap supersedes the earlier R-series remediation framing whenever it conflicts with the latest spec-doc batch introduced at `HEAD` commit `1f7756b`.
+This roadmap tracks the active architecture work.
+If it conflicts with the current source-of-truth docs, the source-of-truth docs win.
 
 ## Authority Set
 
-The following files are the current source of truth for architecture direction:
+The current authority set is:
 
 - `docs/architecture/world-kernel-and-shell-architecture.md`
-- `docs/philosophy/design-philosophy.md`
-- `docs/architecture/workflow-graph-domain-model.md`
-- `docs/contracts/capability-plane.md`
 - `docs/architecture/world-service-evolution.md`
+- `docs/architecture/workflow-graph-domain-model.md`
 - `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
+- `docs/architecture/build-graph-decoupling.md`
 
-Older remediation notes, audit notes, and implementation-era documents may remain as historical references, but they do not override the authority set above.
+Historical audits and earlier remediation notes may remain for context, but they do not override the files above.
+
+## Current Priority Override
+
+The current top priority is build-graph decoupling.
+This is not a pause in the AUTO refactor line; it is the current phase of that line.
+
+The priority order is now:
+
+1. split core from CEF at configure/build/link/runtime boundaries
+2. introduce a real shell API and headless shell
+3. make core/headless validation the default CI path
+4. continue shell decomposition only after the build graph stops requiring CEF
 
 ## Non-Negotiable Rules
 
-1. There is one runtime truth path.
-2. No long-lived compatibility adapter remains in live runtime code.
-3. No dual-write or shadow-write path remains after the owning phase lands.
-4. Shell code consumes world-kernel contracts; it does not define domain truth.
-5. Plugin, agent, collab, audit, and storage behaviors converge on one capability and envelope model.
-6. Every architecture move must land with matching selfcheck or CI enforcement.
+1. `engine/*` public headers must not include CEF headers or expose CEF types.
+2. CEF may only exist in shell-specific targets, adapters, subprocess code, and CEF-only tests.
+3. Core targets must configure and build without fetched CEF.
+4. Headless shell is a real minimal shell host, not a directory full of TODOs.
+5. CI must keep a default no-CEF validation lane after the split.
+6. New code must not recreate monolithic mixed targets after decoupling lands.
 
-## Fixed Priority Order
+## Active Execution Phases
 
-This priority order is mandatory and should not be reordered:
+### AUTO-DECOUPLE-0
 
-1. `world-kernel` and `contracts` before shell cleanup.
-2. unified command/query/event envelope before any new IPC family.
-3. capability plane before parallel plugin/agent/collab integration paths.
-4. plugin, agent, collab, audit, and storage must converge on one capability entry model.
-5. CI and runner selfchecks must evolve in the same commit window as architecture changes.
+- scan the real build graph
+- record compile-time, link-time, and runtime CEF coupling
+- document which selfchecks are core/headless candidates vs CEF-bound
+- update `state.md` and remediation docs before code movement
 
-## Current Conflict Summary
+### AUTO-DECOUPLE-1
 
-- `src/app/cef/ipc_router.cc` still exposes shell-owned method dispatch and duplicated contract shaping.
-- `apps/ui/src/App.tsx` still owns too much orchestration and stores too much shell-local derived state.
-- `src/integrations/plugin_runtime.{h,cc}` still models plugins as lightweight UI metadata, not manifest-governed capability providers.
-- `src/integrations/agent_runtime.cc` and `src/integrations/collab_runtime.cc` still maintain parallel event/audit conventions.
-- `src/store/dtos.h` still exports legacy `TabRow` and `PaneRow`.
-- `src/app/cef/ipc_snapshot_handler.cc` and `src/app/cef/ipc_workspace_handler.cc` still expose `desktop.*` shell-era method names.
-- `.github/workflows/e2e.yml` and `src/runner/main.cc` still gate the current remediation state, not the new spec contracts.
+- introduce a CEF-free shell API layer
+- start with window/file/devtools/external-open/browser abstractions
+- keep the interface vocabulary minimal and tied to current needs
 
-## Execution Phases
+### AUTO-DECOUPLE-2
 
-### NX0
+- move CEF implementations behind shell adapters
+- stop exposing CEF types from shared or core-adjacent public headers
+- consolidate actual CEF shell code under `shells/cef-shell`
 
-- Confirm the authority-set docs from git history.
-- Record the spec set and immediate conflicts in local `state.md`.
-- Commit the detection step independently.
+### AUTO-DECOUPLE-3
 
-### NX1
+- add a real `shells/headless-shell`
+- provide minimal usable host implementations for runner/selfcheck/core testing
+- move non-CEF validations to that path first
 
-- Create remediation docs that map spec constraints to concrete files and removal tasks.
-- Mark old remediation framing as subordinate to the authority set.
-- Hard-code the fixed priority order above.
+### AUTO-DECOUPLE-4
 
-### NX2
+- split top-level CMake into core libraries plus optional shell targets
+- make CEF optional at configure/build time
+- keep usage requirements attached to the correct targets
 
-- Inventory shell-owned domain truth, legacy DTOs, ad-hoc IPC, parallel integration paths, and outdated docs.
-- Write exact file-level conflicts into `spec-to-code-mapping.md`.
-- Expand the legacy-removal checklist beyond `desktop.*` writes to include DTOs, manifests, and doc conflicts.
+### AUTO-DECOUPLE-5
 
-### NX3
+- split runner/selfchecks/scripts into:
+  - core/headless default path
+  - CEF integration path
+- ensure core validation works without fetching CEF
 
-- Land explicit module boundaries:
-  - `/engine/world-kernel`
-  - `/engine/contracts`
-  - `/engine/policy`
-  - `/engine/audit`
-  - `/engine/runtime`
-  - `/engine/storage`
-  - `/engine/sync`
-  - `/shells/cef-shell`
-- Move shared contracts and domain descriptors out of shell-specific code.
-- Make CMake and include paths recognize the new engine/shell layout.
+### AUTO-DECOUPLE-6
 
-### NX4
+- split GitHub Actions into:
+  - default core/headless workflow
+  - conditional CEF shell workflow
+- add build-graph and CEF-leak gates
 
-- Define one command/query/event envelope contract and shared helpers.
-- Migrate event subscription, agent action, plugin invocation, and collab event surfaces to the shared envelope.
-- Remove remaining ad-hoc contract shaping from shell handlers.
+## Existing Refactor Work That Remains Valid
 
-### NX5
+The following earlier AUTO work remains valid and should not be undone:
 
-- Add capability descriptors, registry, invocation context, and audit/policy hooks.
-- Route builtin, plugin, agent, and workflow-visible capabilities through the same registry.
-- Stop allowing private state mutation paths outside the capability plane.
+- formal capability descriptors
+- policy decision and policy subject descriptors
+- normalized plugin descriptors and registries
+- shared discovery reporting
+- typed command/query/event helper paths
+- shrinking `App.tsx`
+- shrinking `ipc_capability_handler.cc`
+- English source-of-truth contract and architecture docs
 
-### NX6
-
-- Replace the lightweight plugin schema with a manifest contract that includes:
-  - permissions
-  - audit profile
-  - storage profile
-  - documentation refs
-  - capabilities
-  - commands
-  - panes
-  - settings schema
-  - context actions
-- Reject incomplete manifests in runtime and selfchecks.
-
-### NX7
-
-- Reduce `App.tsx` to shell composition.
-- Move domain semantics to shared graph/world structures centered on:
-  - Node
-  - Interface
-  - Edge
-  - Capability
-  - Policy
-  - Run
-  - Artifact
-  - Audit
-- Remove naming and DTO residue that still centers tabs/panes instead of world objects.
-
-### NX8
-
-- Prepare service-ready protocol boundaries for:
-  - audit ingestion
-  - event plane
-  - registry metadata
-  - policy decisions
-  - interconnect metadata
-- Keep local runtime strong for CEF/browser/env ownership; do not create empty abstraction layers.
+Those changes reduce semantic coupling.
+The current decoupling phase now targets compile and link boundaries.
 
 ## Required CI Evolution
 
-Each architecture phase must extend the gates, not defer them:
+Each decoupling step should extend gates, not defer them:
 
-- envelope contract schema gate
-- legacy symbol ban
-- plugin manifest validation
-- capability registry selfcheck
-- event stream selfcheck
-- audit trace selfcheck
-- share/snapshot schema gate
-- world-kernel contract smoke check
-- CEF/request-context/env regression checks
+- ban CEF includes in `engine/*`
+- ban raw CEF types in `engine/*` and contract/public headers
+- no-CEF configure smoke check
+- no-CEF core/headless build smoke check
+- headless shell smoke check
+- CEF shell builds only when explicitly enabled
+- build-graph consistency check
 
-## Context7 Guidance Applied
+## Definition Of Done For This Decoupling Line
 
-- React: remove redundant state and derive shell view data from canonical graph/runtime inputs; preserve or reset state intentionally by identity, not by accidental tree shape.
-- SQLite: keep WAL, foreign keys, and transaction/savepoint discipline for multi-step writes and migrations; compatibility cutoffs belong in explicit migration notes, not runtime fallback code.
-- GitHub Actions: keep concurrency enabled, upload predictable failure artifacts, and make architecture gates mechanically enforceable instead of reviewer-memory based.
-
-## Definition of Done for This Refactor Line
-
-- engine/contracts/world-kernel boundaries exist in code, not only in docs.
-- shell method sprawl stops growing and begins consuming shared contracts.
-- plugin runtime uses manifest-governed descriptors.
-- capability registry exists and is exercised by runtime and CI.
-- legacy tab/pane truth carriers are removed from runtime-facing surfaces.
-- CI blocks regressions against the new architecture direction.
+- core libraries build without fetched CEF
+- CEF is optional and isolated behind shell adapters
+- headless shell exists and runs a meaningful selfcheck subset
+- runner has a core/headless lane that does not link CEF
+- CI defaults to that core/headless lane
+- adding new engine/runtime code no longer requires the CEF binary distribution

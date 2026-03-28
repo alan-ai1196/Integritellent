@@ -4,6 +4,7 @@
 **Source of Truth**:
 - `docs/philosophy/design-philosophy.md`
 - `docs/architecture/workflow-graph-domain-model.md`
+- `docs/architecture/build-graph-decoupling.md`
 - `docs/contracts/command-query-event-envelope.md`
 - `docs/contracts/ipc-contract-vnext.md`
 - `docs/contracts/capability-plane.md`
@@ -73,6 +74,10 @@ In the current repository, the reference shell is primarily:
 
 - `apps/ui/src/*`
 - `src/app/cef/*`
+
+The current build-graph split required to make that shell optional is defined in:
+
+- `docs/architecture/build-graph-decoupling.md`
 
 ### 2.3 Distro
 
@@ -243,6 +248,7 @@ The following statements are true as of the current repository state:
 - UI helper modules now own most migrated command/query/capability client paths
 - `App.tsx` is materially smaller than the original audit snapshot, but Workbench orchestration is still concentrated there
 - `ipc_capability_handler.cc` is materially smaller than the original audit snapshot, but final dispatch glue still remains there
+- the semantic split is ahead of the build graph: CEF is still a hard configure/build dependency until the decoupling track lands
 
 ## 8. Active Technical Debt
 
@@ -252,6 +258,8 @@ The main shell-side debt is now concentrated in a few places rather than spread 
   - remaining Workbench orchestration cluster
 - `src/app/cef/ipc_capability_handler.cc`
   - remaining dispatch glue and registration shell for extracted services
+- `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1`, `.github/workflows/e2e.yml`
+  - build-graph level CEF hard dependency that still prevents core/headless development without fetched CEF
 - `src/app/cef/ipc_workspace_handler.cc`
   - shell projection commands still carry final shell-specific tab/pane controls
 - `src/app/cef/ipc_snapshot_handler.cc`
