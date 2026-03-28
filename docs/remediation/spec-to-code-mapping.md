@@ -36,6 +36,7 @@ Migrated selfchecks on that lane:
 - `--plugin-selfcheck`
 - `--capability-registry-selfcheck`
 - `--policy-decision-selfcheck`
+- `--storage-gc-selfcheck`
 
 ### Remaining Compile-Time Coupling
 

@@ -95,7 +95,8 @@ The priority order is now:
 - ensure core validation works without fetching CEF
 - current landing:
   - scripts now default to the core/headless runner path
-  - the first migrated core selfcheck batch now runs on `IntegritellentRunnerCore`
+  - the migrated core selfcheck batch now runs on `IntegritellentRunnerCore`
+  - storage GC is now part of that no-CEF batch
 
 ### AUTO-DECOUPLE-6
 

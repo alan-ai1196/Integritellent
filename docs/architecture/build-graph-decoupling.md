@@ -66,6 +66,14 @@ The build graph now has an initial split:
 
 This is not the final graph, but it is a real default no-CEF build path.
 
+The current migrated no-CEF selfcheck set on `IntegritellentRunnerCore` includes:
+
+- `--headless-shell-selfcheck`
+- `--plugin-selfcheck`
+- `--capability-registry-selfcheck`
+- `--policy-decision-selfcheck`
+- `--storage-gc-selfcheck`
+
 ## 3. Current State
 
 ### 3.1 Configure-Time Coupling

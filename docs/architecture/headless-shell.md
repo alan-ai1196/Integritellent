@@ -65,6 +65,13 @@ The selfcheck is now executed from:
 
 That means the repository already has a real no-CEF runner executable for the migrated selfcheck subset.
 
+The current core runner set also includes other no-CEF checks alongside headless shell:
+
+- plugin normalization
+- capability registry
+- policy decision
+- storage GC
+
 ## 5. What This Does Not Do Yet
 
 The current headless shell is intentionally minimal.

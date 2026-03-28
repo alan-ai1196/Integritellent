@@ -10,6 +10,7 @@
 #include "../../shells/headless-shell/headless_shell_services.h"
 #include "app/live_browser_manager.h"
 #include "integrations/plugin_runtime.h"
+#include "integrations/storage_governance.h"
 #include "policy/policy_decision.h"
 #include "policy/policy_subject_descriptor.h"
 #include "runtime/capability_registry.h"
@@ -23,6 +24,7 @@ namespace aw::runner::core
     bool plugin_selfcheck = false;
     bool capability_registry_selfcheck = false;
     bool policy_decision_selfcheck = false;
+    bool storage_gc_selfcheck = false;
     std::optional<std::filesystem::path> out_dir;
     bool ok = true;
     std::string error;
@@ -61,6 +63,10 @@ namespace aw::runner::core
       {
         out.policy_decision_selfcheck = true;
       }
+      else if (arg == L"--storage-gc-selfcheck")
+      {
+        out.storage_gc_selfcheck = true;
+      }
       else if (arg.rfind(L"--out-dir=", 0) == 0)
       {
         out.out_dir = std::filesystem::path(arg.substr(10));
@@ -76,7 +82,8 @@ namespace aw::runner::core
     const int selected = static_cast<int>(out.headless_shell_selfcheck) +
                          static_cast<int>(out.plugin_selfcheck) +
                          static_cast<int>(out.capability_registry_selfcheck) +
-                         static_cast<int>(out.policy_decision_selfcheck);
+                         static_cast<int>(out.policy_decision_selfcheck) +
+                         static_cast<int>(out.storage_gc_selfcheck);
     if (selected != 1)
     {
       out.ok = false;
@@ -87,7 +94,7 @@ namespace aw::runner::core
 
   void PrintUsage()
   {
-    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck] [--out-dir=PATH]\n");
+    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --storage-gc-selfcheck] [--out-dir=PATH]\n");
   }
 
   void WriteReport(const std::optional<std::filesystem::path> &out_dir,
@@ -461,6 +468,135 @@ namespace aw::runner::core
     return true;
   }
 
+  bool RunStorageGcSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                             std::string *report,
+                             std::string *error)
+  {
+    const auto base = std::filesystem::temp_directory_path() / "core_storage_gc_selfcheck";
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
+
+    auto make_blob = [](const std::filesystem::path &path, size_t size_bytes, std::string *err) -> bool
+    {
+      aw::util::EnsureDir(path.parent_path());
+      std::ofstream out(path, std::ios::binary | std::ios::trunc);
+      if (!out.is_open())
+      {
+        if (err)
+        {
+          *err = "failed to open blob path: " + path.string();
+        }
+        return false;
+      }
+      std::string chunk(4096, 'x');
+      size_t written = 0;
+      while (written < size_bytes)
+      {
+        const size_t remaining = size_bytes - written;
+        const size_t n = std::min(chunk.size(), remaining);
+        out.write(chunk.data(), static_cast<std::streamsize>(n));
+        if (!out)
+        {
+          if (err)
+          {
+            *err = "failed to write blob: " + path.string();
+          }
+          return false;
+        }
+        written += n;
+      }
+      return true;
+    };
+
+    auto fail = [&](const std::string &message)
+    {
+      if (error)
+      {
+        *error = message;
+      }
+      return false;
+    };
+
+    try
+    {
+      const auto appdata_dir = base / "Integritellent";
+      aw::util::EnsureDir(appdata_dir);
+      std::string io_err;
+      if (!make_blob(appdata_dir / "temp_cache" / "temp.bin", 700 * 1024, &io_err) ||
+          !make_blob(appdata_dir / "collab_cache" / "collab.bin", 500 * 1024, &io_err) ||
+          !make_blob(appdata_dir / "workspaces" / "ws_1" / "offline" / "offline.mhtml",
+                     400 * 1024, &io_err) ||
+          !make_blob(appdata_dir / "workspace" / "snapshots" / "snap.json", 300 * 1024, &io_err))
+      {
+        return fail(io_err);
+      }
+
+      nlohmann::json settings = nlohmann::json::object();
+      auto cfg = integrations::DefaultStorageQuotaConfig();
+      cfg.global_limit_bytes = 512 * 1024;
+      cfg.gc_interval_hours = 24;
+      cfg.silent_gc = false;
+      cfg.degraded_mode = false;
+      settings["storage_governance"] = integrations::SerializeStorageQuotaConfig(cfg);
+
+      auto parsed_cfg = integrations::ParseStorageQuotaConfig(settings);
+      auto before = integrations::ComputeStorageUsage(appdata_dir);
+      auto plan = integrations::BuildStorageGcPlan(appdata_dir, parsed_cfg);
+      if (!plan.over_quota || plan.candidates.empty())
+      {
+        return fail("expected over-quota storage GC plan with candidates");
+      }
+
+      size_t deleted_entries = 0;
+      uint64_t freed_bytes = 0;
+      std::string gc_err;
+      if (!integrations::ApplyStorageGcPlan(plan, false, &deleted_entries, &freed_bytes, &gc_err))
+      {
+        return fail(gc_err.empty() ? "ApplyStorageGcPlan failed" : gc_err);
+      }
+      auto after = integrations::ComputeStorageUsage(appdata_dir);
+      if (after.total_bytes >= before.total_bytes)
+      {
+        return fail("gc did not reduce usage");
+      }
+
+      parsed_cfg.degraded_mode = true;
+      if (!integrations::ShouldBlockNewPersistentAssets(parsed_cfg))
+      {
+        return fail("degraded mode did not block persistent assets");
+      }
+
+      std::string report_text;
+      report_text += "storage_gc_selfcheck=PASS\n";
+      report_text += "before_total_bytes=" + std::to_string(before.total_bytes) + "\n";
+      report_text += "after_total_bytes=" + std::to_string(after.total_bytes) + "\n";
+      report_text += "gc_candidates=" + std::to_string(plan.candidates.size()) + "\n";
+      report_text += "deleted_entries=" + std::to_string(deleted_entries) + "\n";
+      report_text += "freed_bytes=" + std::to_string(freed_bytes) + "\n";
+      report_text += "persistent_assets_blocked=true\n";
+      if (report)
+      {
+        *report = report_text;
+      }
+      WriteReport(out_dir, "storage_gc_selfcheck.txt", report_text);
+      return true;
+    }
+    catch (const std::exception &e)
+    {
+      return fail(e.what());
+    }
+  }
+
 } // namespace aw::runner::core
 
 int wmain(int argc, wchar_t *argv[])
@@ -502,6 +638,12 @@ int wmain(int argc, wchar_t *argv[])
     ok = aw::runner::core::RunPolicyDecisionSelfcheck(args.out_dir, &report, &error);
     ok_label = "POLICY DECISION SELFCHECK OK";
     fail_label = "POLICY DECISION SELFCHECK FAIL";
+  }
+  else if (args.storage_gc_selfcheck)
+  {
+    ok = aw::runner::core::RunStorageGcSelfcheck(args.out_dir, &report, &error);
+    ok_label = "STORAGE GC SELFCHECK OK";
+    fail_label = "STORAGE GC SELFCHECK FAIL";
   }
 
   if (!report.empty())
