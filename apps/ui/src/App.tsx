@@ -99,6 +99,31 @@ import {
   listWorkspaceViews,
   queryWorkspaceView,
 } from "./lib/workspaceQueryContracts";
+import {
+  buildPreviewEntries,
+  columnLabel,
+  formatTs,
+  formatViewValue,
+  makeTextProp,
+  parseSchemaJson,
+  propNumber,
+  propString,
+  shortText,
+  type BlockDetailResponse,
+  type BlockWithProperties,
+  type IndexerStatusResponse,
+  type ListSchemasResponse,
+  type ListViewsResponse,
+  type LogEventPayloadResponse,
+  type OpStatusResponse,
+  type PropertyValue,
+  type QueryViewResponse,
+  type QueryViewRow,
+  type RunDetailResponse,
+  type SchemaRow,
+  type ViewCursor,
+  type ViewRow,
+} from "./lib/workspaceData";
 import { useDesktopGraphState } from "./lib/desktopGraphState";
 import { useLivePaneState } from "./lib/livePaneState";
 import { useNativeUiMessages } from "./lib/nativeUiMessages";
@@ -135,113 +160,6 @@ import {
 import "./styles/app.css";
 
 type SectionKey = "Workbench" | "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
-
-type ViewCursor = { updated_at: number; id: string };
-type EventCursor = { ts_ms: number; event_id: string };
-
-type SchemaRow = {
-  schema_id: string;
-  name: string | null;
-  schema_json: string;
-};
-
-type ViewRow = {
-  view_id: string;
-  schema_id: string;
-  name: string | null;
-  view_type: string;
-  view_json: string;
-};
-
-type PropertyValue = { value_type: string; value_json: string };
-type Block = {
-  id: string;
-  type: string;
-  parent_id: string | null;
-  created_at_ms: number;
-  updated_at_ms: number;
-};
-type BlockWithProperties = { block: Block; properties: Record<string, PropertyValue> };
-type BlockDetailResponse = {
-  ok: boolean;
-  block: Block;
-  properties: Record<string, PropertyValue>;
-  updated_at: number;
-};
-
-type LogEventRow = {
-  event_id: string;
-  source: string;
-  file_path: string;
-  file_offset: number;
-  byte_len: number;
-  payload_hash: string;
-  ts_ms: number;
-  event_type: string;
-  run_id: string | null;
-  event_seq: number | null;
-  summary: string | null;
-};
-
-type QueryViewRow = {
-  block_id: string;
-  updated_at: number;
-  values: Record<string, any>;
-};
-
-type ListSchemasResponse = {
-  ok: boolean;
-  rows: SchemaRow[];
-};
-
-type ListViewsResponse = {
-  ok: boolean;
-  rows: ViewRow[];
-};
-
-type QueryViewResponse = {
-  ok: boolean;
-  schema_id: string;
-  columns: string[];
-  rows: QueryViewRow[];
-  next_cursor?: ViewCursor | null;
-};
-
-type RunDetailResponse = {
-  ok: boolean;
-  run: BlockWithProperties;
-  rebuilds: BlockWithProperties[];
-  events: LogEventRow[];
-  events_next_cursor?: EventCursor | null;
-};
-
-type LogEventPayloadResponse = {
-  ok: boolean;
-  meta: LogEventRow;
-  payload: any;
-};
-
-type IndexerStatusResponse = {
-  ok: boolean;
-  state: string;
-  last_index_time: number;
-  last_offset: number;
-  last_error: string;
-};
-
-type OpStatusResponse = {
-  ok: boolean;
-  op_id: string;
-  kind: string;
-  state: "pending" | "running" | "success" | "failed" | string;
-  started_at_ms: number;
-  updated_at_ms: number;
-  ended_at_ms: number;
-  message?: string;
-  details?: any;
-  error_code?: number;
-  error?: string;
-};
 
 type PickPathResponse = { ok: boolean; path?: string; canceled?: boolean };
 
@@ -431,22 +349,6 @@ type OfflineCacheUiState = {
   error?: string;
 };
 
-type SchemaJson = {
-  schema_id?: string;
-  block_type?: string;
-  title_key?: string;
-  properties?: Record<string, { type?: string }>;
-};
-
-function parseValueJson(valueJson?: string) {
-  if (!valueJson) return null;
-  try {
-    return JSON.parse(valueJson);
-  } catch {
-    return null;
-  }
-}
-
 function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -458,24 +360,6 @@ function formatBytes(value: number): string {
   }
   const rounded = size >= 10 || idx === 0 ? size.toFixed(0) : size.toFixed(1);
   return `${rounded} ${units[idx]}`;
-}
-
-function propString(props: Record<string, PropertyValue>, key: string) {
-  const raw = props[key]?.value_json;
-  const parsed = parseValueJson(raw);
-  return typeof parsed === "string" ? parsed : "";
-}
-
-function propNumber(props: Record<string, PropertyValue>, key: string) {
-  const raw = props[key]?.value_json;
-  const parsed = parseValueJson(raw);
-  return typeof parsed === "number" ? parsed : null;
-}
-
-function formatTs(ms?: number | null) {
-  if (!ms) return "";
-  const d = new Date(ms);
-  return d.toLocaleString();
 }
 
 function formatRelativeMinutes(ms?: number | null) {
@@ -491,11 +375,6 @@ function formatRelativeMinutes(ms?: number | null) {
   const diffDay = Math.floor(diffHour / 24);
   if (diffDay === 1) return "1 day ago";
   return `${diffDay} days ago`;
-}
-
-function shortText(value: string, max = 32) {
-  if (value.length <= max) return value;
-  return `${value.slice(0, max - 3)}...`;
 }
 
 function normalizeUrlInput(raw: string) {
@@ -514,89 +393,6 @@ function parseNavigablePaneRoute(raw: string) {
   }
   const normalized = normalizeUrlInput(raw);
   return parsePaneUrl(normalized);
-}
-
-function parseSchemaJson(raw?: string): SchemaJson | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw) as SchemaJson;
-  } catch {
-    return null;
-  }
-}
-
-function columnLabel(key: string) {
-  switch (key) {
-    case "_title":
-      return "Title";
-    case "_status":
-      return "Status";
-    case "_origin":
-      return "Origin";
-    case "_url":
-      return "URL";
-    case "_started_at":
-      return "Started";
-    case "_ended_at":
-      return "Ended";
-    default:
-      return key.startsWith("_") ? key.slice(1) : key;
-  }
-}
-
-const systemPreviewKeys = [
-  "_title",
-  "_status",
-  "_reason",
-  "_error",
-  "_origin",
-  "_url",
-  "_started_at",
-  "_ended_at"
-] as const;
-
-function formatPreviewValue(key: string, props: Record<string, PropertyValue>) {
-  const raw = props[key]?.value_json;
-  const parsed = parseValueJson(raw);
-  if (parsed === null || parsed === undefined) return null;
-  if ((key === "_started_at" || key === "_ended_at") && typeof parsed === "number") {
-    return formatTs(parsed);
-  }
-  if (typeof parsed === "string") {
-    return parsed.length ? shortText(parsed, 80) : "(empty)";
-  }
-  if (typeof parsed === "number" || typeof parsed === "boolean") {
-    return String(parsed);
-  }
-  return shortText(JSON.stringify(parsed), 80);
-}
-
-function buildPreviewEntries(props: Record<string, PropertyValue>) {
-  const entries: { key: string; label: string; value: string }[] = [];
-  for (const key of systemPreviewKeys) {
-    const value = formatPreviewValue(key, props);
-    if (value === null) continue;
-    entries.push({ key, label: columnLabel(key), value });
-  }
-  return entries;
-}
-
-function formatViewValue(value: any, valueType?: string) {
-  if (value === null || value === undefined) return "-";
-  if (valueType === "timestamp" && typeof value === "number") {
-    return formatTs(value);
-  }
-  if (typeof value === "string") {
-    return shortText(value, 36);
-  }
-  if (typeof value === "number") {
-    return value.toString();
-  }
-  return shortText(JSON.stringify(value), 36);
-}
-
-function makeTextProp(value: string): PropertyValue {
-  return { value_type: "text", value_json: JSON.stringify(value ?? "") };
 }
 
 export function App() {
