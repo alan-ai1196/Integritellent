@@ -150,6 +150,7 @@ import { AboutSettingsSection } from "./components/AboutSettingsSection";
 import { useAboutSupportState } from "./lib/aboutSupportState";
 import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
 import { TemplatesSection } from "./components/TemplatesSection";
+import { WorkspaceSection } from "./components/WorkspaceSection";
 import {
   type ShareExportResponse,
   useShareTemplatesState,
@@ -4732,575 +4733,94 @@ export function App() {
         );
       }
       case "Workspace": {
-        const runProps = runDetail?.run?.properties ?? {};
-        const runTitle = runDetail ? propString(runProps, "_title") || runDetail.run.block.id : "";
-        const runStatus = runDetail ? propString(runProps, "_status") : "";
-        const runOrigin = runDetail ? propString(runProps, "_origin") : "";
-        const runUrl = runDetail ? propString(runProps, "_url") : "";
-        const runStarted = runDetail ? propNumber(runProps, "_started_at") : null;
-        const runEnded = runDetail ? propNumber(runProps, "_ended_at") : null;
-        const rowColumns = workspaceColumns.length ? workspaceColumns : ["_title"];
-        const rowGridStyle = {
-          gridTemplateColumns: `repeat(${rowColumns.length}, minmax(0, 1fr))`
-        };
-        const selectedRow =
-          selectedRowId && workspaceRows.length
-            ? workspaceRows.find((row) => row.block_id === selectedRowId)
-            : null;
-
         return (
-          <div className="workspace-shell">
-            <div className="card workspace-nav-panel">
-              <div className="section-title">Schemas</div>
-              {workspaceError ? <div className="muted">{workspaceError}</div> : null}
-              <div className="workspace-nav-list">
-                {workspaceSchemas.map((schema) => (
-                  <button
-                    key={schema.schema_id}
-                    className={`workspace-nav-item ${workspaceSchemaId === schema.schema_id ? "active" : ""
-                      }`}
-                    onClick={() => setWorkspaceSchemaId(schema.schema_id)}
-                  >
-                    <div className="workspace-nav-title">{schema.name ?? schema.schema_id}</div>
-                    <div className="muted">{schema.schema_id}</div>
-                  </button>
-                ))}
-                {!workspaceSchemas.length && workspaceLoading ? (
-                  <div className="muted">loading...</div>
-                ) : null}
-              </div>
-              <div className="divider" />
-              <div className="section-title">Views</div>
-              <div className="workspace-nav-list">
-                {workspaceViews.map((view) => (
-                  <button
-                    key={view.view_id}
-                    className={`workspace-nav-item ${workspaceViewId === view.view_id ? "active" : ""
-                      }`}
-                    onClick={() => setWorkspaceViewId(view.view_id)}
-                  >
-                    <div className="workspace-nav-title">{view.name ?? view.view_id}</div>
-                    <div className="muted">{view.view_type}</div>
-                  </button>
-                ))}
-                {!workspaceViews.length && workspaceLoading ? (
-                  <div className="muted">loading...</div>
-                ) : null}
-              </div>
-            </div>
-            <div className="workspace-main">
-              {shareImportBanner ? (
-                <div className="info-banner">
-                  <span>{shareImportBanner}</span>
-                  <button onClick={() => setShareImportBanner("")}>Dismiss</button>
-                </div>
-              ) : null}
-              <div className="card workspace-table">
-                <div className="workspace-header">
-                  <div>{workspaceSchemaName || "Workspace"}</div>
-                  <span className="muted">{workspaceViewName}</span>
-                  <div className="spacer" />
-                  {workspaceSchemaId === "runs" ? (
-                    <>
-                      <label className="checkbox">
-                        <input
-                          type="checkbox"
-                          checked={reindexFromBeginning}
-                          onChange={(e) => setReindexFromBeginning(e.target.checked)}
-                        />
-                        <span>from beginning</span>
-                      </label>
-                      <button
-                        onClick={() => void requestReindex()}
-                        disabled={workspaceLoading || reindexBusy}
-                      >
-                        {reindexBusy ? "Reindexing..." : "Reindex logs"}
-                      </button>
-                    </>
-                  ) : null}
-                  <button onClick={() => void refreshWorkspaceView()} disabled={workspaceLoading}>
-                    Refresh
-                  </button>
-                  {workspaceNextCursor ? (
-                    <button
-                      onClick={() => void loadMoreWorkspaceRows()}
-                      disabled={workspaceLoading}
-                    >
-                      Load more
-                    </button>
-                  ) : null}
-                </div>
-                {workspaceLoading ? <div className="muted">loading...</div> : null}
-                {workspaceError ? <div className="muted">{workspaceError}</div> : null}
-                {workspaceSchemaId === "runs" ? (
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    <div>
-                      Indexer: <span className="mono">{indexerStatus?.state || "-"}</span>
-                      {typeof indexerStatus?.last_offset === "number"
-                        ? ` · offset ${indexerStatus.last_offset}`
-                        : ""}
-                      {indexerStatus?.last_error ? ` · ${indexerStatus.last_error}` : ""}
-                    </div>
-                    {reindexOp ? (
-                      <div>
-                        Reindex op: <span className="mono">{reindexOp.state}</span>
-                        {reindexOp.message ? ` · ${reindexOp.message}` : ""}
-                        <button
-                          style={{ marginLeft: 8 }}
-                          onClick={async () => {
-                            try {
-                              await copyDiagnostics("reindex", {
-                                op_id: reindexLastOpId,
-                                from_beginning: reindexFromBeginning,
-                                timed_out: reindexTimedOut,
-                                status: reindexOp
-                              });
-                            } catch {
-                            }
-                          }}
-                        >
-                          Copy diagnostics
-                        </button>
-                        {reindexTimedOut ? (
-                          <button
-                            style={{ marginLeft: 8 }}
-                            onClick={() => void requestReindex()}
-                            disabled={workspaceLoading || reindexBusy}
-                          >
-                            Retry
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                ) : null}
-                <div className="runs-table">
-                  <div className="runs-row runs-header" style={rowGridStyle}>
-                    {rowColumns.map((column) => (
-                      <div key={column} className="cell">
-                        {columnLabel(column)}
-                      </div>
-                    ))}
-                  </div>
-                  {workspaceRows.map((row) => (
-                    <div
-                      key={row.block_id}
-                      className={`runs-row ${selectedRowId === row.block_id ? "active" : ""}`}
-                      style={rowGridStyle}
-                      onClick={() => {
-                        setSelectedRowId(row.block_id);
-                        if (workspaceSchemaId === "pages") {
-                          setSelectedPageId(row.block_id);
-                        } else {
-                          setSelectedPageId("");
-                        }
-                      }}
-                    >
-                      {rowColumns.map((column) => {
-                        const rawValue = row.values?.[column];
-                        const value =
-                          column === "_title" && (rawValue === null || rawValue === undefined)
-                            ? row.block_id
-                            : rawValue;
-                        return (
-                          <div key={`${row.block_id}_${column}`} className="cell">
-                            {formatViewValue(value, workspacePropTypes[column])}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ))}
-                </div>
-                {!workspaceRows.length && !workspaceLoading ? (
-                  <div className="muted" style={{ marginTop: 8 }}>
-                    No rows yet.
-                  </div>
-                ) : null}
-              </div>
-              <div className="card workspace-detail">
-                <div className="workspace-header">
-                  <div>Detail</div>
-                  <div className="spacer" />
-                  {selectedRowId ? (
-                    <span className="mono">{shortText(selectedRowId, 18)}</span>
-                  ) : null}
-                </div>
-                {!selectedRowId ? (
-                  <div className="muted" style={{ marginTop: 6 }}>
-                    Select a row to view details.
-                  </div>
-                ) : null}
-                {selectedRowId && workspaceSchemaId === "runs" ? (
-                  <>
-                    {runDetailLoading ? <div className="muted">loading...</div> : null}
-                    {runDetailError ? <div className="muted">{runDetailError}</div> : null}
-                    {runDetail ? (
-                      <>
-                        <div className="detail-section">
-                          <div className="section-title">Run</div>
-                          <div className="kv-grid">
-                            <div className="kv">
-                              <span className="muted">Title</span>
-                              <span>{runTitle || "-"}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Status</span>
-                              <span>{runStatus || "-"}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Origin</span>
-                              <span>{runOrigin || "-"}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">URL</span>
-                              <span>{shortText(runUrl || "-", 40)}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Started</span>
-                              <span>{formatTs(runStarted)}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Ended</span>
-                              <span>{formatTs(runEnded)}</span>
-                            </div>
-                            <div className="kv">
-                              <span className="muted">Updated</span>
-                              <span>{formatTs(runDetail.run.block.updated_at_ms)}</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {runDetail.rebuilds.length ? (
-                          <div className="detail-section">
-                            <div className="section-title">Rebuilds</div>
-                            <div className="rebuild-list">
-                              {runDetail.rebuilds.map((rebuild) => {
-                                const props = rebuild.properties ?? {};
-                                const title = propString(props, "_title") || rebuild.block.id;
-                                const status = propString(props, "_status");
-                                const reason = propString(props, "_reason");
-                                const patch = propString(props, "_patch_summary");
-                                return (
-                                  <div key={rebuild.block.id} className="rebuild-card">
-                                    <div className="rebuild-title">{shortText(title, 48)}</div>
-                                    <div className="muted">status: {status || "-"}</div>
-                                    {reason ? (
-                                      <div className="muted">
-                                        reason: {shortText(reason, 60)}
-                                      </div>
-                                    ) : null}
-                                    {patch ? (
-                                      <div className="muted">
-                                        patch: {shortText(patch, 60)}
-                                      </div>
-                                    ) : null}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ) : null}
-
-                        <div className="detail-section">
-                          <div className="section-title">Events</div>
-                          <div className="events-table">
-                            <div className="events-row events-header">
-                              <div className="cell">Time</div>
-                              <div className="cell">Type</div>
-                              <div className="cell">Summary</div>
-                            </div>
-                            {runDetail.events.map((event) => (
-                              <div
-                                key={event.event_id}
-                                className={`events-row ${selectedEventId === event.event_id ? "active" : ""
-                                  }`}
-                                onClick={() => void loadEventPayload(event.event_id)}
-                              >
-                                <div className="cell">{formatTs(event.ts_ms)}</div>
-                                <div className="cell">{event.event_type}</div>
-                                <div className="cell">
-                                  {shortText(event.summary || event.event_type, 64)}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                          {runDetail.events_next_cursor ? (
-                            <button
-                              style={{ marginTop: 8 }}
-                              onClick={() => void loadMoreEvents()}
-                              disabled={runDetailLoading}
-                            >
-                              Load more events
-                            </button>
-                          ) : null}
-                        </div>
-
-                        <div className="detail-section">
-                          <div className="section-title">Payload</div>
-                          {eventPayloadLoading ? <div className="muted">loading...</div> : null}
-                          {eventPayloadError ? (
-                            <div className="muted">{eventPayloadError}</div>
-                          ) : null}
-                          {eventPayload ? (
-                            <pre className="mono payload-box">
-                              {JSON.stringify(eventPayload.payload, null, 2)}
-                            </pre>
-                          ) : (
-                            <div className="muted">Select an event to load payload.</div>
-                          )}
-                        </div>
-                      </>
-                    ) : null}
-                  </>
-                ) : null}
-                {selectedRowId && workspaceSchemaId === "pages" ? (
-                  <>
-                    <div className="detail-section">
-                      <div className="section-title">Page editor</div>
-                      {!selectedPageId ? (
-                        <div className="muted" style={{ marginTop: 6 }}>
-                          Select a page to edit.
-                        </div>
-                      ) : null}
-                      {selectedPageId ? (
-                        <>
-                          <input
-                            className="page-title-input"
-                            value={pageTitle}
-                            onChange={(e) => setPageTitle(e.target.value)}
-                            onBlur={() => void savePageTitle()}
-                            placeholder="Untitled"
-                          />
-                          {pageChildrenError ? (
-                            <div className="muted">{pageChildrenError}</div>
-                          ) : null}
-                          {pageChildrenLoading ? <div className="muted">loading...</div> : null}
-                          <div className="page-blocks">
-                            {pageChildren.map((child, index) => {
-                              const props = child.properties ?? {};
-                              const isParagraph = child.block.type === "paragraph";
-                              const isCode = child.block.type === "code";
-                              const isSystem = !isParagraph && !isCode;
-                              const textValue = propString(props, "text");
-                              const codeValue = propString(props, "code");
-                              const langValue = propString(props, "language");
-                              const systemDetail = systemBlockDetails[child.block.id];
-                              const previewProps = systemDetail?.data?.properties ?? props;
-                              const previewEntries = isSystem
-                                ? buildPreviewEntries(previewProps)
-                                : [];
-                              const isExpanded = systemBlockExpanded[child.block.id] ?? false;
-                              return (
-                                <div
-                                  key={child.block.id}
-                                  className={`page-block ${isSystem ? "system-block" : ""}`}
-                                >
-                                  {isSystem ? (
-                                    <>
-                                      <div className="block-header">
-                                        <span className="system-block-title">
-                                          System block: {child.block.type}
-                                        </span>
-                                        <div className="spacer" />
-                                        <button
-                                          onClick={() => {
-                                            const nextExpanded = !isExpanded;
-                                            setSystemBlockExpanded((prev) => ({
-                                              ...prev,
-                                              [child.block.id]: nextExpanded
-                                            }));
-                                            if (nextExpanded) {
-                                              void loadSystemBlock(child.block.id);
-                                            }
-                                          }}
-                                        >
-                                          {isExpanded ? "Hide JSON" : "View JSON"}
-                                        </button>
-                                      </div>
-                                      <div className="system-block-body">
-                                        <div className="system-block-id">
-                                          <span className="muted">block_id</span>
-                                          <span className="mono">{child.block.id}</span>
-                                          <button
-                                            className="system-block-copy"
-                                            onClick={() => void copyBlockId(child.block.id)}
-                                          >
-                                            Copy
-                                          </button>
-                                        </div>
-                                        <div className="system-block-preview">
-                                          <div className="muted">Preview</div>
-                                          {previewEntries.length ? (
-                                            previewEntries.map((entry) => (
-                                              <div
-                                                key={`${child.block.id}_${entry.key}`}
-                                                className="system-block-kv"
-                                              >
-                                                <span className="muted">{entry.label}</span>
-                                                <span>{entry.value}</span>
-                                              </div>
-                                            ))
-                                          ) : (
-                                            <div className="muted">(no preview properties)</div>
-                                          )}
-                                        </div>
-                                        {isExpanded ? (
-                                          <div className="system-block-json">
-                                            {systemDetail?.loading
-                                              ? "loading..."
-                                              : systemDetail?.error
-                                                ? systemDetail.error
-                                                : systemDetail?.data
-                                                  ? JSON.stringify(
-                                                    systemDetail.data.properties ?? {},
-                                                    null,
-                                                    2
-                                                  )
-                                                  : "(no data)"}
-                                          </div>
-                                        ) : null}
-                                      </div>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <div className="block-header">
-                                        <span className="muted">{child.block.type}</span>
-                                        <div className="spacer" />
-                                        <button
-                                          onClick={() =>
-                                            void moveChildBlock(child.block.id, index - 1)
-                                          }
-                                          disabled={index === 0 || pageChildrenLoading}
-                                        >
-                                          Up
-                                        </button>
-                                        <button
-                                          onClick={() =>
-                                            void moveChildBlock(child.block.id, index + 1)
-                                          }
-                                          disabled={
-                                            index >= pageChildren.length - 1 || pageChildrenLoading
-                                          }
-                                        >
-                                          Down
-                                        </button>
-                                        <button
-                                          onClick={() => void deleteChildBlock(child.block.id)}
-                                          disabled={pageChildrenLoading}
-                                        >
-                                          Delete
-                                        </button>
-                                      </div>
-                                      {isParagraph ? (
-                                        <textarea
-                                          className="page-textarea"
-                                          value={textValue}
-                                          onChange={(e) =>
-                                            updateChildLocal(
-                                              child.block.id,
-                                              "text",
-                                              e.target.value
-                                            )
-                                          }
-                                          onBlur={(e) =>
-                                            void saveChildProp(
-                                              child.block.id,
-                                              "text",
-                                              e.target.value
-                                            )
-                                          }
-                                          placeholder="Write a paragraph..."
-                                        />
-                                      ) : null}
-                                      {isCode ? (
-                                        <>
-                                          <input
-                                            className="page-code-lang"
-                                            value={langValue}
-                                            onChange={(e) =>
-                                              updateChildLocal(
-                                                child.block.id,
-                                                "language",
-                                                e.target.value
-                                              )
-                                            }
-                                            onBlur={(e) =>
-                                              void saveChildProp(
-                                                child.block.id,
-                                                "language",
-                                                e.target.value
-                                              )
-                                            }
-                                            placeholder="language"
-                                          />
-                                          <textarea
-                                            className="page-code"
-                                            value={codeValue}
-                                            onChange={(e) =>
-                                              updateChildLocal(
-                                                child.block.id,
-                                                "code",
-                                                e.target.value
-                                              )
-                                            }
-                                            onBlur={(e) =>
-                                              void saveChildProp(
-                                                child.block.id,
-                                                "code",
-                                                e.target.value
-                                              )
-                                            }
-                                            placeholder="Code..."
-                                          />
-                                        </>
-                                      ) : null}
-                                    </>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                          <div className="page-actions">
-                            <button
-                              onClick={() => void addChildBlock("paragraph")}
-                              disabled={pageChildrenLoading}
-                            >
-                              Add paragraph
-                            </button>
-                            <button
-                              onClick={() => void addChildBlock("code")}
-                              disabled={pageChildrenLoading}
-                            >
-                              Add code
-                            </button>
-                          </div>
-                        </>
-                      ) : null}
-                    </div>
-                  </>
-                ) : null}
-                {selectedRowId &&
-                  workspaceSchemaId !== "runs" &&
-                  workspaceSchemaId !== "pages" ? (
-                  <div className="detail-section">
-                    <div className="section-title">Row detail</div>
-                    {selectedRow?.values ? (
-                      <div className="kv-grid">
-                        {Object.entries(selectedRow.values).map(([key, value]) => (
-                          <div key={key} className="kv">
-                            <span className="muted">{columnLabel(key)}</span>
-                            <span>{formatViewValue(value, workspacePropTypes[key])}</span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="muted">No detail values available.</div>
-                    )}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          </div>
+          <WorkspaceSection
+            state={{
+              shareImportBanner,
+              workspaceError,
+              workspaceSchemas,
+              workspaceViews,
+              workspaceViewId,
+              workspaceViewName,
+              workspaceColumns,
+              workspaceRows,
+              workspaceNextCursor,
+              workspacePropTypes,
+              workspaceLoading,
+              workspaceSchemaId,
+              workspaceSchemaName,
+              reindexFromBeginning,
+              reindexBusy,
+              reindexOp,
+              reindexTimedOut,
+              reindexLastOpId,
+              indexerStatus,
+              selectedPageId,
+              pageTitle,
+              pageChildren,
+              pageChildrenLoading,
+              pageChildrenError,
+              systemBlockExpanded,
+              systemBlockDetails,
+              selectedRowId,
+              runDetail,
+              runDetailLoading,
+              runDetailError,
+              selectedEventId,
+              eventPayload,
+              eventPayloadLoading,
+              eventPayloadError,
+            }}
+            actions={{
+              dismissShareImportBanner: () => setShareImportBanner(''),
+              selectSchema: setWorkspaceSchemaId,
+              selectView: setWorkspaceViewId,
+              setReindexFromBeginning,
+              requestReindex: () => void requestReindex(),
+              copyReindexDiagnostics: () => {
+                void (async () => {
+                  try {
+                    await copyDiagnostics('reindex', {
+                      op_id: reindexLastOpId,
+                      from_beginning: reindexFromBeginning,
+                      timed_out: reindexTimedOut,
+                      status: reindexOp,
+                    })
+                  } catch {
+                  }
+                })()
+              },
+              refreshWorkspaceView: () => void refreshWorkspaceView(),
+              loadMoreWorkspaceRows: () => void loadMoreWorkspaceRows(),
+              selectRow: (rowId, schemaId) => {
+                setSelectedRowId(rowId)
+                if (schemaId === 'pages') {
+                  setSelectedPageId(rowId)
+                } else {
+                  setSelectedPageId('')
+                }
+              },
+              setPageTitle,
+              savePageTitle: () => void savePageTitle(),
+              toggleSystemBlock: (blockId, nextExpanded) => {
+                setSystemBlockExpanded((prev) => ({
+                  ...prev,
+                  [blockId]: nextExpanded,
+                }))
+                if (nextExpanded) {
+                  void loadSystemBlock(blockId)
+                }
+              },
+              copyBlockId: (blockId) => void copyBlockId(blockId),
+              moveChildBlock: (blockId, newIndex) => void moveChildBlock(blockId, newIndex),
+              deleteChildBlock: (blockId) => void deleteChildBlock(blockId),
+              updateChildLocal,
+              saveChildProp: (blockId, key, value) => void saveChildProp(blockId, key, value),
+              addChildBlock: (type) => void addChildBlock(type),
+              loadEventPayload: (eventId) => void loadEventPayload(eventId),
+              loadMoreEvents: () => void loadMoreEvents(),
+            }}
+          />
         );
       }
       case "Timeline":
@@ -6689,4 +6209,5 @@ export function App() {
     </div>
   );
 }
+
 
