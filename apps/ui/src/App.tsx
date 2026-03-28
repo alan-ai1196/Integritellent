@@ -179,6 +179,7 @@ import { AboutSettingsSection } from "./components/AboutSettingsSection";
 import { useAboutSupportState } from "./lib/aboutSupportState";
 import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
 import { TemplatesSection } from "./components/TemplatesSection";
+import { WorkbenchPaneBody } from "./components/WorkbenchPaneBody";
 import { WorkbenchPaneIconMenu } from "./components/WorkbenchPaneIconMenu";
 import { WorkbenchSection } from "./components/WorkbenchSection";
 import { WorkspaceSection } from "./components/WorkspaceSection";
@@ -3704,6 +3705,85 @@ export function App() {
                   const previewToggleTitle = showOfflinePreview
                     ? "Show screenshot"
                     : "Offline preview";
+                  const internalPaneContext =
+                    isInternalRoute && route.kind === "internal"
+                      ? buildInternalPaneContext({
+                          paneId: pane.pane_id,
+                          tabId: pane.tab_id,
+                          route,
+                          workspaces,
+                          activeWorkspaceId,
+                          environments,
+                          paneEnvId: paneEnvBindings[pane.pane_id] || defaultEnvId,
+                          searchEngineUrlTemplate,
+                          searchEnginePresets: SEARCH_ENGINE_PRESETS,
+                          maxQueryChars,
+                          linkOpenMode,
+                          uiLocale,
+                          supportedLocales,
+                          settingsSchemaVersion,
+                          dockMru,
+                          onSwitchWorkspace: (workspaceId) => {
+                            void switchWorkspace(workspaceId);
+                          },
+                          onCreateWorkspace: () => {
+                            void createWorkspace();
+                          },
+                          onCreateEnvironment: (name) => {
+                            void createEnvironment(name);
+                          },
+                          onSetDefaultEnvironment: (envId) => {
+                            void setDefaultEnvironment(envId);
+                          },
+                          onDeleteEnvironment: (envId) => {
+                            void deleteEnvironment(envId);
+                          },
+                          onBindPaneEnvironment: (paneId, envId) => {
+                            void bindPaneToEnvironment(paneId, envId);
+                          },
+                          onOpenUrlInEnvironment: (envId, targetUrl) => {
+                            void openUrlInEnvironment(envId, targetUrl);
+                          },
+                          onExportShare: () => {
+                            void exportEnvironmentMetadataShare();
+                          },
+                          onImportShare: () => {
+                            void importShareTemplate();
+                          },
+                          onUpdateSearchEngineTemplate: (value) => {
+                            void updateSearchEngineUrlTemplate(value);
+                          },
+                          onUpdateMaxQueryChars: (value) => {
+                            void updateMaxQueryCharsSetting(value);
+                          },
+                          onUpdateLinkOpenMode: (value) => {
+                            void updateLinkOpenModeSetting(value);
+                          },
+                          onUpdateLocale: (value) => {
+                            void updateLocaleSetting(value);
+                          },
+                          onSubmitNewtabQuery: (paneId, query) => {
+                            void runNewtabQuery(paneId, query);
+                          },
+                          onRunMruCommand: (commandId) => {
+                            void runDockCommandById(commandId);
+                          },
+                          onOpenNewPaneInEnvironment: () => {
+                            void createTabFromPopup(
+                              `app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`,
+                              pane.pane_id
+                            );
+                          },
+                        })
+                      : null;
+                  const pluginPaneContext =
+                    isPluginRoute && route.kind === "plugin"
+                      ? {
+                          paneId: pane.pane_id,
+                          tabId: pane.tab_id,
+                          route,
+                        }
+                      : null;
                   return (
                     <div
                       key={pane.pane_id}
@@ -3960,120 +4040,32 @@ export function App() {
                           </div>
                         ) : null}
                       </div>
-                      <div
-                        className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${isLivePane ? "live-active" : ""}`}
-                        onClick={() => {
+                      <WorkbenchPaneBody
+                        className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${
+                          isLivePane ? "live-active" : ""
+                        }`}
+                        isLivePane={isLivePane}
+                        showOfflinePreview={Boolean(showOfflinePreview && tab && activeWorkspaceId)}
+                        screenshotUrl={screenshotUrl}
+                        offlinePreviewSrc={
+                          showOfflinePreview && tab && activeWorkspaceId
+                            ? offlinePreviewUrl(activeWorkspaceId, tab)
+                            : ""
+                        }
+                        offlinePreviewTitle={tab ? `Offline preview ${tab.tab_id}` : "Offline preview"}
+                        internalContext={internalPaneContext}
+                        pluginContext={pluginPaneContext}
+                        pluginCatalog={pluginCatalog}
+                        translate={t}
+                        onActivateOfflinePreview={() => {
                           if (canOfflinePreview && !isLivePane) {
                             setPanePreviewModes((prev) => ({
                               ...prev,
-                              [pane.pane_id]: "offline"
+                              [pane.pane_id]: "offline",
                             }));
                           }
                         }}
-                      >
-                        {/* When live is attached, don't render screenshot/preview underneath - native browser overlays this area */}
-                        {isLivePane ? null : isInternalRoute && route.kind === "internal" ? (
-                          renderInternalPane(
-                            buildInternalPaneContext({
-                              paneId: pane.pane_id,
-                              tabId: pane.tab_id,
-                              route,
-                              workspaces,
-                              activeWorkspaceId,
-                              environments,
-                              paneEnvId: paneEnvBindings[pane.pane_id] || defaultEnvId,
-                              searchEngineUrlTemplate,
-                              searchEnginePresets: SEARCH_ENGINE_PRESETS,
-                              maxQueryChars,
-                              linkOpenMode,
-                              uiLocale,
-                              supportedLocales,
-                              settingsSchemaVersion,
-                              dockMru,
-                              onSwitchWorkspace: (workspaceId) => {
-                                void switchWorkspace(workspaceId);
-                              },
-                              onCreateWorkspace: () => {
-                                void createWorkspace();
-                              },
-                              onCreateEnvironment: (name) => {
-                                void createEnvironment(name);
-                              },
-                              onSetDefaultEnvironment: (envId) => {
-                                void setDefaultEnvironment(envId);
-                              },
-                              onDeleteEnvironment: (envId) => {
-                                void deleteEnvironment(envId);
-                              },
-                              onBindPaneEnvironment: (paneId, envId) => {
-                                void bindPaneToEnvironment(paneId, envId);
-                              },
-                              onOpenUrlInEnvironment: (envId, targetUrl) => {
-                                void openUrlInEnvironment(envId, targetUrl);
-                              },
-                              onExportShare: () => {
-                                void exportEnvironmentMetadataShare();
-                              },
-                              onImportShare: () => {
-                                void importShareTemplate();
-                              },
-                              onUpdateSearchEngineTemplate: (value) => {
-                                void updateSearchEngineUrlTemplate(value);
-                              },
-                              onUpdateMaxQueryChars: (value) => {
-                                void updateMaxQueryCharsSetting(value);
-                              },
-                              onUpdateLinkOpenMode: (value) => {
-                                void updateLinkOpenModeSetting(value);
-                              },
-                              onUpdateLocale: (value) => {
-                                void updateLocaleSetting(value);
-                              },
-                              onSubmitNewtabQuery: (paneId, query) => {
-                                void runNewtabQuery(paneId, query);
-                              },
-                              onRunMruCommand: (commandId) => {
-                                void runDockCommandById(commandId);
-                              },
-                              onOpenNewPaneInEnvironment: () => {
-                                void createTabFromPopup(
-                                  `app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`,
-                                  pane.pane_id
-                                );
-                              },
-                            })
-                          )
-                        ) : isPluginRoute && route.kind === "plugin" ? (
-                          renderPluginPane({
-                            paneId: pane.pane_id,
-                            tabId: pane.tab_id,
-                            route,
-                          }, pluginCatalog, t)
-                        ) : showOfflinePreview && tab && activeWorkspaceId ? (
-                          <>
-                            <iframe
-                              className="pane-offline-frame"
-                              title={`Offline preview ${tab.tab_id}`}
-                              src={offlinePreviewUrl(activeWorkspaceId, tab)}
-                            />
-                            <div className="pane-offline-banner">
-                              <span>Offline preview</span>
-                            </div>
-                          </>
-                        ) : (
-                          <>
-                            {screenshotUrl ? (
-                              <img
-                                className="pane-screenshot"
-                                src={screenshotUrl}
-                                alt="Offline screenshot"
-                              />
-                            ) : (
-                              <div className="pane-empty muted">No preview yet</div>
-                            )}
-                          </>
-                        )}
-                      </div>
+                      />
                       <div
                         className="pane-resize"
                         onMouseDown={(event) => startPaneDrag(event, pane, "resize")}
