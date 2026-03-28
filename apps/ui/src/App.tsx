@@ -127,6 +127,12 @@ import {
 import { useDesktopGraphState } from "./lib/desktopGraphState";
 import { useLivePaneState } from "./lib/livePaneState";
 import { useNativeUiMessages } from "./lib/nativeUiMessages";
+import {
+  OpCancelledError,
+  OpTimedOutError,
+  sleep,
+  waitForOp as pollWorkspaceOp,
+} from "./lib/operationPolling";
 import { useUiSettingsState, type RenderBackend } from "./lib/uiSettingsState";
 import { runUrlOpenAction } from "./lib/urlOpenActions";
 import { renderInternalPane } from "./routing/internalPages";
@@ -5392,28 +5398,6 @@ export function App() {
     }
   }
 
-  function sleep(ms: number) {
-    return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-  }
-
-  class OpCancelledError extends Error {
-    constructor() {
-      super("Operation cancelled");
-      this.name = "OpCancelledError";
-    }
-  }
-
-  class OpTimedOutError extends Error {
-    opId: string;
-    lastStatus: OpStatusResponse | null;
-    constructor(opId: string, lastStatus: OpStatusResponse | null, msg?: string) {
-      super(msg || `Operation timed out (op_id=${opId})`);
-      this.name = "OpTimedOutError";
-      this.opId = opId;
-      this.lastStatus = lastStatus;
-    }
-  }
-
   async function copyDiagnostics(
     kind: "freeze" | "reindex" | "offline_cache",
     payload: any
@@ -5449,24 +5433,12 @@ export function App() {
       shouldAbort?: () => boolean;
     }
   ): Promise<OpStatusResponse> {
-    const timeoutMs = opts?.timeoutMs ?? 30_000;
-    const pollMs = opts?.pollMs ?? 250;
-    const shouldAbort = opts?.shouldAbort;
-    const deadline = Date.now() + timeoutMs;
-    let last: OpStatusResponse | null = null;
-    while (Date.now() < deadline) {
-      if (shouldAbort && shouldAbort()) {
-        throw new OpCancelledError();
-      }
-      const st = await getWorkspaceOpStatus<OpStatusResponse>(opId);
-      last = st;
-      onUpdate(st);
-      if (st.state === "success" || st.state === "failed") {
-        return st;
-      }
-      await sleep(pollMs);
-    }
-    throw new OpTimedOutError(opId, last);
+    return pollWorkspaceOp(
+      opId,
+      onUpdate,
+      (statusOpId) => getWorkspaceOpStatus<OpStatusResponse>(statusOpId),
+      opts
+    );
   }
 
   async function startOfflineCache(
