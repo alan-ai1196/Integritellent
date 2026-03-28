@@ -178,6 +178,7 @@ import { AboutSettingsSection } from "./components/AboutSettingsSection";
 import { useAboutSupportState } from "./lib/aboutSupportState";
 import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
 import { TemplatesSection } from "./components/TemplatesSection";
+import { WorkbenchPaneIconMenu } from "./components/WorkbenchPaneIconMenu";
 import { WorkbenchSection } from "./components/WorkbenchSection";
 import { WorkspaceSection } from "./components/WorkspaceSection";
 import {
@@ -4090,69 +4091,53 @@ export function App() {
                   );
                 })}
                 {paneIconMenu ? (
-                  <div
-                    className="pane-icon-menu"
-                    style={{ left: paneIconMenu.x, top: paneIconMenu.y }}
-                    onMouseDown={(event) => event.stopPropagation()}
-                    onMouseLeave={() => setPaneIconMenu(null)}
-                  >
-                    <button
-                      onClick={() => {
-                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                        if (target) {
-                          void restorePaneFromIcon(target, paneIconMenu.state, false);
-                        }
-                      }}
-                    >
-                      Open
-                    </button>
-                    <button
-                      onClick={() => {
-                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                        if (target) {
-                          void restorePaneFromIcon(target, paneIconMenu.state, true);
-                        }
-                      }}
-                    >
-                      Open Here
-                    </button>
-                    {pluginContextItems.map(({ pluginId, item }) => (
-                      <button
-                        key={`plugin-context-${pluginId}-${item.action_id}`}
-                        onClick={() => {
-                          const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                          if (target) {
-                            void executePluginMenuAction(pluginId, item, target);
-                          }
-                          setPaneIconMenu(null);
-                        }}
-                      >
-                        {item.title}
-                      </button>
-                    ))}
-                    <button
-                      onClick={() => {
-                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                        if (target) {
-                          void closePaneToIcon(target);
-                        }
-                      }}
-                    >
-                      Delete
-                    </button>
-                    <button
-                      className="danger"
-                      onClick={() => {
-                        const target = workbenchPanes.find((row) => row.pane_id === paneIconMenu.paneId);
-                        if (target) {
-                          void deletePane(target.pane_id);
-                        }
-                        setPaneIconMenu(null);
-                      }}
-                    >
-                      Permanently Delete
-                    </button>
-                  </div>
+                  <WorkbenchPaneIconMenu
+                    menu={paneIconMenu}
+                    pluginContextItems={pluginContextItems}
+                    onOpen={() => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void restorePaneFromIcon(target, paneIconMenu.state, false);
+                      }
+                    }}
+                    onOpenHere={() => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void restorePaneFromIcon(target, paneIconMenu.state, true);
+                      }
+                    }}
+                    onPluginAction={(pluginId, item) => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void executePluginMenuAction(pluginId, item, target);
+                      }
+                      setPaneIconMenu(null);
+                    }}
+                    onDelete={() => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void closePaneToIcon(target);
+                      }
+                    }}
+                    onPermanentDelete={() => {
+                      const target = workbenchPanes.find(
+                        (row) => row.pane_id === paneIconMenu.paneId
+                      );
+                      if (target) {
+                        void deletePane(target.pane_id);
+                      }
+                      setPaneIconMenu(null);
+                    }}
+                    onClose={() => setPaneIconMenu(null)}
+                  />
                 ) : null}
               </>
             }
