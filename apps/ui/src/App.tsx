@@ -194,6 +194,7 @@ import {
   loadWorkbenchStateWithProjection,
   markWorkspaceAutoBootstrapWithProjection,
 } from "./lib/workbenchBootstrap";
+import { useWorkbenchCanvasInteractions } from "./lib/useWorkbenchCanvasInteractions";
 import { useWorkbenchTabDragDrop } from "./lib/useWorkbenchTabDragDrop";
 import { useWorkbenchPaneLifecycleActions } from "./lib/useWorkbenchPaneLifecycleActions";
 import { useWorkbenchPaneHeaderEdit, type PaneHeaderEdit } from "./lib/useWorkbenchPaneHeaderEdit";
@@ -2229,6 +2230,27 @@ export function App() {
     commitAddressForPane,
     isWebTargetUrl: (raw) => isWebPaneRoute(parseNavigablePaneRoute(raw)),
   });
+  const {
+    handleCanvasDragOver,
+    handleCanvasDrop,
+    handleCanvasMouseDown,
+    handleCanvasWheel,
+  } = useWorkbenchCanvasInteractions({
+    canvasRef,
+    desktopCameraRef,
+    hitTestPanes,
+    hitTestIcons,
+    hitTestEdges,
+    setPaneIconMenu,
+    setDesktopPanActive,
+    desktopPanRef,
+    queueDesktopCameraUpdate,
+    getDraggedTabId,
+    clearTabDragState,
+    createPaneForTab,
+    defaultPaneWidth: DEFAULT_PANE_W,
+    defaultPaneHeight: DEFAULT_PANE_H,
+  });
 
   async function attachLive(pane: WorkbenchPane, opts?: { url?: string; silent?: boolean }) {
     if (!pane?.pane_id || !pane?.tab_id) return;
@@ -2643,74 +2665,6 @@ export function App() {
     }
   }
 
-
-  function handleCanvasDragOver(event: React.DragEvent) {
-    const tabId = getDraggedTabId(event);
-    if (!tabId) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  }
-
-  async function handleCanvasDrop(event: React.DragEvent) {
-    event.preventDefault();
-    const tabId = getDraggedTabId(event);
-    clearTabDragState();
-    if (!tabId || !canvasRef.current) return;
-    const bounds = canvasRef.current.getBoundingClientRect();
-    let x = event.clientX - bounds.left - DEFAULT_PANE_W / 2;
-    let y = event.clientY - bounds.top - DEFAULT_PANE_H / 2;
-    x = Math.max(0, Math.min(x, bounds.width - DEFAULT_PANE_W));
-    y = Math.max(0, Math.min(y, bounds.height - DEFAULT_PANE_H));
-    const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
-    const worldX = x / zoom + desktopCameraRef.current.x;
-    const worldY = y / zoom + desktopCameraRef.current.y;
-    await createPaneForTab(tabId, worldX, worldY);
-  }
-
-  function toCanvasLocalPoint(clientX: number, clientY: number) {
-    if (!canvasRef.current) return null;
-    const bounds = canvasRef.current.getBoundingClientRect();
-    return {
-      x: clientX - bounds.left,
-      y: clientY - bounds.top,
-    };
-  }
-
-  function handleCanvasMouseDown(event: React.MouseEvent<HTMLDivElement>) {
-    if (event.button !== 0) return;
-    setPaneIconMenu(null);
-    const point = toCanvasLocalPoint(event.clientX, event.clientY);
-    if (!point) return;
-
-    const shouldPan = isBlankDesktopPress({
-      point,
-      panes: hitTestPanes,
-      icons: hitTestIcons,
-      edges: hitTestEdges,
-      edgeThresholdPx: 10,
-    });
-    if (!shouldPan) {
-      return;
-    }
-
-    desktopPanRef.current = {
-      startMouseX: event.clientX,
-      startMouseY: event.clientY,
-      startCameraX: desktopCameraRef.current.x,
-      startCameraY: desktopCameraRef.current.y,
-    };
-    setDesktopPanActive(true);
-    document.body.style.cursor = "grabbing";
-    event.preventDefault();
-  }
-
-  function handleCanvasWheel(event: React.WheelEvent<HTMLDivElement>) {
-    const point = toCanvasLocalPoint(event.clientX, event.clientY);
-    if (!point) return;
-    const zoomDelta = event.deltaY < 0 ? 1.08 : 0.92;
-    queueDesktopCameraUpdate((prev) => zoomDesktopCameraAt(prev, zoomDelta, point));
-    event.preventDefault();
-  }
 
   function isInteractiveTarget(target: EventTarget | null) {
     if (!(target instanceof HTMLElement)) return false;
