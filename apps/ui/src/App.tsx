@@ -125,6 +125,15 @@ import {
   type ViewCursor,
   type ViewRow,
 } from "./lib/workspaceData";
+import {
+  createDesktopReferenceEdgeAction,
+  ensureDesktopNodeForPaneAction,
+  markNodeEdgesBrokenAction,
+  persistPaneLayoutAction,
+  reconcileEdgeDriftForTabAction,
+  setPaneLifecycleStateAction,
+  updateDesktopEdgeAction,
+} from "./lib/workbenchDesktopGraphActions";
 import { useDesktopGraphState } from "./lib/desktopGraphState";
 import { useLivePaneState } from "./lib/livePaneState";
 import { useNativeUiMessages } from "./lib/nativeUiMessages";
@@ -189,6 +198,19 @@ import {
   type ShareExportResponse,
   useShareTemplatesState,
 } from "./lib/shareTemplatesState";
+import {
+  ensureWorkspaceEntryPointWithProjection,
+  loadWorkbenchStateWithProjection,
+  markWorkspaceAutoBootstrapWithProjection,
+} from "./lib/workbenchBootstrap";
+import { useWorkbenchCanvasInteractions } from "./lib/useWorkbenchCanvasInteractions";
+import { useWorkbenchLivePaneActions } from "./lib/useWorkbenchLivePaneActions";
+import { useWorkbenchPaneMutationActions } from "./lib/useWorkbenchPaneMutationActions";
+import { useWorkbenchTabDragDrop } from "./lib/useWorkbenchTabDragDrop";
+import { useWorkbenchPaneLifecycleActions } from "./lib/useWorkbenchPaneLifecycleActions";
+import { useWorkbenchPaneHeaderEdit, type PaneHeaderEdit } from "./lib/useWorkbenchPaneHeaderEdit";
+import { useWorkbenchTabActions } from "./lib/useWorkbenchTabActions";
+import { useWorkbenchTabCreationActions } from "./lib/useWorkbenchTabCreationActions";
 import { useWorkbenchWorkspaceActions } from "./lib/useWorkbenchWorkspaceActions";
 import { useEnvironmentBindingsState } from "./lib/useEnvironmentBindingsState";
 import { useWorkspaceSectionState } from "./lib/workspaceSectionState";
@@ -231,17 +253,6 @@ type DesktopPanState = {
   startCameraY: number;
 };
 
-type PaneHeaderEdit =
-  | { kind: "none" }
-  | { kind: "address"; pane_id: string; value: string }
-  | { kind: "note"; pane_id: string; value: string };
-
-type TabTitleEdit = {
-  tab_id: string;
-  value: string;
-  original: string;
-};
-
 type PanePreviewMode = "screenshot" | "offline";
 
 type DockCommand = {
@@ -259,6 +270,12 @@ type OfflineCacheUiState = {
   status: OpStatusResponse | null;
   error?: string;
 };
+
+const DEFAULT_NEW_TAB_URL = "app://newtab";
+const DEFAULT_PANE_W = 420;
+const DEFAULT_PANE_H = 280;
+const TAB_DRAG_MIME = "application/x-integritellent-tab";
+const POPUP_PANE_CASCADE_OFFSET = 30;
 
 function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
@@ -452,12 +469,6 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<string>("");
   const [workspaceActionError, setWorkspaceActionError] = useState<string>("");
   const [workspaceCreating, setWorkspaceCreating] = useState<boolean>(false);
-  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
-  const [tabDropTargetId, setTabDropTargetId] = useState<string | null>(null);
-  const [paneHeaderEdit, setPaneHeaderEdit] = useState<PaneHeaderEdit>({ kind: "none" });
-  const [tabTitleEdit, setTabTitleEdit] = useState<TabTitleEdit | null>(null);
-  const tabTitleEditRef = React.useRef<TabTitleEdit | null>(null);
-  const tabTitleEditInputRef = React.useRef<HTMLInputElement | null>(null);
   const [liveError, setLiveError] = useState<string>("");
   const [offlineCacheState, setOfflineCacheState] = useState<OfflineCacheUiState | null>(
     null
@@ -1073,7 +1084,6 @@ export function App() {
 
   const canvasRef = React.useRef<HTMLDivElement | null>(null);
   const panesRef = React.useRef<WorkbenchPane[]>([]);
-  const draggingTabIdRef = React.useRef<string | null>(null);
   const dragStateRef = React.useRef<PaneDragState | null>(null);
   const desktopPanRef = React.useRef<DesktopPanState | null>(null);
   const desktopCameraRef = React.useRef<DesktopCameraState>(desktopCamera);
@@ -1082,17 +1092,13 @@ export function App() {
   const desktopWasdKeysRef = React.useRef<Set<string>>(new Set());
   const desktopWasdRafRef = React.useRef<number | null>(null);
   const desktopWasdLastTsRef = React.useRef<number>(0);
-  const paneHeaderEditRef = React.useRef<PaneHeaderEdit>({ kind: "none" });
-  const paneHeaderEditInputRef = React.useRef<HTMLInputElement | null>(null);
   const dockInputRef = React.useRef<HTMLInputElement | null>(null);
-  const paneHeaderClickTimerRef = React.useRef<number | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
   const emptyWorkspaceBootstrapInFlightRef = React.useRef<Set<string>>(new Set());
   // Guardrails against ghost re-attachment during pane/tab deletion.
   const closingPanesRef = React.useRef<Set<string>>(new Set());
   const closingTabsRef = React.useRef<Set<string>>(new Set());
-
   const queueDesktopCameraUpdate = React.useCallback(
     (updater: (prev: DesktopCameraState) => DesktopCameraState) => {
       const base = desktopCameraPendingRef.current ?? desktopCameraRef.current;
@@ -1304,19 +1310,6 @@ export function App() {
   }, [liveStates]);
 
   useEffect(() => {
-    paneHeaderEditRef.current = paneHeaderEdit;
-  }, [paneHeaderEdit]);
-
-  useEffect(() => {
-    if (paneHeaderEdit.kind === "none") return;
-    const input = paneHeaderEditInputRef.current;
-    if (input) {
-      input.focus();
-      input.select();
-    }
-  }, [paneHeaderEdit]);
-
-  useEffect(() => {
     if (!dockOpen) return;
     const id = window.setTimeout(() => {
       dockInputRef.current?.focus();
@@ -1368,19 +1361,6 @@ export function App() {
     window.addEventListener("keydown", handleDockHotkey);
     return () => window.removeEventListener("keydown", handleDockHotkey);
   }, [dockOpen, rankedDockCommands.length]);
-
-  useEffect(() => {
-    tabTitleEditRef.current = tabTitleEdit;
-  }, [tabTitleEdit]);
-
-  useEffect(() => {
-    if (!tabTitleEdit?.tab_id) return;
-    const input = tabTitleEditInputRef.current;
-    if (input) {
-      input.focus();
-      input.select();
-    }
-  }, [tabTitleEdit?.tab_id]);
 
   useEffect(() => {
     if (!desktopNodes.length || !workbenchPanes.length) return;
@@ -1946,69 +1926,30 @@ export function App() {
   }
 
   async function loadWorkbenchState() {
-    setWorkbenchLoading(true);
-    setWorkbenchError("");
-    try {
-      const [graphResp, liveResp] = await Promise.all([
-        callWorldStateQuery<VNextStateResponse>(),
-        getRuntimeLiveState<LiveStateResponse>().catch(() => ({ ok: true, states: [] })),
-      ]);
-      const graphState = graphResp;
-      if (!graphState.ok) throw new Error("Failed to load workbench state.");
-
-      const nextWorkspaceId = graphState.workspace_id ?? "";
-      const nextWorkspaces = graphState.workspaces ?? [];
-      const nextNodes = graphState.nodes ?? [];
-      const nextEdges = graphState.edges ?? [];
-      const projection = buildWorkbenchProjection(nextWorkspaceId, nextNodes, nextWorkspaces);
-
-      setWorkspaces(nextWorkspaces);
-      setActiveWorkspaceId(nextWorkspaceId);
-      setWorkbenchTabs(projection.tabs);
-      setWorkbenchPanes(projection.panes);
-      setActiveTabId(projection.activeTabId);
-      setDesktopNodes(nextNodes);
-      setDesktopEdges(nextEdges);
-      setPaneAutoLiveDisabled(buildPaneAutoLiveDisabledFromNodes(nextNodes));
-      const liveStateRows = Array.isArray(liveResp.states)
-        ? liveResp.states
-        : (("state" in liveResp) && liveResp.state ? [liveResp.state] : []);
-      setLiveStates(normalizeLiveStates(liveStateRows));
-      await loadEnvState();
-      await ensureWorkspaceEntryPoint(nextWorkspaceId, projection.panes, nextNodes);
-    } catch (e) {
-      setWorkbenchError((e as Error).message);
-    } finally {
-      setWorkbenchLoading(false);
-    }
+    await loadWorkbenchStateWithProjection({
+      setWorkbenchLoading,
+      setWorkbenchError,
+      setWorkspaces,
+      setActiveWorkspaceId,
+      setWorkbenchTabs,
+      setWorkbenchPanes,
+      setActiveTabId,
+      setDesktopNodes,
+      setDesktopEdges,
+      setPaneAutoLiveDisabled,
+      setLiveStates,
+      normalizeLiveStates,
+      loadEnvState,
+      ensureWorkspaceEntryPoint,
+    });
   }
 
   async function markWorkspaceAutoBootstrap(workspaceId: string) {
-    if (!workspaceId) return;
-    const workspace = workspaces.find((row) => row.workspace_id === workspaceId) ?? null;
-    const basePrefs =
-      workspace?.ui_prefs && typeof workspace.ui_prefs === "object"
-        ? workspace.ui_prefs
-        : {};
-    const nextPrefs = {
-      ...basePrefs,
-      auto_newtab_bootstrap_at_ms: Date.now()
-    };
-    setWorkspaces((prev) =>
-      prev.map((row) =>
-        row.workspace_id === workspaceId
-          ? { ...row, ui_prefs: nextPrefs }
-          : row
-      )
-    );
-    try {
-      await updateWorkspaceCommand({
-        workspace_id: workspaceId,
-        ui_prefs: nextPrefs
-      });
-    } catch {
-      // Best effort marker for auditability; do not block bootstrap flow.
-    }
+    await markWorkspaceAutoBootstrapWithProjection({
+      workspaceId,
+      workspaces,
+      setWorkspaces,
+    });
   }
 
   async function ensureWorkspaceEntryPoint(
@@ -2016,43 +1957,25 @@ export function App() {
     panes: WorkbenchPane[],
     nodes: DesktopNode[]
   ) {
-    if (!workspaceId) return;
-    const hasInteractivePanes = panes.some((pane) => pane.workspace_id === workspaceId);
-    const hasInteractiveNodes = nodes.some(
-      (node) => node.workspace_id === workspaceId && (node.node_type === "pane" || node.node_type === "folder")
-    );
-    if (hasInteractivePanes || hasInteractiveNodes) {
-      return;
-    }
-    if (emptyWorkspaceBootstrapInFlightRef.current.has(workspaceId)) {
-      return;
-    }
-    emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId);
-    try {
-      const centered = centeredPaneWorldPosition();
-      const { pane } = await createNodeBackedPaneForTab({
-        workspaceId,
-        tabId: generateClientTabId(),
-        title: "New Pane",
-        url: DEFAULT_NEW_TAB_URL,
-        color: pickTabColor(),
-        resumeState: "unloaded",
-        x: centered.x,
-        y: centered.y,
-        w: DEFAULT_PANE_W,
-        h: DEFAULT_PANE_H,
-        isFocused: true,
-        position: 0,
-      });
-      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
-      await markWorkspaceAutoBootstrap(workspaceId);
-      setDockNotice("Workspace was empty. Added a New Pane entry point.");
-      await loadWorkbenchState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    } finally {
-      emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId);
-    }
+    await ensureWorkspaceEntryPointWithProjection({
+      workspaceId,
+      panes,
+      nodes,
+      emptyWorkspaceBootstrapInFlightRef,
+      centeredPaneWorldPosition,
+      createNodeBackedPaneForTab: async (input) => createNodeBackedPaneForTab(input),
+      generateClientTabId,
+      pickTabColor,
+      defaultNewTabUrl: DEFAULT_NEW_TAB_URL,
+      defaultPaneWidth: DEFAULT_PANE_W,
+      defaultPaneHeight: DEFAULT_PANE_H,
+      bindPaneToEnvironment,
+      effectiveDefaultEnvId,
+      markWorkspaceAutoBootstrap,
+      setDockNotice,
+      loadWorkbenchState,
+      setWorkspaceActionError,
+    });
   }
 
   async function openUrlInEnvironment(envId: string, targetUrl: string) {
@@ -2064,107 +1987,6 @@ export function App() {
         await attachLive(created.pane, { url: created.tab.url_last, silent: true });
       }
     }
-  }
-
-  async function runLiveCommand<T extends Record<string, any>>(
-    promise: Promise<T>,
-    opts?: { silent?: boolean }
-  ): Promise<T | null> {
-    try {
-      const resp = await promise;
-      if (!opts?.silent) {
-        setLiveError("");
-      }
-      return resp;
-    } catch (e) {
-      if (!opts?.silent) {
-        setLiveError((e as Error).message);
-      }
-      return null;
-    }
-  }
-
-  const LIVE_INSET_PX = 8;
-
-  function getPaneBounds(paneId: string): { x: number; y: number; w: number; h: number } | null {
-    const element = document.querySelector(`[data-pane-id="${paneId}"]`) as HTMLElement | null;
-    if (!element) return null;
-    const body = element.querySelector(".pane-body") as HTMLElement | null;
-    if (!body) return null;
-    const rect = body.getBoundingClientRect();
-    const inset = LIVE_INSET_PX;
-    const x = rect.left + inset;
-    const y = rect.top + inset;
-    const w = Math.max(1, rect.width - inset * 2);
-    const h = Math.max(1, rect.height - inset * 2);
-    const scale = window.devicePixelRatio || 1;
-    return {
-      x: Math.round(x * scale),
-      y: Math.round(y * scale),
-      w: Math.round(w * scale),
-      h: Math.round(h * scale)
-    };
-  }
-
-  async function syncLiveBounds(paneId: string) {
-    if (!paneId) return;
-    if (closingPanesRef.current.has(paneId)) return;
-
-    const state = liveStatesRef.current[paneId];
-    if (!state?.attached) return;
-
-    const bounds = getPaneBounds(paneId);
-    if (!bounds) return;
-
-    const key = `${bounds.x},${bounds.y},${bounds.w},${bounds.h}`;
-    if (liveBoundsLastSentKeyRef.current[paneId] === key) return;
-    if (liveBoundsInFlightRef.current.has(paneId)) return;
-
-    liveBoundsInFlightRef.current.add(paneId);
-    try {
-      const resp = await runLiveCommand(
-        setRuntimePaneBounds({ pane_id: paneId, bounds }, { timeoutMs: 2000 }),
-        { silent: true }
-      );
-      if (resp) {
-        liveBoundsLastSentKeyRef.current[paneId] = key;
-      }
-    } finally {
-      liveBoundsInFlightRef.current.delete(paneId);
-    }
-  }
-
-
-  function queueLiveBoundsSync(paneId: string) {
-    liveBoundsPendingRef.current.add(paneId);
-    if (liveBoundsRafRef.current !== null) return;
-    liveBoundsRafRef.current = window.requestAnimationFrame(() => {
-      const pending = Array.from(liveBoundsPendingRef.current);
-      liveBoundsPendingRef.current.clear();
-      liveBoundsRafRef.current = null;
-      for (const id of pending) {
-        void syncLiveBounds(id);
-      }
-    });
-  }
-
-  function queueAllLiveBoundsSync() {
-    for (const [paneId, state] of Object.entries(liveStatesRef.current)) {
-      if (state?.attached) {
-        if (closingPanesRef.current.has(paneId)) continue;
-        queueLiveBoundsSync(paneId);
-      }
-    }
-  }
-
-  async function waitForPaneBounds(paneId: string, timeoutMs = 1000) {
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-      const bounds = getPaneBounds(paneId);
-      if (bounds) return bounds;
-      await sleep(50);
-    }
-    return null;
   }
 
   const resetForWorkspaceSwitch = React.useCallback(
@@ -2183,6 +2005,55 @@ export function App() {
     [setDesktopEdges, setDesktopNodes, setPaneAutoLiveDisabled]
   );
 
+  const {
+    setActiveTabRaw,
+    selectTab,
+    updateTabUrl,
+    updateTabTitle,
+    updateTabResumeState,
+  } = useWorkbenchTabActions({
+    activeWorkspaceId,
+    activeTabId,
+    setActiveTabId,
+    setWorkbenchTabs,
+    setWorkspaceActionError,
+    updateDesktopNodesForTab,
+    reconcileEdgeDriftForTab,
+  });
+  const {
+    runLiveCommand,
+    queueLiveBoundsSync,
+    queueAllLiveBoundsSync,
+    attachLive,
+    ensureLiveForPane,
+    detachLive,
+    detachAllLive,
+    navigateLive,
+    syncLiveBounds,
+  } = useWorkbenchLivePaneActions({
+    activeTabId,
+    workbenchTabs,
+    liveStates,
+    liveStatesRef,
+    closingPanesRef,
+    closingTabsRef,
+    liveAttachPendingRef,
+    liveBoundsPendingRef,
+    liveBoundsInFlightRef,
+    liveBoundsLastSentKeyRef,
+    liveBoundsRafRef,
+    panesRef,
+    setLiveError,
+    setPanePreviewModes,
+    setPaneAutoLiveDisabled,
+    updateTabResumeState,
+    setActiveTabRaw,
+    upsertLiveStateLocal,
+    clearLiveStateLocal,
+    parseNavigablePaneRoute,
+    startOfflineCache,
+    isPaneQuickResumeEnabledById,
+  });
   const {
     createWorkspace,
     renameWorkspace,
@@ -2203,151 +2074,161 @@ export function App() {
     detachAllLive,
     resetForWorkspaceSwitch,
   });
-
-  async function attachLive(pane: WorkbenchPane, opts?: { url?: string; silent?: boolean }) {
-    if (!pane?.pane_id || !pane?.tab_id) return;
-    if (closingPanesRef.current.has(pane.pane_id)) return;
-    if (closingTabsRef.current.has(pane.tab_id)) return;
-    console.debug("ui:attach-live:start pane_id=", pane.pane_id, "tab_id=", pane.tab_id);
-    if (!opts?.silent) {
-      setLiveError("");
-    }
-    const bounds = await waitForPaneBounds(pane.pane_id);
-    if (closingPanesRef.current.has(pane.pane_id)) return;
-    if (closingTabsRef.current.has(pane.tab_id)) return;
-    if (!bounds) {
-      if (!opts?.silent) {
-        setLiveError("Live attach failed: pane bounds unavailable.");
-      }
-      return;
-    }
-    const resp = await runLiveCommand<LiveStateResponse>(
-      attachRuntimePane<LiveStateResponse>(
-        {
-          pane_id: pane.pane_id,
-          tab_id: pane.tab_id,
-          bounds
-        },
-        { timeoutMs: 5000 }
-      )
-    );
-    if (!resp) return;
-    if (resp.state?.pane_id) {
-      upsertLiveStateLocal(resp.state);
-    }
-    setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "screenshot" }));
-    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
-    await updateTabResumeState(pane.tab_id, "live_loading");
-    if (activeTabId !== pane.tab_id) {
-      await setActiveTabRaw(pane.tab_id);
-    }
-
-    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
-    const targetUrl = opts?.url ?? tab?.url_last ?? "";
-    const route = parseNavigablePaneRoute(targetUrl);
-    if (targetUrl && !isWebPaneRoute(route)) {
-      if (!opts?.silent) {
-        setLiveError("Live attach is only available for http(s) URLs.");
-      }
-      await detachLive(pane.pane_id, { skipCache: true });
-      return;
-    }
-    if (targetUrl && isWebPaneRoute(route)) {
-      console.debug("ui:attach-live:navigate url=", route.normalized);
-      const navigateResp = await runLiveCommand(
-        navigateRuntimePane(pane.pane_id, route.normalized, { timeoutMs: 5000 }),
-        { silent: true }
-      );
-      if (navigateResp) {
-        upsertLiveStateLocal({
-          ...(liveStatesRef.current[pane.pane_id] ?? resp.state ?? null),
-          attached: true,
-          pane_id: pane.pane_id,
-          tab_id: pane.tab_id,
-          url: route.normalized,
-          loading: true,
-        } as LivePaneState);
-      }
-    }
-    console.debug("ui:attach-live:done");
-  }
-
-  async function ensureLiveForPane(pane: WorkbenchPane, opts?: { url?: string }) {
-    if (!pane?.pane_id) return;
-    if (liveStates[pane.pane_id]?.attached) return;
-    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
-    const targetUrl = opts?.url ?? tab?.url_last ?? "";
-    const route = parseNavigablePaneRoute(targetUrl);
-    if (!isWebPaneRoute(route)) return;
-    if (liveAttachPendingRef.current.has(pane.pane_id)) return;
-    liveAttachPendingRef.current.add(pane.pane_id);
-    try {
-      await attachLive(pane, { url: route.normalized, silent: true });
-    } finally {
-      liveAttachPendingRef.current.delete(pane.pane_id);
-    }
-  }
-
-  async function detachLive(paneId: string, opts?: { skipCache?: boolean }) {
-    setLiveError("");
-    if (!paneId) return;
-    const prevState = liveStates[paneId];
-    const quickResumeEnabled = isPaneQuickResumeEnabledById(paneId);
-    if (!opts?.skipCache && quickResumeEnabled && prevState?.attached && prevState.tab_id) {
-      const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
-      if (tab) {
-        await startOfflineCache(tab, "live_detach", { paneId });
-      }
-    }
-    const detached = await runLiveCommand(detachRuntimePane(paneId));
-    if (!detached) {
-      return;
-    }
-    clearLiveStateLocal(paneId);
-    if (prevState?.tab_id) {
-      const tab = workbenchTabs.find((row) => row.tab_id === prevState.tab_id) || null;
-      const artifacts = getOfflineArtifacts(tab);
-      let nextState = "unloaded";
-      if (quickResumeEnabled) {
-        if (hasOfflineMhtml(tab)) {
-          nextState = "offline_ready";
-        } else if (artifacts) {
-          nextState = "offline_unavailable";
-        }
-      }
-      await updateTabResumeState(prevState.tab_id, nextState);
-    }
-  }
-
-  async function detachAllLive(opts?: { skipCache?: boolean }) {
-    const paneIds = Object.keys(liveStates);
-    for (const paneId of paneIds) {
-      await detachLive(paneId, opts);
-    }
-  }
-
-  async function navigateLive(paneId: string, url: string) {
-    const route = parseNavigablePaneRoute(url);
-    if (!isWebPaneRoute(route)) {
-      await detachLive(paneId, { skipCache: true });
-      return;
-    }
-    const state = liveStates[paneId];
-    if (!state?.attached) {
-      setLiveError("Live pane is not attached for this pane.");
-      return;
-    }
-    const resp = await runLiveCommand<{ ok: boolean }>(navigateRuntimePane(paneId, route.normalized));
-    if (!resp) return;
-    upsertLiveStateLocal({
-      ...(state ?? null),
-      pane_id: paneId,
-      tab_id: state.tab_id,
-      attached: true,
-      url: route.normalized,
-      loading: true,
-    } as LivePaneState);
-  }
+  const {
+    persistPaneLayout,
+    focusPane,
+    deletePane,
+  } = useWorkbenchPaneMutationActions({
+    activeWorkspaceId,
+    activeTabId,
+    paneIconMenu,
+    panePreviewModes,
+    liveStates,
+    maximizedPanes,
+    paneAutoLiveDisabled,
+    panesRef,
+    closingPanesRef,
+    liveAttachPendingRef,
+    liveBoundsPendingRef,
+    liveBoundsInFlightRef,
+    liveBoundsLastSentKeyRef,
+    setPaneIconMenu,
+    setWorkbenchPanes,
+    setPanePreviewModes,
+    setLiveStates,
+    setMaximizedPanes,
+    setPaneAutoLiveDisabled,
+    setDesktopNodes,
+    setWorkspaceActionError,
+    findDesktopNodeForPane,
+    setActiveTabRaw,
+    runLiveCommand,
+    markNodeEdgesBroken,
+    deleteDesktopNode,
+    syncLiveBounds,
+    updateDesktopNode,
+  });
+  const {
+    paneHeaderEdit,
+    paneHeaderEditInputRef,
+    clearPaneHeaderEdit,
+    isPaneHeaderEditing,
+    updatePaneHeaderEditValue,
+    commitAddressForPane,
+    commitPaneAddressEdit,
+    commitPaneNoteEdit,
+    handlePaneTitleClick,
+    handlePaneTitleDoubleClick,
+  } = useWorkbenchPaneHeaderEdit({
+    panesRef,
+    liveStatesRef,
+    workbenchTabs,
+    setWorkbenchPanes,
+    setWorkspaceActionError,
+    focusPane,
+    updateTabUrl,
+    navigateLive,
+    updateDesktopNode,
+    normalizeUrlInput,
+  });
+  const {
+    draggingTabId,
+    tabDropTargetId,
+    getDraggedTabId,
+    handleTabDragStart,
+    handleTabDragOver,
+    handleTabDrop,
+    handleTabDragEnd,
+    clearTabDragState,
+  } = useWorkbenchTabDragDrop({
+    activeWorkspaceId,
+    sortedWorkbenchTabs,
+    setWorkbenchTabs,
+    setWorkspaceActionError,
+    tabDragMime: TAB_DRAG_MIME,
+  });
+  const {
+    setPaneQuickResumeEnabled,
+    restorePaneFromIcon,
+    minimizePane,
+    closePaneToIcon,
+    toggleMaximizePane,
+  } = useWorkbenchPaneLifecycleActions({
+    workbenchTabs,
+    liveStatesRef,
+    canvasRef,
+    desktopCameraRef,
+    maximizedPanes,
+    setPaneIconMenu,
+    setPaneAutoLiveDisabled,
+    setPanePreviewModes,
+    setMaximizedPanes,
+    setWorkbenchPanes,
+    ensureDesktopNodeForPane,
+    mergeDesktopNode,
+    setPaneLifecycleState,
+    focusPane,
+    queueLiveBoundsSync,
+    attachLive,
+    detachLive,
+    runLiveCommand,
+    persistPaneLayout,
+  });
+  const {
+    openPopupInCurrentPane,
+    createTabFromPopup,
+    createWorkbenchTab,
+    createPaneForTab,
+  } = useWorkbenchTabCreationActions({
+    activeWorkspaceId,
+    workspaces,
+    workbenchTabs,
+    workbenchPanes,
+    setWorkbenchTabs,
+    setWorkbenchPanes,
+    setPaneAutoLiveDisabled,
+    setWorkspaceActionError,
+    setActiveSection,
+    bindPaneToEnvironment,
+    effectiveDefaultEnvId,
+    selectTab,
+    focusPane,
+    ensureLiveForPane,
+    loadWorkbenchState,
+    createNodeBackedPaneForTab,
+    generateClientTabId,
+    pickTabColor,
+    centeredPaneWorldPosition,
+    canvasRef,
+    desktopCameraRef,
+    defaultNewTabUrl: DEFAULT_NEW_TAB_URL,
+    defaultPaneWidth: DEFAULT_PANE_W,
+    defaultPaneHeight: DEFAULT_PANE_H,
+    popupPaneCascadeOffset: POPUP_PANE_CASCADE_OFFSET,
+    commitAddressForPane,
+    isWebTargetUrl: (raw) => isWebPaneRoute(parseNavigablePaneRoute(raw)),
+  });
+  const {
+    handleCanvasDragOver,
+    handleCanvasDrop,
+    handleCanvasMouseDown,
+    handleCanvasWheel,
+  } = useWorkbenchCanvasInteractions({
+    canvasRef,
+    desktopCameraRef,
+    hitTestPanes,
+    hitTestIcons,
+    hitTestEdges,
+    setPaneIconMenu,
+    setDesktopPanActive,
+    desktopPanRef,
+    queueDesktopCameraUpdate,
+    getDraggedTabId,
+    clearTabDragState,
+    createPaneForTab,
+    defaultPaneWidth: DEFAULT_PANE_W,
+    defaultPaneHeight: DEFAULT_PANE_H,
+  });
 
   function isPaneQuickResumeEnabled(pane: WorkbenchPane): boolean {
     const node = findDesktopNodeForPane(pane);
@@ -2361,33 +2242,12 @@ export function App() {
   }
 
   async function updateDesktopEdge(edgeId: string, patch: Partial<DesktopEdge>) {
-    const existing = desktopEdges.find((edge) => edge.edge_id === edgeId);
-    if (!existing) return;
-    const action: Record<string, any> = {};
-    if (patch.label !== undefined) action.label = patch.label;
-    if (patch.source_url !== undefined) action.source_url = patch.source_url;
-    if (patch.source_anchor_text !== undefined) action.source_anchor_text = patch.source_anchor_text;
-    if (patch.weakened !== undefined) action.weakened = patch.weakened;
-    if (patch.broken !== undefined) action.broken = patch.broken;
-    try {
-      const result = await updateWorldEdge<{ edge?: DesktopEdge }>(edgeId, action);
-      if (result.edge) {
-        mergeDesktopEdge(result.edge);
-      } else {
-        mergeDesktopEdge({
-          ...existing,
-          ...patch,
-          updated_at_ms: Date.now(),
-        });
-      }
-    } catch {
-      // Keep UI responsive even if persistence fails; this is reconciled on reload.
-      mergeDesktopEdge({
-        ...existing,
-        ...patch,
-        updated_at_ms: Date.now(),
-      });
-    }
+    await updateDesktopEdgeAction({
+      edgeId,
+      patch,
+      desktopEdges,
+      mergeDesktopEdge,
+    });
   }
 
   async function createDesktopReferenceEdge(
@@ -2396,165 +2256,63 @@ export function App() {
     sourceUrl: string,
     anchorText: string
   ) {
-    if (!activeWorkspaceId) return;
-    const openerTab = workbenchTabs.find((row) => row.tab_id === openerPane.tab_id) ?? null;
-    const childTab = workbenchTabs.find((row) => row.tab_id === childPane.tab_id) ?? null;
-    const fromNode = await ensureDesktopNodeForPane(openerPane, openerTab);
-    const toNode = await ensureDesktopNodeForPane(childPane, childTab);
-    if (!fromNode || !toNode) return;
-
-    const label = (anchorText || sourceUrl).trim();
-    try {
-      const result = await createWorldReferenceEdge<{ edge?: DesktopEdge }>({
-        workspace_id: activeWorkspaceId,
-        from_node_id: fromNode.node_id,
-        to_node_id: toNode.node_id,
-        relation_type: "reference",
-        label,
-        source_url: sourceUrl,
-        source_anchor_text: anchorText || null,
-        weakened: false,
-        broken: false,
-      });
-      if (result.edge) {
-        mergeDesktopEdge(result.edge);
-      }
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
+    await createDesktopReferenceEdgeAction({
+      activeWorkspaceId,
+      openerPane,
+      childPane,
+      sourceUrl,
+      anchorText,
+      workbenchTabs,
+      ensureDesktopNodeForPane,
+      mergeDesktopEdge,
+      setWorkspaceActionError,
+    });
   }
 
   async function reconcileEdgeDriftForTab(tabId: string, currentUrl: string) {
-    if (!tabId) return;
-    const normalizedCurrent = normalizeUrlInput(currentUrl);
-    for (const edge of desktopEdges) {
-      if (edge.broken) continue;
-      const toNode = desktopNodes.find((node) => node.node_id === edge.to_node_id);
-      if (!toNode || toNode.source_tab_id !== tabId) continue;
-      const sourceUrl = (edge.source_url || "").trim();
-      if (!sourceUrl) continue;
-      const normalizedSource = normalizeUrlInput(sourceUrl);
-      const shouldWeaken = normalizedCurrent !== normalizedSource;
-      if (edge.weakened === shouldWeaken) continue;
-      await updateDesktopEdge(edge.edge_id, { weakened: shouldWeaken });
-    }
+    await reconcileEdgeDriftForTabAction({
+      tabId,
+      currentUrl,
+      desktopEdges,
+      desktopNodes,
+      normalizeUrlInput,
+      updateDesktopEdge,
+    });
   }
 
   async function markNodeEdgesBroken(nodeId: string) {
-    if (!nodeId) return;
-    const related = desktopEdges.filter(
-      (edge) => !edge.broken && (edge.from_node_id === nodeId || edge.to_node_id === nodeId)
-    );
-    for (const edge of related) {
-      await updateDesktopEdge(edge.edge_id, { broken: true });
-    }
+    await markNodeEdgesBrokenAction({
+      nodeId,
+      desktopEdges,
+      updateDesktopEdge,
+    });
   }
 
   async function ensureDesktopNodeForPane(
     pane: WorkbenchPane,
     tab: WorkbenchTab | null
   ): Promise<DesktopNode | null> {
-    const existing = findDesktopNodeForPane(pane);
-    if (existing) return existing;
-    if (!activeWorkspaceId) return null;
-
-    const action: Record<string, any> = {
-      workspace_id: activeWorkspaceId,
-      node_type: "pane",
-      state: "open",
-      source_tab_id: pane.tab_id,
-      title: tab?.title_last || null,
-      url: tab?.url_last || null,
-      note: pane.note || null,
-      color: tab?.color || null,
-      quick_resume_enabled: false,
-      resume_state: tab?.resume_state || null,
-      last_scroll: tab?.last_scroll || null,
-      offline_artifacts: tab?.offline_artifacts || null,
-      x: pane.x,
-      y: pane.y,
-      w: pane.w,
-      h: pane.h,
-      z_index: pane.z_index,
-      is_focused: pane.is_focused,
-    };
-    const result = await createWorldPaneNode<{ node?: DesktopNode }>(action);
-    if (!result.node) return null;
-    mergeDesktopNode(result.node);
-    return result.node;
+    return ensureDesktopNodeForPaneAction({
+      pane,
+      tab,
+      activeWorkspaceId,
+      findDesktopNodeForPane,
+      mergeDesktopNode,
+    });
   }
 
   async function setPaneLifecycleState(
     pane: WorkbenchPane,
     nextState: "open" | "minimized" | "closed"
   ) {
-    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
-    const node = await ensureDesktopNodeForPane(pane, tab);
-    if (!node) return;
-    const result = await updateWorldNode<{ node?: DesktopNode }>(node.node_id, {
-      state: nextState,
-      x: pane.x,
-      y: pane.y,
-      w: pane.w,
-      h: pane.h,
-      z_index: pane.z_index,
-      is_focused: pane.is_focused,
+    await setPaneLifecycleStateAction({
+      pane,
+      nextState,
+      workbenchTabs,
+      ensureDesktopNodeForPane,
+      mergeDesktopNode,
     });
-    if (result.node) {
-      mergeDesktopNode(result.node);
-    }
   }
-
-  async function setPaneQuickResumeEnabled(pane: WorkbenchPane, enabled: boolean) {
-    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
-    const node = await ensureDesktopNodeForPane(pane, tab);
-    if (!node) return;
-    const result = await updateWorldNode<{ node?: DesktopNode }>(node.node_id, {
-      quick_resume_enabled: enabled,
-    });
-    if (result.node) {
-      mergeDesktopNode(result.node);
-    } else {
-      mergeDesktopNode({ ...node, quick_resume_enabled: enabled, updated_at_ms: Date.now() });
-    }
-    if (enabled) {
-      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: true }));
-      setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "offline" }));
-      if (liveStatesRef.current[pane.pane_id]?.attached) {
-        await detachLive(pane.pane_id);
-      }
-      return;
-    }
-    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
-  }
-
-  async function restorePaneFromIcon(
-    pane: WorkbenchPane,
-    state: "minimized" | "closed",
-    openHere = false
-  ) {
-    setPaneIconMenu(null);
-    await setPaneLifecycleState(pane, "open");
-    await focusPane(pane.pane_id);
-    if (state === "minimized") {
-      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
-      queueLiveBoundsSync(pane.pane_id);
-      return;
-    }
-    setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "offline" }));
-    if (!openHere) {
-      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: true }));
-      return;
-    }
-    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
-    await attachLive(pane);
-  }
-
-  const DEFAULT_NEW_TAB_URL = "app://newtab";
-  const DEFAULT_PANE_W = 420;
-  const DEFAULT_PANE_H = 280;
-  const TAB_DRAG_MIME = "application/x-integritellent-tab";
-  const POPUP_PANE_CASCADE_OFFSET = 30;
 
   function screenToWorldPosition(screenX: number, screenY: number) {
     const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
@@ -2575,204 +2333,6 @@ export function App() {
     const screenX = Math.max(0, (bounds.width - DEFAULT_PANE_W) * 0.5);
     const screenY = Math.max(0, (bounds.height - DEFAULT_PANE_H) * 0.2);
     return screenToWorldPosition(screenX, screenY);
-  }
-
-  async function openPopupInCurrentPane(url: string, openerPaneId: string) {
-    const openerPane =
-      panesRef.current.find((pane) => pane.pane_id === openerPaneId) ??
-      workbenchPanes.find((pane) => pane.pane_id === openerPaneId) ??
-      null;
-    if (!openerPane) {
-      await createTabFromPopup(url);
-      return;
-    }
-    await focusPane(openerPane.pane_id);
-    await commitAddressForPane(openerPane.pane_id, url);
-    setPaneAutoLiveDisabled((prev) => ({ ...prev, [openerPane.pane_id]: false }));
-    setActiveSection("Workbench");
-  }
-
-  // Create a new tab + pane from a popup interception (target=_blank, window.open, etc.)
-  async function createTabFromPopup(
-    url: string,
-    openerPaneId?: string
-  ): Promise<{ tab: WorkbenchTab; pane: WorkbenchPane } | null> {
-    console.debug("ui:create-tab-from-popup:start url=", url, "opener=", openerPaneId);
-    if (!activeWorkspaceId) {
-      // Need to create a workspace first
-      try {
-        const resp = await createWorkspaceCommand<{ workspace: WorkbenchWorkspace }>({
-          name: "New workspace",
-          set_default: workspaces.length === 0
-        });
-        await switchWorkspaceCommand(resp.workspace.workspace_id);
-        await loadWorkbenchState();
-        // Retry with updated state
-        return null;
-      } catch (e) {
-        setWorkspaceActionError((e as Error).message);
-        return null;
-      }
-    }
-    setWorkspaceActionError("");
-    try {
-      const route = parseNavigablePaneRoute(url);
-      const isWebTarget = isWebPaneRoute(route);
-      const tabId = generateClientTabId();
-
-      // Compute pane position near the opener pane (cascaded offset)
-      let x = desktopCameraRef.current.x + 40;
-      let y = desktopCameraRef.current.y + 40;
-      const openerPane = openerPaneId ? workbenchPanes.find((p) => p.pane_id === openerPaneId) : null;
-      if (openerPane && canvasRef.current) {
-        const bounds = canvasRef.current.getBoundingClientRect();
-        const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
-        const maxX = desktopCameraRef.current.x + Math.max(0, (bounds.width - DEFAULT_PANE_W - 20) / zoom);
-        const maxY = desktopCameraRef.current.y + Math.max(0, (bounds.height - DEFAULT_PANE_H - 20) / zoom);
-        x = Math.min(openerPane.x + POPUP_PANE_CASCADE_OFFSET, maxX);
-        y = Math.min(openerPane.y + POPUP_PANE_CASCADE_OFFSET, maxY);
-        x = Math.max(desktopCameraRef.current.x, x);
-        y = Math.max(desktopCameraRef.current.y, y);
-      } else if (canvasRef.current) {
-        const centered = centeredPaneWorldPosition();
-        x = centered.x;
-        y = centered.y;
-      }
-
-      const { tab, pane } = await createNodeBackedPaneForTab({
-        workspaceId: activeWorkspaceId,
-        tabId,
-        title: "New Pane",
-        url,
-        color: pickTabColor(),
-        resumeState: isWebTarget ? "live_loading" : "unloaded",
-        x,
-        y,
-        w: DEFAULT_PANE_W,
-        h: DEFAULT_PANE_H,
-        isFocused: true,
-        position: workbenchTabs.length,
-      });
-      console.debug("ui:create-tab-from-popup:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
-      setWorkbenchTabs((prev) => [...prev, tab]);
-      console.debug("ui:create-tab-from-popup:pane-created pane_id=", pane.pane_id);
-      setWorkbenchPanes((prev) => [...prev, pane]);
-      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
-      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
-
-      // Select the new tab and navigate live
-      await selectTab(tab.tab_id, { skipCache: true });
-      await focusPane(pane.pane_id);
-      await ensureLiveForPane(pane, { url });
-      console.debug("ui:create-tab-from-popup:done activeTabId=", tab.tab_id);
-      return { tab, pane };
-    } catch (e) {
-      console.error("ui:create-tab-from-popup:error", e);
-      setWorkspaceActionError((e as Error).message);
-      return null;
-    }
-  }
-
-  async function createWorkbenchTab(forceEnvPicker = false) {
-    console.debug("ui:create-tab:start");
-    if (!activeWorkspaceId) {
-      setWorkspaceActionError("Create a workspace first.");
-      return;
-    }
-    if (forceEnvPicker) {
-      const target = encodeURIComponent(DEFAULT_NEW_TAB_URL);
-      await createTabFromPopup(`app://env/select?target=${target}`);
-      return;
-    }
-    setWorkspaceActionError("");
-    try {
-      // Auto-create pane for the new entry at centered viewport coordinates.
-      const centered = centeredPaneWorldPosition();
-      const x = centered.x;
-      const y = centered.y;
-      const tabId = generateClientTabId();
-      const { tab, pane } = await createNodeBackedPaneForTab({
-        workspaceId: activeWorkspaceId,
-        tabId,
-        title: "New Pane",
-        url: DEFAULT_NEW_TAB_URL,
-        color: pickTabColor(),
-        resumeState: "unloaded",
-        x,
-        y,
-        w: DEFAULT_PANE_W,
-        h: DEFAULT_PANE_H,
-        isFocused: true,
-        position: workbenchTabs.length,
-      });
-      console.debug("ui:create-tab:created tab_id=", tab.tab_id, "url_last=", tab.url_last);
-      setWorkbenchTabs((prev) => [...prev, tab]);
-      console.debug("ui:create-tab:pane-created pane_id=", pane.pane_id);
-      setWorkbenchPanes((prev) => [...prev, pane]);
-      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
-      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
-
-      // Select the new tab (making it activeTab)
-      await selectTab(tab.tab_id, { skipCache: true });
-      await focusPane(pane.pane_id);
-      await ensureLiveForPane(pane, { url: tab.url_last });
-      console.debug("ui:create-tab:done activeTabId=", tab.tab_id);
-    } catch (e) {
-      console.error("ui:create-tab:error", e);
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function setActiveTabRaw(tabId: string) {
-    setActiveTabId(tabId);
-    if (!activeWorkspaceId || !tabId) return;
-    try {
-      await setActiveShellTabCommand(activeWorkspaceId, tabId);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function selectTab(tabId: string, opts?: { skipCache?: boolean }) {
-    if (!tabId || tabId === activeTabId) return;
-    await setActiveTabRaw(tabId);
-  }
-
-  async function updateTabUrl(tabId: string, nextUrl: string) {
-    if (!tabId) return;
-    setWorkbenchTabs((prev) =>
-      prev.map((tab) => (tab.tab_id === tabId ? { ...tab, url_last: nextUrl } : tab))
-    );
-    try {
-      await updateDesktopNodesForTab(tabId, { url: nextUrl });
-      await reconcileEdgeDriftForTab(tabId, nextUrl);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function updateTabTitle(tabId: string, nextTitle: string) {
-    if (!tabId) return;
-    setWorkbenchTabs((prev) =>
-      prev.map((tab) => (tab.tab_id === tabId ? { ...tab, title_last: nextTitle } : tab))
-    );
-    try {
-      await updateDesktopNodesForTab(tabId, { title: nextTitle });
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function updateTabResumeState(tabId: string, resumeState: string) {
-    if (!tabId) return;
-    setWorkbenchTabs((prev) =>
-      prev.map((tab) => (tab.tab_id === tabId ? { ...tab, resume_state: resumeState } : tab))
-    );
-    try {
-      await updateDesktopNodesForTab(tabId, { resume_state: resumeState });
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
   }
 
   async function deleteTab(tabId: string) {
@@ -2867,345 +2427,9 @@ export function App() {
   }
 
 
-  async function reorderTabs(sourceId: string, targetId: string) {
-    if (!activeWorkspaceId) return;
-    if (!sourceId || !targetId || sourceId === targetId) return;
-    const ordered = [...sortedWorkbenchTabs];
-    const fromIndex = ordered.findIndex((tab) => tab.tab_id === sourceId);
-    const toIndex = ordered.findIndex((tab) => tab.tab_id === targetId);
-    if (fromIndex === -1 || toIndex === -1) return;
-    const [moved] = ordered.splice(fromIndex, 1);
-    ordered.splice(toIndex, 0, moved);
-    const orderedIds = ordered.map((tab) => tab.tab_id);
-    setWorkbenchTabs(
-      ordered.map((tab, idx) => ({
-        ...tab,
-        position: idx
-      }))
-    );
-    try {
-      await reorderShellTabsCommand(activeWorkspaceId, orderedIds);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  function getDraggedTabId(event: React.DragEvent) {
-    if (draggingTabIdRef.current) return draggingTabIdRef.current;
-    try {
-      return (
-        event.dataTransfer.getData(TAB_DRAG_MIME) ||
-        event.dataTransfer.getData("text/plain")
-      );
-    } catch {
-      return "";
-    }
-  }
-
-  function handleTabDragStart(tabId: string, event: React.DragEvent) {
-    setDraggingTabId(tabId);
-    draggingTabIdRef.current = tabId;
-    event.dataTransfer.setData(TAB_DRAG_MIME, tabId);
-    event.dataTransfer.setData("text/plain", tabId);
-    event.dataTransfer.effectAllowed = "copyMove";
-  }
-
-  function handleTabDragOver(tabId: string, event: React.DragEvent) {
-    const sourceId = getDraggedTabId(event);
-    if (!sourceId || sourceId === tabId) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-    setTabDropTargetId(tabId);
-  }
-
-  async function handleTabDrop(tabId: string, event: React.DragEvent) {
-    event.preventDefault();
-    const sourceId = getDraggedTabId(event);
-    if (!sourceId || sourceId === tabId) return;
-    await reorderTabs(sourceId, tabId);
-    setTabDropTargetId(null);
-  }
-
-  function handleTabDragEnd() {
-    setDraggingTabId(null);
-    setTabDropTargetId(null);
-    draggingTabIdRef.current = null;
-  }
-
-  async function createPaneForTab(tabId: string, x: number, y: number) {
-    if (!activeWorkspaceId || !tabId) return null;
-    try {
-      // Panes are layout instances; multiple panes can point at the same tab.
-      const tab = workbenchTabs.find((row) => row.tab_id === tabId) ?? null;
-      const { pane } = await createNodeBackedPaneForTab({
-        workspaceId: activeWorkspaceId,
-        tabId,
-        title: tab?.title_last || "New Pane",
-        url: tab?.url_last || DEFAULT_NEW_TAB_URL,
-        color: tab?.color || pickTabColor(),
-        resumeState: tab?.resume_state || "unloaded",
-        lastScroll: tab?.last_scroll || null,
-        offlineArtifacts: tab?.offline_artifacts || null,
-        x,
-        y,
-        w: DEFAULT_PANE_W,
-        h: DEFAULT_PANE_H,
-        isFocused: true,
-        position: tab?.position ?? 0,
-      });
-      setWorkbenchPanes((prev) => [...prev, pane]);
-      setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
-      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
-      await focusPane(pane.pane_id);
-      await ensureLiveForPane(pane, { url: tab?.url_last });
-      return pane;
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-      return null;
-    }
-  }
-
-  function handleCanvasDragOver(event: React.DragEvent) {
-    const tabId = getDraggedTabId(event);
-    if (!tabId) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "copy";
-  }
-
-  async function handleCanvasDrop(event: React.DragEvent) {
-    event.preventDefault();
-    const tabId = getDraggedTabId(event);
-    setDraggingTabId(null);
-    setTabDropTargetId(null);
-    draggingTabIdRef.current = null;
-    if (!tabId || !canvasRef.current) return;
-    const bounds = canvasRef.current.getBoundingClientRect();
-    let x = event.clientX - bounds.left - DEFAULT_PANE_W / 2;
-    let y = event.clientY - bounds.top - DEFAULT_PANE_H / 2;
-    x = Math.max(0, Math.min(x, bounds.width - DEFAULT_PANE_W));
-    y = Math.max(0, Math.min(y, bounds.height - DEFAULT_PANE_H));
-    const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
-    const worldX = x / zoom + desktopCameraRef.current.x;
-    const worldY = y / zoom + desktopCameraRef.current.y;
-    await createPaneForTab(tabId, worldX, worldY);
-  }
-
-  function toCanvasLocalPoint(clientX: number, clientY: number) {
-    if (!canvasRef.current) return null;
-    const bounds = canvasRef.current.getBoundingClientRect();
-    return {
-      x: clientX - bounds.left,
-      y: clientY - bounds.top,
-    };
-  }
-
-  function handleCanvasMouseDown(event: React.MouseEvent<HTMLDivElement>) {
-    if (event.button !== 0) return;
-    setPaneIconMenu(null);
-    const point = toCanvasLocalPoint(event.clientX, event.clientY);
-    if (!point) return;
-
-    const shouldPan = isBlankDesktopPress({
-      point,
-      panes: hitTestPanes,
-      icons: hitTestIcons,
-      edges: hitTestEdges,
-      edgeThresholdPx: 10,
-    });
-    if (!shouldPan) {
-      return;
-    }
-
-    desktopPanRef.current = {
-      startMouseX: event.clientX,
-      startMouseY: event.clientY,
-      startCameraX: desktopCameraRef.current.x,
-      startCameraY: desktopCameraRef.current.y,
-    };
-    setDesktopPanActive(true);
-    document.body.style.cursor = "grabbing";
-    event.preventDefault();
-  }
-
-  function handleCanvasWheel(event: React.WheelEvent<HTMLDivElement>) {
-    const point = toCanvasLocalPoint(event.clientX, event.clientY);
-    if (!point) return;
-    const zoomDelta = event.deltaY < 0 ? 1.08 : 0.92;
-    queueDesktopCameraUpdate((prev) => zoomDesktopCameraAt(prev, zoomDelta, point));
-    event.preventDefault();
-  }
-
   function isInteractiveTarget(target: EventTarget | null) {
     if (!(target instanceof HTMLElement)) return false;
     return Boolean(target.closest("button, input, textarea, select, .pane-title, .tab-title"));
-  }
-
-  function clearPaneHeaderClickTimer() {
-    if (paneHeaderClickTimerRef.current !== null) {
-      window.clearTimeout(paneHeaderClickTimerRef.current);
-      paneHeaderClickTimerRef.current = null;
-    }
-  }
-
-  function clearPaneHeaderEdit() {
-    clearPaneHeaderClickTimer();
-    paneHeaderEditRef.current = { kind: "none" };
-    setPaneHeaderEdit({ kind: "none" });
-  }
-
-  function isPaneHeaderEditing(paneId: string) {
-    const edit = paneHeaderEditRef.current;
-    return edit.kind !== "none" && edit.pane_id === paneId;
-  }
-
-  function clearTabTitleEdit() {
-    tabTitleEditRef.current = null;
-    setTabTitleEdit(null);
-  }
-
-  function beginTabTitleEdit(tab: WorkbenchTab) {
-    if (!tab?.tab_id) return;
-    // For tab editing, edit the URL (like pane editing)
-    const initial = tab.url_last || "";
-    const next: TabTitleEdit = {
-      tab_id: tab.tab_id,
-      value: initial,
-      original: initial
-    };
-    tabTitleEditRef.current = next;
-    setTabTitleEdit(next);
-  }
-
-  function updateTabTitleEditValue(value: string) {
-    setTabTitleEdit((prev) => {
-      if (!prev) return prev;
-      const next = { ...prev, value };
-      tabTitleEditRef.current = next;
-      return next;
-    });
-  }
-
-  async function commitTabTitleEdit() {
-    const edit = tabTitleEditRef.current;
-    if (!edit) return;
-    const normalized = normalizeUrlInput(edit.value);
-    if (!normalized || normalized === edit.original) {
-      clearTabTitleEdit();
-      return;
-    }
-    clearTabTitleEdit();
-    await updateTabUrl(edit.tab_id, normalized);
-    // If tab is live in any pane, navigate
-    for (const [paneId, state] of Object.entries(liveStatesRef.current)) {
-      if (state?.attached && state.tab_id === edit.tab_id) {
-        await navigateLive(paneId, normalized);
-        break;
-      }
-    }
-  }
-
-  function beginPaneAddressEdit(pane: WorkbenchPane, tab: WorkbenchTab | null) {
-    if (!pane?.pane_id) return;
-    const initial = tab?.url_last || "";
-    const next: PaneHeaderEdit = {
-      kind: "address",
-      pane_id: pane.pane_id,
-      value: initial
-    };
-    paneHeaderEditRef.current = next;
-    setPaneHeaderEdit(next);
-    void focusPane(pane.pane_id);
-  }
-
-  function beginPaneNoteEdit(pane: WorkbenchPane) {
-    if (!pane?.pane_id) return;
-    const initial = typeof pane.note === "string" ? pane.note : "";
-    const next: PaneHeaderEdit = {
-      kind: "note",
-      pane_id: pane.pane_id,
-      value: initial
-    };
-    paneHeaderEditRef.current = next;
-    setPaneHeaderEdit(next);
-    void focusPane(pane.pane_id);
-  }
-
-  function updatePaneHeaderEditValue(value: string) {
-    setPaneHeaderEdit((prev) => {
-      if (prev.kind === "none") return prev;
-      const next = { ...prev, value };
-      paneHeaderEditRef.current = next;
-      return next;
-    });
-  }
-
-  async function commitAddressForPane(paneId: string, rawValue: string) {
-    if (!paneId) return;
-    const normalized = normalizeUrlInput(rawValue);
-    if (!normalized) return;
-    const pane = panesRef.current.find((item) => item.pane_id === paneId);
-    if (!pane?.tab_id) return;
-    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
-    if (tab?.url_last === normalized) return;
-    await updateTabUrl(pane.tab_id, normalized);
-    const paneLive = liveStatesRef.current[paneId];
-    if (paneLive?.attached && paneLive.tab_id === pane.tab_id) {
-      await navigateLive(paneId, normalized);
-    }
-  }
-
-  async function commitPaneAddressEdit() {
-    const edit = paneHeaderEditRef.current;
-    if (edit.kind !== "address") return;
-    clearPaneHeaderEdit();
-    await commitAddressForPane(edit.pane_id, edit.value);
-  }
-
-  async function updatePaneNote(paneId: string, note: string) {
-    if (!paneId) return;
-    setWorkbenchPanes((prev) =>
-      prev.map((pane) => (pane.pane_id === paneId ? { ...pane, note } : pane))
-    );
-    try {
-      await updateDesktopNode(paneId, { note });
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function commitPaneNoteEdit() {
-    const edit = paneHeaderEditRef.current;
-    if (edit.kind !== "note") return;
-    const paneId = edit.pane_id;
-    const currentNote =
-      panesRef.current.find((pane) => pane.pane_id === paneId)?.note ?? "";
-    clearPaneHeaderEdit();
-    if (currentNote === edit.value) return;
-    await updatePaneNote(paneId, edit.value);
-  }
-
-  function handlePaneTitleClick(
-    event: React.MouseEvent,
-    pane: WorkbenchPane,
-    tab: WorkbenchTab | null
-  ) {
-    event.stopPropagation();
-    if (paneHeaderEditRef.current.kind !== "none") return;
-    clearPaneHeaderClickTimer();
-    void focusPane(pane.pane_id);
-    // Delay single-click to avoid conflicting with double-click note editing.
-    paneHeaderClickTimerRef.current = window.setTimeout(() => {
-      paneHeaderClickTimerRef.current = null;
-      if (paneHeaderEditRef.current.kind !== "none") return;
-      beginPaneAddressEdit(pane, tab);
-    }, 200);
-  }
-
-  function handlePaneTitleDoubleClick(event: React.MouseEvent, pane: WorkbenchPane) {
-    event.stopPropagation();
-    // Double-click should cancel the pending single-click timer.
-    clearPaneHeaderClickTimer();
-    beginPaneNoteEdit(pane);
   }
 
   function handlePaneHeaderMouseDown(event: React.MouseEvent, pane: WorkbenchPane) {
@@ -3237,204 +2461,6 @@ export function App() {
     };
     document.body.style.userSelect = "none";
     void focusPane(pane.pane_id);
-  }
-
-  async function persistPaneLayout(pane: WorkbenchPane) {
-    try {
-      await updateDesktopNode(pane.pane_id, {
-        x: pane.x,
-        y: pane.y,
-        w: pane.w,
-        h: pane.h
-      });
-      await syncLiveBounds(pane.pane_id);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function focusPane(paneId: string) {
-    if (!activeWorkspaceId || !paneId) return;
-    const target = panesRef.current.find((item) => item.pane_id === paneId);
-    if (target?.tab_id && target.tab_id !== activeTabId) {
-      await setActiveTabRaw(target.tab_id);
-    }
-    setWorkbenchPanes((prev) => {
-      const maxZ = prev.reduce((acc, item) => Math.max(acc, item.z_index), 0);
-      return prev.map((item) =>
-        item.pane_id === paneId
-          ? { ...item, is_focused: true, z_index: maxZ + 1 }
-          : { ...item, is_focused: false }
-      );
-    });
-    try {
-      await focusShellPaneCommand(activeWorkspaceId, paneId);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function deletePane(paneId: string) {
-    if (!paneId) return;
-    setWorkspaceActionError("");
-    if (paneIconMenu?.paneId === paneId) {
-      setPaneIconMenu(null);
-    }
-    const pane = panesRef.current.find((item) => item.pane_id === paneId) || null;
-    const node = pane ? findDesktopNodeForPane(pane) : null;
-    const hadPreviewMode = Object.prototype.hasOwnProperty.call(panePreviewModes, paneId);
-    const prevPreviewMode = panePreviewModes[paneId];
-    const hadLiveState = Object.prototype.hasOwnProperty.call(liveStates, paneId);
-    const prevLiveState = liveStates[paneId];
-    const hadMaximized = Object.prototype.hasOwnProperty.call(maximizedPanes, paneId);
-    const prevMaximized = maximizedPanes[paneId];
-    const hadAutoLiveDisabled = Object.prototype.hasOwnProperty.call(
-      paneAutoLiveDisabled,
-      paneId
-    );
-    const prevAutoLiveDisabled = paneAutoLiveDisabled[paneId];
-    let paneDeleted = false;
-
-    // 1)first marking as closing，block ensure/attach/bounds
-    closingPanesRef.current.add(paneId);
-
-    // 2) clean local pending（to avoid attach/bounds）
-    liveAttachPendingRef.current.delete(paneId);
-    liveBoundsPendingRef.current.delete(paneId);
-    liveBoundsInFlightRef.current.delete(paneId);
-    delete liveBoundsLastSentKeyRef.current[paneId];
-
-    // 3) remove from UI state
-    setWorkbenchPanes((prev) => prev.filter((p) => p.pane_id !== paneId));
-    setPanePreviewModes((prev) => {
-      if (!(paneId in prev)) return prev;
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-    setLiveStates((prev) => {
-      if (!(paneId in prev)) return prev;
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-    setMaximizedPanes((prev) => {
-      if (!(paneId in prev)) return prev;
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-    setPaneAutoLiveDisabled((prev) => {
-      if (!(paneId in prev)) return prev;
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-
-    // 4) finally call native to delete
-    try {
-      if (liveStatesRef.current[paneId]?.attached) {
-        await runLiveCommand(detachRuntimePane(paneId, { timeoutMs: 2000 }), { silent: true });
-      }
-      if (node) {
-        await markNodeEdgesBroken(node.node_id);
-      }
-      await deleteDesktopNode(paneId);
-      paneDeleted = true;
-      if (node) {
-        setDesktopNodes((prev) => prev.filter((row) => row.node_id !== node?.node_id));
-      }
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-      if (!paneDeleted && pane) {
-        setWorkbenchPanes((prev) => {
-          if (prev.some((row) => row.pane_id === pane.pane_id)) {
-            return prev;
-          }
-          return [...prev, pane].sort((a, b) => a.z_index - b.z_index);
-        });
-        if (hadPreviewMode) {
-          setPanePreviewModes((prev) => ({ ...prev, [paneId]: prevPreviewMode }));
-        }
-        if (hadLiveState) {
-          setLiveStates((prev) => ({ ...prev, [paneId]: prevLiveState }));
-        }
-        if (hadMaximized) {
-          setMaximizedPanes((prev) => ({ ...prev, [paneId]: prevMaximized }));
-        }
-        if (hadAutoLiveDisabled) {
-          setPaneAutoLiveDisabled((prev) => ({ ...prev, [paneId]: prevAutoLiveDisabled }));
-        }
-      }
-    } finally {
-      closingPanesRef.current.delete(paneId);
-    }
-  }
-
-
-  async function minimizePane(pane: WorkbenchPane) {
-    setPaneIconMenu(null);
-    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: false }));
-    await setPaneLifecycleState(pane, "minimized");
-    const state = liveStatesRef.current[pane.pane_id];
-    if (state?.attached) {
-      await runLiveCommand(
-        setRuntimePaneBounds(
-          {
-            pane_id: pane.pane_id,
-            bounds: { x: 0, y: 0, w: 1, h: 1 },
-            visible: false,
-          },
-          { timeoutMs: 1200 }
-        ),
-        { silent: true }
-      );
-    }
-  }
-
-  async function closePaneToIcon(pane: WorkbenchPane) {
-    setPaneIconMenu(null);
-    await detachLive(pane.pane_id, { skipCache: !isPaneQuickResumeEnabled(pane) });
-    setPaneAutoLiveDisabled((prev) => ({ ...prev, [pane.pane_id]: true }));
-    setPanePreviewModes((prev) => ({ ...prev, [pane.pane_id]: "offline" }));
-    await setPaneLifecycleState(pane, "closed");
-  }
-
-  async function toggleMaximizePane(pane: WorkbenchPane) {
-    if (!canvasRef.current) return;
-    const stored = maximizedPanes[pane.pane_id];
-    if (stored) {
-      setMaximizedPanes((prev) => {
-        const next = { ...prev };
-        delete next[pane.pane_id];
-        return next;
-      });
-      const restored = { ...pane, ...stored };
-      setWorkbenchPanes((prev) =>
-        prev.map((row) => (row.pane_id === pane.pane_id ? restored : row))
-      );
-      await persistPaneLayout(restored);
-      return;
-    }
-
-    const bounds = canvasRef.current.getBoundingClientRect();
-    const nextW = Math.max(1, bounds.width);
-    const nextH = Math.max(1, bounds.height);
-    setMaximizedPanes((prev) => ({
-      ...prev,
-      [pane.pane_id]: { x: pane.x, y: pane.y, w: pane.w, h: pane.h }
-    }));
-    const maximized = {
-      ...pane,
-      x: desktopCameraRef.current.x,
-      y: desktopCameraRef.current.y,
-      w: nextW,
-      h: nextH,
-    };
-    setWorkbenchPanes((prev) =>
-      prev.map((row) => (row.pane_id === pane.pane_id ? maximized : row))
-    );
-    await persistPaneLayout(maximized);
   }
 
   const tabContent = (() => {
@@ -3671,7 +2697,7 @@ export function App() {
                             void toggleMaximizePane(pane);
                           }}
                           onClose={() => {
-                            void closePaneToIcon(pane);
+                            void closePaneToIcon(pane, quickResumeEnabled);
                           }}
                         />
                       }
@@ -3745,7 +2771,7 @@ export function App() {
                         (row) => row.pane_id === paneIconMenu.paneId
                       );
                       if (target) {
-                        void closePaneToIcon(target);
+                        void closePaneToIcon(target, isPaneQuickResumeEnabled(target));
                       }
                     }}
                     onPermanentDelete={() => {

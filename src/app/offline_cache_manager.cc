@@ -12,9 +12,9 @@
 #include <vector>
 
 #include "app/win/main_window.h"
-#include "bridge/devtools_client.h"
 #include "include/cef_parser.h"
 #include "include/cef_task.h"
+#include "shell_api/devtools_host.h"
 #include "spdlog/spdlog.h"
 #include "store/store_api.h"
 #include "store/store_worker.h"
@@ -183,7 +183,7 @@ namespace aw::app
     std::string page_title;
     std::string mhtml_data;
     std::vector<uint8_t> screenshot_bytes;
-    CefRefPtr<bridge::DevToolsClient> devtools;
+    std::shared_ptr<shell_api::IDevtoolsHost> devtools;
 
     bool mhtml_ok = false;
     bool screenshot_ok = false;

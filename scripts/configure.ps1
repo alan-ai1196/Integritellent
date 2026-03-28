@@ -1,6 +1,9 @@
 param(
   [string]$BuildDir = "out/build",
-  [string]$Triplet = "x64-windows"
+  [string]$Triplet = "x64-windows",
+  [switch]$BuildCefShell,
+  [switch]$FetchCef,
+  [switch]$SkipHeadlessShell
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,10 +33,6 @@ $root = Resolve-RepoRoot
 $cmake = Resolve-CMake
 $cefRoot = Join-Path $root "third_party\\cef"
 
-if (-not (Test-Path (Join-Path $cefRoot "include\\cef_version.h"))) {
-  throw "CEF not found at $cefRoot. Run scripts\\fetch_cef.ps1 first."
-}
-
 $vcpkgRoot = $env:VCPKG_ROOT
 if (-not $vcpkgRoot) { $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT }
 if (-not $vcpkgRoot) {
@@ -45,8 +44,21 @@ if (-not (Test-Path $toolchain)) { throw "vcpkg toolchain not found: $toolchain"
 
 $absBuild = Join-Path $root $BuildDir
 New-Item -ItemType Directory -Force -Path $absBuild | Out-Null
+$cmakeArgs = @(
+  "-S", $root,
+  "-B", $absBuild,
+  "-A", "x64",
+  "-DCMAKE_TOOLCHAIN_FILE=$toolchain",
+  "-DVCPKG_TARGET_TRIPLET=$Triplet",
+  "-DAW_BUILD_CEF_SHELL=$(if ($BuildCefShell) { 'ON' } else { 'OFF' })",
+  "-DAW_FETCH_CEF=$(if ($FetchCef) { 'ON' } else { 'OFF' })",
+  "-DAW_BUILD_HEADLESS_SHELL=$(if ($SkipHeadlessShell) { 'OFF' } else { 'ON' })"
+)
 
-& $cmake -S $root -B $absBuild -A x64 `
-  -DCMAKE_TOOLCHAIN_FILE="$toolchain" `
-  -DVCPKG_TARGET_TRIPLET="$Triplet" `
-  -DAW_CEF_ROOT="$cefRoot"
+if (Test-Path (Join-Path $cefRoot "include\\cef_version.h")) {
+  $cmakeArgs += "-DAW_CEF_ROOT=$cefRoot"
+} elseif ($BuildCefShell) {
+  Write-Warning "CEF not found at $cefRoot. Configure will continue, but CEF shell targets will be skipped."
+}
+
+& $cmake @cmakeArgs

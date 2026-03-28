@@ -38,6 +38,7 @@ env:
 
 jobs:
   windows-e2e:
+    if: ${{ vars.AW_ENABLE_CEF_E2E == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 45
 
@@ -89,7 +90,8 @@ jobs:
       - name: Configure (CMake + vcpkg)
         shell: pwsh
         run: |
-          ./scripts/configure.ps1 -BuildDir out/build
+          $env:VCPKG_ROOT = "${{ github.workspace }}\\vcpkg"
+          ./scripts/configure.ps1 -BuildDir out/build -BuildCefShell
 
       - name: Build (Release)
         shell: pwsh

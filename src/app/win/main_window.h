@@ -18,6 +18,7 @@
 #include "bridge/risk_policy.h"
 #include "include/cef_browser.h"
 #include "include/cef_request_context.h"
+#include "shell_api/geometry.h"
 
 namespace aw
 {
@@ -102,15 +103,15 @@ namespace aw
     }
 
     // LiveBrowserHost
-    CefRefPtr<CefBrowser> CreateLiveBrowser(const std::string &pane_id,
-                                            const std::string &env_id,
-                                            const CefRect &bounds,
-                                            std::string *error) override;
-    void CloseLiveBrowser(CefRefPtr<CefBrowser> browser) override;
-    void SetLiveBrowserBounds(CefRefPtr<CefBrowser> browser,
-                              const CefRect &bounds,
+    std::shared_ptr<shell_api::IBrowserSurface> CreateLiveBrowser(const std::string &pane_id,
+                                                                  const std::string &env_id,
+                                                                  const shell_api::Rect &bounds,
+                                                                  std::string *error) override;
+    void CloseLiveBrowser(const std::shared_ptr<shell_api::IBrowserSurface> &browser) override;
+    void SetLiveBrowserBounds(const std::shared_ptr<shell_api::IBrowserSurface> &browser,
+                              const shell_api::Rect &bounds,
                               bool visible) override;
-    void FocusLiveBrowser(CefRefPtr<CefBrowser> browser) override;
+    void FocusLiveBrowser(const std::shared_ptr<shell_api::IBrowserSurface> &browser) override;
 
     CefRefPtr<CefBrowser> ui_browser() const { return ui_browser_; }
     bridge::RiskPolicy &risk_policy() { return risk_policy_; }

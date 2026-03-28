@@ -1,0 +1,127 @@
+name: core-headless
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: core-headless-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-core-headless:
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        run: npm install -g pnpm@10.27.0
+        shell: pwsh
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: |
+            apps/ui/pnpm-lock.yaml
+
+      - name: Build UI
+        shell: pwsh
+        run: |
+          pnpm -C apps/ui install --frozen-lockfile
+          pnpm -C apps/ui build
+
+      - name: Run UI native bridge tests
+        shell: pwsh
+        run: |
+          pnpm -C apps/ui test:native-bridge
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJsonGlob: "vcpkg.json"
+          runVcpkgInstall: true
+          vcpkgDirectory: "${{ github.workspace }}\\vcpkg"
+
+      - name: Configure core/headless
+        shell: pwsh
+        run: |
+          $env:VCPKG_ROOT = "${{ github.workspace }}\\vcpkg"
+          ./scripts/configure.ps1 -BuildDir out/build-core
+
+      - name: Build core/headless
+        shell: pwsh
+        run: |
+          ./scripts/build.ps1 -BuildDir out/build-core -Config Release
+
+      - name: Enforce no legacy IPC symbols
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1
+
+      - name: Inventory engine CEF leak paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
+
+      - name: Enforce engine CEF leak paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceEngineCefLeakPaths
+
+      - name: Enforce build graph consistency
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceBuildGraphConsistency
+
+      - name: Run headless shell selfcheck
+        shell: pwsh
+        run: |
+          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --headless-shell-selfcheck --out-dir="out/core-selfchecks/headless"
+
+      - name: Run plugin selfcheck
+        shell: pwsh
+        run: |
+          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --plugin-selfcheck --out-dir="out/core-selfchecks/plugin"
+
+      - name: Run capability registry selfcheck
+        shell: pwsh
+        run: |
+          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --capability-registry-selfcheck --out-dir="out/core-selfchecks/capability"
+
+      - name: Run policy decision selfcheck
+        shell: pwsh
+        run: |
+          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --policy-decision-selfcheck --out-dir="out/core-selfchecks/policy"
+
+      - name: Run storage GC selfcheck
+        shell: pwsh
+        run: |
+          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --storage-gc-selfcheck --out-dir="out/core-selfchecks/storage_gc"
+
+      - name: Run env isolation selfcheck
+        shell: pwsh
+        run: |
+          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfcheck --out-dir="out/core-selfchecks/env_isolation"
+
+      - name: Upload engine CEF leak inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-engine-cef-leak-inventory
+          if-no-files-found: warn
+          path: |
+            out/engine_cef_leak_inventory.txt
+
+      - name: Upload core/headless selfcheck artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-core-headless-selfchecks
+          if-no-files-found: warn
+          path: |
+            out/core-selfchecks

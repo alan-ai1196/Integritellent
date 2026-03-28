@@ -18,6 +18,8 @@
 #include "audit/action_log.h"
 #include "bridge/snapshot.h"
 #include "contracts/envelope.h"
+#include "shell_api/browser_surface.h"
+#include "shell_api/devtools_host.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 #include "util/fs.h"
@@ -87,7 +89,7 @@ namespace aw
       return out;
     }
 
-    bool ParseLiveBounds(const nlohmann::json &params, CefRect *out, std::string *error)
+    bool ParseLiveBounds(const nlohmann::json &params, shell_api::Rect *out, std::string *error)
     {
       const nlohmann::json *source = &params;
       if (params.contains("bounds"))
@@ -130,10 +132,10 @@ namespace aw
         return false;
       }
 
-      *out = CefRect(static_cast<int>(std::round(*x)),
-                     static_cast<int>(std::round(*y)),
-                     static_cast<int>(std::round(*w)),
-                     static_cast<int>(std::round(*h)));
+      *out = shell_api::Rect{static_cast<int>(std::round(*x)),
+                             static_cast<int>(std::round(*y)),
+                             static_cast<int>(std::round(*w)),
+                             static_cast<int>(std::round(*h))};
       return true;
     }
 
@@ -161,17 +163,18 @@ namespace aw
       return "";
     }
 
-    CefRefPtr<CefBrowser> GetLiveBrowser(MainWindow *main_window, const std::string &pane_id)
+    std::shared_ptr<shell_api::IBrowserSurface> GetLiveBrowser(MainWindow *main_window,
+                                                               const std::string &pane_id)
     {
       if (!main_window || !main_window->live_manager())
       {
         return nullptr;
       }
-      return main_window->live_manager()->GetBrowser(pane_id);
+      return main_window->live_manager()->GetBrowserSurface(pane_id);
     }
 
-    CefRefPtr<bridge::DevToolsClient> GetLiveDevTools(MainWindow *main_window,
-                                                      const std::string &pane_id)
+    std::shared_ptr<shell_api::IDevtoolsHost> GetLiveDevTools(MainWindow *main_window,
+                                                              const std::string &pane_id)
     {
       if (!main_window || !main_window->live_manager())
       {
@@ -252,7 +255,7 @@ namespace aw
       }
       const auto pane_id = params.value("pane_id", "");
       const auto tab_id = params.value("tab_id", "");
-      CefRect bounds;
+      shell_api::Rect bounds;
       std::string err;
       if (!ParseLiveBounds(params, &bounds, &err))
       {
@@ -417,7 +420,7 @@ namespace aw
         callback->Success(response.payload.c_str());
         return true;
       }
-      CefRect bounds;
+      shell_api::Rect bounds;
       std::string err;
       if (!ParseLiveBounds(params, &bounds, &err))
       {
@@ -879,7 +882,7 @@ namespace aw
         return true;
       }
 
-      const std::string current_url = web->GetMainFrame()->GetURL().ToString();
+      const std::string current_url = web->GetMainUrl();
       std::string title;
       if (main_window && main_window->live_manager())
       {
