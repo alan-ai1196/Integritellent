@@ -125,6 +125,15 @@ import {
   type ViewCursor,
   type ViewRow,
 } from "./lib/workspaceData";
+import {
+  createDesktopReferenceEdgeAction,
+  ensureDesktopNodeForPaneAction,
+  markNodeEdgesBrokenAction,
+  persistPaneLayoutAction,
+  reconcileEdgeDriftForTabAction,
+  setPaneLifecycleStateAction,
+  updateDesktopEdgeAction,
+} from "./lib/workbenchDesktopGraphActions";
 import { useDesktopGraphState } from "./lib/desktopGraphState";
 import { useLivePaneState } from "./lib/livePaneState";
 import { useNativeUiMessages } from "./lib/nativeUiMessages";
@@ -2409,33 +2418,12 @@ export function App() {
   }
 
   async function updateDesktopEdge(edgeId: string, patch: Partial<DesktopEdge>) {
-    const existing = desktopEdges.find((edge) => edge.edge_id === edgeId);
-    if (!existing) return;
-    const action: Record<string, any> = {};
-    if (patch.label !== undefined) action.label = patch.label;
-    if (patch.source_url !== undefined) action.source_url = patch.source_url;
-    if (patch.source_anchor_text !== undefined) action.source_anchor_text = patch.source_anchor_text;
-    if (patch.weakened !== undefined) action.weakened = patch.weakened;
-    if (patch.broken !== undefined) action.broken = patch.broken;
-    try {
-      const result = await updateWorldEdge<{ edge?: DesktopEdge }>(edgeId, action);
-      if (result.edge) {
-        mergeDesktopEdge(result.edge);
-      } else {
-        mergeDesktopEdge({
-          ...existing,
-          ...patch,
-          updated_at_ms: Date.now(),
-        });
-      }
-    } catch {
-      // Keep UI responsive even if persistence fails; this is reconciled on reload.
-      mergeDesktopEdge({
-        ...existing,
-        ...patch,
-        updated_at_ms: Date.now(),
-      });
-    }
+    await updateDesktopEdgeAction({
+      edgeId,
+      patch,
+      desktopEdges,
+      mergeDesktopEdge,
+    });
   }
 
   async function createDesktopReferenceEdge(
@@ -2444,113 +2432,62 @@ export function App() {
     sourceUrl: string,
     anchorText: string
   ) {
-    if (!activeWorkspaceId) return;
-    const openerTab = workbenchTabs.find((row) => row.tab_id === openerPane.tab_id) ?? null;
-    const childTab = workbenchTabs.find((row) => row.tab_id === childPane.tab_id) ?? null;
-    const fromNode = await ensureDesktopNodeForPane(openerPane, openerTab);
-    const toNode = await ensureDesktopNodeForPane(childPane, childTab);
-    if (!fromNode || !toNode) return;
-
-    const label = (anchorText || sourceUrl).trim();
-    try {
-      const result = await createWorldReferenceEdge<{ edge?: DesktopEdge }>({
-        workspace_id: activeWorkspaceId,
-        from_node_id: fromNode.node_id,
-        to_node_id: toNode.node_id,
-        relation_type: "reference",
-        label,
-        source_url: sourceUrl,
-        source_anchor_text: anchorText || null,
-        weakened: false,
-        broken: false,
-      });
-      if (result.edge) {
-        mergeDesktopEdge(result.edge);
-      }
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
+    await createDesktopReferenceEdgeAction({
+      activeWorkspaceId,
+      openerPane,
+      childPane,
+      sourceUrl,
+      anchorText,
+      workbenchTabs,
+      ensureDesktopNodeForPane,
+      mergeDesktopEdge,
+      setWorkspaceActionError,
+    });
   }
 
   async function reconcileEdgeDriftForTab(tabId: string, currentUrl: string) {
-    if (!tabId) return;
-    const normalizedCurrent = normalizeUrlInput(currentUrl);
-    for (const edge of desktopEdges) {
-      if (edge.broken) continue;
-      const toNode = desktopNodes.find((node) => node.node_id === edge.to_node_id);
-      if (!toNode || toNode.source_tab_id !== tabId) continue;
-      const sourceUrl = (edge.source_url || "").trim();
-      if (!sourceUrl) continue;
-      const normalizedSource = normalizeUrlInput(sourceUrl);
-      const shouldWeaken = normalizedCurrent !== normalizedSource;
-      if (edge.weakened === shouldWeaken) continue;
-      await updateDesktopEdge(edge.edge_id, { weakened: shouldWeaken });
-    }
+    await reconcileEdgeDriftForTabAction({
+      tabId,
+      currentUrl,
+      desktopEdges,
+      desktopNodes,
+      normalizeUrlInput,
+      updateDesktopEdge,
+    });
   }
 
   async function markNodeEdgesBroken(nodeId: string) {
-    if (!nodeId) return;
-    const related = desktopEdges.filter(
-      (edge) => !edge.broken && (edge.from_node_id === nodeId || edge.to_node_id === nodeId)
-    );
-    for (const edge of related) {
-      await updateDesktopEdge(edge.edge_id, { broken: true });
-    }
+    await markNodeEdgesBrokenAction({
+      nodeId,
+      desktopEdges,
+      updateDesktopEdge,
+    });
   }
 
   async function ensureDesktopNodeForPane(
     pane: WorkbenchPane,
     tab: WorkbenchTab | null
   ): Promise<DesktopNode | null> {
-    const existing = findDesktopNodeForPane(pane);
-    if (existing) return existing;
-    if (!activeWorkspaceId) return null;
-
-    const action: Record<string, any> = {
-      workspace_id: activeWorkspaceId,
-      node_type: "pane",
-      state: "open",
-      source_tab_id: pane.tab_id,
-      title: tab?.title_last || null,
-      url: tab?.url_last || null,
-      note: pane.note || null,
-      color: tab?.color || null,
-      quick_resume_enabled: false,
-      resume_state: tab?.resume_state || null,
-      last_scroll: tab?.last_scroll || null,
-      offline_artifacts: tab?.offline_artifacts || null,
-      x: pane.x,
-      y: pane.y,
-      w: pane.w,
-      h: pane.h,
-      z_index: pane.z_index,
-      is_focused: pane.is_focused,
-    };
-    const result = await createWorldPaneNode<{ node?: DesktopNode }>(action);
-    if (!result.node) return null;
-    mergeDesktopNode(result.node);
-    return result.node;
+    return ensureDesktopNodeForPaneAction({
+      pane,
+      tab,
+      activeWorkspaceId,
+      findDesktopNodeForPane,
+      mergeDesktopNode,
+    });
   }
 
   async function setPaneLifecycleState(
     pane: WorkbenchPane,
     nextState: "open" | "minimized" | "closed"
   ) {
-    const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) ?? null;
-    const node = await ensureDesktopNodeForPane(pane, tab);
-    if (!node) return;
-    const result = await updateWorldNode<{ node?: DesktopNode }>(node.node_id, {
-      state: nextState,
-      x: pane.x,
-      y: pane.y,
-      w: pane.w,
-      h: pane.h,
-      z_index: pane.z_index,
-      is_focused: pane.is_focused,
+    await setPaneLifecycleStateAction({
+      pane,
+      nextState,
+      workbenchTabs,
+      ensureDesktopNodeForPane,
+      mergeDesktopNode,
     });
-    if (result.node) {
-      mergeDesktopNode(result.node);
-    }
   }
 
   function screenToWorldPosition(screenX: number, screenY: number) {
@@ -2703,17 +2640,12 @@ export function App() {
   }
 
   async function persistPaneLayout(pane: WorkbenchPane) {
-    try {
-      await updateDesktopNode(pane.pane_id, {
-        x: pane.x,
-        y: pane.y,
-        w: pane.w,
-        h: pane.h
-      });
-      await syncLiveBounds(pane.pane_id);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
+    await persistPaneLayoutAction({
+      pane,
+      updateDesktopNode,
+      syncLiveBounds,
+      setWorkspaceActionError,
+    });
   }
 
   async function focusPane(paneId: string) {
