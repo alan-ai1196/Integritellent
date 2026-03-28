@@ -178,6 +178,7 @@ import { AboutSettingsSection } from "./components/AboutSettingsSection";
 import { useAboutSupportState } from "./lib/aboutSupportState";
 import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
 import { TemplatesSection } from "./components/TemplatesSection";
+import { WorkbenchSection } from "./components/WorkbenchSection";
 import { WorkspaceSection } from "./components/WorkspaceSection";
 import {
   type ShareExportResponse,
@@ -651,6 +652,41 @@ export function App() {
       (row): row is { pane: WorkbenchPane; state: "minimized" | "closed" } =>
         Boolean(row)
     );
+  const workbenchIconItems = useMemo(
+    () =>
+      iconWorkbenchPanes.map(({ pane, state }) => {
+        const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
+        const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
+        const title =
+          typeof pane.note === "string" && pane.note.trim()
+            ? pane.note
+            : tab?.title_last || tab?.url_last || "Pane";
+        return {
+          key: `icon_${pane.pane_id}`,
+          className: `pane-icon ${state}`,
+          style: {
+            left: paneScreen.x,
+            top: paneScreen.y,
+            zIndex: pane.z_index + 2000,
+          },
+          title,
+          label: title,
+          onClick: () => {
+            void restorePaneFromIcon(pane, state);
+          },
+          onContextMenu: (event: React.MouseEvent<HTMLButtonElement>) => {
+            event.preventDefault();
+            setPaneIconMenu({
+              paneId: pane.pane_id,
+              state,
+              x: event.clientX,
+              y: event.clientY,
+            });
+          },
+        };
+      }),
+    [iconWorkbenchPanes, workbenchTabs, desktopCamera]
+  );
   const hitTestIcons: HitIcon[] = useMemo(
     () =>
       iconWorkbenchPanes.map(({ pane }) => {
@@ -3575,94 +3611,26 @@ export function App() {
       case "Workbench": {
         const hasWorkspace = Boolean(activeWorkspaceId);
         return (
-          <div className="workbench-shell">
-            {workbenchLoading ? (
-              <div className="workbench-banner">Loading workbench...</div>
-            ) : null}
-            {workbenchError ? (
-              <div className="workbench-banner error">{workbenchError}</div>
-            ) : null}
-            {liveError ? <div className="workbench-banner error">{liveError}</div> : null}
-            {!hasWorkspace ? (
-              <div className="workbench-empty">
-                <div className="workbench-empty-title">Create your first workspace</div>
-                <div className="muted">
-                  Workspaces store tabs, panes, and offline cache state.
-                </div>
-                <button
-                  onClick={() => void createWorkspace()}
-                  disabled={workspaceCreating}
-                >
-                  {workspaceCreating ? "Creating..." : "Create workspace"}
-                </button>
-                {workspaceActionError ? (
-                  <div className="muted" style={{ marginTop: 8, color: "#ef4444" }}>
-                    {workspaceActionError}
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <div
-                className={`workbench-canvas ${draggingTabId ? "dragging" : ""} ${desktopPanActive ? "panning" : ""}`}
-                ref={canvasRef}
-                onDragOver={handleCanvasDragOver}
-                onDrop={(event) => void handleCanvasDrop(event)}
-                onMouseDown={handleCanvasMouseDown}
-                onWheel={handleCanvasWheel}
-              >
-                {renderableDesktopEdges.length ? (
-                  <svg className="desktop-edge-layer" aria-hidden="true">
-                    {renderableDesktopEdges.map((edge) => (
-                      <g
-                        key={edge.id}
-                        className={`desktop-edge ${edge.weakened ? "weakened" : ""} ${edge.broken ? "broken" : ""}`}
-                      >
-                        <title>{edge.timeTitle}</title>
-                        <line
-                          x1={edge.from.x}
-                          y1={edge.from.y}
-                          x2={edge.to.x}
-                          y2={edge.to.y}
-                        />
-                        {edge.label ? (
-                          <text
-                            x={(edge.from.x + edge.to.x) * 0.5}
-                            y={(edge.from.y + edge.to.y) * 0.5}
-                          >
-                            {edge.timeLabel ? `${edge.label} · ${edge.timeLabel}` : edge.label}
-                          </text>
-                        ) : null}
-                      </g>
-                    ))}
-                  </svg>
-                ) : null}
-                {iconWorkbenchPanes.map(({ pane, state }) => {
-                  const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
-                  const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
-                  const title = (typeof pane.note === "string" && pane.note.trim())
-                    ? pane.note
-                    : tab?.title_last || tab?.url_last || "Pane";
-                  return (
-                    <button
-                      key={`icon_${pane.pane_id}`}
-                      className={`pane-icon ${state}`}
-                      style={{ left: paneScreen.x, top: paneScreen.y, zIndex: pane.z_index + 2000 }}
-                      title={title}
-                      onClick={() => void restorePaneFromIcon(pane, state)}
-                      onContextMenu={(event) => {
-                        event.preventDefault();
-                        setPaneIconMenu({
-                          paneId: pane.pane_id,
-                          state,
-                          x: event.clientX,
-                          y: event.clientY,
-                        });
-                      }}
-                    >
-                      <span className="pane-icon-title">{title}</span>
-                    </button>
-                  );
-                })}
+          <WorkbenchSection
+            workbenchLoading={workbenchLoading}
+            workbenchError={workbenchError}
+            liveError={liveError}
+            hasWorkspace={hasWorkspace}
+            workspaceCreating={workspaceCreating}
+            workspaceActionError={workspaceActionError}
+            draggingTabId={draggingTabId}
+            desktopPanActive={desktopPanActive}
+            canvasRef={canvasRef}
+            renderableDesktopEdges={renderableDesktopEdges}
+            iconPaneItems={workbenchIconItems}
+            showCanvasEmptyState={!openWorkbenchPanes.length && !iconWorkbenchPanes.length}
+            onCreateWorkspace={() => void createWorkspace()}
+            onCanvasDragOver={handleCanvasDragOver}
+            onCanvasDrop={(event) => void handleCanvasDrop(event)}
+            onCanvasMouseDown={handleCanvasMouseDown}
+            onCanvasWheel={handleCanvasWheel}
+            canvasChildren={
+              <>
                 {openWorkbenchPanes.map((pane) => {
                   const paneScreen = worldToScreen({ x: pane.x, y: pane.y }, desktopCamera);
                   const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id) || null;
@@ -4186,17 +4154,9 @@ export function App() {
                     </button>
                   </div>
                 ) : null}
-                {!openWorkbenchPanes.length && !iconWorkbenchPanes.length ? (
-                  <div className="workbench-empty canvas-empty">
-                    <div className="workbench-empty-title">Drag a tab into the canvas</div>
-                    <div className="muted">
-                      Click a tab to restore its pane or drop to create a new one.
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            )}
-          </div>
+              </>
+            }
+          />
         );
       }
       case "Home": {
