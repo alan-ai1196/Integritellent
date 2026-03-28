@@ -15,6 +15,7 @@
 #include "app/cef/plugin_invoke_capabilities.h"
 #include "app/cef/policy_runtime_support.h"
 #include "app/cef/settings_update_capabilities.h"
+#include "app/cef/sync_capability_query_invoke.h"
 #include "app/cef/sync_capability_queries.h"
 #include "app/cef/storage_gc_command.h"
 #include "app/cef/storage_governance_query.h"
@@ -398,54 +399,8 @@ namespace aw
         return;
       }
 
-      const auto sync_query_result =
-          TryHandleSyncCapabilityQuery(capability_id, params, deps);
-      if (sync_query_result.handled)
+      if (TryHandleSyncCapabilityQueryInvoke(capability_id, params, callback, deps))
       {
-        if (!sync_query_result.response || !sync_query_result.response->ok)
-        {
-          callback->Failure(
-              sync_query_result.response ? sync_query_result.response->error_code : 500,
-              sync_query_result.response ? sync_query_result.response->error.c_str()
-                                         : "capability.query failed");
-          return;
-        }
-        aw::engine::contracts::CapabilityDescriptor descriptor;
-        std::string resolve_err;
-        if (!ResolveCapabilityDescriptor(capability_id, &descriptor, &resolve_err))
-        {
-          callback->Failure(404, resolve_err.c_str());
-          return;
-        }
-        nlohmann::json result_payload;
-        try
-        {
-          result_payload = util::ParseJsonOrThrow(sync_query_result.response->payload);
-        }
-        catch (...)
-        {
-          callback->Failure(500, "capability.query: invalid synchronous query response");
-          return;
-        }
-        SuccessEnvelope(callback,
-                        "query",
-                        "capability.query",
-                        nlohmann::json{
-                            {"ok", true},
-                            {"capability_id", capability_id},
-                            {"input", params.value("input", nlohmann::json::object())},
-                            {"result", result_payload},
-                        },
-                        nlohmann::json{{"capability_id", capability_id}},
-                        nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
-                        nlohmann::json{
-                            {"source_method", "capability.query"},
-                            {"descriptor", aw::engine::contracts::CapabilityDescriptorToJson(descriptor)},
-                        },
-                        correlation_id,
-                        std::nullopt,
-                        "qry",
-                        trace_id);
         return;
       }
 
