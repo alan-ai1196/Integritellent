@@ -13,6 +13,7 @@ param(
   [switch]$EnforceLiveRuntimeHelperPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$EnforceEngineCefLeakPaths,
+  [switch]$EnforceBuildGraphConsistency,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryWorldActionHelperPaths,
@@ -1231,6 +1232,33 @@ if ($EnforceEngineCefLeakPaths) {
     exit 1
   }
   Write-Host "Engine CEF leak check passed."
+  exit 0
+}
+
+if ($EnforceBuildGraphConsistency) {
+  $cmakeText = Get-Content -Path "CMakeLists.txt" -Raw
+  $requiredFragments = @(
+    'option(AW_BUILD_CEF_SHELL',
+    'option(AW_BUILD_HEADLESS_SHELL',
+    'add_executable(IntegritellentRunnerCore',
+    'if (AW_BUILD_CEF_SHELL AND AW_CEF_AVAILABLE)'
+  )
+  $missing = @()
+  foreach ($fragment in $requiredFragments) {
+    if (-not $cmakeText.Contains($fragment)) {
+      $missing += $fragment
+    }
+  }
+  if ($cmakeText.Contains('message(FATAL_ERROR "CEF not found')) {
+    Write-Host "Build graph consistency check failed: unconditional CEF fatal remains in CMakeLists.txt"
+    exit 1
+  }
+  if ($missing.Count -gt 0) {
+    Write-Host "Build graph consistency check failed. Missing fragments:"
+    $missing | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+  Write-Host "Build graph consistency check passed."
   exit 0
 }
 
