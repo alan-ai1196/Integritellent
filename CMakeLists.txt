@@ -349,7 +349,99 @@ target_link_libraries(integri_cef_adapters
     spdlog::spdlog
 )
 
-add_executable(Integritellent WIN32
+set(INTEGRI_CEF_SHARED_SOURCES
+  src/app/cef/scheme_handler.cc
+  src/app/cef/scheme_handler.h
+  src/app/cef/agent_state_query.cc
+  src/app/cef/agent_state_query.h
+  src/app/cef/agent_action_command.cc
+  src/app/cef/agent_action_command.h
+  src/app/cef/agent_action_invoke_capability.cc
+  src/app/cef/agent_action_invoke_capability.h
+  src/app/cef/agent_replay_command.cc
+  src/app/cef/agent_replay_command.h
+  src/app/cef/agent_audit_config_command.cc
+  src/app/cef/agent_audit_config_command.h
+  src/app/cef/async_builtin_capability_queries.cc
+  src/app/cef/async_builtin_capability_queries.h
+  src/app/cef/async_builtin_capability_invokes.cc
+  src/app/cef/async_builtin_capability_invokes.h
+  src/app/cef/capability_registry_query.cc
+  src/app/cef/capability_registry_query.h
+  src/app/cef/capability_registry_support.cc
+  src/app/cef/capability_registry_support.h
+  src/app/cef/collab_invoke_capabilities.cc
+  src/app/cef/collab_invoke_capabilities.h
+  src/app/cef/event_stream_query.cc
+  src/app/cef/event_stream_query.h
+  src/app/cef/plugin_registry_query.cc
+  src/app/cef/plugin_registry_query.h
+  src/app/cef/plugin_invoke_capabilities.cc
+  src/app/cef/plugin_invoke_capabilities.h
+  src/app/cef/plugin_registry_policy_projection.cc
+  src/app/cef/plugin_registry_policy_projection.h
+  src/app/cef/policy_runtime_support.cc
+  src/app/cef/policy_runtime_support.h
+  src/app/cef/settings_update_capabilities.cc
+  src/app/cef/settings_update_capabilities.h
+  src/app/cef/sync_capability_invoke.h
+  src/app/cef/sync_capability_query_invoke.cc
+  src/app/cef/sync_capability_query_invoke.h
+  src/app/cef/sync_capability_queries.cc
+  src/app/cef/sync_capability_queries.h
+  src/app/cef/ui_settings_query.cc
+  src/app/cef/ui_settings_query.h
+  src/app/cef/storage_governance_query.cc
+  src/app/cef/storage_governance_query.h
+  src/app/cef/storage_gc_command.cc
+  src/app/cef/storage_gc_command.h
+  src/app/cef/ipc_capability_handler.cc
+  src/app/cef/ipc_capability_handler.h
+  src/app/cef/ipc_handler_support.cc
+  src/app/cef/ipc_handler_support.h
+  src/app/workspace_layout.cc
+  src/app/workspace_layout.h
+  src/integrations/snapshotter.cc
+  src/integrations/snapshotter.h
+  src/integrations/template_share.cc
+  src/integrations/template_share.h
+  src/util/build_info.cc
+  src/util/build_info.h
+)
+
+add_library(integri_cef_shared STATIC ${INTEGRI_CEF_SHARED_SOURCES})
+aw_apply_common_includes(integri_cef_shared)
+target_include_directories(integri_cef_shared PRIVATE "${AW_GENERATED_SRC_DIR}")
+target_include_directories(integri_cef_shared SYSTEM PRIVATE "${AW_CEF_ROOT}")
+target_compile_definitions(integri_cef_shared PRIVATE
+  UNICODE
+  _UNICODE
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+)
+target_compile_options(integri_cef_shared PRIVATE
+  $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
+)
+target_link_libraries(integri_cef_shared
+  PUBLIC
+    integri_contracts
+    integri_policy
+    integri_runtime
+    integri_util
+    integri_storage
+    integri_core_integrations
+    integri_live_shell
+    integri_app_support
+    integri_bridge_core
+    integri_cef_adapters
+    nlohmann_json::nlohmann_json
+    spdlog::spdlog
+    fmt::fmt
+    unofficial::sqlite3::sqlite3
+    bcrypt
+)
+
+set(INTEGRI_CEF_APP_SOURCES
   src/app/main.cc
   src/app/offline_cache_manager.cc
   src/app/offline_cache_manager.h
@@ -370,130 +462,24 @@ add_executable(Integritellent WIN32
   src/app/cef/ipc_snapshot_handler.h
   src/app/cef/ipc_workspace_handler.cc
   src/app/cef/ipc_workspace_handler.h
-  src/app/cef/agent_state_query.cc
-  src/app/cef/agent_state_query.h
-  src/app/cef/agent_action_command.cc
-  src/app/cef/agent_action_command.h
-  src/app/cef/agent_action_invoke_capability.cc
-  src/app/cef/agent_action_invoke_capability.h
-  src/app/cef/agent_replay_command.cc
-  src/app/cef/agent_replay_command.h
-  src/app/cef/agent_audit_config_command.cc
-  src/app/cef/agent_audit_config_command.h
-  src/app/cef/async_builtin_capability_queries.cc
-  src/app/cef/async_builtin_capability_queries.h
-  src/app/cef/async_builtin_capability_invokes.cc
-  src/app/cef/async_builtin_capability_invokes.h
-  src/app/cef/capability_registry_query.cc
-  src/app/cef/capability_registry_query.h
-  src/app/cef/capability_registry_support.cc
-  src/app/cef/capability_registry_support.h
-  src/app/cef/collab_invoke_capabilities.cc
-  src/app/cef/collab_invoke_capabilities.h
-  src/app/cef/event_stream_query.cc
-  src/app/cef/event_stream_query.h
-  src/app/cef/plugin_registry_query.cc
-  src/app/cef/plugin_registry_query.h
-  src/app/cef/plugin_invoke_capabilities.cc
-  src/app/cef/plugin_invoke_capabilities.h
-  src/app/cef/plugin_registry_policy_projection.cc
-  src/app/cef/plugin_registry_policy_projection.h
-  src/app/cef/policy_runtime_support.cc
-  src/app/cef/policy_runtime_support.h
-  src/app/cef/settings_update_capabilities.cc
-  src/app/cef/settings_update_capabilities.h
-  src/app/cef/sync_capability_invoke.h
-  src/app/cef/sync_capability_query_invoke.cc
-  src/app/cef/sync_capability_query_invoke.h
-  src/app/cef/sync_capability_queries.cc
-  src/app/cef/sync_capability_queries.h
-  src/app/cef/ui_settings_query.cc
-  src/app/cef/ui_settings_query.h
-  src/app/cef/storage_governance_query.cc
-  src/app/cef/storage_governance_query.h
-  src/app/cef/storage_gc_command.cc
-  src/app/cef/storage_gc_command.h
-  src/app/cef/ipc_capability_handler.cc
-  src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_env_handler.cc
   src/app/cef/ipc_env_handler.h
   src/app/cef/ipc_infrastructure_handler.cc
   src/app/cef/ipc_infrastructure_handler.h
-  src/app/cef/ipc_handler_support.cc
-  src/app/cef/ipc_handler_support.h
   src/app/cef/ipc_settings_plugin_storage_handler.cc
   src/app/cef/ipc_settings_plugin_storage_handler.h
-  src/app/cef/scheme_handler.cc
   src/app/cef/ipc_router.cc
-  src/integrations/snapshotter.cc
-  src/integrations/snapshotter.h
   src/integrations/support_bundle.cc
   src/integrations/support_bundle.h
-  src/integrations/template_share.cc
-  src/integrations/template_share.h
-  src/util/build_info.cc
-  src/util/build_info.h
 )
+list(REMOVE_ITEM INTEGRI_CEF_APP_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})
+add_executable(Integritellent WIN32 ${INTEGRI_CEF_APP_SOURCES})
 
-add_executable(IntegritellentRunner
+set(INTEGRI_CEF_RUNNER_SOURCES
   src/runner/main.cc
-  src/app/cef/scheme_handler.cc
-  src/app/cef/agent_state_query.cc
-  src/app/cef/agent_state_query.h
-  src/app/cef/agent_action_command.cc
-  src/app/cef/agent_action_command.h
-  src/app/cef/agent_action_invoke_capability.cc
-  src/app/cef/agent_action_invoke_capability.h
-  src/app/cef/agent_replay_command.cc
-  src/app/cef/agent_replay_command.h
-  src/app/cef/agent_audit_config_command.cc
-  src/app/cef/agent_audit_config_command.h
-  src/app/cef/async_builtin_capability_queries.cc
-  src/app/cef/async_builtin_capability_queries.h
-  src/app/cef/async_builtin_capability_invokes.cc
-  src/app/cef/async_builtin_capability_invokes.h
-  src/app/cef/capability_registry_query.cc
-  src/app/cef/capability_registry_query.h
-  src/app/cef/capability_registry_support.cc
-  src/app/cef/capability_registry_support.h
-  src/app/cef/collab_invoke_capabilities.cc
-  src/app/cef/collab_invoke_capabilities.h
-  src/app/cef/event_stream_query.cc
-  src/app/cef/event_stream_query.h
-  src/app/cef/plugin_registry_query.cc
-  src/app/cef/plugin_registry_query.h
-  src/app/cef/plugin_invoke_capabilities.cc
-  src/app/cef/plugin_invoke_capabilities.h
-  src/app/cef/plugin_registry_policy_projection.cc
-  src/app/cef/plugin_registry_policy_projection.h
-  src/app/cef/policy_runtime_support.cc
-  src/app/cef/policy_runtime_support.h
-  src/app/cef/settings_update_capabilities.cc
-  src/app/cef/settings_update_capabilities.h
-  src/app/cef/sync_capability_invoke.h
-  src/app/cef/sync_capability_query_invoke.cc
-  src/app/cef/sync_capability_query_invoke.h
-  src/app/cef/sync_capability_queries.cc
-  src/app/cef/sync_capability_queries.h
-  src/app/cef/ui_settings_query.cc
-  src/app/cef/ui_settings_query.h
-  src/app/cef/storage_governance_query.cc
-  src/app/cef/storage_governance_query.h
-  src/app/cef/storage_gc_command.cc
-  src/app/cef/storage_gc_command.h
-  src/app/cef/ipc_capability_handler.cc
-  src/app/cef/ipc_capability_handler.h
-  src/app/cef/ipc_handler_support.cc
-  src/app/cef/ipc_handler_support.h
-  src/app/workspace_layout.cc
-  src/app/workspace_layout.h
-  src/integrations/snapshotter.cc
-  src/integrations/snapshotter.h
-  src/integrations/template_share.cc
-  src/integrations/template_share.h
-  src/util/build_info.cc
-  src/util/build_info.h
 )
+list(REMOVE_ITEM INTEGRI_CEF_RUNNER_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})
+add_executable(IntegritellentRunner ${INTEGRI_CEF_RUNNER_SOURCES})
 
 # =========================
 # Include directories
@@ -543,16 +529,7 @@ target_compile_definitions(IntegritellentRunner PRIVATE
 # Link libraries
 # =========================
 target_link_libraries(Integritellent PRIVATE
-  integri_contracts
-  integri_policy
-  integri_runtime
-  integri_util
-  integri_storage
-  integri_core_integrations
-  integri_live_shell
-  integri_app_support
-  integri_bridge_core
-  integri_cef_adapters
+  integri_cef_shared
   libcef_dll_wrapper
   libcef_lib
   ${CEF_STANDARD_LIBS}
@@ -566,16 +543,7 @@ target_link_libraries(Integritellent PRIVATE
 )
 
 target_link_libraries(IntegritellentRunner PRIVATE
-  integri_contracts
-  integri_policy
-  integri_runtime
-  integri_util
-  integri_storage
-  integri_core_integrations
-  integri_live_shell
-  integri_app_support
-  integri_bridge_core
-  integri_cef_adapters
+  integri_cef_shared
   libcef_dll_wrapper
   libcef_lib
   ${CEF_STANDARD_LIBS}
