@@ -189,6 +189,7 @@ import {
   type ShareExportResponse,
   useShareTemplatesState,
 } from "./lib/shareTemplatesState";
+import { useEnvironmentBindingsState } from "./lib/useEnvironmentBindingsState";
 import { useWorkspaceSectionState } from "./lib/workspaceSectionState";
 import {
   createTranslator,
@@ -437,9 +438,6 @@ export function App() {
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>("");
   const [workbenchTabs, setWorkbenchTabs] = useState<WorkbenchTab[]>([]);
   const [workbenchPanes, setWorkbenchPanes] = useState<WorkbenchPane[]>([]);
-  const [environments, setEnvironments] = useState<EnvironmentRow[]>([]);
-  const [defaultEnvId, setDefaultEnvId] = useState<string>("env_default");
-  const [paneEnvBindings, setPaneEnvBindings] = useState<Record<string, string>>({});
   const [desktopCamera, setDesktopCamera] = useState<DesktopCameraState>(() =>
     createDesktopCamera()
   );
@@ -468,6 +466,25 @@ export function App() {
   const [dockActiveIndex, setDockActiveIndex] = useState<number>(0);
   const [dockNotice, setDockNotice] = useState<string>("");
   const [dockTruncateNoticeShown, setDockTruncateNoticeShown] = useState<boolean>(false);
+  const {
+    environments,
+    defaultEnvId,
+    paneEnvBindings,
+    loadEnvState,
+    effectiveDefaultEnvId,
+    bindPaneToEnvironment,
+    createEnvironment,
+    setDefaultEnvironment,
+    deleteEnvironment,
+    exportEnvironmentMetadataShare,
+  } = useEnvironmentBindingsState({
+    activeWorkspaceId,
+    shareOutDir,
+    applyShareExportResponse,
+    setShareExportError,
+    onActionError: setWorkspaceActionError,
+    onNotice: setDockNotice,
+  });
   const {
     plugins,
     pluginSettingsById,
@@ -1965,28 +1982,6 @@ export function App() {
     }
   }
 
-  async function loadEnvState() {
-    try {
-        const resp = await listEnvironments<EnvStateResponse>();
-      if (!resp.ok) return;
-      const envs = resp.environments ?? [];
-      const bindings = resp.pane_env_bindings ?? [];
-      const map: Record<string, string> = {};
-      for (const row of bindings) {
-        if (row.pane_id && row.env_id) {
-          map[row.pane_id] = row.env_id;
-        }
-      }
-      setEnvironments(envs);
-      setPaneEnvBindings(map);
-      const fallbackDefault =
-        envs.find((env) => env.is_default)?.env_id || envs[0]?.env_id || "env_default";
-      setDefaultEnvId(resp.default_env_id || fallbackDefault);
-    } catch {
-      // env.list may be unavailable before migration lands.
-    }
-  }
-
   async function markWorkspaceAutoBootstrap(workspaceId: string) {
     if (!workspaceId) return;
     const workspace = workspaces.find((row) => row.workspace_id === workspaceId) ?? null;
@@ -2056,91 +2051,6 @@ export function App() {
       setWorkspaceActionError((e as Error).message);
     } finally {
       emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId);
-    }
-  }
-
-  function effectiveDefaultEnvId() {
-    return (
-      defaultEnvId ||
-      environments.find((env) => env.is_default)?.env_id ||
-      environments[0]?.env_id ||
-      "env_default"
-    );
-  }
-
-  async function bindPaneToEnvironment(paneId: string, envId: string) {
-    if (!paneId || !envId) return;
-    try {
-      const resp = await bindPaneEnvironmentCommand<{ binding?: PaneEnvironmentBinding }>(
-        paneId,
-        envId
-      );
-      if (resp?.ok && resp.binding) {
-        setPaneEnvBindings((prev) => ({ ...prev, [resp.binding!.pane_id]: resp.binding!.env_id }));
-      } else {
-        setPaneEnvBindings((prev) => ({ ...prev, [paneId]: envId }));
-      }
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-    async function createEnvironment(name: string) {
-      try {
-        await createEnvironmentCommand({ name: name.trim() || "Environment", set_default: false });
-        await loadEnvState();
-      } catch (e) {
-        setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-    async function setDefaultEnvironment(envId: string) {
-      try {
-        await setDefaultEnvironmentCommand(envId);
-        await loadEnvState();
-      } catch (e) {
-        setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function deleteEnvironment(envId: string) {
-    if (!envId) return;
-    const target = environments.find((row) => row.env_id === envId) ?? null;
-    const confirmed = window.confirm(
-      `Delete environment \"${target?.name || envId}\"?\nThis rebinds affected panes to another environment and cannot be undone.`
-    );
-      if (!confirmed) return;
-      try {
-        await deleteEnvironmentCommand(envId);
-        await loadEnvState();
-        setDockNotice("Environment deleted.");
-      } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function exportEnvironmentMetadataShare() {
-    try {
-      if (!activeWorkspaceId) {
-        throw new Error("Select a workspace before exporting share.");
-      }
-      const params: Record<string, any> = {
-        workspace_id: activeWorkspaceId,
-        name: "Environment Share",
-        description: "Environment metadata export",
-        include_urls: false,
-        include_scroll: false,
-        include_screenshot: false,
-        include_mhtml: false
-      };
-      if (shareOutDir) {
-        params.out_dir = shareOutDir;
-      }
-      const resp = await exportShareTemplateCommand<ShareExportResponse>(params);
-      applyShareExportResponse(resp);
-      setDockNotice("Share exported. You can import it from Import Share...");
-    } catch (e) {
-      setShareExportError((e as Error).message);
     }
   }
 
