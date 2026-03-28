@@ -12,6 +12,7 @@ param(
   [switch]$EnforceInfrastructureQueryClientPaths,
   [switch]$EnforceLiveRuntimeHelperPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
+  [switch]$EnforceEngineCefLeakPaths,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
   [switch]$InventoryWorldActionHelperPaths,
@@ -25,6 +26,7 @@ param(
   [switch]$InventoryInfrastructureQueryClientPaths,
   [switch]$InventoryLiveRuntimeHelperPaths,
   [switch]$InventoryWorkspaceDomainQueryClientPaths,
+  [switch]$InventoryEngineCefLeakPaths,
   [string]$ReportPath = ""
 )
 
@@ -1182,6 +1184,53 @@ if ($EnforceWorkspaceDomainQueryClientPaths) {
   }
 
   Write-Host "Workspace-domain query client-path gate passed."
+  exit 0
+}
+
+$engineCefLeakPatterns = @(
+  '#include\s+[<"]include/cef',
+  '\bCefRefPtr\b',
+  '\bCefBrowser\b',
+  '\bCefClient\b',
+  '\bCefApp\b',
+  '\bcef_[A-Za-z0-9_]+\b'
+)
+
+if ($InventoryEngineCefLeakPaths) {
+  $matches = @(Invoke-PatternSearchInPaths `
+      -Patterns $engineCefLeakPatterns `
+      -PathRoots @("engine") `
+      -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
+  $reportLines = @("engine_cef_leak_inventory")
+  if ($matches.Count -eq 0) {
+    $reportLines += "none"
+  } else {
+    $reportLines += $matches
+  }
+  if ($ReportPath) {
+    $parent = Split-Path -Parent $ReportPath
+    if ($parent) {
+      New-Item -ItemType Directory -Force -Path $parent | Out-Null
+    }
+    $reportLines | Set-Content -Path $ReportPath
+    Write-Host "Inventory report written to $ReportPath"
+  } else {
+    $reportLines | ForEach-Object { Write-Host $_ }
+  }
+  exit 0
+}
+
+if ($EnforceEngineCefLeakPaths) {
+  $matches = @(Invoke-PatternSearchInPaths `
+      -Patterns $engineCefLeakPatterns `
+      -PathRoots @("engine") `
+      -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
+  if ($matches.Count -gt 0) {
+    Write-Host "Engine CEF leak violations found:"
+    $matches | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+  Write-Host "Engine CEF leak check passed."
   exit 0
 }
 

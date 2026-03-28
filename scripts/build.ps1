@@ -48,19 +48,36 @@ $cmake = Resolve-CMake
 $absBuild = Join-Path $root $BuildDir
 if (-not (Test-Path $absBuild)) { throw "Build dir not found: $absBuild (run configure.ps1 first)" }
 
+$coreRunnerProject = Join-Path $absBuild "IntegritellentRunnerCore.vcxproj"
 $appProject = Join-Path $absBuild "Integritellent.vcxproj"
-$runnerProject = Join-Path $absBuild "IntegritellentRunner.vcxproj"
+$cefRunnerProject = Join-Path $absBuild "IntegritellentRunner.vcxproj"
 
-if ((Test-Path $appProject) -and (Test-Path $runnerProject)) {
+if ((Test-Path $coreRunnerProject) -or (Test-Path $appProject) -or (Test-Path $cefRunnerProject)) {
   $msbuild = Resolve-MSBuild
-  & $msbuild $appProject /t:Build /p:Configuration=$Config /m
-  if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $appProject" }
-  & $msbuild $runnerProject /t:Build /p:Configuration=$Config /m
-  if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $runnerProject" }
+  if (Test-Path $coreRunnerProject) {
+    & $msbuild $coreRunnerProject /t:Build /p:Configuration=$Config /m
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $coreRunnerProject" }
+  }
+  if (Test-Path $appProject) {
+    & $msbuild $appProject /t:Build /p:Configuration=$Config /m
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $appProject" }
+  }
+  if (Test-Path $cefRunnerProject) {
+    & $msbuild $cefRunnerProject /t:Build /p:Configuration=$Config /m
+    if ($LASTEXITCODE -ne 0) { throw "MSBuild failed for $cefRunnerProject" }
+  }
   return
 }
 
-& $cmake --build $absBuild --config $Config --target Integritellent
-if ($LASTEXITCODE -ne 0) { throw "cmake build failed for Integritellent" }
-& $cmake --build $absBuild --config $Config --target IntegritellentRunner
-if ($LASTEXITCODE -ne 0) { throw "cmake build failed for IntegritellentRunner" }
+if (Test-Path $coreRunnerProject) {
+  & $cmake --build $absBuild --config $Config --target IntegritellentRunnerCore
+  if ($LASTEXITCODE -ne 0) { throw "cmake build failed for IntegritellentRunnerCore" }
+}
+if (Test-Path $appProject) {
+  & $cmake --build $absBuild --config $Config --target Integritellent
+  if ($LASTEXITCODE -ne 0) { throw "cmake build failed for Integritellent" }
+}
+if (Test-Path $cefRunnerProject) {
+  & $cmake --build $absBuild --config $Config --target IntegritellentRunner
+  if ($LASTEXITCODE -ne 0) { throw "cmake build failed for IntegritellentRunner" }
+}

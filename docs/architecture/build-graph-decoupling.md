@@ -54,34 +54,48 @@ The most important public-header wins in this step are:
   - now only exposes generic JSON parsing
 
 This means the repository has started to convert semantic shell boundaries into compile-time boundaries.
-The build graph still needs to split these sources into independent targets.
+The build graph now has an initial split:
+
+- default no-CEF path:
+  - `IntegritellentRunnerCore`
+  - `integri_*` core libraries
+  - `integri_headless_shell`
+- optional CEF path:
+  - `Integritellent`
+  - `IntegritellentRunner`
+
+This is not the final graph, but it is a real default no-CEF build path.
 
 ## 3. Current State
 
 ### 3.1 Configure-Time Coupling
 
-The repository still hard-requires CEF during configure:
+The default repository configure path no longer hard-requires CEF.
 
-- `CMakeLists.txt` errors if `third_party/cef/include/cef_version.h` is missing
-- `find_package(CEF REQUIRED)` is unconditional
-- `cmake/FindCEF.cmake` also hard-fails when CEF is absent
-- `scripts/configure.ps1` throws before configure if CEF is missing
+Current behavior:
+
+- `AW_BUILD_CEF_SHELL` defaults to `OFF`
+- `AW_BUILD_HEADLESS_SHELL` defaults to `ON`
+- configure succeeds without fetched CEF
+- CEF discovery only runs when the optional CEF lane is explicitly enabled
 
 ### 3.2 Compile-Time Coupling
 
-The main targets are still monolithic source aggregates:
+The repository now has a real core/headless path:
 
-- `Integritellent`
-- `IntegritellentRunner`
+- `integri_contracts`
+- `integri_policy`
+- `integri_runtime`
+- `integri_util`
+- `integri_storage`
+- `integri_core_integrations`
+- `integri_live_shell`
+- `integri_headless_shell`
+- `IntegritellentRunnerCore`
 
-Both targets still compile a mixture of:
+The optional CEF lane still carries a large shell-specific source aggregation and remains the next cleanup target.
 
-- engine contracts/policy/runtime
-- store and integration code
-- CEF IPC handlers and bridge code
-- Win32 host code or runner CEF harness code
-
-However, the shared-header situation is better than before:
+The shared-header situation is better than before:
 
 - `LiveBrowserManager` is now expressed in shell-api terms
 - CEF value conversion now lives in `shells/cef-shell/cef_json.*`
@@ -89,24 +103,28 @@ However, the shared-header situation is better than before:
 
 ### 3.3 Link-Time Coupling
 
-Both main executables still link:
+The optional CEF executables still link:
 
 - `libcef_dll_wrapper`
 - `libcef_lib`
 - `${CEF_STANDARD_LIBS}`
 
-That is still the main link-time barrier that prevents a no-CEF core lane.
+The main link-time barrier is now limited to the optional CEF lane.
+The default core/headless lane no longer links CEF.
 
 ### 3.4 Runtime Coupling
 
-After build, both executables still receive CEF binaries/resources through post-build copy steps.
+After build, only the optional CEF targets receive CEF binaries/resources.
 
-CI also still assumes this runtime shape:
+CI is now split into two shapes:
 
-- fetch CEF
-- configure with CEF
-- build CEF-linked binaries
-- run all selfchecks through those binaries
+- `.github/workflows/core-headless.yml`
+  - default no-CEF lane
+  - configures/builds `out/build-core`
+  - runs `IntegritellentRunnerCore`
+- `.github/workflows/e2e.yml`
+  - conditional CEF shell lane
+  - guarded by `vars.AW_ENABLE_CEF_E2E == 'true'`
 
 ## 4. Allowed vs Forbidden Dependencies
 
@@ -175,8 +193,7 @@ It does not yet satisfy it for the full host graph because:
 
 ## 7. Headless Shell Rule
 
-Headless shell now exists in source and runner validation.
-It is not yet a standalone no-CEF target.
+Headless shell now exists in source, has a dedicated library target, and is exercised by `IntegritellentRunnerCore`.
 
 It should provide at least:
 
@@ -245,15 +262,15 @@ The most immediate technical hotspots are now:
 - `scripts/configure.ps1`
   - unconditional CEF presence check
 - `.github/workflows/e2e.yml`
-  - unconditional CEF fetch/build path
+  - still carries the older large CEF integration lane
 - `src/app/win/main_window.h`
   - still a shell-specific host header in the old location
 - `src/bridge/devtools_client.h`
   - still a CEF implementation header
 - `src/runner/main.cc`
   - still the mixed core + CEF runner
-- `CMakeLists.txt`
-  - still compiles both CEF shell and headless shell into the same monolithic targets instead of giving headless its own target
+- `.github/workflows/core-headless.yml`
+  - now defines the default no-CEF lane, but still needs broader selfcheck coverage over time
 
 ## 11. Documentation Policy
 

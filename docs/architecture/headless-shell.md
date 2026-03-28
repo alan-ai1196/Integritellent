@@ -59,9 +59,11 @@ The selfcheck validates:
 - live browser attach, navigate, back, forward, reload, stop, detach
 - devtools-style responses from the headless browser surface
 
-The selfcheck is currently still executed from the existing runner binary.
-That is an intermediate state.
-The next phase is to move it onto a no-CEF runner target.
+The selfcheck is now executed from:
+
+- `IntegritellentRunnerCore`
+
+That means the repository already has a real no-CEF runner executable for the migrated selfcheck subset.
 
 ## 5. What This Does Not Do Yet
 

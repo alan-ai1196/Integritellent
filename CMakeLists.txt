@@ -15,6 +15,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Reduce MSVC IntelliSense load for external headers.
 if (MSVC)
   add_compile_options(
+    /utf-8
     /external:W0
     /external:anglebrackets
   )
@@ -23,6 +24,9 @@ endif()
 set(AW_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 option(AW_ENABLE_SANITIZERS "Enable sanitizers (clang only)" OFF)
+option(AW_BUILD_CEF_SHELL "Build the CEF reference shell targets" OFF)
+option(AW_FETCH_CEF "Fetch CEF as part of configure/build flows" OFF)
+option(AW_BUILD_HEADLESS_SHELL "Build the headless shell and core runner targets" ON)
 
 # =========================
 # Version / build info
@@ -72,16 +76,18 @@ configure_file(
 )
 
 # =========================
-# CEF location
+# CEF location / optionality
 # =========================
 set(AW_CEF_ROOT "" CACHE PATH "Path to extracted CEF binary distribution root (third_party/cef)")
 if (AW_CEF_ROOT STREQUAL "")
-  message(STATUS "AW_CEF_ROOT not set; defaulting to third_party/cef")
   set(AW_CEF_ROOT "${AW_ROOT_DIR}/third_party/cef")
 endif()
 
-if (NOT EXISTS "${AW_CEF_ROOT}/include/cef_version.h")
-  message(FATAL_ERROR "CEF not found at '${AW_CEF_ROOT}'. Run scripts/fetch_cef.ps1 first or set -DAW_CEF_ROOT=...")
+set(AW_CEF_AVAILABLE OFF)
+if (EXISTS "${AW_CEF_ROOT}/include/cef_version.h")
+  set(AW_CEF_AVAILABLE ON)
+elseif (AW_BUILD_CEF_SHELL)
+  message(WARNING "AW_BUILD_CEF_SHELL=ON but CEF was not found at '${AW_CEF_ROOT}'. CEF shell targets will be skipped.")
 endif()
 
 # =========================
@@ -108,34 +114,189 @@ find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 
+function(aw_apply_common_includes target)
+  target_include_directories(${target}
+    PUBLIC
+      "${AW_ROOT_DIR}/engine"
+      "${AW_ROOT_DIR}/src"
+  )
+endfunction()
+
+add_library(integri_shell_api INTERFACE)
+target_include_directories(integri_shell_api INTERFACE "${AW_ROOT_DIR}/engine")
+
+file(GLOB INTEGRI_CONTRACT_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/engine/contracts/*.cc"
+  "${AW_ROOT_DIR}/engine/contracts/*.h"
+  "${AW_ROOT_DIR}/engine/contracts/capability/*.cc"
+  "${AW_ROOT_DIR}/engine/contracts/capability/*.h"
+)
+file(GLOB INTEGRI_POLICY_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/engine/policy/*.cc"
+  "${AW_ROOT_DIR}/engine/policy/*.h"
+)
+file(GLOB INTEGRI_RUNTIME_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/engine/runtime/*.cc"
+  "${AW_ROOT_DIR}/engine/runtime/*.h"
+)
+file(GLOB INTEGRI_UTIL_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/src/util/*.cc"
+  "${AW_ROOT_DIR}/src/util/*.h"
+)
+list(REMOVE_ITEM INTEGRI_UTIL_SOURCES
+  "${AW_ROOT_DIR}/src/util/build_info.cc"
+  "${AW_ROOT_DIR}/src/util/build_info.h"
+  "${AW_ROOT_DIR}/src/util/app_paths.cc"
+  "${AW_ROOT_DIR}/src/util/app_paths.h"
+)
+file(GLOB INTEGRI_STORAGE_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/src/store/*.cc"
+  "${AW_ROOT_DIR}/src/store/*.h"
+)
+list(APPEND INTEGRI_STORAGE_SOURCES
+  "${AW_ROOT_DIR}/src/audit/action_log.cc"
+  "${AW_ROOT_DIR}/src/audit/action_log.h"
+)
+file(GLOB INTEGRI_CORE_INTEGRATION_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/src/integrations/*.cc"
+  "${AW_ROOT_DIR}/src/integrations/*.h"
+)
+list(REMOVE_ITEM INTEGRI_CORE_INTEGRATION_SOURCES
+  "${AW_ROOT_DIR}/src/integrations/snapshotter.cc"
+  "${AW_ROOT_DIR}/src/integrations/snapshotter.h"
+  "${AW_ROOT_DIR}/src/integrations/support_bundle.cc"
+  "${AW_ROOT_DIR}/src/integrations/support_bundle.h"
+  "${AW_ROOT_DIR}/src/integrations/template_share.cc"
+  "${AW_ROOT_DIR}/src/integrations/template_share.h"
+)
+set(INTEGRI_LIVE_SHELL_SOURCES
+  "${AW_ROOT_DIR}/src/app/live_browser_manager.cc"
+  "${AW_ROOT_DIR}/src/app/live_browser_manager.h"
+)
+file(GLOB INTEGRI_HEADLESS_SHELL_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/shells/headless-shell/*.cc"
+  "${AW_ROOT_DIR}/shells/headless-shell/*.h"
+)
+
+add_library(integri_contracts STATIC ${INTEGRI_CONTRACT_SOURCES})
+aw_apply_common_includes(integri_contracts)
+target_link_libraries(integri_contracts PUBLIC nlohmann_json::nlohmann_json)
+
+add_library(integri_policy STATIC ${INTEGRI_POLICY_SOURCES})
+aw_apply_common_includes(integri_policy)
+target_link_libraries(integri_policy PUBLIC integri_contracts nlohmann_json::nlohmann_json)
+
+add_library(integri_runtime STATIC ${INTEGRI_RUNTIME_SOURCES})
+aw_apply_common_includes(integri_runtime)
+target_link_libraries(integri_runtime PUBLIC integri_contracts nlohmann_json::nlohmann_json)
+
+add_library(integri_util STATIC ${INTEGRI_UTIL_SOURCES})
+aw_apply_common_includes(integri_util)
+target_link_libraries(integri_util PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog fmt::fmt bcrypt)
+
+add_library(integri_storage STATIC ${INTEGRI_STORAGE_SOURCES})
+aw_apply_common_includes(integri_storage)
+target_link_libraries(integri_storage
+  PUBLIC
+    integri_util
+    nlohmann_json::nlohmann_json
+    unofficial::sqlite3::sqlite3
+    spdlog::spdlog
+    fmt::fmt
+)
+
+add_library(integri_core_integrations STATIC ${INTEGRI_CORE_INTEGRATION_SOURCES})
+aw_apply_common_includes(integri_core_integrations)
+target_link_libraries(integri_core_integrations
+  PUBLIC
+    integri_contracts
+    integri_policy
+    integri_runtime
+    integri_storage
+    integri_util
+    nlohmann_json::nlohmann_json
+    spdlog::spdlog
+    fmt::fmt
+)
+
+add_library(integri_live_shell STATIC ${INTEGRI_LIVE_SHELL_SOURCES})
+aw_apply_common_includes(integri_live_shell)
+target_link_libraries(integri_live_shell PUBLIC integri_shell_api nlohmann_json::nlohmann_json spdlog::spdlog)
+
+if (AW_BUILD_HEADLESS_SHELL)
+  add_library(integri_headless_shell STATIC ${INTEGRI_HEADLESS_SHELL_SOURCES})
+  aw_apply_common_includes(integri_headless_shell)
+  target_link_libraries(integri_headless_shell
+    PUBLIC
+      integri_shell_api
+      integri_live_shell
+      nlohmann_json::nlohmann_json
+  )
+
+  add_executable(IntegritellentRunnerCore
+    src/runner/core_main.cc
+  )
+  target_include_directories(IntegritellentRunnerCore PRIVATE
+    "${AW_GENERATED_SRC_DIR}"
+    "${AW_ROOT_DIR}/engine"
+    "${AW_ROOT_DIR}/src"
+  )
+  target_compile_definitions(IntegritellentRunnerCore PRIVATE
+    INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
+    UNICODE
+    _UNICODE
+    NOMINMAX
+    WIN32_LEAN_AND_MEAN
+  )
+  target_compile_options(IntegritellentRunnerCore PRIVATE
+    $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
+  )
+  target_link_libraries(IntegritellentRunnerCore PRIVATE
+    integri_contracts
+    integri_policy
+    integri_runtime
+    integri_util
+    integri_storage
+    integri_core_integrations
+    integri_live_shell
+    integri_headless_shell
+    spdlog::spdlog
+    fmt::fmt
+    nlohmann_json::nlohmann_json
+    unofficial::sqlite3::sqlite3
+    bcrypt
+  )
+endif()
+
 # =========================
 # CEF package discovery
 # =========================
 list(PREPEND CMAKE_MODULE_PATH "${AW_ROOT_DIR}/cmake")
 
-# Configure CEF to use DLL runtime library (to match our project setting)
-set(CEF_RUNTIME_LIBRARY_FLAG "/MD" CACHE STRING "Use DLL runtime library" FORCE)
+if (AW_BUILD_CEF_SHELL AND AW_CEF_AVAILABLE)
+  # Configure CEF to use DLL runtime library (to match our project setting)
+  set(CEF_RUNTIME_LIBRARY_FLAG "/MD" CACHE STRING "Use DLL runtime library" FORCE)
 
-find_package(CEF REQUIRED)
+  find_package(CEF REQUIRED)
 
-# Keep a consistent name used below
-set(CEF_ROOT "${AW_CEF_ROOT}")
+  # Keep a consistent name used below
+  set(CEF_ROOT "${AW_CEF_ROOT}")
 
-ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
+  ADD_LOGICAL_TARGET("libcef_lib" "${CEF_LIB_DEBUG}" "${CEF_LIB_RELEASE}")
 
-add_subdirectory("${CEF_ROOT}/libcef_dll" "${CMAKE_BINARY_DIR}/cef_wrapper")
+  add_subdirectory("${CEF_ROOT}/libcef_dll" "${CMAKE_BINARY_DIR}/cef_wrapper")
 
-# Ensure the CEF root is on the include path for the wrapper.
-# Wrapper sources include headers as "include/..." and "libcef_dll/...".
-if (TARGET libcef_dll_wrapper)
-  target_include_directories(libcef_dll_wrapper PRIVATE
-    "${CEF_ROOT}"
-  )
+  if (TARGET libcef_dll_wrapper)
+    target_include_directories(libcef_dll_wrapper PRIVATE
+      "${CEF_ROOT}"
+    )
+  endif()
 endif()
 
 # =========================
-# Targets
+# CEF Targets
 # =========================
+if (AW_BUILD_CEF_SHELL AND AW_CEF_AVAILABLE)
 add_executable(Integritellent WIN32
   engine/contracts/action_envelope.cc
   engine/contracts/action_envelope.h
@@ -622,3 +783,4 @@ add_custom_command(TARGET Integritellent POST_BUILD
           "$<TARGET_FILE_DIR:Integritellent>/AgenticWorkspace.exe"
   VERBATIM
 )
+endif()

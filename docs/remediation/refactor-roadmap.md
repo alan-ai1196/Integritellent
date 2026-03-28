@@ -82,6 +82,10 @@ The priority order is now:
 - split top-level CMake into core libraries plus optional shell targets
 - make CEF optional at configure/build time
 - keep usage requirements attached to the correct targets
+- current landing:
+  - `AW_BUILD_CEF_SHELL` now defaults OFF
+  - no-CEF configure/build now works in `out/build-core`
+  - `IntegritellentRunnerCore` is the first default no-CEF executable
 
 ### AUTO-DECOUPLE-5
 
@@ -89,6 +93,9 @@ The priority order is now:
   - core/headless default path
   - CEF integration path
 - ensure core validation works without fetching CEF
+- current landing:
+  - scripts now default to the core/headless runner path
+  - the first migrated core selfcheck batch now runs on `IntegritellentRunnerCore`
 
 ### AUTO-DECOUPLE-6
 
@@ -96,6 +103,9 @@ The priority order is now:
   - default core/headless workflow
   - conditional CEF shell workflow
 - add build-graph and CEF-leak gates
+- current landing:
+  - `.github/workflows/core-headless.yml` now runs the default no-CEF lane
+  - `.github/workflows/e2e.yml` is now a conditional CEF lane
 
 ## Existing Refactor Work That Remains Valid
 

@@ -250,6 +250,7 @@ The following statements are true as of the current repository state:
 - the semantic split is ahead of the build graph: CEF is still a hard configure/build dependency until the decoupling track lands
 - `LiveBrowserManager` and generic JSON utilities no longer expose CEF types in their public headers
 - a real headless shell now exists, but it still rides inside the old monolithic targets rather than a standalone core/headless build lane
+- a standalone no-CEF runner now exists (`IntegritellentRunnerCore`), but CI still needs to adopt it as the default validation lane
 
 ## 8. Active Technical Debt
 

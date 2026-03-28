@@ -17,53 +17,46 @@ If this file conflicts with older remediation notes or historical reviews, the f
 
 ## Current Priority Override
 
-The immediate priority is build-graph decoupling:
-
-1. make core code build without fetched CEF
-2. introduce and consume a CEF-free shell API
-3. move CEF-specific code behind shell adapters
-4. add a real headless shell/test host
-5. split CI into core/headless vs CEF shell lanes
+The immediate priority is still build-graph decoupling.
+The current repository now has a real no-CEF configure/build path and a default core/headless workflow, so the next work item is optional CEF lane cleanup.
 
 ## Build Graph Coupling Map
 
-### Compile-Time Coupling
+### Default No-CEF Path Now Landed
 
-| Coupling point | Current files | Why it violates the target state | Required move |
+The repository now has a real default no-CEF lane:
+
+- `./scripts/configure.ps1 -BuildDir out/build-core`
+- `./scripts/build.ps1 -BuildDir out/build-core -Config Release`
+- `IntegritellentRunnerCore`
+
+Migrated selfchecks on that lane:
+
+- `--headless-shell-selfcheck`
+- `--plugin-selfcheck`
+- `--capability-registry-selfcheck`
+- `--policy-decision-selfcheck`
+
+### Remaining Compile-Time Coupling
+
+| Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
-| CEF required at configure time | `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1` | Configure fails when CEF is absent, so core work cannot proceed without fetched CEF | Make CEF optional and move it behind explicit build options |
-| Engine/core and shell sources compiled into the same targets | `CMakeLists.txt` | `Integritellent` and `IntegritellentRunner` still compile engine, storage, runtime, CEF shell, and headless shell sources together | Split into target-based core libraries plus optional shell targets |
-| Runner core and CEF harness still mixed | `src/runner/main.cc`, `CMakeLists.txt` | Core-only selfchecks still require a CEF-linked runner binary | Split runner core from CEF-only integration host code |
-| Shell host header still lives in old location | `src/app/win/main_window.h` | MainWindow remains a Win32+CEF shell host contract in `src/app` instead of an isolated shell target | Continue shrinking it behind shell-api and move the owning implementation into shell-only target structure |
+| Optional CEF lane still owns a large shell-specific source aggregation | `CMakeLists.txt` | The default path is fixed, but the optional CEF lane still needs cleaner support-library boundaries | Continue decomposing optional CEF targets around the new core libs |
+| `MainWindow` still lives in the old shell location | `src/app/win/main_window.h`, `src/app/win/main_window.cc` | The header is shell-specific and still sits outside the final shell target layout | Keep shrinking/moving Win32+CEF host ownership into shell-only target structure |
+| `DevToolsClient` still exists as a CEF implementation header | `src/bridge/devtools_client.h` | It no longer leaks through shared seams, but it is still not in the final shell-owned location | Continue consolidating CEF implementation headers under shell-only ownership |
 
-### Compile-Time Wins Already Landed
+### Remaining Link-Time Coupling
 
-- `src/app/live_browser_manager.h`
-  - now CEF-free
-  - expressed in terms of `IBrowserSurface`, `IDevtoolsHost`, and `Rect`
-- `src/util/json.h`
-  - now CEF-free
-  - CEF value conversion moved to `shells/cef-shell/cef_json.*`
-- `shells/cef-shell/cef_browser_surface.*`
-  - now owns the browser-surface adapter
-- `shells/headless-shell/*`
-  - now owns a real minimal headless shell implementation
-
-### Link-Time Coupling
-
-| Coupling point | Current files | Why it violates the target state | Required move |
+| Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
-| App hard-links CEF | `CMakeLists.txt` target `Integritellent` | Core logic cannot be linked independently from `libcef_dll_wrapper` and `libcef_lib` | Create `integri_cef_shell` or equivalent separate target |
-| Runner hard-links CEF | `CMakeLists.txt` target `IntegritellentRunner` | Core selfchecks and registry/policy/storage validation still cannot run on a no-CEF binary | Create `integri_runner_core` and optional CEF integration runner/host |
-| Headless shell currently piggybacks on monolithic targets | `CMakeLists.txt` | Headless shell is present, but it still does not prove no-CEF link independence | Give headless its own target and a core/headless runner path |
+| Optional CEF executables still link `libcef_dll_wrapper`, `libcef_lib`, and `${CEF_STANDARD_LIBS}` | `CMakeLists.txt` | This is expected for the CEF lane, but it still needs to be isolated from CI default assumptions | Keep CEF linkage restricted to optional shell targets and shell-only jobs |
 
-### Runtime Coupling
+### Remaining Runtime Coupling
 
-| Coupling point | Current files | Why it violates the target state | Required move |
+| Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
-| CEF resources always copied after build | `CMakeLists.txt` post-build commands | Even future core-only binaries would inherit CEF runtime packaging logic | Attach resource sync only to optional CEF shell/subprocess targets |
-| CI always fetches CEF | `.github/workflows/e2e.yml` | No default no-CEF core lane exists | Split into core/headless default workflow and conditional CEF workflow |
-| Configure/build scripts always assume CEF | `scripts/configure.ps1`, `scripts/build.ps1` | Local developers still cannot configure/build a core-only path without fetched CEF first | Add a no-CEF configure path and a core-target build path |
+| Optional CEF workflow still carries the old large shell lane | `.github/workflows/e2e.yml` | Core/headless is now the default lane, but the optional CEF job still needs cleanup | Continue reducing the CEF workflow to true shell integration checks |
+| Scripts beyond configure/build still assume legacy target names in some paths | workflow/script surface | The local default path is fixed, but remaining packaging/release surfaces still need target-awareness updates | Update remaining scripts to understand `IntegritellentRunnerCore` vs optional CEF targets |
 
 ## Shell Reality Check
 
@@ -72,57 +65,26 @@ Current shell status:
 - `shells/cef-shell/`
   - real adapter code exists
 - `shells/headless-shell/`
-  - real minimal shell code exists
-  - `--headless-shell-selfcheck` passes
+  - real shell implementation exists
+  - backed by `IntegritellentRunnerCore`
 - `shells/web-shell/`
   - placeholder
 - `shells/unity-shell/`
   - placeholder
 
-The remaining gap is build-graph separation, not absence of shell implementations.
-
-## Runner / Selfcheck Decoupling Map
-
-### Best Early No-CEF Candidates
-
-- `--headless-shell-selfcheck`
-- `--plugin-selfcheck`
-- `--capability-registry-selfcheck`
-- `--policy-decision-selfcheck`
-- `--world-state-selfcheck`
-- `--world-events-selfcheck`
-- `--collab-selfcheck`
-- `--agent-audit-selfcheck`
-- `--storage-gc-selfcheck`
-- `--snapshot-selfcheck`
-- `--share-selfcheck`
-- `--workspace-selfcheck`
-- `--node-migration-selfcheck`
-- `--env-isolation-selfcheck`
-- `--indexer-selfcheck`
-
-### Still CEF-Bound
-
-- `--livepane-selfcheck`
-- `--native-lifecycle-selfcheck`
-- `--ui-ops-selfcheck`
-- `--ui-freeze-selfcheck`
-- `--single-instance-selfcheck`
-- native bridge browser harness paths in `src/runner/main.cc`
+The main missing piece is no longer shell code.
+It is workflow and target-graph cleanup.
 
 ## Active File-Level Conflicts
 
 | Area | Current conflict files | Mandatory code move |
 | --- | --- | --- |
-| Configure-time coupling | `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1` | Make CEF optional and allow a core/headless configure path when CEF is absent |
-| Mixed compile targets | `CMakeLists.txt` | Break monolithic app/runner source lists into core libraries plus shell-specific executables |
-| Remaining shell host leakage | `src/app/win/main_window.h`, `src/bridge/devtools_client.h` | Keep moving shell-specific host implementation details out of shared or core-adjacent headers |
-| Headless shell target missing | `CMakeLists.txt` | Headless code exists but still lacks its own standalone target |
-| Runner split absent | `src/runner/main.cc`, `CMakeLists.txt` | Partition CEF-bound harness code from core/headless selfcheck code |
-| CI hard-requires CEF | `.github/workflows/e2e.yml` | Split workflows and make core/headless the default lane |
+| Optional CEF lane cleanup | `CMakeLists.txt`, `src/app/win/*`, `src/app/cef/*`, `src/bridge/devtools_client.*` | Continue reducing the CEF lane to shell-specific support over the new core libs |
+| Optional CEF workflow cleanup | `.github/workflows/e2e.yml` | Keep core/headless as the default lane and reduce the CEF workflow to shell-only validation |
+| Script/workflow target assumptions | scripts/workflows | Teach remaining scripts to distinguish core runner vs optional CEF targets |
 
 ## Immediate Next Code Moves
 
-1. Commit the headless shell landing.
-2. Split top-level CMake into core/headless vs optional CEF shell targets.
-3. Move runner selfchecks onto the new no-CEF default lane wherever they do not require a real browser host.
+1. Keep shrinking optional CEF targets around the new core libraries.
+2. Add more no-CEF selfchecks to `IntegritellentRunnerCore`.
+3. Update remaining packaging or release flows to understand the new target graph.
