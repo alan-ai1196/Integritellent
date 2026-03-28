@@ -78,6 +78,7 @@ import {
   pingSystem,
 } from "./lib/infrastructureQueryContracts";
 import { invokeCapability } from "./lib/capabilityContracts";
+import { buildInternalPaneContext } from "./lib/internalPaneContextBuilder";
 import { resolvePluginAction } from "./lib/pluginActionResolution";
 import { usePluginRegistryState } from "./lib/pluginRegistryState";
 import { callWorldStateQuery } from "./lib/worldContracts";
@@ -3972,86 +3973,76 @@ export function App() {
                       >
                         {/* When live is attached, don't render screenshot/preview underneath - native browser overlays this area */}
                         {isLivePane ? null : isInternalRoute && route.kind === "internal" ? (
-                          renderInternalPane({
-                            paneId: pane.pane_id,
-                            tabId: pane.tab_id,
-                            route,
-                            workspaces: workspaces.map((workspace) => ({
-                              workspace_id: workspace.workspace_id,
-                              name: workspace.name,
-                              is_default: workspace.is_default,
-                            })),
-                            activeWorkspaceId,
-                            onSwitchWorkspace: (workspaceId) => {
-                              void switchWorkspace(workspaceId);
-                            },
-                            onCreateWorkspace: () => {
-                              void createWorkspace();
-                            },
-                            environments: environments.map((env) => ({
-                              env_id: env.env_id,
-                              name: env.name,
-                              is_default: env.is_default,
-                            })),
-                            paneEnvId: paneEnvBindings[pane.pane_id] || defaultEnvId,
-                            onCreateEnvironment: (name) => {
-                              void createEnvironment(name);
-                            },
-                            onSetDefaultEnvironment: (envId) => {
-                              void setDefaultEnvironment(envId);
-                            },
-                            onDeleteEnvironment: (envId) => {
-                              void deleteEnvironment(envId);
-                            },
-                            onBindPaneEnvironment: (paneId, envId) => {
-                              void bindPaneToEnvironment(paneId, envId);
-                            },
-                            onOpenUrlInEnvironment: (envId, targetUrl) => {
-                              void openUrlInEnvironment(envId, targetUrl);
-                            },
-                            onExportShare: () => {
-                              void exportEnvironmentMetadataShare();
-                            },
-                            onImportShare: () => {
-                              void importShareTemplate();
-                            },
-                            uiSettings: {
-                              search_engine_url_template: searchEngineUrlTemplate,
-                              search_engine_presets: [...SEARCH_ENGINE_PRESETS],
-                              max_query_chars: maxQueryChars,
-                              link_open_mode: linkOpenMode,
-                              locale: uiLocale,
-                              supported_locales: supportedLocales,
-                              settings_schema_version: settingsSchemaVersion
-                            },
-                            newtab: {
-                              mru_commands: dockMru
-                            },
-                            onUpdateSearchEngineTemplate: (value) => {
-                              void updateSearchEngineUrlTemplate(value);
-                            },
-                            onUpdateMaxQueryChars: (value) => {
-                              void updateMaxQueryCharsSetting(value);
-                            },
-                            onUpdateLinkOpenMode: (value) => {
-                              void updateLinkOpenModeSetting(value);
-                            },
-                            onUpdateLocale: (value) => {
-                              void updateLocaleSetting(value);
-                            },
-                            onSubmitNewtabQuery: (paneId, query) => {
-                              void runNewtabQuery(paneId, query);
-                            },
-                            onRunMruCommand: (commandId) => {
-                              void runDockCommandById(commandId);
-                            },
-                            onOpenNewPaneInEnvironment: () => {
-                              void createTabFromPopup(
-                                `app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`,
-                                pane.pane_id
-                              );
-                            }
-                          })
+                          renderInternalPane(
+                            buildInternalPaneContext({
+                              paneId: pane.pane_id,
+                              tabId: pane.tab_id,
+                              route,
+                              workspaces,
+                              activeWorkspaceId,
+                              environments,
+                              paneEnvId: paneEnvBindings[pane.pane_id] || defaultEnvId,
+                              searchEngineUrlTemplate,
+                              searchEnginePresets: SEARCH_ENGINE_PRESETS,
+                              maxQueryChars,
+                              linkOpenMode,
+                              uiLocale,
+                              supportedLocales,
+                              settingsSchemaVersion,
+                              dockMru,
+                              onSwitchWorkspace: (workspaceId) => {
+                                void switchWorkspace(workspaceId);
+                              },
+                              onCreateWorkspace: () => {
+                                void createWorkspace();
+                              },
+                              onCreateEnvironment: (name) => {
+                                void createEnvironment(name);
+                              },
+                              onSetDefaultEnvironment: (envId) => {
+                                void setDefaultEnvironment(envId);
+                              },
+                              onDeleteEnvironment: (envId) => {
+                                void deleteEnvironment(envId);
+                              },
+                              onBindPaneEnvironment: (paneId, envId) => {
+                                void bindPaneToEnvironment(paneId, envId);
+                              },
+                              onOpenUrlInEnvironment: (envId, targetUrl) => {
+                                void openUrlInEnvironment(envId, targetUrl);
+                              },
+                              onExportShare: () => {
+                                void exportEnvironmentMetadataShare();
+                              },
+                              onImportShare: () => {
+                                void importShareTemplate();
+                              },
+                              onUpdateSearchEngineTemplate: (value) => {
+                                void updateSearchEngineUrlTemplate(value);
+                              },
+                              onUpdateMaxQueryChars: (value) => {
+                                void updateMaxQueryCharsSetting(value);
+                              },
+                              onUpdateLinkOpenMode: (value) => {
+                                void updateLinkOpenModeSetting(value);
+                              },
+                              onUpdateLocale: (value) => {
+                                void updateLocaleSetting(value);
+                              },
+                              onSubmitNewtabQuery: (paneId, query) => {
+                                void runNewtabQuery(paneId, query);
+                              },
+                              onRunMruCommand: (commandId) => {
+                                void runDockCommandById(commandId);
+                              },
+                              onOpenNewPaneInEnvironment: () => {
+                                void createTabFromPopup(
+                                  `app://env/select?target=${encodeURIComponent(DEFAULT_NEW_TAB_URL)}`,
+                                  pane.pane_id
+                                );
+                              },
+                            })
+                          )
                         ) : isPluginRoute && route.kind === "plugin" ? (
                           renderPluginPane({
                             paneId: pane.pane_id,
