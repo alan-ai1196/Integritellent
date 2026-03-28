@@ -189,6 +189,11 @@ import {
   type ShareExportResponse,
   useShareTemplatesState,
 } from "./lib/shareTemplatesState";
+import {
+  ensureWorkspaceEntryPointWithProjection,
+  loadWorkbenchStateWithProjection,
+  markWorkspaceAutoBootstrapWithProjection,
+} from "./lib/workbenchBootstrap";
 import { useWorkbenchWorkspaceActions } from "./lib/useWorkbenchWorkspaceActions";
 import { useEnvironmentBindingsState } from "./lib/useEnvironmentBindingsState";
 import { useWorkspaceSectionState } from "./lib/workspaceSectionState";
@@ -1946,69 +1951,30 @@ export function App() {
   }
 
   async function loadWorkbenchState() {
-    setWorkbenchLoading(true);
-    setWorkbenchError("");
-    try {
-      const [graphResp, liveResp] = await Promise.all([
-        callWorldStateQuery<VNextStateResponse>(),
-        getRuntimeLiveState<LiveStateResponse>().catch(() => ({ ok: true, states: [] })),
-      ]);
-      const graphState = graphResp;
-      if (!graphState.ok) throw new Error("Failed to load workbench state.");
-
-      const nextWorkspaceId = graphState.workspace_id ?? "";
-      const nextWorkspaces = graphState.workspaces ?? [];
-      const nextNodes = graphState.nodes ?? [];
-      const nextEdges = graphState.edges ?? [];
-      const projection = buildWorkbenchProjection(nextWorkspaceId, nextNodes, nextWorkspaces);
-
-      setWorkspaces(nextWorkspaces);
-      setActiveWorkspaceId(nextWorkspaceId);
-      setWorkbenchTabs(projection.tabs);
-      setWorkbenchPanes(projection.panes);
-      setActiveTabId(projection.activeTabId);
-      setDesktopNodes(nextNodes);
-      setDesktopEdges(nextEdges);
-      setPaneAutoLiveDisabled(buildPaneAutoLiveDisabledFromNodes(nextNodes));
-      const liveStateRows = Array.isArray(liveResp.states)
-        ? liveResp.states
-        : (("state" in liveResp) && liveResp.state ? [liveResp.state] : []);
-      setLiveStates(normalizeLiveStates(liveStateRows));
-      await loadEnvState();
-      await ensureWorkspaceEntryPoint(nextWorkspaceId, projection.panes, nextNodes);
-    } catch (e) {
-      setWorkbenchError((e as Error).message);
-    } finally {
-      setWorkbenchLoading(false);
-    }
+    await loadWorkbenchStateWithProjection({
+      setWorkbenchLoading,
+      setWorkbenchError,
+      setWorkspaces,
+      setActiveWorkspaceId,
+      setWorkbenchTabs,
+      setWorkbenchPanes,
+      setActiveTabId,
+      setDesktopNodes,
+      setDesktopEdges,
+      setPaneAutoLiveDisabled,
+      setLiveStates,
+      normalizeLiveStates,
+      loadEnvState,
+      ensureWorkspaceEntryPoint,
+    });
   }
 
   async function markWorkspaceAutoBootstrap(workspaceId: string) {
-    if (!workspaceId) return;
-    const workspace = workspaces.find((row) => row.workspace_id === workspaceId) ?? null;
-    const basePrefs =
-      workspace?.ui_prefs && typeof workspace.ui_prefs === "object"
-        ? workspace.ui_prefs
-        : {};
-    const nextPrefs = {
-      ...basePrefs,
-      auto_newtab_bootstrap_at_ms: Date.now()
-    };
-    setWorkspaces((prev) =>
-      prev.map((row) =>
-        row.workspace_id === workspaceId
-          ? { ...row, ui_prefs: nextPrefs }
-          : row
-      )
-    );
-    try {
-      await updateWorkspaceCommand({
-        workspace_id: workspaceId,
-        ui_prefs: nextPrefs
-      });
-    } catch {
-      // Best effort marker for auditability; do not block bootstrap flow.
-    }
+    await markWorkspaceAutoBootstrapWithProjection({
+      workspaceId,
+      workspaces,
+      setWorkspaces,
+    });
   }
 
   async function ensureWorkspaceEntryPoint(
@@ -2016,43 +1982,25 @@ export function App() {
     panes: WorkbenchPane[],
     nodes: DesktopNode[]
   ) {
-    if (!workspaceId) return;
-    const hasInteractivePanes = panes.some((pane) => pane.workspace_id === workspaceId);
-    const hasInteractiveNodes = nodes.some(
-      (node) => node.workspace_id === workspaceId && (node.node_type === "pane" || node.node_type === "folder")
-    );
-    if (hasInteractivePanes || hasInteractiveNodes) {
-      return;
-    }
-    if (emptyWorkspaceBootstrapInFlightRef.current.has(workspaceId)) {
-      return;
-    }
-    emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId);
-    try {
-      const centered = centeredPaneWorldPosition();
-      const { pane } = await createNodeBackedPaneForTab({
-        workspaceId,
-        tabId: generateClientTabId(),
-        title: "New Pane",
-        url: DEFAULT_NEW_TAB_URL,
-        color: pickTabColor(),
-        resumeState: "unloaded",
-        x: centered.x,
-        y: centered.y,
-        w: DEFAULT_PANE_W,
-        h: DEFAULT_PANE_H,
-        isFocused: true,
-        position: 0,
-      });
-      await bindPaneToEnvironment(pane.pane_id, effectiveDefaultEnvId());
-      await markWorkspaceAutoBootstrap(workspaceId);
-      setDockNotice("Workspace was empty. Added a New Pane entry point.");
-      await loadWorkbenchState();
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    } finally {
-      emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId);
-    }
+    await ensureWorkspaceEntryPointWithProjection({
+      workspaceId,
+      panes,
+      nodes,
+      emptyWorkspaceBootstrapInFlightRef,
+      centeredPaneWorldPosition,
+      createNodeBackedPaneForTab: async (input) => createNodeBackedPaneForTab(input),
+      generateClientTabId,
+      pickTabColor,
+      defaultNewTabUrl: DEFAULT_NEW_TAB_URL,
+      defaultPaneWidth: DEFAULT_PANE_W,
+      defaultPaneHeight: DEFAULT_PANE_H,
+      bindPaneToEnvironment,
+      effectiveDefaultEnvId,
+      markWorkspaceAutoBootstrap,
+      setDockNotice,
+      loadWorkbenchState,
+      setWorkspaceActionError,
+    });
   }
 
   async function openUrlInEnvironment(envId: string, targetUrl: string) {
