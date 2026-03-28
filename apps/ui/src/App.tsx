@@ -205,6 +205,7 @@ import {
 } from "./lib/workbenchBootstrap";
 import { useWorkbenchCanvasInteractions } from "./lib/useWorkbenchCanvasInteractions";
 import { useWorkbenchLivePaneActions } from "./lib/useWorkbenchLivePaneActions";
+import { useWorkbenchPaneMutationActions } from "./lib/useWorkbenchPaneMutationActions";
 import { useWorkbenchTabDragDrop } from "./lib/useWorkbenchTabDragDrop";
 import { useWorkbenchPaneLifecycleActions } from "./lib/useWorkbenchPaneLifecycleActions";
 import { useWorkbenchPaneHeaderEdit, type PaneHeaderEdit } from "./lib/useWorkbenchPaneHeaderEdit";
@@ -2074,6 +2075,40 @@ export function App() {
     resetForWorkspaceSwitch,
   });
   const {
+    persistPaneLayout,
+    focusPane,
+    deletePane,
+  } = useWorkbenchPaneMutationActions({
+    activeWorkspaceId,
+    activeTabId,
+    paneIconMenu,
+    panePreviewModes,
+    liveStates,
+    maximizedPanes,
+    paneAutoLiveDisabled,
+    panesRef,
+    closingPanesRef,
+    liveAttachPendingRef,
+    liveBoundsPendingRef,
+    liveBoundsInFlightRef,
+    liveBoundsLastSentKeyRef,
+    setPaneIconMenu,
+    setWorkbenchPanes,
+    setPanePreviewModes,
+    setLiveStates,
+    setMaximizedPanes,
+    setPaneAutoLiveDisabled,
+    setDesktopNodes,
+    setWorkspaceActionError,
+    findDesktopNodeForPane,
+    setActiveTabRaw,
+    runLiveCommand,
+    markNodeEdgesBroken,
+    deleteDesktopNode,
+    syncLiveBounds,
+    updateDesktopNode,
+  });
+  const {
     paneHeaderEdit,
     paneHeaderEditInputRef,
     clearPaneHeaderEdit,
@@ -2427,134 +2462,6 @@ export function App() {
     document.body.style.userSelect = "none";
     void focusPane(pane.pane_id);
   }
-
-  async function persistPaneLayout(pane: WorkbenchPane) {
-    await persistPaneLayoutAction({
-      pane,
-      updateDesktopNode,
-      syncLiveBounds,
-      setWorkspaceActionError,
-    });
-  }
-
-  async function focusPane(paneId: string) {
-    if (!activeWorkspaceId || !paneId) return;
-    const target = panesRef.current.find((item) => item.pane_id === paneId);
-    if (target?.tab_id && target.tab_id !== activeTabId) {
-      await setActiveTabRaw(target.tab_id);
-    }
-    setWorkbenchPanes((prev) => {
-      const maxZ = prev.reduce((acc, item) => Math.max(acc, item.z_index), 0);
-      return prev.map((item) =>
-        item.pane_id === paneId
-          ? { ...item, is_focused: true, z_index: maxZ + 1 }
-          : { ...item, is_focused: false }
-      );
-    });
-    try {
-      await focusShellPaneCommand(activeWorkspaceId, paneId);
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
-  async function deletePane(paneId: string) {
-    if (!paneId) return;
-    setWorkspaceActionError("");
-    if (paneIconMenu?.paneId === paneId) {
-      setPaneIconMenu(null);
-    }
-    const pane = panesRef.current.find((item) => item.pane_id === paneId) || null;
-    const node = pane ? findDesktopNodeForPane(pane) : null;
-    const hadPreviewMode = Object.prototype.hasOwnProperty.call(panePreviewModes, paneId);
-    const prevPreviewMode = panePreviewModes[paneId];
-    const hadLiveState = Object.prototype.hasOwnProperty.call(liveStates, paneId);
-    const prevLiveState = liveStates[paneId];
-    const hadMaximized = Object.prototype.hasOwnProperty.call(maximizedPanes, paneId);
-    const prevMaximized = maximizedPanes[paneId];
-    const hadAutoLiveDisabled = Object.prototype.hasOwnProperty.call(
-      paneAutoLiveDisabled,
-      paneId
-    );
-    const prevAutoLiveDisabled = paneAutoLiveDisabled[paneId];
-    let paneDeleted = false;
-
-    // 1)first marking as closing，block ensure/attach/bounds
-    closingPanesRef.current.add(paneId);
-
-    // 2) clean local pending（to avoid attach/bounds）
-    liveAttachPendingRef.current.delete(paneId);
-    liveBoundsPendingRef.current.delete(paneId);
-    liveBoundsInFlightRef.current.delete(paneId);
-    delete liveBoundsLastSentKeyRef.current[paneId];
-
-    // 3) remove from UI state
-    setWorkbenchPanes((prev) => prev.filter((p) => p.pane_id !== paneId));
-    setPanePreviewModes((prev) => {
-      if (!(paneId in prev)) return prev;
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-    setLiveStates((prev) => {
-      if (!(paneId in prev)) return prev;
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-    setMaximizedPanes((prev) => {
-      if (!(paneId in prev)) return prev;
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-    setPaneAutoLiveDisabled((prev) => {
-      if (!(paneId in prev)) return prev;
-      const next = { ...prev };
-      delete next[paneId];
-      return next;
-    });
-
-    // 4) finally call native to delete
-    try {
-      if (liveStatesRef.current[paneId]?.attached) {
-        await runLiveCommand(detachRuntimePane(paneId, { timeoutMs: 2000 }), { silent: true });
-      }
-      if (node) {
-        await markNodeEdgesBroken(node.node_id);
-      }
-      await deleteDesktopNode(paneId);
-      paneDeleted = true;
-      if (node) {
-        setDesktopNodes((prev) => prev.filter((row) => row.node_id !== node?.node_id));
-      }
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-      if (!paneDeleted && pane) {
-        setWorkbenchPanes((prev) => {
-          if (prev.some((row) => row.pane_id === pane.pane_id)) {
-            return prev;
-          }
-          return [...prev, pane].sort((a, b) => a.z_index - b.z_index);
-        });
-        if (hadPreviewMode) {
-          setPanePreviewModes((prev) => ({ ...prev, [paneId]: prevPreviewMode }));
-        }
-        if (hadLiveState) {
-          setLiveStates((prev) => ({ ...prev, [paneId]: prevLiveState }));
-        }
-        if (hadMaximized) {
-          setMaximizedPanes((prev) => ({ ...prev, [paneId]: prevMaximized }));
-        }
-        if (hadAutoLiveDisabled) {
-          setPaneAutoLiveDisabled((prev) => ({ ...prev, [paneId]: prevAutoLiveDisabled }));
-        }
-      }
-    } finally {
-      closingPanesRef.current.delete(paneId);
-    }
-  }
-
 
   const tabContent = (() => {
     switch (activeSection) {
