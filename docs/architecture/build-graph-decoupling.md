@@ -103,6 +103,7 @@ The repository now has a real core/headless path:
 - `IntegritellentRunnerCore`
 
 The optional CEF lane still carries a large shell-specific source aggregation and remains the next cleanup target.
+It no longer needs to carry headless shell sources or the old headless selfcheck entrypoint.
 
 The shared-header situation is better than before:
 
