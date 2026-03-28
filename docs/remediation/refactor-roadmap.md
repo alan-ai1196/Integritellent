@@ -97,6 +97,7 @@ The priority order is now:
   - scripts now default to the core/headless runner path
   - the migrated core selfcheck batch now runs on `IntegritellentRunnerCore`
   - storage GC is now part of that no-CEF batch
+  - env isolation is now part of that no-CEF batch
 
 ### AUTO-DECOUPLE-6
 

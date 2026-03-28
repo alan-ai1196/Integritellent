@@ -71,6 +71,7 @@ The current core runner set also includes other no-CEF checks alongside headless
 - capability registry
 - policy decision
 - storage GC
+- env isolation
 
 ## 5. What This Does Not Do Yet
 

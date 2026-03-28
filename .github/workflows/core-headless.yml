@@ -103,6 +103,11 @@ jobs:
         run: |
           ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --storage-gc-selfcheck --out-dir="out/core-selfchecks/storage_gc"
 
+      - name: Run env isolation selfcheck
+        shell: pwsh
+        run: |
+          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfcheck --out-dir="out/core-selfchecks/env_isolation"
+
       - name: Upload engine CEF leak inventory
         if: always()
         uses: actions/upload-artifact@v4
