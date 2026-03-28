@@ -180,6 +180,7 @@ import { useAboutSupportState } from "./lib/aboutSupportState";
 import { ShareDefaultsSettingsSection } from "./components/ShareDefaultsSettingsSection";
 import { TemplatesSection } from "./components/TemplatesSection";
 import { WorkbenchPaneBody } from "./components/WorkbenchPaneBody";
+import { WorkbenchPaneFrame } from "./components/WorkbenchPaneFrame";
 import { WorkbenchPaneHeader } from "./components/WorkbenchPaneHeader";
 import { WorkbenchPaneIconMenu } from "./components/WorkbenchPaneIconMenu";
 import { WorkbenchSection } from "./components/WorkbenchSection";
@@ -3786,135 +3787,154 @@ export function App() {
                         }
                       : null;
                   return (
-                    <div
+                    <WorkbenchPaneFrame
                       key={pane.pane_id}
-                      className={`pane ${pane.is_focused ? "focused" : ""} ${isLivePane ? "live" : ""
-                        }`}
-                      style={{
-                        left: paneScreen.x,
-                        top: paneScreen.y,
-                        width: pane.w,
-                        height: pane.h,
-                        zIndex: pane.z_index
+                      paneId={pane.pane_id}
+                      className={`pane ${pane.is_focused ? "focused" : ""} ${
+                        isLivePane ? "live" : ""
+                      }`}
+                      left={paneScreen.x}
+                      top={paneScreen.y}
+                      width={pane.w}
+                      height={pane.h}
+                      zIndex={pane.z_index}
+                      onFocus={() => {
+                        void focusPane(pane.pane_id);
                       }}
-                      data-pane-id={pane.pane_id}
-                      onMouseDown={() => void focusPane(pane.pane_id)}
-                    >
-                      <WorkbenchPaneHeader
-                        className={`pane-header ${isHeaderEditing ? "editing" : ""}`}
-                        paneColor={tab?.color || "#94a3b8"}
-                        paneDisplayName={paneDisplayName}
-                        isAddressEditing={isAddressEditing}
-                        isNoteEditing={isNoteEditing}
-                        addressValue={paneHeaderEdit.kind === "address" ? paneHeaderEdit.value : ""}
-                        noteValue={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
-                        inputRef={paneHeaderEditInputRef}
-                        backTitle={backTitle}
-                        forwardTitle={forwardTitle}
-                        reloadTitle={reloadTitle}
-                        canBack={canBack}
-                        canForward={canForward}
-                        canReload={canReload}
-                        showPluginToolbarAction={pluginToolbarItems.length > 0}
-                        pluginToolbarTitle={pluginToolbarItems[0]?.item.title || "Plugin Action"}
-                        showQuickResumeToggle={isWebRoute}
-                        quickResumeEnabled={quickResumeEnabled}
-                        quickResumeTitle={quickResumeTitle}
-                        showLiveAttach={showLiveAttach}
-                        showPreviewToggle={showPreviewToggle}
-                        previewToggleTitle={previewToggleTitle}
-                        isMaximized={isMaximized}
-                        onHeaderMouseDown={(event) => handlePaneHeaderMouseDown(event, pane)}
-                        onAddressValueChange={updatePaneHeaderEditValue}
-                        onNoteValueChange={updatePaneHeaderEditValue}
-                        onCommitAddressEdit={() => {
-                          void commitPaneAddressEdit();
-                        }}
-                        onCommitNoteEdit={() => {
-                          void commitPaneNoteEdit();
-                        }}
-                        onClearEdit={clearPaneHeaderEdit}
-                        onTitleClick={(event) => handlePaneTitleClick(event, pane, tab)}
-                        onTitleDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
-                        onBack={() => {
-                          void focusPane(pane.pane_id);
-                          void runLiveCommand(goBackRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
-                            silent: true,
-                          });
-                        }}
-                        onForward={() => {
-                          void focusPane(pane.pane_id);
-                          void runLiveCommand(goForwardRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
-                            silent: true,
-                          });
-                        }}
-                        onReload={() => {
-                          void focusPane(pane.pane_id);
-                          void runLiveCommand(reloadRuntimePane(pane.pane_id, { timeoutMs: 2000 }), {
-                            silent: true,
-                          });
-                        }}
-                        onPluginToolbarAction={() => {
-                          const first = pluginToolbarItems[0];
-                          if (!first) return;
-                          void executePluginMenuAction(first.pluginId, first.item, pane);
-                        }}
-                        onToggleQuickResume={() => {
-                          void focusPane(pane.pane_id);
-                          void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
-                        }}
-                        onAttachLive={() => {
-                          void focusPane(pane.pane_id);
-                          void attachLive(pane);
-                        }}
-                        onTogglePreview={() => {
-                          void focusPane(pane.pane_id);
-                          setPanePreviewModes((prev) => ({
-                            ...prev,
-                            [pane.pane_id]: previewMode === "offline" ? "screenshot" : "offline",
-                          }));
-                        }}
-                        onMinimize={() => {
-                          void minimizePane(pane);
-                        }}
-                        onToggleMaximize={() => {
-                          void toggleMaximizePane(pane);
-                        }}
-                        onClose={() => {
-                          void closePaneToIcon(pane);
-                        }}
-                      />
-                      <WorkbenchPaneBody
-                        className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${
-                          isLivePane ? "live-active" : ""
-                        }`}
-                        isLivePane={isLivePane}
-                        showOfflinePreview={Boolean(showOfflinePreview && tab && activeWorkspaceId)}
-                        screenshotUrl={screenshotUrl}
-                        offlinePreviewSrc={
-                          showOfflinePreview && tab && activeWorkspaceId
-                            ? offlinePreviewUrl(activeWorkspaceId, tab)
-                            : ""
-                        }
-                        offlinePreviewTitle={tab ? `Offline preview ${tab.tab_id}` : "Offline preview"}
-                        internalContext={internalPaneContext}
-                        pluginContext={pluginPaneContext}
-                        pluginCatalog={pluginCatalog}
-                        translate={t}
-                        onActivateOfflinePreview={() => {
-                          if (canOfflinePreview && !isLivePane) {
+                      header={
+                        <WorkbenchPaneHeader
+                          className={`pane-header ${isHeaderEditing ? "editing" : ""}`}
+                          paneColor={tab?.color || "#94a3b8"}
+                          paneDisplayName={paneDisplayName}
+                          isAddressEditing={isAddressEditing}
+                          isNoteEditing={isNoteEditing}
+                          addressValue={
+                            paneHeaderEdit.kind === "address" ? paneHeaderEdit.value : ""
+                          }
+                          noteValue={paneHeaderEdit.kind === "note" ? paneHeaderEdit.value : ""}
+                          inputRef={paneHeaderEditInputRef}
+                          backTitle={backTitle}
+                          forwardTitle={forwardTitle}
+                          reloadTitle={reloadTitle}
+                          canBack={canBack}
+                          canForward={canForward}
+                          canReload={canReload}
+                          showPluginToolbarAction={pluginToolbarItems.length > 0}
+                          pluginToolbarTitle={
+                            pluginToolbarItems[0]?.item.title || "Plugin Action"
+                          }
+                          showQuickResumeToggle={isWebRoute}
+                          quickResumeEnabled={quickResumeEnabled}
+                          quickResumeTitle={quickResumeTitle}
+                          showLiveAttach={showLiveAttach}
+                          showPreviewToggle={showPreviewToggle}
+                          previewToggleTitle={previewToggleTitle}
+                          isMaximized={isMaximized}
+                          onHeaderMouseDown={(event) => handlePaneHeaderMouseDown(event, pane)}
+                          onAddressValueChange={updatePaneHeaderEditValue}
+                          onNoteValueChange={updatePaneHeaderEditValue}
+                          onCommitAddressEdit={() => {
+                            void commitPaneAddressEdit();
+                          }}
+                          onCommitNoteEdit={() => {
+                            void commitPaneNoteEdit();
+                          }}
+                          onClearEdit={clearPaneHeaderEdit}
+                          onTitleClick={(event) => handlePaneTitleClick(event, pane, tab)}
+                          onTitleDoubleClick={(event) => handlePaneTitleDoubleClick(event, pane)}
+                          onBack={() => {
+                            void focusPane(pane.pane_id);
+                            void runLiveCommand(
+                              goBackRuntimePane(pane.pane_id, { timeoutMs: 2000 }),
+                              {
+                                silent: true,
+                              }
+                            );
+                          }}
+                          onForward={() => {
+                            void focusPane(pane.pane_id);
+                            void runLiveCommand(
+                              goForwardRuntimePane(pane.pane_id, { timeoutMs: 2000 }),
+                              {
+                                silent: true,
+                              }
+                            );
+                          }}
+                          onReload={() => {
+                            void focusPane(pane.pane_id);
+                            void runLiveCommand(
+                              reloadRuntimePane(pane.pane_id, { timeoutMs: 2000 }),
+                              {
+                                silent: true,
+                              }
+                            );
+                          }}
+                          onPluginToolbarAction={() => {
+                            const first = pluginToolbarItems[0];
+                            if (!first) return;
+                            void executePluginMenuAction(first.pluginId, first.item, pane);
+                          }}
+                          onToggleQuickResume={() => {
+                            void focusPane(pane.pane_id);
+                            void setPaneQuickResumeEnabled(pane, !quickResumeEnabled);
+                          }}
+                          onAttachLive={() => {
+                            void focusPane(pane.pane_id);
+                            void attachLive(pane);
+                          }}
+                          onTogglePreview={() => {
+                            void focusPane(pane.pane_id);
                             setPanePreviewModes((prev) => ({
                               ...prev,
-                              [pane.pane_id]: "offline",
+                              [pane.pane_id]:
+                                previewMode === "offline" ? "screenshot" : "offline",
                             }));
+                          }}
+                          onMinimize={() => {
+                            void minimizePane(pane);
+                          }}
+                          onToggleMaximize={() => {
+                            void toggleMaximizePane(pane);
+                          }}
+                          onClose={() => {
+                            void closePaneToIcon(pane);
+                          }}
+                        />
+                      }
+                      body={
+                        <WorkbenchPaneBody
+                          className={`pane-body ${showOfflinePreview ? "offline-preview" : ""} ${
+                            isLivePane ? "live-active" : ""
+                          }`}
+                          isLivePane={isLivePane}
+                          showOfflinePreview={Boolean(
+                            showOfflinePreview && tab && activeWorkspaceId
+                          )}
+                          screenshotUrl={screenshotUrl}
+                          offlinePreviewSrc={
+                            showOfflinePreview && tab && activeWorkspaceId
+                              ? offlinePreviewUrl(activeWorkspaceId, tab)
+                              : ""
                           }
-                        }}
-                      />
-                      <div
-                        className="pane-resize"
-                        onMouseDown={(event) => startPaneDrag(event, pane, "resize")}
-                      />
-                    </div>
+                          offlinePreviewTitle={
+                            tab ? `Offline preview ${tab.tab_id}` : "Offline preview"
+                          }
+                          internalContext={internalPaneContext}
+                          pluginContext={pluginPaneContext}
+                          pluginCatalog={pluginCatalog}
+                          translate={t}
+                          onActivateOfflinePreview={() => {
+                            if (canOfflinePreview && !isLivePane) {
+                              setPanePreviewModes((prev) => ({
+                                ...prev,
+                                [pane.pane_id]: "offline",
+                              }));
+                            }
+                          }}
+                        />
+                      }
+                      onResizeMouseDown={(event) => startPaneDrag(event, pane, "resize")}
+                    />
                   );
                 })}
                 {paneIconMenu ? (
