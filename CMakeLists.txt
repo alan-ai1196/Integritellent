@@ -250,6 +250,12 @@ add_executable(Integritellent WIN32
   shells/cef-shell/cef_browser_surface.h
   shells/cef-shell/cef_json.cc
   shells/cef-shell/cef_json.h
+  shells/headless-shell/headless_browser_surface.cc
+  shells/headless-shell/headless_browser_surface.h
+  shells/headless-shell/headless_live_browser_host.cc
+  shells/headless-shell/headless_live_browser_host.h
+  shells/headless-shell/headless_shell_services.cc
+  shells/headless-shell/headless_shell_services.h
   src/bridge/devtools_client.cc
   src/bridge/devtools_client.h
   src/bridge/snapshot.cc
@@ -407,6 +413,12 @@ add_executable(IntegritellentRunner
   shells/cef-shell/cef_browser_surface.h
   shells/cef-shell/cef_json.cc
   shells/cef-shell/cef_json.h
+  shells/headless-shell/headless_browser_surface.cc
+  shells/headless-shell/headless_browser_surface.h
+  shells/headless-shell/headless_live_browser_host.cc
+  shells/headless-shell/headless_live_browser_host.h
+  shells/headless-shell/headless_shell_services.cc
+  shells/headless-shell/headless_shell_services.h
   src/bridge/devtools_client.cc
   src/bridge/devtools_client.h
   src/bridge/snapshot.cc

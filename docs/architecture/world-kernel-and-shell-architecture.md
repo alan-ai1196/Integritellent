@@ -74,6 +74,7 @@ In the current repository, the reference shell is primarily:
 
 - `apps/ui/src/*`
 - `shells/cef-shell/*`
+- `shells/headless-shell/*`
 - `src/app/cef/*`
 - `src/app/win/*`
 
@@ -248,6 +249,7 @@ The following statements are true as of the current repository state:
 - `ipc_capability_handler.cc` is materially smaller than the original audit snapshot, but final dispatch glue still remains there
 - the semantic split is ahead of the build graph: CEF is still a hard configure/build dependency until the decoupling track lands
 - `LiveBrowserManager` and generic JSON utilities no longer expose CEF types in their public headers
+- a real headless shell now exists, but it still rides inside the old monolithic targets rather than a standalone core/headless build lane
 
 ## 8. Active Technical Debt
 

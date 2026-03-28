@@ -39,6 +39,10 @@ The following pieces are now real code:
 - `shells/cef-shell/*`
   - `cef_browser_surface.h/.cc`
   - `cef_json.h/.cc`
+- `shells/headless-shell/*`
+  - `headless_browser_surface.h/.cc`
+  - `headless_live_browser_host.h/.cc`
+  - `headless_shell_services.h/.cc`
 
 The most important public-header wins in this step are:
 
@@ -50,6 +54,7 @@ The most important public-header wins in this step are:
   - now only exposes generic JSON parsing
 
 This means the repository has started to convert semantic shell boundaries into compile-time boundaries.
+The build graph still needs to split these sources into independent targets.
 
 ## 3. Current State
 
@@ -170,8 +175,8 @@ It does not yet satisfy it for the full host graph because:
 
 ## 7. Headless Shell Rule
 
-Headless shell is still missing.
-It must be the next real shell target after the initial CEF adapter migration.
+Headless shell now exists in source and runner validation.
+It is not yet a standalone no-CEF target.
 
 It should provide at least:
 
@@ -247,6 +252,8 @@ The most immediate technical hotspots are now:
   - still a CEF implementation header
 - `src/runner/main.cc`
   - still the mixed core + CEF runner
+- `CMakeLists.txt`
+  - still compiles both CEF shell and headless shell into the same monolithic targets instead of giving headless its own target
 
 ## 11. Documentation Policy
 

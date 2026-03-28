@@ -72,6 +72,10 @@ The priority order is now:
 - add a real `shells/headless-shell`
 - provide minimal usable host implementations for runner/selfcheck/core testing
 - move non-CEF validations to that path first
+- current landing:
+  - `shells/headless-shell/*` now exists
+  - `--headless-shell-selfcheck` now passes
+  - headless is real code, but not yet its own no-CEF target
 
 ### AUTO-DECOUPLE-4
 

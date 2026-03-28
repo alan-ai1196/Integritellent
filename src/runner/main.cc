@@ -42,6 +42,8 @@
 #include "contracts/envelope.h"
 #include "policy/policy_decision.h"
 #include "../../shells/cef-shell/cef_browser_surface.h"
+#include "../../shells/headless-shell/headless_live_browser_host.h"
+#include "../../shells/headless-shell/headless_shell_services.h"
 #include "app/live_browser_manager.h"
 #include "app/workspace_layout.h"
 #include "app/operation_manager.h"
@@ -209,6 +211,7 @@ namespace aw::runner
   X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
   X(capability_registry_selfcheck, L"--capability-registry-selfcheck", "--capability-registry-selfcheck") \
   X(policy_decision_selfcheck, L"--policy-decision-selfcheck", "--policy-decision-selfcheck")    \
+  X(headless_shell_selfcheck, L"--headless-shell-selfcheck", "--headless-shell-selfcheck")       \
   X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
   X(world_state_selfcheck, L"--world-state-selfcheck", "--world-state-selfcheck")                \
   X(world_events_selfcheck, L"--world-events-selfcheck", "--world-events-selfcheck")             \
@@ -16766,6 +16769,189 @@ namespace aw::runner
     }
     return true;
   }
+
+  bool RunHeadlessShellSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    using aw::shells::headless::HeadlessLiveBrowserHost;
+    using aw::shells::headless::HeadlessShellServices;
+
+    auto fail = [&](const std::string &message)
+    {
+      if (error)
+      {
+        *error = message;
+      }
+      return false;
+    };
+
+    HeadlessShellServices services;
+    services.file_picker().next_file = std::filesystem::path("C:/headless/input.txt");
+    services.file_picker().next_folder = std::filesystem::path("C:/headless/workspace");
+    services.file_picker().next_save = std::filesystem::path("C:/headless/out.json");
+
+    std::string io_error;
+    shell_api::FilePickerOptions file_options;
+    file_options.title = "Open File";
+    shell_api::FilePickerOptions folder_options;
+    folder_options.title = "Open Folder";
+    shell_api::FilePickerOptions save_options;
+    save_options.title = "Save File";
+    auto picked_file = services.FilePicker()->PickFile(file_options);
+    auto picked_folder = services.FilePicker()->PickFolder(folder_options);
+    auto picked_save = services.FilePicker()->PickSavePath(save_options);
+    if (!picked_file || !picked_folder || !picked_save)
+    {
+      return fail("headless file picker did not return deterministic paths");
+    }
+    if (!services.ExternalOpen()->OpenUrl("https://example.com/headless", &io_error))
+    {
+      return fail(io_error.empty() ? "headless external open failed" : io_error);
+    }
+    services.WindowHost()->ActivateWindow();
+    services.WindowHost()->RequestClose();
+
+    HeadlessLiveBrowserHost host;
+    LiveBrowserManager live_manager(&host);
+    const shell_api::Rect bounds{0, 0, 800, 600};
+    std::string err;
+    if (!live_manager.Attach("pane-headless", "tab-headless", "env_default", bounds, &err))
+    {
+      return fail(err.empty() ? "headless attach failed" : err);
+    }
+    if (!live_manager.Navigate("pane-headless", "https://example.com/one", &err))
+    {
+      return fail(err.empty() ? "headless navigate one failed" : err);
+    }
+    if (!live_manager.Navigate("pane-headless", "https://example.com/two", &err))
+    {
+      return fail(err.empty() ? "headless navigate two failed" : err);
+    }
+    if (!live_manager.Back("pane-headless", &err))
+    {
+      return fail(err.empty() ? "headless back failed" : err);
+    }
+    if (!live_manager.Forward("pane-headless", &err))
+    {
+      return fail(err.empty() ? "headless forward failed" : err);
+    }
+    if (!live_manager.Reload("pane-headless", &err))
+    {
+      return fail(err.empty() ? "headless reload failed" : err);
+    }
+    if (!live_manager.Stop("pane-headless", &err))
+    {
+      return fail(err.empty() ? "headless stop failed" : err);
+    }
+    live_manager.FocusPane("pane-headless");
+
+    const auto state = live_manager.GetState("pane-headless");
+    if (!state || state->url != "https://example.com/two")
+    {
+      return fail("headless live state mismatch");
+    }
+    auto devtools = live_manager.GetDevTools("pane-headless");
+    if (!devtools)
+    {
+      return fail("headless devtools unavailable");
+    }
+
+    struct DevtoolsResult
+    {
+      bool ok = false;
+      nlohmann::json payload;
+      std::string error;
+      bool called = false;
+    } eval, shot, snapshot, ax;
+
+    devtools->Execute("Runtime.evaluate", nlohmann::json::object(),
+                      [&](bool ok, const nlohmann::json &payload, const std::string &cb_error)
+                      {
+                        eval.ok = ok;
+                        eval.payload = payload;
+                        eval.error = cb_error;
+                        eval.called = true;
+                      });
+    devtools->Execute("Page.captureScreenshot", nlohmann::json::object(),
+                      [&](bool ok, const nlohmann::json &payload, const std::string &cb_error)
+                      {
+                        shot.ok = ok;
+                        shot.payload = payload;
+                        shot.error = cb_error;
+                        shot.called = true;
+                      });
+    devtools->Execute("Page.captureSnapshot", nlohmann::json::object(),
+                      [&](bool ok, const nlohmann::json &payload, const std::string &cb_error)
+                      {
+                        snapshot.ok = ok;
+                        snapshot.payload = payload;
+                        snapshot.error = cb_error;
+                        snapshot.called = true;
+                      });
+    devtools->Execute("Accessibility.getFullAXTree", nlohmann::json::object(),
+                      [&](bool ok, const nlohmann::json &payload, const std::string &cb_error)
+                      {
+                        ax.ok = ok;
+                        ax.payload = payload;
+                        ax.error = cb_error;
+                        ax.called = true;
+                      });
+
+    if (!eval.called || !eval.ok || !shot.called || !shot.ok || !snapshot.called ||
+        !snapshot.ok || !ax.called || !ax.ok)
+    {
+      return fail("headless devtools responses incomplete");
+    }
+
+    if (shot.payload.value("data", std::string()).empty())
+    {
+      return fail("headless screenshot payload missing");
+    }
+    if (snapshot.payload.value("data", std::string()).empty())
+    {
+      return fail("headless snapshot payload missing");
+    }
+    if (!ax.payload.contains("nodes"))
+    {
+      return fail("headless accessibility payload missing nodes");
+    }
+
+    std::string detach_error;
+    if (!live_manager.Detach("pane-headless", &detach_error))
+    {
+      return fail(detach_error.empty() ? "headless detach failed" : detach_error);
+    }
+
+    std::vector<std::string> lines;
+    lines.push_back("headless_shell_selfcheck=PASS");
+    lines.push_back("picked_file=" + picked_file->string());
+    lines.push_back("picked_folder=" + picked_folder->string());
+    lines.push_back("picked_save=" + picked_save->string());
+    lines.push_back("opened_urls=" + std::to_string(services.external_open().opened_urls.size()));
+    lines.push_back("focused_pane=" + host.focused_pane_id());
+    lines.push_back("live_url=" + state->url);
+    lines.push_back("screenshot_payload=" + shot.payload.value("data", std::string()));
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      aw::util::EnsureDir(*out_dir);
+      WriteFileToString(*out_dir / "headless_shell_selfcheck.txt", report_text, &write_err);
+    }
+    return true;
+  }
 }
 
 int wmain(int argc, wchar_t *argv[])
@@ -17464,6 +17650,31 @@ int wmain(int argc, wchar_t *argv[])
       printf("%s\n", report.c_str());
     }
     printf("POLICY DECISION SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.headless_shell_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunHeadlessShellSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("HEADLESS SHELL SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("HEADLESS SHELL SELFCHECK OK\n");
     return 0;
   }
   if (args.single_instance_selfcheck)
