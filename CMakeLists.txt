@@ -113,6 +113,9 @@ find_package(fmt CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
+find_package(unofficial-sodium CONFIG REQUIRED)
+
+set(AW_SODIUM_TARGET unofficial-sodium::sodium)
 
 function(aw_apply_common_includes target)
   target_include_directories(${target}
@@ -190,7 +193,7 @@ target_link_libraries(integri_runtime PUBLIC integri_contracts nlohmann_json::nl
 
 add_library(integri_util STATIC ${INTEGRI_UTIL_SOURCES})
 aw_apply_common_includes(integri_util)
-target_link_libraries(integri_util PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog fmt::fmt bcrypt)
+target_link_libraries(integri_util PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog fmt::fmt ${AW_SODIUM_TARGET})
 
 add_library(integri_storage STATIC ${INTEGRI_STORAGE_SOURCES})
 aw_apply_common_includes(integri_storage)
@@ -289,7 +292,7 @@ if (AW_BUILD_HEADLESS_SHELL)
     fmt::fmt
     nlohmann_json::nlohmann_json
     unofficial::sqlite3::sqlite3
-    bcrypt
+    ${AW_SODIUM_TARGET}
   )
 endif()
 
@@ -438,7 +441,7 @@ target_link_libraries(integri_cef_shared
     spdlog::spdlog
     fmt::fmt
     unofficial::sqlite3::sqlite3
-    bcrypt
+    ${AW_SODIUM_TARGET}
 )
 
 set(INTEGRI_CEF_APP_SOURCES
@@ -537,7 +540,7 @@ target_link_libraries(Integritellent PRIVATE
   fmt::fmt
   nlohmann_json::nlohmann_json
   unofficial::sqlite3::sqlite3
-  bcrypt
+  ${AW_SODIUM_TARGET}
   Comdlg32
   Shell32
 )
@@ -553,7 +556,7 @@ target_link_libraries(IntegritellentRunner PRIVATE
   fmt::fmt
   nlohmann_json::nlohmann_json
   unofficial::sqlite3::sqlite3
-  bcrypt
+  ${AW_SODIUM_TARGET}
 )
 
 # =========================

@@ -2,10 +2,8 @@
 
 #include <array>
 #include <string>
-#include <vector>
 
-#include <windows.h>
-#include <bcrypt.h>
+#include <sodium.h>
 
 namespace aw::util {
 
@@ -36,6 +34,13 @@ std::string StableHashHex(std::string_view s) {
 
 namespace {
 
+bool EnsureSodiumReady() {
+  static const bool ready = []() {
+    return sodium_init() >= 0;
+  }();
+  return ready;
+}
+
 std::string BytesToHex(const uint8_t* data, size_t len) {
   static constexpr char kHex[] = "0123456789abcdef";
   std::string out;
@@ -50,58 +55,18 @@ std::string BytesToHex(const uint8_t* data, size_t len) {
 }  // namespace
 
 std::string Sha256Hex(std::string_view s) {
-  BCRYPT_ALG_HANDLE alg = nullptr;
-  BCRYPT_HASH_HANDLE hash = nullptr;
-  DWORD hash_len = 0;
-  DWORD obj_len = 0;
-  DWORD data_len = 0;
-  NTSTATUS status = BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0);
-  if (status != 0) {
+  if (!EnsureSodiumReady()) {
     return std::string();
   }
 
-  status = BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH,
-                             reinterpret_cast<PUCHAR>(&obj_len),
-                             sizeof(obj_len), &data_len, 0);
-  if (status != 0) {
-    BCryptCloseAlgorithmProvider(alg, 0);
-    return std::string();
-  }
-  status = BCryptGetProperty(alg, BCRYPT_HASH_LENGTH,
-                             reinterpret_cast<PUCHAR>(&hash_len),
-                             sizeof(hash_len), &data_len, 0);
-  if (status != 0) {
-    BCryptCloseAlgorithmProvider(alg, 0);
-    return std::string();
-  }
-
-  std::vector<uint8_t> hash_object(obj_len);
-  status = BCryptCreateHash(alg, &hash, hash_object.data(),
-                            static_cast<ULONG>(hash_object.size()),
-                            nullptr, 0, 0);
-  if (status != 0) {
-    BCryptCloseAlgorithmProvider(alg, 0);
-    return std::string();
-  }
-
-  status = BCryptHashData(hash,
-                          reinterpret_cast<PUCHAR>(const_cast<char*>(s.data())),
-                          static_cast<ULONG>(s.size()), 0);
-  if (status != 0) {
-    BCryptDestroyHash(hash);
-    BCryptCloseAlgorithmProvider(alg, 0);
-    return std::string();
-  }
-
-  std::vector<uint8_t> hash_bytes(hash_len);
-  status = BCryptFinishHash(hash, hash_bytes.data(),
-                            static_cast<ULONG>(hash_bytes.size()), 0);
-  BCryptDestroyHash(hash);
-  BCryptCloseAlgorithmProvider(alg, 0);
+  std::array<unsigned char, crypto_hash_sha256_BYTES> hash_bytes{};
+  const int status = crypto_hash_sha256(
+      hash_bytes.data(),
+      reinterpret_cast<const unsigned char*>(s.data()),
+      static_cast<unsigned long long>(s.size()));
   if (status != 0) {
     return std::string();
   }
-
   return BytesToHex(hash_bytes.data(), hash_bytes.size());
 }
 

@@ -11,8 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#include <windows.h>
-#include <bcrypt.h>
+#include <sodium.h>
 
 #include "nlohmann/json.hpp"
 #include "sqlite3.h"
@@ -23,6 +22,13 @@ namespace aw::store
 {
   namespace
   {
+
+    bool EnsureSodiumReady()
+    {
+      static const bool ready = []()
+      { return sodium_init() >= 0; }();
+      return ready;
+    }
 
     constexpr size_t kMaxValueJsonBytes = 64 * 1024;
     std::atomic<uint64_t> g_savepoint_id{1};
@@ -346,15 +352,13 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
     std::string NewUuidV4()
     {
       unsigned char bytes[16] = {};
-      const NTSTATUS status =
-          BCryptGenRandom(nullptr, bytes, static_cast<ULONG>(sizeof(bytes)),
-                          BCRYPT_USE_SYSTEM_PREFERRED_RNG);
-      if (status != 0)
+      if (!EnsureSodiumReady())
       {
         static std::atomic<uint64_t> counter{1};
         return "uuid_" + std::to_string(NowUnixMs()) + "_" +
                std::to_string(counter.fetch_add(1));
       }
+      randombytes_buf(bytes, sizeof(bytes));
       bytes[6] = static_cast<unsigned char>((bytes[6] & 0x0F) | 0x40);
       bytes[8] = static_cast<unsigned char>((bytes[8] & 0x3F) | 0x80);
       return BytesToUuid(bytes);
