@@ -10,10 +10,10 @@
 #include <string>
 #include <vector>
 
-#include "include/cef_file_util.h"
 #include "nlohmann/json.hpp"
 #include "sqlite3.h"
 #include "store/store_db.h"
+#include "util/archive_zip.h"
 #include "util/build_info.h"
 #include "util/fs.h"
 #include "util/json_canon.h"
@@ -677,8 +677,7 @@ SupportBundleResult ExportSupportBundle(const SupportBundleParams& params) {
     const auto zip_path = bundle_dir / "integritellent-support.zip";
     const auto zip_temp = bundle_dir / "integritellent-support.tmp.zip";
     std::filesystem::remove(zip_temp, rm_ec);
-    if (!CefZipDirectory(staging_dir.wstring(), zip_temp.wstring(), false)) {
-      result.error = "failed to create support bundle zip";
+    if (!aw::util::CreateZipArchiveFromDirectory(staging_dir, zip_temp, &result.error)) {
       return result;
     }
     std::error_code mv_ec;

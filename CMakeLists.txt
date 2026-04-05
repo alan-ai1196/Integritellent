@@ -121,6 +121,7 @@ find_package(spdlog CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(unofficial-sqlite3 CONFIG REQUIRED)
 find_package(unofficial-sodium CONFIG REQUIRED)
+find_package(LibArchive REQUIRED)
 
 set(AW_SODIUM_TARGET unofficial-sodium::sodium)
 
@@ -150,6 +151,8 @@ file(GLOB INTEGRI_RUNTIME_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/engine/runtime/*.h"
 )
 file(GLOB INTEGRI_UTIL_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/engine/util/*.cc"
+  "${AW_ROOT_DIR}/engine/util/*.h"
   "${AW_ROOT_DIR}/src/util/*.cc"
   "${AW_ROOT_DIR}/src/util/*.h"
 )
@@ -206,7 +209,7 @@ target_link_libraries(integri_runtime PUBLIC integri_contracts nlohmann_json::nl
 
 add_library(integri_util STATIC ${INTEGRI_UTIL_SOURCES})
 aw_apply_common_includes(integri_util)
-target_link_libraries(integri_util PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog fmt::fmt ${AW_SODIUM_TARGET})
+target_link_libraries(integri_util PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog fmt::fmt ${AW_SODIUM_TARGET} LibArchive::LibArchive)
 
 add_library(integri_storage STATIC ${INTEGRI_STORAGE_SOURCES})
 aw_apply_common_includes(integri_storage)

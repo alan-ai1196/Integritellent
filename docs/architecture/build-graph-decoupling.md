@@ -60,6 +60,7 @@ Additional portability wins already landed on the same line:
 - hashing/crypto-sensitive utility paths now use `libsodium` instead of Windows-only `bcrypt`
 - storage-governance deletion now uses cross-platform permanent delete semantics rather than Win32 recycle-bin APIs
 - `src/util/build_info.cc` now reads the CEF version from generated build metadata instead of including `cef_version.h` directly from a shared util path
+- `engine/util/archive_zip.*` now provides the cross-platform ZIP/archive helper used by shell-owned share/support flows, replacing direct CEF zip reader/writer calls
 - `src/app/ipc_response.*` now carries the core `IpcResponse`/`OkResponse`/`ErrorResponse` contract so pure query/command services no longer need to include CEF callback glue just to express a response type
 - `integri_app_support` now owns part of the pure query/command support layer (`event_stream_query`, `agent_state_query`, `ui_settings_query`, `storage_governance_query`, `storage_gc_command`) instead of leaving those sources inside `integri_cef_shared`
 - `src/app/world_state_service.*` now owns the `world.state.query` / `world.action.apply` implementation that used to live inline inside `ipc_router.cc`

@@ -11,14 +11,12 @@
 #include <utility>
 #include <vector>
 
-#include "include/cef_file_util.h"
-#include "include/cef_stream.h"
-#include "include/cef_zip_reader.h"
 #include "integrations/workspace_snapshot.h"
 #include "nlohmann/json.hpp"
 #include "store/store_api.h"
 #include "store/store_db.h"
 #include "util/app_paths.h"
+#include "util/archive_zip.h"
 #include "util/build_info.h"
 #include "util/fs.h"
 #include "util/hash.h"
@@ -120,110 +118,6 @@ namespace aw::integrations
         return "template";
       }
       return out;
-    }
-
-    bool IsSafeZipEntry(const std::filesystem::path &rel_path)
-    {
-      if (rel_path.is_absolute())
-        return false;
-      for (const auto &part : rel_path)
-      {
-        if (part == "..")
-        {
-          return false;
-        }
-      }
-      return true;
-    }
-
-    bool ExtractZip(const std::filesystem::path &zip_path,
-                    const std::filesystem::path &out_dir,
-                    std::string *error)
-    {
-      CefRefPtr<CefStreamReader> stream =
-          CefStreamReader::CreateForFile(zip_path.wstring());
-      if (!stream)
-      {
-        if (error)
-          *error = "failed to open zip stream";
-        return false;
-      }
-      CefRefPtr<CefZipReader> reader = CefZipReader::Create(stream);
-      if (!reader)
-      {
-        if (error)
-          *error = "failed to open zip";
-        return false;
-      }
-      bool has_file = reader->MoveToFirstFile();
-      if (!has_file)
-      {
-        return true;
-      }
-      do
-      {
-        const std::string name = reader->GetFileName();
-        if (name.empty())
-        {
-          continue;
-        }
-        std::filesystem::path rel = std::filesystem::path(name);
-        if (!IsSafeZipEntry(rel))
-        {
-          if (error)
-            *error = "zip entry path is unsafe";
-          return false;
-        }
-        const bool is_dir =
-            (!name.empty() && (name.back() == '/' || name.back() == '\\'));
-        const auto target = out_dir / rel;
-        if (is_dir)
-        {
-          try
-          {
-            aw::util::EnsureDir(target);
-          }
-          catch (const std::exception &e)
-          {
-            if (error)
-              *error = e.what();
-            return false;
-          }
-          continue;
-        }
-        try
-        {
-          aw::util::EnsureDir(target.parent_path());
-        }
-        catch (const std::exception &e)
-        {
-          if (error)
-            *error = e.what();
-          return false;
-        }
-        if (!reader->OpenFile(CefString()))
-        {
-          if (error)
-            *error = "zip entry open failed";
-          return false;
-        }
-        std::ofstream out(target, std::ios::out | std::ios::binary | std::ios::trunc);
-        if (!out.is_open())
-        {
-          reader->CloseFile();
-          if (error)
-            *error = "failed to write: " + target.string();
-          return false;
-        }
-        char buffer[8192];
-        int bytes = 0;
-        while ((bytes = reader->ReadFile(buffer, sizeof(buffer))) > 0)
-        {
-          out.write(buffer, bytes);
-        }
-        reader->CloseFile();
-      } while (reader->MoveToNextFile());
-      return true;
     }
 
     std::optional<json> ParseJsonMaybe(const std::optional<std::string> &value)
@@ -1261,9 +1155,8 @@ namespace aw::integrations
         return result;
       }
 
-      if (!CefZipDirectory(staging_dir.wstring(), zip_path.wstring(), false))
+      if (!util::CreateZipArchiveFromDirectory(staging_dir, zip_path, &result.error))
       {
-        result.error = "failed to zip template";
         return result;
       }
 
@@ -1297,7 +1190,7 @@ namespace aw::integrations
       const auto appdata_dir = ResolveAppDataDir(params.appdata_dir);
       const auto temp_dir = appdata_dir / "imports" / ("tmp_" + NowIsoUtcForPath());
       util::EnsureDir(temp_dir);
-      if (!ExtractZip(params.zip_path, temp_dir, &result.error))
+      if (!util::ExtractZipArchive(params.zip_path, temp_dir, &result.error))
       {
         return result;
       }

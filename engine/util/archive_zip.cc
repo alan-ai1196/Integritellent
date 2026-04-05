@@ -1,0 +1,352 @@
+#include "util/archive_zip.h"
+
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include <archive.h>
+#include <archive_entry.h>
+
+#include "util/fs.h"
+
+namespace aw::util
+{
+  namespace
+  {
+    FILE *OpenFileRead(const std::filesystem::path &path)
+    {
+    #if defined(_WIN32)
+      return _wfopen(path.c_str(), L"rb");
+    #else
+      return fopen(path.c_str(), "rb");
+    #endif
+    }
+
+    FILE *OpenFileWrite(const std::filesystem::path &path)
+    {
+    #if defined(_WIN32)
+      return _wfopen(path.c_str(), L"wb");
+    #else
+      return fopen(path.c_str(), "wb");
+    #endif
+    }
+
+    bool IsSafeArchiveEntry(const std::filesystem::path &rel_path)
+    {
+      if (rel_path.empty() || rel_path.is_absolute())
+      {
+        return false;
+      }
+      for (const auto &part : rel_path)
+      {
+        if (part == "..")
+        {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    std::string PathToArchiveString(const std::filesystem::path &path)
+    {
+      return path.generic_u8string().empty()
+                 ? std::string()
+                 : std::string(path.generic_u8string().begin(), path.generic_u8string().end());
+    }
+
+    bool CopyArchiveData(struct archive *reader,
+                         struct archive *writer,
+                         std::string *error)
+    {
+      const void *buff = nullptr;
+      size_t size = 0;
+      la_int64_t offset = 0;
+      while (true)
+      {
+        const auto read_status = archive_read_data_block(reader, &buff, &size, &offset);
+        if (read_status == ARCHIVE_EOF)
+        {
+          return true;
+        }
+        if (read_status != ARCHIVE_OK)
+        {
+          if (error)
+          {
+            *error = archive_error_string(reader);
+          }
+          return false;
+        }
+        const auto write_status = archive_write_data_block(writer, buff, size, offset);
+        if (write_status != ARCHIVE_OK)
+        {
+          if (error)
+          {
+            *error = archive_error_string(writer);
+          }
+          return false;
+        }
+      }
+    }
+  } // namespace
+
+  bool ExtractZipArchive(const std::filesystem::path &zip_path,
+                         const std::filesystem::path &out_dir,
+                         std::string *error)
+  {
+    FILE *file = OpenFileRead(zip_path);
+    if (!file)
+    {
+      if (error)
+      {
+        *error = "failed to open zip file";
+      }
+      return false;
+    }
+
+    archive *reader = archive_read_new();
+    archive_read_support_filter_all(reader);
+    archive_read_support_format_zip(reader);
+    if (archive_read_open_FILE(reader, file) != ARCHIVE_OK)
+    {
+      if (error)
+      {
+        *error = archive_error_string(reader);
+      }
+      archive_read_free(reader);
+      fclose(file);
+      return false;
+    }
+
+    bool ok = true;
+    archive_entry *entry = nullptr;
+    while (archive_read_next_header(reader, &entry) == ARCHIVE_OK)
+    {
+      const char *name = archive_entry_pathname(entry);
+      if (!name || *name == '\0')
+      {
+        archive_read_data_skip(reader);
+        continue;
+      }
+
+      const auto rel = Utf8ToPath(name);
+      if (!IsSafeArchiveEntry(rel))
+      {
+        if (error)
+        {
+          *error = "zip entry path is unsafe";
+        }
+        ok = false;
+        break;
+      }
+
+      const auto target = out_dir / rel;
+      const auto type = archive_entry_filetype(entry);
+      if (type == AE_IFDIR)
+      {
+        try
+        {
+          EnsureDir(target);
+        }
+        catch (const std::exception &e)
+        {
+          if (error)
+          {
+            *error = e.what();
+          }
+          ok = false;
+          break;
+        }
+        continue;
+      }
+
+      try
+      {
+        EnsureDir(target.parent_path());
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+        {
+          *error = e.what();
+        }
+        ok = false;
+        break;
+      }
+
+      std::ofstream out(target, std::ios::binary | std::ios::trunc);
+      if (!out.is_open())
+      {
+        if (error)
+        {
+          *error = "failed to write: " + target.string();
+        }
+        ok = false;
+        break;
+      }
+
+      char buffer[8192];
+      la_ssize_t bytes = 0;
+      while ((bytes = archive_read_data(reader, buffer, sizeof(buffer))) > 0)
+      {
+        out.write(buffer, static_cast<std::streamsize>(bytes));
+        if (!out.good())
+        {
+          if (error)
+          {
+            *error = "failed to write: " + target.string();
+          }
+          ok = false;
+          break;
+        }
+      }
+      if (!ok)
+      {
+        break;
+      }
+      if (bytes < 0)
+      {
+        if (error)
+        {
+          *error = archive_error_string(reader);
+        }
+        ok = false;
+        break;
+      }
+    }
+
+    archive_read_free(reader);
+    fclose(file);
+    return ok;
+  }
+
+  bool CreateZipArchiveFromDirectory(const std::filesystem::path &source_dir,
+                                     const std::filesystem::path &zip_path,
+                                     std::string *error)
+  {
+    std::error_code ec;
+    std::filesystem::remove(zip_path, ec);
+    FILE *file = OpenFileWrite(zip_path);
+    if (!file)
+    {
+      if (error)
+      {
+        *error = "failed to open zip output";
+      }
+      return false;
+    }
+
+    archive *writer = archive_write_new();
+    archive_write_set_format_zip(writer);
+    if (archive_write_open_FILE(writer, file) != ARCHIVE_OK)
+    {
+      if (error)
+      {
+        *error = archive_error_string(writer);
+      }
+      archive_write_free(writer);
+      fclose(file);
+      return false;
+    }
+
+    bool ok = true;
+    for (auto it = std::filesystem::recursive_directory_iterator(source_dir, ec);
+         it != std::filesystem::recursive_directory_iterator();
+         it.increment(ec))
+    {
+      if (ec)
+      {
+        if (error)
+        {
+          *error = ec.message();
+        }
+        ok = false;
+        break;
+      }
+
+      const auto &entry = *it;
+      if (!entry.is_regular_file(ec))
+      {
+        continue;
+      }
+
+      const auto rel = entry.path().lexically_relative(source_dir);
+      if (!IsSafeArchiveEntry(rel))
+      {
+        if (error)
+        {
+          *error = "zip entry path is unsafe";
+        }
+        ok = false;
+        break;
+      }
+
+      auto *archive_entry_ptr = archive_entry_new();
+      const auto rel_string = PathToArchiveString(rel);
+      archive_entry_set_pathname(archive_entry_ptr, rel_string.c_str());
+      archive_entry_set_size(archive_entry_ptr, static_cast<la_int64_t>(entry.file_size(ec)));
+      archive_entry_set_filetype(archive_entry_ptr, AE_IFREG);
+      archive_entry_set_perm(archive_entry_ptr, 0644);
+
+      if (archive_write_header(writer, archive_entry_ptr) != ARCHIVE_OK)
+      {
+        if (error)
+        {
+          *error = archive_error_string(writer);
+        }
+        archive_entry_free(archive_entry_ptr);
+        ok = false;
+        break;
+      }
+
+      std::ifstream in(entry.path(), std::ios::binary);
+      if (!in.is_open())
+      {
+        if (error)
+        {
+          *error = "failed to read: " + entry.path().string();
+        }
+        archive_entry_free(archive_entry_ptr);
+        ok = false;
+        break;
+      }
+
+      std::vector<char> buffer(8192);
+      while (in.good())
+      {
+        in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto read_bytes = in.gcount();
+        if (read_bytes <= 0)
+        {
+          break;
+        }
+        if (archive_write_data(writer, buffer.data(), static_cast<size_t>(read_bytes)) < 0)
+        {
+          if (error)
+          {
+            *error = archive_error_string(writer);
+          }
+          ok = false;
+          break;
+        }
+      }
+
+      archive_entry_free(archive_entry_ptr);
+      if (!ok)
+      {
+        break;
+      }
+    }
+
+    archive_write_close(writer);
+    archive_write_free(writer);
+    fclose(file);
+    if (!ok)
+    {
+      std::filesystem::remove(zip_path, ec);
+    }
+    return ok;
+  }
+
+} // namespace aw::util
