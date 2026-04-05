@@ -1,4 +1,4 @@
-#include "app/cef/ipc_capability_handler.h"
+#include "cef-shell/ipc_capability_handler.h"
 
 #include "app/cef/agent_action_command.h"
 #include "cef-shell/agent_action_invoke_capability.h"

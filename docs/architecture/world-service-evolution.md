@@ -198,7 +198,7 @@ The right question is “which shared concerns already have stable enough contra
 The main blockers to credible service evolution are now narrower than before:
 
 - remaining Workbench orchestration concentration in `apps/ui/src/App.tsx`
-- remaining dispatch glue in `src/app/cef/ipc_capability_handler.cc`
+- remaining dispatch glue in `shells/cef-shell/ipc_capability_handler.cc`
 - remaining shell-projection handlers that still need structural cleanup
 - mixed-language or outdated docs that still describe earlier shell-owned behavior as if it were current truth
 

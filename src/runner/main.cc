@@ -33,7 +33,7 @@
 #include "app/event_stream_query.h"
 #include "app/cef/agent_replay_command.h"
 #include "app/capability_registry_query.h"
-#include "app/cef/ipc_capability_handler.h"
+#include "cef-shell/ipc_capability_handler.h"
 #include "app/cef/message_names.h"
 #include "app/plugin_registry_query.h"
 #include "app/cef/scheme_handler.h"

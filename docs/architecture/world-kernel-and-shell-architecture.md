@@ -286,7 +286,7 @@ The main shell-side debt is now concentrated in a few places rather than spread 
 
 - `apps/ui/src/App.tsx`
   - remaining Workbench orchestration cluster
-- `src/app/cef/ipc_capability_handler.cc`
+- `shells/cef-shell/ipc_capability_handler.cc`
   - remaining dispatch glue and registration shell for extracted services
 - `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/package.ps1`, `.github/workflows/e2e.yml`
   - optional shell lane cleanup and packaging/release wiring still concentrate CEF-specific ownership

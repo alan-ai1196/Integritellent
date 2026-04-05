@@ -409,8 +409,8 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/sync_capability_query_invoke.h
   src/app/cef/sync_capability_queries.cc
   src/app/cef/sync_capability_queries.h
-  src/app/cef/ipc_capability_handler.cc
-  src/app/cef/ipc_capability_handler.h
+  shells/cef-shell/ipc_capability_handler.cc
+  shells/cef-shell/ipc_capability_handler.h
   shells/cef-shell/ipc_handler_support.cc
   shells/cef-shell/ipc_handler_support.h
   src/app/workspace_layout.cc
