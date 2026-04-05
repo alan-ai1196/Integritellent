@@ -200,7 +200,7 @@ The main blockers to credible service evolution are now narrower than before:
 
 - remaining Workbench orchestration concentration in `apps/ui/src/App.tsx`
 - remaining dispatch glue in `shells/cef-shell/ipc_capability_handler.cc`
-- remaining browser-shell orchestration split across `shells/cef-shell/*`, `src/app/win/*`, and `src/bridge/devtools_client.*`
+- remaining browser-shell orchestration split across `shells/cef-shell/*` and `src/app/win/*`
 - mixed-language or outdated docs that still describe earlier shell-owned behavior as if it were current truth
 
 These are concrete, bounded refactor targets.

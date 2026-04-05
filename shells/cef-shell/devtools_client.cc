@@ -1,4 +1,4 @@
-#include "bridge/devtools_client.h"
+#include "cef-shell/devtools_client.h"
 
 #include "include/cef_parser.h"
 #include "../../shells/cef-shell/cef_json.h"

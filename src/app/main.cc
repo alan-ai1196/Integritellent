@@ -9,7 +9,7 @@
 
 #include "cef-shell/client_app.h"
 #include "cef-shell/scheme_handler.h"
-#include "app/win/main_window.h"
+#include "cef-shell/win/main_window.h"
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
 #include "include/cef_sandbox_win.h"

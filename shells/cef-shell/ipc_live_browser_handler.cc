@@ -14,7 +14,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "app/win/main_window.h"
+#include "cef-shell/win/main_window.h"
 #include "audit/action_log.h"
 #include "bridge/snapshot.h"
 #include "contracts/envelope.h"

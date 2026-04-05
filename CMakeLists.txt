@@ -375,10 +375,11 @@ add_library(integri_cef_adapters STATIC
   shells/cef-shell/cef_browser_surface.h
   shells/cef-shell/cef_json.cc
   shells/cef-shell/cef_json.h
-  src/bridge/devtools_client.cc
-  src/bridge/devtools_client.h
+  shells/cef-shell/devtools_client.cc
+  shells/cef-shell/devtools_client.h
 )
 aw_apply_common_includes(integri_cef_adapters)
+target_include_directories(integri_cef_adapters PRIVATE "${AW_ROOT_DIR}/shells")
 target_include_directories(integri_cef_adapters SYSTEM PRIVATE "${AW_CEF_ROOT}")
 target_compile_definitions(integri_cef_adapters PRIVATE
   UNICODE
@@ -469,9 +470,9 @@ set(INTEGRI_CEF_APP_SOURCES
   src/app/main.cc
   src/app/offline_cache_manager.cc
   src/app/offline_cache_manager.h
-  src/app/win/main_window.cc
-  src/app/win/main_window.h
-  src/app/win/layout.cc
+  shells/cef-shell/win/main_window.cc
+  shells/cef-shell/win/main_window.h
+  shells/cef-shell/win/layout.cc
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
   shells/cef-shell/client_app.cc

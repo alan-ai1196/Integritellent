@@ -66,6 +66,9 @@ Recent portability wins on the same lane:
 - `shells/cef-shell/ipc_env_handler.*`, `shells/cef-shell/ipc_infrastructure_handler.*`, and `shells/cef-shell/ipc_share_template_handler.*` now also own their CEF callback shells
 - `shells/cef-shell/ipc_snapshot_handler.*`, `shells/cef-shell/ipc_workspace_handler.*`, and `shells/cef-shell/ipc_live_browser_handler.*` now also own their CEF callback shells
 - `shells/cef-shell/ipc_settings_plugin_storage_handler.*` now also owns the settings/plugin-storage callback shell
+- `shells/cef-shell/client_app.*`, `shells/cef-shell/client_handler.*`, `shells/cef-shell/ipc_router.*`, `shells/cef-shell/scheme_handler.*`, `shells/cef-shell/message_names.h`, and `shells/cef-shell/native_bridge_injection.h` now also own the remaining browser shell skeleton that used to live under `src/app/cef/*`
+- `shells/cef-shell/devtools_client.*` now also owns the DevTools protocol implementation
+- `shells/cef-shell/win/main_window.*` now also owns the Win32+CEF host shell
 
 The official shell-on lane is now explicit:
 
@@ -106,8 +109,7 @@ Migrated selfchecks on that lane:
 | Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
 | Optional CEF lane still owns a large shell-specific source aggregation | `CMakeLists.txt` | The default path is fixed, and the optional CEF lane now links shared libs via `integri_cef_shared`, but it still needs cleaner shell-only boundaries | Continue decomposing optional CEF targets around the new core libs |
-| Remaining browser shell skeleton still spans shell and Win32 host layers | `shells/cef-shell/*`, `src/app/win/*` | Callback handler ownership is now correct, but browser orchestration still spans the shell-specific router/client/scheme layer and the Win32 host shell | Keep shrinking the browser shell around explicit shell-only orchestration seams |
-| `DevToolsClient` still exists as a CEF implementation header | `src/bridge/devtools_client.h` | It no longer leaks through shared seams, but it is still not in the final shell-owned location | Continue consolidating CEF implementation headers under shell-only ownership |
+| Remaining browser shell skeleton still spans shell entrypoints and host orchestration | `shells/cef-shell/*` | Callback handler ownership, DevTools protocol plumbing, and the Win32 host are now all in shell-owned paths, but browser orchestration is still concentrated there | Keep shrinking the browser shell around explicit shell-only orchestration seams |
 
 ### Remaining Link-Time Coupling
 
@@ -147,12 +149,12 @@ It is workflow and target-graph cleanup.
 
 | Area | Current conflict files | Mandatory code move |
 | --- | --- | --- |
-| Optional CEF lane cleanup | `CMakeLists.txt`, `shells/cef-shell/*`, `src/app/win/*`, `src/bridge/devtools_client.*` | Continue reducing the CEF lane to shell-specific support over the new core libs |
+| Optional CEF lane cleanup | `CMakeLists.txt`, `shells/cef-shell/*`, `src/app/win/*` | Continue reducing the CEF lane to shell-specific support over the new core libs |
 | Optional CEF workflow cleanup | `.github/workflows/e2e.yml` | Keep core/headless as the default lane and reduce the CEF workflow to shell-only validation |
 | Script/workflow target assumptions | scripts/workflows | Teach remaining scripts to distinguish core runner vs optional CEF targets |
 
 ## Immediate Next Code Moves
 
-1. Keep shrinking the remaining browser shell around `shells/cef-shell/*`, `src/app/win/*`, and `src/bridge/devtools_client.*`.
+1. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and `src/app/win/*`.
 2. Add more no-CEF selfchecks to `IntegritellentRunnerCore`, with `share` / `snapshot` now ahead of `world-state` and `world-events`.
 3. Update remaining packaging or release flows to understand the new target graph.

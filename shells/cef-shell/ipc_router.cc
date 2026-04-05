@@ -29,7 +29,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "app/win/main_window.h"
+#include "cef-shell/win/main_window.h"
 #include "app/workspace_layout.h"
 #include "audit/action_log.h"
 #include "bridge/snapshot.h"

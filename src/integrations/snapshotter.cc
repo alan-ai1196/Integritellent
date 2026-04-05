@@ -5,7 +5,7 @@
 #include <functional>
 #include <utility>
 
-#include "app/win/main_window.h"
+#include "cef-shell/win/main_window.h"
 #include "app/workspace_layout.h"
 #include "include/cef_task.h"
 #include "integrations/workspace_snapshot.h"

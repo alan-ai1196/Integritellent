@@ -29,9 +29,9 @@
 #include <vector>
 
 #include "cef-shell/native_bridge_injection.h"
-#include "app/cef/agent_audit_config_command.h"
+#include "app/agent_audit_config_command.h"
 #include "app/event_stream_query.h"
-#include "app/cef/agent_replay_command.h"
+#include "app/agent_replay_command.h"
 #include "app/capability_registry_query.h"
 #include "cef-shell/ipc_capability_handler.h"
 #include "cef-shell/message_names.h"
@@ -46,7 +46,7 @@
 #include "app/workspace_layout.h"
 #include "app/operation_manager.h"
 #include "audit/action_log.h"
-#include "bridge/devtools_client.h"
+#include "cef-shell/devtools_client.h"
 #include "bridge/snapshot.h"
 #include "bridge/risk_policy.h"
 #include "integrations/log_indexer.h"

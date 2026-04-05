@@ -5,7 +5,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "app/win/main_window.h"
+#include "cef-shell/win/main_window.h"
 #include "audit/action_log.h"
 #include "contracts/envelope.h"
 #include "integrations/log_indexer.h"

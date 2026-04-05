@@ -78,6 +78,9 @@ Additional portability wins already landed on the same line:
 - `shells/cef-shell/ipc_snapshot_handler.*`, `shells/cef-shell/ipc_workspace_handler.*`, and `shells/cef-shell/ipc_live_browser_handler.*` now also own their CEF callback entrypoints instead of advertising `src/app/cef/*` ownership
 - `shells/cef-shell/ipc_settings_plugin_storage_handler.*` now also owns the CEF callback entrypoint for settings/plugin-storage shell operations
 - `shells/cef-shell/ipc_capability_handler.*` now owns the CEF capability entrypoint itself
+- `shells/cef-shell/client_app.*`, `shells/cef-shell/client_handler.*`, `shells/cef-shell/ipc_router.*`, `shells/cef-shell/scheme_handler.*`, `shells/cef-shell/message_names.h`, and `shells/cef-shell/native_bridge_injection.h` now also own the remaining browser shell skeleton that used to live under `src/app/cef/*`
+- `shells/cef-shell/devtools_client.*` now owns the CEF-only DevTools protocol client instead of leaving that implementation under `src/bridge/*`
+- `shells/cef-shell/win/main_window.*` now owns the Win32+CEF host shell instead of leaving that implementation under `src/app/win/*`
 
 The build graph now has an initial split:
 
@@ -219,7 +222,7 @@ Current repository status against this rule:
 
 - `shells/cef-shell/*` is now real and no longer only a placeholder
 - `shells/swift-shell/*` now exists as an Apple-native shell placeholder
-- `src/bridge/devtools_client.h` is still a CEF implementation header and should continue moving toward shell-only ownership
+- `shells/cef-shell/devtools_client.h` now owns the CEF-only DevTools protocol client instead of leaving that implementation under `src/bridge/*`
 - `src/app/win/main_window.h` still mixes Win32/CEF host responsibilities inside `src/app`
 
 ## 5. Required Target Model
@@ -338,10 +341,10 @@ The most immediate technical hotspots are now:
   - still the browser/renderer process shell entrypoint
 - `shells/cef-shell/scheme_handler.h`
   - still the CEF resource/scheme shell implementation
-- `src/app/win/main_window.h`
-  - still a shell-specific host header in the old location
-- `src/bridge/devtools_client.h`
-  - still a CEF implementation header
+- `shells/cef-shell/win/main_window.h`
+  - still the Win32 host shell implementation
+- `shells/cef-shell/devtools_client.h`
+  - still a shell-owned DevTools implementation detail, but no longer in a shared bridge path
 - `src/runner/main.cc`
   - still the mixed core + CEF runner
 - `.github/workflows/core-headless.yml`
