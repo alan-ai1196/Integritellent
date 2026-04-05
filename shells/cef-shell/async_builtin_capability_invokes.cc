@@ -1,7 +1,7 @@
 #include "cef-shell/async_builtin_capability_invokes.h"
 
-#include "app/cef/agent_audit_config_command.h"
-#include "app/cef/agent_replay_command.h"
+#include "app/agent_audit_config_command.h"
+#include "app/agent_replay_command.h"
 #include "app/capability_registry_support.h"
 #include "app/storage_gc_command.h"
 #include "contracts/capability_descriptor.h"

@@ -396,14 +396,14 @@ target_link_libraries(integri_cef_adapters
 set(INTEGRI_CEF_SHARED_SOURCES
   src/app/cef/scheme_handler.cc
   src/app/cef/scheme_handler.h
-  src/app/cef/agent_action_command.cc
-  src/app/cef/agent_action_command.h
+  src/app/agent_action_command.cc
+  src/app/agent_action_command.h
   shells/cef-shell/agent_action_invoke_capability.cc
   shells/cef-shell/agent_action_invoke_capability.h
-  src/app/cef/agent_replay_command.cc
-  src/app/cef/agent_replay_command.h
-  src/app/cef/agent_audit_config_command.cc
-  src/app/cef/agent_audit_config_command.h
+  src/app/agent_replay_command.cc
+  src/app/agent_replay_command.h
+  src/app/agent_audit_config_command.cc
+  src/app/agent_audit_config_command.h
   shells/cef-shell/async_builtin_capability_queries.cc
   shells/cef-shell/async_builtin_capability_queries.h
   shells/cef-shell/async_builtin_capability_invokes.cc

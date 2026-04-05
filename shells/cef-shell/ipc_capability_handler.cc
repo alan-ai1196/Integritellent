@@ -1,9 +1,9 @@
 #include "cef-shell/ipc_capability_handler.h"
 
-#include "app/cef/agent_action_command.h"
+#include "app/agent_action_command.h"
 #include "cef-shell/agent_action_invoke_capability.h"
-#include "app/cef/agent_audit_config_command.h"
-#include "app/cef/agent_replay_command.h"
+#include "app/agent_audit_config_command.h"
+#include "app/agent_replay_command.h"
 #include "app/agent_state_query.h"
 #include "cef-shell/async_builtin_capability_queries.h"
 #include "cef-shell/async_builtin_capability_invokes.h"

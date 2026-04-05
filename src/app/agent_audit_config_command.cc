@@ -1,4 +1,4 @@
-#include "app/cef/agent_audit_config_command.h"
+#include "app/agent_audit_config_command.h"
 
 #include <optional>
 #include <string>
