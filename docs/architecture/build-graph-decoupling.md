@@ -62,6 +62,7 @@ Additional portability wins already landed on the same line:
 - `integri_app_support` now owns part of the pure query/command support layer (`event_stream_query`, `agent_state_query`, `ui_settings_query`, `storage_governance_query`, `storage_gc_command`) instead of leaving those sources inside `integri_cef_shared`
 - `src/app/world_state_service.*` now owns the `world.state.query` / `world.action.apply` implementation that used to live inline inside `ipc_router.cc`
 - `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now live outside `src/app/cef/*`, so their file paths match their already-CEF-free target ownership
+- `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside `src/app/cef/*`
 
 The build graph now has an initial split:
 

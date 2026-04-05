@@ -3,7 +3,7 @@
 #include "app/cef/agent_audit_config_command.h"
 #include "app/cef/agent_replay_command.h"
 #include "app/cef/capability_registry_support.h"
-#include "app/cef/storage_gc_command.h"
+#include "app/storage_gc_command.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/envelope.h"
 #include "store/store_worker.h"

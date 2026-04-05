@@ -235,12 +235,12 @@ set(INTEGRI_APP_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/src/app/agent_state_query.h"
   "${AW_ROOT_DIR}/src/app/event_stream_query.cc"
   "${AW_ROOT_DIR}/src/app/event_stream_query.h"
-  "${AW_ROOT_DIR}/src/app/cef/storage_gc_command.cc"
-  "${AW_ROOT_DIR}/src/app/cef/storage_gc_command.h"
-  "${AW_ROOT_DIR}/src/app/cef/storage_governance_query.cc"
-  "${AW_ROOT_DIR}/src/app/cef/storage_governance_query.h"
-  "${AW_ROOT_DIR}/src/app/cef/ui_settings_query.cc"
-  "${AW_ROOT_DIR}/src/app/cef/ui_settings_query.h"
+  "${AW_ROOT_DIR}/src/app/storage_gc_command.cc"
+  "${AW_ROOT_DIR}/src/app/storage_gc_command.h"
+  "${AW_ROOT_DIR}/src/app/storage_governance_query.cc"
+  "${AW_ROOT_DIR}/src/app/storage_governance_query.h"
+  "${AW_ROOT_DIR}/src/app/ui_settings_query.cc"
+  "${AW_ROOT_DIR}/src/app/ui_settings_query.h"
 )
 add_library(integri_app_support STATIC ${INTEGRI_APP_SUPPORT_SOURCES})
 aw_apply_common_includes(integri_app_support)

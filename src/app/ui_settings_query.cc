@@ -1,4 +1,4 @@
-#include "app/cef/ui_settings_query.h"
+#include "app/ui_settings_query.h"
 
 #include "integrations/ui_settings_schema.h"
 #include "util/runtime_paths.h"

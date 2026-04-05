@@ -48,6 +48,7 @@ Recent portability wins on the same lane:
 - `integri_app_support` now builds part of the CEF-free service layer that used to be compiled only through `integri_cef_shared`
 - `src/app/world_state_service.*` now holds the shared world-state/world-action implementation instead of keeping that logic embedded in `src/app/cef/ipc_router.cc`
 - `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now also live outside the `src/app/cef/*` directory tree
+- `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside the `src/app/cef/*` directory tree
 
 The official shell-on lane is now explicit:
 
@@ -86,7 +87,7 @@ Migrated selfchecks on that lane:
 | Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
 | Optional CEF lane still owns a large shell-specific source aggregation | `CMakeLists.txt` | The default path is fixed, and the optional CEF lane now links shared libs via `integri_cef_shared`, but it still needs cleaner shell-only boundaries | Continue decomposing optional CEF targets around the new core libs |
-| Pure query/command support still lives under `src/app/cef/*` path prefixes | `src/app/cef/ui_settings_query.*`, `src/app/cef/storage_governance_query.*`, `src/app/cef/storage_gc_command.*` | `event_stream_query` and `agent_state_query` have already moved out, but several CEF-free services still advertise CEF ownership by path | Continue pulling pure services toward core-neutral ownership and eventually move file paths out of `src/app/cef/*` |
+| Pure query/command support still lives under `src/app/cef/*` path prefixes | `src/app/cef/plugin_registry_query.*`, selected capability dispatch helpers | state/event/settings/storage services have already moved out, but some pure query and dispatch code still advertises CEF ownership by path | Continue pulling pure services toward core-neutral ownership and eventually move file paths out of `src/app/cef/*` |
 | `MainWindow` still lives in the old shell location | `src/app/win/main_window.h`, `src/app/win/main_window.cc` | The header is shell-specific and still sits outside the final shell target layout | Keep shrinking/moving Win32+CEF host ownership into shell-only target structure |
 | `DevToolsClient` still exists as a CEF implementation header | `src/bridge/devtools_client.h` | It no longer leaks through shared seams, but it is still not in the final shell-owned location | Continue consolidating CEF implementation headers under shell-only ownership |
 
@@ -102,7 +103,7 @@ Migrated selfchecks on that lane:
 | --- | --- | --- | --- |
 | Optional CEF workflow still carries the old large shell lane | `.github/workflows/e2e.yml` | Core/headless is now the default lane, but the optional CEF job still needs cleanup | Continue reducing the CEF workflow to true shell integration checks |
 | Shell-specific packaging and launch flows still need explicit shell ownership | `scripts/package.ps1`, `scripts/run.ps1`, release workflow/script surface | The default path is fixed, but shell-on flows must stay explicit and must not drift back into the default lane | Keep packaging/run scripts pinned to `out/build-cef` and explicit shell opt-in |
-| Cross-platform delete semantics must stay shell-free | `src/integrations/storage_governance.cc`, `src/app/cef/storage_gc_command.cc`, runner selfchecks | Storage governance is now part of the core/headless path, so delete semantics must not depend on recycle-bin shell APIs | Keep storage GC on permanent delete semantics and guard against `SHFileOperationW` / `FOF_ALLOWUNDO` reintroduction |
+| Cross-platform delete semantics must stay shell-free | `src/integrations/storage_governance.cc`, `src/app/storage_gc_command.cc`, runner selfchecks | Storage governance is now part of the core/headless path, so delete semantics must not depend on recycle-bin shell APIs | Keep storage GC on permanent delete semantics and guard against `SHFileOperationW` / `FOF_ALLOWUNDO` reintroduction |
 
 ## Shell Reality Check
 

@@ -1,4 +1,4 @@
-#include "app/cef/storage_gc_command.h"
+#include "app/storage_gc_command.h"
 
 #include "integrations/storage_governance.h"
 #include "util/fs.h"

@@ -18,9 +18,9 @@
 #include "app/cef/sync_capability_invoke.h"
 #include "app/cef/sync_capability_query_invoke.h"
 #include "app/cef/sync_capability_queries.h"
-#include "app/cef/storage_gc_command.h"
-#include "app/cef/storage_governance_query.h"
-#include "app/cef/ui_settings_query.h"
+#include "app/storage_gc_command.h"
+#include "app/storage_governance_query.h"
+#include "app/ui_settings_query.h"
 #include <algorithm>
 #include <chrono>
 #include <cctype>
