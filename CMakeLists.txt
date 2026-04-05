@@ -229,10 +229,26 @@ set(INTEGRI_APP_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/src/app/ipc_response.h"
   "${AW_ROOT_DIR}/src/app/operation_manager.cc"
   "${AW_ROOT_DIR}/src/app/operation_manager.h"
+  "${AW_ROOT_DIR}/src/app/cef/agent_state_query.cc"
+  "${AW_ROOT_DIR}/src/app/cef/agent_state_query.h"
+  "${AW_ROOT_DIR}/src/app/cef/event_stream_query.cc"
+  "${AW_ROOT_DIR}/src/app/cef/event_stream_query.h"
+  "${AW_ROOT_DIR}/src/app/cef/storage_gc_command.cc"
+  "${AW_ROOT_DIR}/src/app/cef/storage_gc_command.h"
+  "${AW_ROOT_DIR}/src/app/cef/storage_governance_query.cc"
+  "${AW_ROOT_DIR}/src/app/cef/storage_governance_query.h"
+  "${AW_ROOT_DIR}/src/app/cef/ui_settings_query.cc"
+  "${AW_ROOT_DIR}/src/app/cef/ui_settings_query.h"
 )
 add_library(integri_app_support STATIC ${INTEGRI_APP_SUPPORT_SOURCES})
 aw_apply_common_includes(integri_app_support)
-target_link_libraries(integri_app_support PUBLIC nlohmann_json::nlohmann_json)
+target_link_libraries(integri_app_support
+  PUBLIC
+    integri_contracts
+    integri_core_integrations
+    integri_util
+    nlohmann_json::nlohmann_json
+)
 
 set(INTEGRI_BRIDGE_CORE_SOURCES
   "${AW_ROOT_DIR}/src/bridge/actions.cc"
@@ -357,8 +373,6 @@ target_link_libraries(integri_cef_adapters
 set(INTEGRI_CEF_SHARED_SOURCES
   src/app/cef/scheme_handler.cc
   src/app/cef/scheme_handler.h
-  src/app/cef/agent_state_query.cc
-  src/app/cef/agent_state_query.h
   src/app/cef/agent_action_command.cc
   src/app/cef/agent_action_command.h
   src/app/cef/agent_action_invoke_capability.cc
@@ -377,8 +391,6 @@ set(INTEGRI_CEF_SHARED_SOURCES
   src/app/cef/capability_registry_support.h
   src/app/cef/collab_invoke_capabilities.cc
   src/app/cef/collab_invoke_capabilities.h
-  src/app/cef/event_stream_query.cc
-  src/app/cef/event_stream_query.h
   src/app/cef/plugin_registry_query.cc
   src/app/cef/plugin_registry_query.h
   src/app/cef/plugin_invoke_capabilities.cc
@@ -394,12 +406,6 @@ set(INTEGRI_CEF_SHARED_SOURCES
   src/app/cef/sync_capability_query_invoke.h
   src/app/cef/sync_capability_queries.cc
   src/app/cef/sync_capability_queries.h
-  src/app/cef/ui_settings_query.cc
-  src/app/cef/ui_settings_query.h
-  src/app/cef/storage_governance_query.cc
-  src/app/cef/storage_governance_query.h
-  src/app/cef/storage_gc_command.cc
-  src/app/cef/storage_gc_command.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
   src/app/cef/ipc_handler_support.cc
