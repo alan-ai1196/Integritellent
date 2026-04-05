@@ -51,9 +51,18 @@ namespace aw::util
 
     std::string PathToArchiveString(const std::filesystem::path &path)
     {
-      return path.generic_u8string().empty()
-                 ? std::string()
-                 : std::string(path.generic_u8string().begin(), path.generic_u8string().end());
+      const auto generic = path.generic_u8string();
+      if (generic.empty())
+      {
+        return std::string();
+      }
+      std::string out;
+      out.reserve(generic.size());
+      for (char8_t ch : generic)
+      {
+        out.push_back(static_cast<char>(ch));
+      }
+      return out;
     }
 
     bool CopyArchiveData(struct archive *reader,
@@ -232,7 +241,7 @@ namespace aw::util
     {
       if (error)
       {
-        *error = "failed to open zip output";
+        *error = "failed to open zip output: " + zip_path.string();
       }
       return false;
     }
@@ -243,7 +252,7 @@ namespace aw::util
     {
       if (error)
       {
-        *error = archive_error_string(writer);
+        *error = std::string("archive_write_open_FILE failed: ") + archive_error_string(writer);
       }
       archive_write_free(writer);
       fclose(file);
@@ -293,7 +302,8 @@ namespace aw::util
       {
         if (error)
         {
-          *error = archive_error_string(writer);
+          *error = "archive_write_header failed for " + rel_string + ": " +
+                   archive_error_string(writer);
         }
         archive_entry_free(archive_entry_ptr);
         ok = false;
@@ -325,7 +335,8 @@ namespace aw::util
         {
           if (error)
           {
-            *error = archive_error_string(writer);
+            *error = "archive_write_data failed for " + rel_string + ": " +
+                     archive_error_string(writer);
           }
           ok = false;
           break;

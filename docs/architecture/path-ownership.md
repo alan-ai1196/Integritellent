@@ -111,6 +111,7 @@ The repository still contains transitional ownership under:
 - `src/audit/*`
 - `src/util/*`
 - shell-free `src/app/*` services
+- the remaining shell-free subset of `src/integrations/*`
 - `src/bridge/*`
 
 This is temporary.

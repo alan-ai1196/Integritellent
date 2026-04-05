@@ -169,14 +169,10 @@ list(APPEND INTEGRI_STORAGE_SOURCES
   "${AW_ROOT_DIR}/src/audit/action_log.h"
 )
 file(GLOB INTEGRI_CORE_INTEGRATION_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/engine/integrations/*.cc"
+  "${AW_ROOT_DIR}/engine/integrations/*.h"
   "${AW_ROOT_DIR}/src/integrations/*.cc"
   "${AW_ROOT_DIR}/src/integrations/*.h"
-)
-list(REMOVE_ITEM INTEGRI_CORE_INTEGRATION_SOURCES
-  "${AW_ROOT_DIR}/src/integrations/support_bundle.cc"
-  "${AW_ROOT_DIR}/src/integrations/support_bundle.h"
-  "${AW_ROOT_DIR}/src/integrations/template_share.cc"
-  "${AW_ROOT_DIR}/src/integrations/template_share.h"
 )
 set(INTEGRI_LIVE_SHELL_SOURCES
   "${AW_ROOT_DIR}/src/app/live_browser_manager.cc"
@@ -437,8 +433,6 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/ipc_handler_support.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
-  src/integrations/template_share.cc
-  src/integrations/template_share.h
   src/util/build_info.cc
   src/util/build_info.h
 )
@@ -503,8 +497,6 @@ set(INTEGRI_CEF_APP_SOURCES
   shells/cef-shell/ipc_settings_plugin_storage_handler.cc
   shells/cef-shell/ipc_settings_plugin_storage_handler.h
   shells/cef-shell/ipc_router.cc
-  src/integrations/support_bundle.cc
-  src/integrations/support_bundle.h
 )
 list(REMOVE_ITEM INTEGRI_CEF_APP_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})
 add_executable(Integritellent WIN32 ${INTEGRI_CEF_APP_SOURCES})

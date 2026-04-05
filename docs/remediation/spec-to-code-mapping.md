@@ -46,9 +46,10 @@ Recent portability wins on the same lane:
 - `src/util/hash.cc` and `src/store/store_api.cc` initialize `libsodium`
 - `src/integrations/storage_governance.cc` now applies storage-GC deletion as permanent delete on every platform
 - `src/util/build_info.cc` now reads the optional shell CEF version from generated build metadata instead of including `cef_version.h`
-- `engine/util/archive_zip.*` now replaces direct CEF zip helpers for `src/integrations/template_share.cc` and `src/integrations/support_bundle.cc`
+- `engine/util/archive_zip.*` now replaces direct CEF zip helpers for `engine/integrations/template_share.cc` and `engine/integrations/support_bundle.cc`
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
+- `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`
 - `src/app/ipc_response.*` now holds the response carrier used by pure query/command services, instead of forcing them through `src/app/cef/ipc_handler_support.*`
 - `integri_app_support` now builds part of the CEF-free service layer that used to be compiled only through `integri_cef_shared`
 - `IntegritellentRunnerCore` now also runs `--world-state-selfcheck`
@@ -121,14 +122,12 @@ Yellow ownership problems discovered in the current tree:
   - still lives outside `engine/audit/*`
 - `src/util/*`
   - still acts as a generic implementation bucket instead of an engine-owned utility layer
-- `src/integrations/log_indexer.*`, `src/integrations/log_indexer_service.*`
-  - shell-free indexing/runtime logic still lives in a transitional `src/integrations/*` bucket
-- `src/integrations/template_share.*`, `src/integrations/support_bundle.*`
-  - share/support packaging logic is now shell-free but still lives under `src/integrations/*` instead of an engine-owned module
 - `src/app/world_state_service.*`
   - shell-free service logic, but still under `src/app/*`
 - `src/app/agent_state_query.*`, `src/app/event_stream_query.*`, `src/app/capability_registry_query.*`
   - shell-free runtime/query support still under `src/app/*`
+- the remaining shell-free subset of `src/integrations/*`
+  - still lives in a transitional `src/integrations/*` bucket
 - `src/bridge/*`
   - mixed helper layer for interactions/risk/snapshot data, not yet assigned to final engine/app ownership
 
@@ -198,6 +197,6 @@ It is workflow and target-graph cleanup.
 
 ## Immediate Next Code Moves
 
-1. Move the remaining shell-free `src/integrations/*`, `src/util/*`, `src/store/*`, and `src/app/*` business/runtime code into `engine/*`.
+1. Move the remaining shell-free `src/util/*`, `src/store/*`, `src/audit/*`, `src/app/*`, and the remaining `src/integrations/*` subset into `engine/*`.
 2. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and the shell-on workflows/scripts that still assume Windows-specific packaging.
 3. Continue converting core runner/tooling ownership to `tools/*` instead of letting new entrypoints drift back into `src/*`.
