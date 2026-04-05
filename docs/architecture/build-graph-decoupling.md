@@ -74,6 +74,7 @@ Additional portability wins already landed on the same line:
 - `shells/cef-shell/ipc_handler_support.*` now owns the CEF callback/async response glue that used to live under `src/app/cef/*`
 - `shells/cef-shell/agent_action_invoke_capability.*`, `shells/cef-shell/async_builtin_capability_*.{cc,h}`, `shells/cef-shell/plugin_invoke_capabilities.*`, and `shells/cef-shell/sync_capability_*` now also sit under shell-owned paths
 - `shells/cef-shell/ipc_desktop_graph_handler.*` now owns the CEF callback entrypoint for `world.state.query` / `world.action.apply`, while `src/app/world_state_service.*` remains the shared implementation
+- `shells/cef-shell/ipc_env_handler.*`, `shells/cef-shell/ipc_infrastructure_handler.*`, and `shells/cef-shell/ipc_share_template_handler.*` now also own their CEF callback entrypoints instead of advertising `src/app/cef/*` ownership
 - `shells/cef-shell/ipc_capability_handler.*` now owns the CEF capability entrypoint itself
 
 The build graph now has an initial split:

@@ -478,16 +478,16 @@ set(INTEGRI_CEF_APP_SOURCES
   src/app/cef/client_handler.cc
   src/app/cef/ipc_live_browser_handler.cc
   src/app/cef/ipc_live_browser_handler.h
-  src/app/cef/ipc_share_template_handler.cc
-  src/app/cef/ipc_share_template_handler.h
+  shells/cef-shell/ipc_share_template_handler.cc
+  shells/cef-shell/ipc_share_template_handler.h
   src/app/cef/ipc_snapshot_handler.cc
   src/app/cef/ipc_snapshot_handler.h
   src/app/cef/ipc_workspace_handler.cc
   src/app/cef/ipc_workspace_handler.h
-  src/app/cef/ipc_env_handler.cc
-  src/app/cef/ipc_env_handler.h
-  src/app/cef/ipc_infrastructure_handler.cc
-  src/app/cef/ipc_infrastructure_handler.h
+  shells/cef-shell/ipc_env_handler.cc
+  shells/cef-shell/ipc_env_handler.h
+  shells/cef-shell/ipc_infrastructure_handler.cc
+  shells/cef-shell/ipc_infrastructure_handler.h
   src/app/cef/ipc_settings_plugin_storage_handler.cc
   src/app/cef/ipc_settings_plugin_storage_handler.h
   src/app/cef/ipc_router.cc
