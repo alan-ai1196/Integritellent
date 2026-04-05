@@ -12,6 +12,7 @@ This file maps the active architecture and contract documents to the current cod
 - `docs/architecture/plugin-runtime-and-manifest.md`
 - `docs/architecture/build-graph-decoupling.md`
 - `docs/architecture/headless-shell.md`
+- `docs/architecture/path-ownership.md`
 
 If this file conflicts with older remediation notes or historical reviews, the files above win.
 

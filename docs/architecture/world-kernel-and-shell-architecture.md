@@ -314,6 +314,7 @@ This file is the architectural source of truth for the world-kernel vs shell spl
 
 The following documents should reference it instead of re-explaining the same boundary in parallel prose:
 
+- `docs/architecture/path-ownership.md`
 - `docs/remediation/spec-to-code-mapping.md`
 - `docs/remediation/refactor-roadmap.md`
 - `docs/contracts/ipc-contract-vnext.md`

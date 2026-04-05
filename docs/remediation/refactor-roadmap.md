@@ -153,6 +153,13 @@ The priority order is now:
 - remove old docs that still describe Visual Studio, default CEF, or single-platform defaults as official
 - keep build-graph and shell-boundary docs aligned with the actual code and workflows
 
+### AUTO-DECOUPLE-X7
+
+- add a source-of-truth path ownership contract
+- keep `src/*` in shrink-only mode
+- move shell-specific code into `shells/*`
+- move kernel/business logic toward `engine/*`
+
 ## Existing Refactor Work That Remains Valid
 
 The following earlier AUTO work remains valid and should not be undone:

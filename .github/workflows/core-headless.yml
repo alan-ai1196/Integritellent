@@ -89,6 +89,21 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1 -EnforceEngineCefLeakPaths
 
+      - name: Enforce path ownership rules
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforcePathOwnershipRules
+
+      - name: Enforce core archive independence
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceCoreArchiveIndependence
+
+      - name: Enforce core runner cross-platform paths
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceCoreRunnerCrossPlatformPaths
+
       - name: Enforce build graph consistency
         shell: pwsh
         run: |

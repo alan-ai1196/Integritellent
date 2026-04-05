@@ -13,6 +13,9 @@ param(
   [switch]$EnforceLiveRuntimeHelperPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$EnforceEngineCefLeakPaths,
+  [switch]$EnforcePathOwnershipRules,
+  [switch]$EnforceCoreArchiveIndependence,
+  [switch]$EnforceCoreRunnerCrossPlatformPaths,
   [switch]$EnforceCrossPlatformDeleteSemantics,
   [switch]$EnforceBuildGraphConsistency,
   [switch]$InventoryOnly,
@@ -1198,6 +1201,17 @@ $engineCefLeakPatterns = @(
   '\bcef_[A-Za-z0-9_]+\b'
 )
 
+$engineShellBoundaryPatterns = @(
+  '#include\s+[<"]include/cef',
+  '\bCefRefPtr\b',
+  '\bCefBrowser\b',
+  '\bCefClient\b',
+  '\bCefApp\b',
+  '\bcef_[A-Za-z0-9_]+\b',
+  '#include\s+[<"]windows\.h[>"]',
+  '#include\s+[<"]shells/'
+)
+
 if ($InventoryEngineCefLeakPaths) {
   $matches = @(Invoke-PatternSearchInPaths `
       -Patterns $engineCefLeakPatterns `
@@ -1233,6 +1247,70 @@ if ($EnforceEngineCefLeakPaths) {
     exit 1
   }
   Write-Host "Engine CEF leak check passed."
+  exit 0
+}
+
+if ($EnforcePathOwnershipRules) {
+  $engineMatches = @(Invoke-PatternSearchInPaths `
+      -Patterns $engineShellBoundaryPatterns `
+      -PathRoots @("engine") `
+      -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
+  if ($engineMatches.Count -gt 0) {
+    Write-Host "Engine path ownership violations found:"
+    $engineMatches | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+
+  $retiredShellPaths = @(
+    "src/app/cef",
+    "src/app/win",
+    "src/app/main.cc",
+    "src/runner/main.cc",
+    "src/bridge/devtools_client.cc",
+    "src/bridge/devtools_client.h"
+  )
+  $existingRetired = @($retiredShellPaths | Where-Object { Test-Path $_ })
+  if ($existingRetired.Count -gt 0) {
+    Write-Host "Retired src shell paths found:"
+    $existingRetired | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+
+  Write-Host "Path ownership rules check passed."
+  exit 0
+}
+
+if ($EnforceCoreArchiveIndependence) {
+  $matches = @(Invoke-PatternSearchInPaths `
+      -Patterns @(
+        '\bCefZipDirectory\b',
+        '\bCefZipReader\b',
+        '\bCefStreamReader\b'
+      ) `
+      -PathRoots @("engine", "src/store", "src/audit", "src/util", "src/runner", "src/app") `
+      -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
+  if ($matches.Count -gt 0) {
+    Write-Host "Core archive independence violations found:"
+    $matches | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+  Write-Host "Core archive independence check passed."
+  exit 0
+}
+
+if ($EnforceCoreRunnerCrossPlatformPaths) {
+  $matches = @(Invoke-PatternSearchInPaths `
+      -Patterns @(
+        '#include\s+[<"]windows\.h[>"]'
+      ) `
+      -PathRoots @("src/runner") `
+      -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
+  if ($matches.Count -gt 0) {
+    Write-Host "Core runner cross-platform violations found:"
+    $matches | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+  Write-Host "Core runner cross-platform check passed."
   exit 0
 }
 
@@ -1275,6 +1353,22 @@ if ($EnforceBuildGraphConsistency) {
   if ($cmakeText.Contains('message(FATAL_ERROR "CEF not found')) {
     Write-Host "Build graph consistency check failed: unconditional CEF fatal remains in CMakeLists.txt"
     exit 1
+  }
+  $forbiddenCoreFragments = @(
+    'add_executable(IntegritellentRunnerCore',
+    'src/app/cef/',
+    'src/app/win/',
+    'src/app/main.cc',
+    'src/runner/main.cc',
+    'src/bridge/devtools_client'
+  )
+  if ($cmakeText.Contains('add_executable(IntegritellentRunnerCore')) {
+    foreach ($fragment in @('src/app/cef/', 'src/app/win/', 'src/app/main.cc', 'src/runner/main.cc', 'src/bridge/devtools_client')) {
+      if ($cmakeText.Contains($fragment)) {
+        Write-Host "Build graph consistency check failed: retired src shell path remains in CMakeLists.txt: $fragment"
+        exit 1
+      }
+    }
   }
   if ($missing.Count -gt 0) {
     Write-Host "Build graph consistency check failed. Missing fragments:"

@@ -12,7 +12,7 @@
 #include <vector>
 
 #if defined(_WIN32)
-#include <windows.h>
+#include <process.h>
 #else
 #include <unistd.h>
 #endif
@@ -58,7 +58,7 @@ namespace aw::runner::shared
     uint64_t CurrentProcessIdPortable()
     {
     #if defined(_WIN32)
-      return static_cast<uint64_t>(::GetCurrentProcessId());
+      return static_cast<uint64_t>(::_getpid());
     #else
       return static_cast<uint64_t>(::getpid());
     #endif

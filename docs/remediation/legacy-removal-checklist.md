@@ -135,6 +135,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 3. Migration-only code may translate historical identifiers once, but may not remain on the live write/read path.
 4. No double-write, shadow-write, or parallel contract path is allowed.
 5. Historical documents may mention removed concepts only as cutoff notes.
+6. `src/*` is shrink-only; new shell-specific code must not be reintroduced under retired `src/app/cef/*`, `src/app/win/*`, `src/app/main.cc`, `src/runner/main.cc`, or `src/bridge/devtools_client.*`.
 
 ## Allowed remnants after completion
 

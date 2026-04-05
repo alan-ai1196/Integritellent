@@ -1,8 +1,8 @@
 #include "util/runtime_paths.h"
 
 #if defined(_WIN32)
-#include <windows.h>
-#include <shellapi.h>
+#include <process.h>
+#include <stdlib.h>
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
 #include <unistd.h>
@@ -32,11 +32,10 @@ namespace aw::util
     std::filesystem::path GetExePathPath()
     {
 #if defined(_WIN32)
-      wchar_t buffer[MAX_PATH] = {};
-      const DWORD len = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
-      if (len == 0 || len >= MAX_PATH)
+      wchar_t *buffer = nullptr;
+      if (_get_wpgmptr(&buffer) != 0 || buffer == nullptr || *buffer == L'\0')
       {
-        throw std::runtime_error("GetModuleFileNameW failed");
+        throw std::runtime_error("_get_wpgmptr failed");
       }
       return std::filesystem::path(buffer);
 #elif defined(__APPLE__)
@@ -65,20 +64,14 @@ namespace aw::util
       static std::vector<std::wstring> args = []()
       {
 #if defined(_WIN32)
-        int argc = 0;
-        LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
         std::vector<std::wstring> out;
-        if (argv && argc > 0)
+        if (__argc > 0 && __wargv)
         {
-          out.reserve(static_cast<size_t>(argc));
-          for (int i = 0; i < argc; i++)
+          out.reserve(static_cast<size_t>(__argc));
+          for (int i = 0; i < __argc; i++)
           {
-            out.emplace_back(argv[i] ? argv[i] : L"");
+            out.emplace_back(__wargv[i] ? __wargv[i] : L"");
           }
-        }
-        if (argv)
-        {
-          LocalFree(argv);
         }
         return out;
 #else
@@ -396,23 +389,11 @@ namespace aw::util
     std::filesystem::path ResolveAppDataBase()
     {
 #if defined(_WIN32)
-      const DWORD required = GetEnvironmentVariableW(L"APPDATA", nullptr, 0);
-      if (required == 0)
+      if (const wchar_t *appdata = _wgetenv(L"APPDATA"))
       {
-        return GetExePathPath().parent_path() / "appdata";
+        return std::filesystem::path(appdata);
       }
-      std::wstring buffer;
-      buffer.resize(required);
-      const DWORD written = GetEnvironmentVariableW(L"APPDATA", buffer.data(), required);
-      if (written == 0)
-      {
-        return GetExePathPath().parent_path() / "appdata";
-      }
-      if (!buffer.empty() && buffer.back() == L'\0')
-      {
-        buffer.pop_back();
-      }
-      return std::filesystem::path(buffer);
+      return GetExePathPath().parent_path() / "appdata";
 #else
       if (const char *appdata = std::getenv("APPDATA"))
       {

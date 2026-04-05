@@ -11,6 +11,9 @@ Default lane highlights:
 - `out/build-core`
 - `IntegritellentRunnerCore`
 - cross-platform delete semantic gate
+- path ownership gate
+- core archive independence gate
+- core runner cross-platform path gate
 
 Optional shell workflow: `.github/workflows/e2e.yml`
 

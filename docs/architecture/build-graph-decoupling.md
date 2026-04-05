@@ -3,6 +3,7 @@
 **Status**: Active
 **Source of Truth**:
 - `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/architecture/path-ownership.md`
 - `docs/contracts/command-query-event-envelope.md`
 - `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
