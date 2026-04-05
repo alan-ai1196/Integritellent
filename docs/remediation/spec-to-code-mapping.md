@@ -46,6 +46,7 @@ Recent portability wins on the same lane:
 - `src/integrations/storage_governance.cc` now applies storage-GC deletion as permanent delete on every platform
 - `src/app/ipc_response.*` now holds the response carrier used by pure query/command services, instead of forcing them through `src/app/cef/ipc_handler_support.*`
 - `integri_app_support` now builds part of the CEF-free service layer that used to be compiled only through `integri_cef_shared`
+- `src/app/world_state_service.*` now holds the shared world-state/world-action implementation instead of keeping that logic embedded in `src/app/cef/ipc_router.cc`
 
 The official shell-on lane is now explicit:
 

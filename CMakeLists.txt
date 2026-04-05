@@ -229,6 +229,8 @@ set(INTEGRI_APP_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/src/app/ipc_response.h"
   "${AW_ROOT_DIR}/src/app/operation_manager.cc"
   "${AW_ROOT_DIR}/src/app/operation_manager.h"
+  "${AW_ROOT_DIR}/src/app/world_state_service.cc"
+  "${AW_ROOT_DIR}/src/app/world_state_service.h"
   "${AW_ROOT_DIR}/src/app/cef/agent_state_query.cc"
   "${AW_ROOT_DIR}/src/app/cef/agent_state_query.h"
   "${AW_ROOT_DIR}/src/app/cef/event_stream_query.cc"
