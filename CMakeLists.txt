@@ -65,6 +65,28 @@ else()
 endif()
 
 # =========================
+# CEF location / optionality
+# =========================
+set(AW_CEF_ROOT "" CACHE PATH "Path to extracted CEF binary distribution root (third_party/cef)")
+if (AW_CEF_ROOT STREQUAL "")
+  set(AW_CEF_ROOT "${AW_ROOT_DIR}/third_party/cef")
+endif()
+
+set(AW_CEF_AVAILABLE OFF)
+set(AW_CEF_VERSION "not-built")
+if (EXISTS "${AW_CEF_ROOT}/include/cef_version.h")
+  set(AW_CEF_AVAILABLE ON)
+  file(STRINGS "${AW_CEF_ROOT}/include/cef_version.h" AW_CEF_VERSION_DEFINE REGEX "^#define CEF_VERSION \"[^\"]+\"")
+  if (AW_CEF_VERSION_DEFINE)
+    string(REGEX REPLACE "^#define CEF_VERSION \"([^\"]+)\"$" "\\1" AW_CEF_VERSION "${AW_CEF_VERSION_DEFINE}")
+  else()
+    set(AW_CEF_VERSION "available")
+  endif()
+elseif (AW_BUILD_CEF_SHELL)
+  message(WARNING "AW_BUILD_CEF_SHELL=ON but CEF was not found at '${AW_CEF_ROOT}'. CEF shell targets will be skipped.")
+endif()
+
+# =========================
 # Generated headers
 # =========================
 set(AW_GENERATED_SRC_DIR "${CMAKE_BINARY_DIR}/generated/src")
@@ -74,21 +96,6 @@ configure_file(
   "${AW_GENERATED_SRC_DIR}/util/build_info_generated.h"
   @ONLY
 )
-
-# =========================
-# CEF location / optionality
-# =========================
-set(AW_CEF_ROOT "" CACHE PATH "Path to extracted CEF binary distribution root (third_party/cef)")
-if (AW_CEF_ROOT STREQUAL "")
-  set(AW_CEF_ROOT "${AW_ROOT_DIR}/third_party/cef")
-endif()
-
-set(AW_CEF_AVAILABLE OFF)
-if (EXISTS "${AW_CEF_ROOT}/include/cef_version.h")
-  set(AW_CEF_AVAILABLE ON)
-elseif (AW_BUILD_CEF_SHELL)
-  message(WARNING "AW_BUILD_CEF_SHELL=ON but CEF was not found at '${AW_CEF_ROOT}'. CEF shell targets will be skipped.")
-endif()
 
 # =========================
 # MSVC runtime

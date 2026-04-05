@@ -45,6 +45,7 @@ Recent portability wins on the same lane:
 - `vcpkg.json` now depends on `libsodium` instead of `bcrypt`
 - `src/util/hash.cc` and `src/store/store_api.cc` initialize `libsodium`
 - `src/integrations/storage_governance.cc` now applies storage-GC deletion as permanent delete on every platform
+- `src/util/build_info.cc` now reads the optional shell CEF version from generated build metadata instead of including `cef_version.h`
 - `src/app/ipc_response.*` now holds the response carrier used by pure query/command services, instead of forcing them through `src/app/cef/ipc_handler_support.*`
 - `integri_app_support` now builds part of the CEF-free service layer that used to be compiled only through `integri_cef_shared`
 - `IntegritellentRunnerCore` now also runs `--world-state-selfcheck`

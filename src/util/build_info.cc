@@ -2,7 +2,6 @@
 
 #include <string>
 
-#include "include/cef_version.h"
 #include "sqlite3.h"
 #include "store/store_db.h"
 #include "util/build_info_generated.h"
@@ -33,11 +32,7 @@ namespace aw::util
 
   std::string GetCefVersion()
   {
-#ifdef CEF_VERSION
-    return CEF_VERSION;
-#else
-    return "unknown";
-#endif
+    return INTEGRITELLENT_CEF_VERSION;
   }
 
   int GetDbSchemaVersion(aw::store::StoreDb &db, std::string *error)
