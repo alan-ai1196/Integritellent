@@ -113,11 +113,11 @@ Examples:
 - `src/app/plugin_registry_query.cc`
 - `src/app/plugin_registry_policy_projection.cc`
 - `src/app/policy_runtime_support.cc`
-- `src/app/cef/plugin_invoke_capabilities.cc`
+- `shells/cef-shell/plugin_invoke_capabilities.cc`
 - `src/app/collab_invoke_capabilities.cc`
-- `src/app/cef/async_builtin_capability_queries.cc`
-- `src/app/cef/async_builtin_capability_invokes.cc`
-- `src/app/cef/agent_action_invoke_capability.cc`
+- `shells/cef-shell/async_builtin_capability_queries.cc`
+- `shells/cef-shell/async_builtin_capability_invokes.cc`
+- `shells/cef-shell/agent_action_invoke_capability.cc`
 
 These are not the world service yet.
 They are the necessary decomposition step before any future service boundary can be taken seriously.

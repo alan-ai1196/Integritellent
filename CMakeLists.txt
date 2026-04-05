@@ -392,21 +392,21 @@ set(INTEGRI_CEF_SHARED_SOURCES
   src/app/cef/scheme_handler.h
   src/app/cef/agent_action_command.cc
   src/app/cef/agent_action_command.h
-  src/app/cef/agent_action_invoke_capability.cc
-  src/app/cef/agent_action_invoke_capability.h
+  shells/cef-shell/agent_action_invoke_capability.cc
+  shells/cef-shell/agent_action_invoke_capability.h
   src/app/cef/agent_replay_command.cc
   src/app/cef/agent_replay_command.h
   src/app/cef/agent_audit_config_command.cc
   src/app/cef/agent_audit_config_command.h
-  src/app/cef/async_builtin_capability_queries.cc
-  src/app/cef/async_builtin_capability_queries.h
-  src/app/cef/async_builtin_capability_invokes.cc
-  src/app/cef/async_builtin_capability_invokes.h
-  src/app/cef/plugin_invoke_capabilities.cc
-  src/app/cef/plugin_invoke_capabilities.h
-  src/app/cef/sync_capability_invoke.h
-  src/app/cef/sync_capability_query_invoke.cc
-  src/app/cef/sync_capability_query_invoke.h
+  shells/cef-shell/async_builtin_capability_queries.cc
+  shells/cef-shell/async_builtin_capability_queries.h
+  shells/cef-shell/async_builtin_capability_invokes.cc
+  shells/cef-shell/async_builtin_capability_invokes.h
+  shells/cef-shell/plugin_invoke_capabilities.cc
+  shells/cef-shell/plugin_invoke_capabilities.h
+  shells/cef-shell/sync_capability_invoke.h
+  shells/cef-shell/sync_capability_query_invoke.cc
+  shells/cef-shell/sync_capability_query_invoke.h
   src/app/cef/sync_capability_queries.cc
   src/app/cef/sync_capability_queries.h
   src/app/cef/ipc_capability_handler.cc

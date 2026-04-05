@@ -3,9 +3,9 @@
 #include <optional>
 #include <string>
 
-#include "app/collab_invoke_capabilities.h"
 #include "app/capability_handler_deps.h"
-#include "app/cef/plugin_invoke_capabilities.h"
+#include "app/collab_invoke_capabilities.h"
+#include "cef-shell/plugin_invoke_capabilities.h"
 #include "app/settings_update_capabilities.h"
 #include "integrations/plugin_runtime.h"
 

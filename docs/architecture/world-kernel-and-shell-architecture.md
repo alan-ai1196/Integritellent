@@ -151,12 +151,12 @@ Current notable extraction points include:
 - `src/app/plugin_registry_policy_projection.cc`
 - `src/app/policy_runtime_support.cc`
 - `src/app/settings_update_capabilities.cc`
-- `src/app/cef/plugin_invoke_capabilities.cc`
+- `shells/cef-shell/plugin_invoke_capabilities.cc`
 - `src/app/collab_invoke_capabilities.cc`
 - `src/app/cef/sync_capability_queries.cc`
-- `src/app/cef/async_builtin_capability_queries.cc`
-- `src/app/cef/async_builtin_capability_invokes.cc`
-- `src/app/cef/agent_action_invoke_capability.cc`
+- `shells/cef-shell/async_builtin_capability_queries.cc`
+- `shells/cef-shell/async_builtin_capability_invokes.cc`
+- `shells/cef-shell/agent_action_invoke_capability.cc`
 
 This means `ipc_capability_handler.cc` is now much closer to a dispatch shell than it was during the earlier audit phase.
 It still coordinates routing, envelope bridging, and final glue, but it no longer owns every capability implementation inline.

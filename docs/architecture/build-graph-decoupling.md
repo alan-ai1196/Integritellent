@@ -68,6 +68,7 @@ Additional portability wins already landed on the same line:
 - `plugin_invoke_capabilities.h` and `sync_capability_invoke.h` now include `src/app/capability_handler_deps.h` directly instead of pulling `ipc_capability_handler.h` just to see the dependency bundle
 - `src/app/collab_invoke_capabilities.*` and `src/app/settings_update_capabilities.*` now also live outside `src/app/cef/*`
 - `shells/cef-shell/ipc_handler_support.*` now owns the CEF callback/async response glue that used to live under `src/app/cef/*`
+- `shells/cef-shell/agent_action_invoke_capability.*`, `shells/cef-shell/async_builtin_capability_*.{cc,h}`, `shells/cef-shell/plugin_invoke_capabilities.*`, and `shells/cef-shell/sync_capability_*` now also sit under shell-owned paths
 
 The build graph now has an initial split:
 

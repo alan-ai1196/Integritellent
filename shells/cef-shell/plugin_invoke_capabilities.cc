@@ -1,4 +1,4 @@
-#include "app/cef/plugin_invoke_capabilities.h"
+#include "cef-shell/plugin_invoke_capabilities.h"
 
 #include "app/capability_registry_support.h"
 #include "app/settings_update_capabilities.h"
