@@ -62,6 +62,7 @@ Recent portability wins on the same lane:
 - `src/app/collab_invoke_capabilities.*` and `src/app/settings_update_capabilities.*` now also live outside the `src/app/cef/*` tree
 - `shells/cef-shell/ipc_handler_support.*` now holds the remaining CEF callback glue instead of keeping it under `src/app/cef/*`
 - shell-owned capability callback/invoke helpers now also live under `shells/cef-shell/*`
+- `shells/cef-shell/ipc_desktop_graph_handler.*` now owns the `world.state.query` / `world.action.apply` CEF callback shell
 
 The official shell-on lane is now explicit:
 

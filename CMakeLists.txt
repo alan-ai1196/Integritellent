@@ -414,6 +414,8 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/async_builtin_capability_invokes.h
   shells/cef-shell/plugin_invoke_capabilities.cc
   shells/cef-shell/plugin_invoke_capabilities.h
+  shells/cef-shell/ipc_desktop_graph_handler.cc
+  shells/cef-shell/ipc_desktop_graph_handler.h
   shells/cef-shell/sync_capability_invoke.h
   shells/cef-shell/sync_capability_query_invoke.cc
   shells/cef-shell/sync_capability_query_invoke.h
@@ -474,8 +476,6 @@ set(INTEGRI_CEF_APP_SOURCES
   src/app/workspace_layout.h
   src/app/cef/client_app.cc
   src/app/cef/client_handler.cc
-  src/app/cef/ipc_desktop_graph_handler.cc
-  src/app/cef/ipc_desktop_graph_handler.h
   src/app/cef/ipc_live_browser_handler.cc
   src/app/cef/ipc_live_browser_handler.h
   src/app/cef/ipc_share_template_handler.cc
