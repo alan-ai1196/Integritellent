@@ -94,6 +94,65 @@ The optional CEF lane now also links more shared support instead of recompiling 
 - `integri_cef_adapters`
 - `integri_cef_shared`
 
+### Current `src/` Boundary Violation Scan
+
+The current repository still keeps too much business and runtime ownership under `src/*`.
+That is now the main blocker to finishing the engine/shell split.
+
+Red violations discovered in the current tree:
+
+- `src/app/offline_cache_manager.cc`
+  - includes `include/cef_parser.h`
+  - includes `include/cef_task.h`
+  - uses `CefPostTask`, `CefPostDelayedTask`, and `CefBase64Decode`
+  - includes the shell host header now located at `shells/cef-shell/win/main_window.h`
+- `src/integrations/snapshotter.cc`
+  - includes `include/cef_task.h`
+  - uses `CefPostDelayedTask`
+- `src/integrations/template_share.cc`
+  - includes `include/cef_file_util.h`
+  - includes `include/cef_stream.h`
+  - includes `include/cef_zip_reader.h`
+  - uses `CefStreamReader`, `CefZipReader`, and `CefZipDirectory`
+- `src/integrations/support_bundle.cc`
+  - includes `include/cef_file_util.h`
+  - uses `CefZipDirectory`
+  - still depends on the CEF version string path through `aw::util::GetCefVersion()`
+- `src/util/build_info.cc`
+  - includes `include/cef_version.h`
+  - still exposes a CEF build-info helper from a generic util path
+- `src/util/runtime_paths.cc`
+  - includes `windows.h`
+- `src/runner/world_state_selfcheck.cc`
+  - includes `windows.h`
+  - still uses `GetCurrentProcessId()` instead of a shell-free helper
+- `src/runner/world_events_selfcheck.cc`
+  - includes `windows.h`
+  - still uses `GetCurrentProcessId()` instead of a shell-free helper
+
+Yellow ownership problems discovered in the current tree:
+
+- `src/store/*`
+  - still owns core storage logic even though this is part of the shell-free kernel path
+- `src/audit/action_log.*`
+  - still lives outside `engine/audit/*`
+- `src/util/*`
+  - still acts as a generic implementation bucket instead of an engine-owned utility layer
+- `src/app/world_state_service.*`
+  - shell-free service logic, but still under `src/app/*`
+- `src/app/agent_state_query.*`, `src/app/event_stream_query.*`, `src/app/capability_registry_query.*`
+  - shell-free runtime/query support still under `src/app/*`
+- `src/bridge/*`
+  - mixed helper layer for interactions/risk/snapshot data, not yet assigned to final engine/app ownership
+
+Green transition area that still needs relocation but is no longer a shell-boundary violation:
+
+- `src/runner/core_main.cc`
+- `src/runner/world_state_selfcheck.*`
+- `src/runner/world_events_selfcheck.*`
+
+These are already shell-free, but they still belong in a final `apps/*` or `tools/*` runner location rather than `src/runner/*`.
+
 Migrated selfchecks on that lane:
 
 - `--headless-shell-selfcheck`
