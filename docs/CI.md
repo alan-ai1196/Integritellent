@@ -45,6 +45,7 @@ Core/headless default lane:
 - `--policy-decision-selfcheck`
 - `--storage-gc-selfcheck`
 - `--env-isolation-selfcheck`
+- `--world-state-selfcheck`
 - `--world-events-selfcheck`
 
 CEF shell lane:

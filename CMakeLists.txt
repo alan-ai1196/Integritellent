@@ -179,6 +179,8 @@ file(GLOB INTEGRI_HEADLESS_SHELL_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/shells/headless-shell/*.h"
 )
 set(INTEGRI_RUNNER_SHARED_SOURCES
+  "${AW_ROOT_DIR}/src/runner/world_state_selfcheck.cc"
+  "${AW_ROOT_DIR}/src/runner/world_state_selfcheck.h"
   "${AW_ROOT_DIR}/src/runner/world_events_selfcheck.cc"
   "${AW_ROOT_DIR}/src/runner/world_events_selfcheck.h"
 )

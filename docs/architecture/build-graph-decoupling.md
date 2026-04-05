@@ -105,6 +105,7 @@ The current migrated no-CEF selfcheck set on `IntegritellentRunnerCore` includes
 - `--policy-decision-selfcheck`
 - `--storage-gc-selfcheck`
 - `--env-isolation-selfcheck`
+- `--world-state-selfcheck`
 - `--world-events-selfcheck`
 
 ## 3. Current State

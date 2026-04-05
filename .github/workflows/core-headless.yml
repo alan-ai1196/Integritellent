@@ -123,6 +123,10 @@ jobs:
         shell: ${{ matrix.shell }}
         run: ${{ matrix.runner_bin }} --env-isolation-selfcheck --out-dir=out/core-selfchecks/env_isolation
 
+      - name: Run world state selfcheck
+        shell: ${{ matrix.shell }}
+        run: ${{ matrix.runner_bin }} --world-state-selfcheck --out-dir=out/core-selfchecks/world_state
+
       - name: Run world events selfcheck
         shell: ${{ matrix.shell }}
         run: ${{ matrix.runner_bin }} --world-events-selfcheck --out-dir=out/core-selfchecks/world_events

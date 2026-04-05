@@ -10,6 +10,7 @@
 #include "../../shells/headless-shell/headless_live_browser_host.h"
 #include "../../shells/headless-shell/headless_shell_services.h"
 #include "app/live_browser_manager.h"
+#include "runner/world_state_selfcheck.h"
 #include "runner/world_events_selfcheck.h"
 #include "integrations/plugin_runtime.h"
 #include "integrations/storage_governance.h"
@@ -31,6 +32,7 @@ namespace aw::runner::core
     bool policy_decision_selfcheck = false;
     bool storage_gc_selfcheck = false;
     bool env_isolation_selfcheck = false;
+    bool world_state_selfcheck = false;
     bool world_events_selfcheck = false;
     std::optional<std::filesystem::path> out_dir;
     bool ok = true;
@@ -72,6 +74,10 @@ namespace aw::runner::core
       {
         out.env_isolation_selfcheck = true;
       }
+      else if (arg == "--world-state-selfcheck")
+      {
+        out.world_state_selfcheck = true;
+      }
       else if (arg == "--world-events-selfcheck")
       {
         out.world_events_selfcheck = true;
@@ -94,6 +100,7 @@ namespace aw::runner::core
                          static_cast<int>(out.policy_decision_selfcheck) +
                          static_cast<int>(out.storage_gc_selfcheck) +
                          static_cast<int>(out.env_isolation_selfcheck) +
+                         static_cast<int>(out.world_state_selfcheck) +
                          static_cast<int>(out.world_events_selfcheck);
     if (selected != 1)
     {
@@ -105,7 +112,7 @@ namespace aw::runner::core
 
   void PrintUsage()
   {
-    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-events-selfcheck] [--out-dir=PATH]\n");
+    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck] [--out-dir=PATH]\n");
   }
 
   void WriteReport(const std::optional<std::filesystem::path> &out_dir,
@@ -909,6 +916,12 @@ int main(int argc, char *argv[])
     ok = aw::runner::core::RunEnvIsolationSelfcheck(args.out_dir, &report, &error);
     ok_label = "ENV ISOLATION SELFCHECK OK";
     fail_label = "ENV ISOLATION SELFCHECK FAIL";
+  }
+  else if (args.world_state_selfcheck)
+  {
+    ok = aw::runner::shared::RunWorldStateSelfcheck(args.out_dir, &report, &error);
+    ok_label = "WORLD STATE SELFCHECK OK";
+    fail_label = "WORLD STATE SELFCHECK FAIL";
   }
   else if (args.world_events_selfcheck)
   {
