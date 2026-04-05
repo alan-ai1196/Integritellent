@@ -4,7 +4,7 @@
 #include <optional>
 #include <string>
 
-#include "app/cef/ipc_handler_support.h"
+#include "cef-shell/ipc_handler_support.h"
 #include "include/wrapper/cef_message_router.h"
 #include "nlohmann/json.hpp"
 #include "store/dtos.h"

@@ -7,7 +7,7 @@
 #include <thread>
 #include <vector>
 
-#include "app/cef/ipc_handler_support.h"
+#include "cef-shell/ipc_handler_support.h"
 #include "app/win/main_window.h"
 #include "audit/action_log.h"
 #include "contracts/envelope.h"

@@ -411,8 +411,8 @@ set(INTEGRI_CEF_SHARED_SOURCES
   src/app/cef/sync_capability_queries.h
   src/app/cef/ipc_capability_handler.cc
   src/app/cef/ipc_capability_handler.h
-  src/app/cef/ipc_handler_support.cc
-  src/app/cef/ipc_handler_support.h
+  shells/cef-shell/ipc_handler_support.cc
+  shells/cef-shell/ipc_handler_support.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
   src/integrations/snapshotter.cc
@@ -425,7 +425,7 @@ set(INTEGRI_CEF_SHARED_SOURCES
 
 add_library(integri_cef_shared STATIC ${INTEGRI_CEF_SHARED_SOURCES})
 aw_apply_common_includes(integri_cef_shared)
-target_include_directories(integri_cef_shared PRIVATE "${AW_GENERATED_SRC_DIR}")
+target_include_directories(integri_cef_shared PRIVATE "${AW_GENERATED_SRC_DIR}" "${AW_ROOT_DIR}/shells")
 target_include_directories(integri_cef_shared SYSTEM PRIVATE "${AW_CEF_ROOT}")
 target_compile_definitions(integri_cef_shared PRIVATE
   UNICODE
@@ -501,12 +501,14 @@ add_executable(IntegritellentRunner ${INTEGRI_CEF_RUNNER_SOURCES})
 # Your own code (fast to parse) -> PRIVATE
 target_include_directories(Integritellent PRIVATE
   "${AW_GENERATED_SRC_DIR}"
+  "${AW_ROOT_DIR}/shells"
   "${AW_ROOT_DIR}/engine"
   "${AW_ROOT_DIR}/src"
 )
 
 target_include_directories(IntegritellentRunner PRIVATE
   "${AW_GENERATED_SRC_DIR}"
+  "${AW_ROOT_DIR}/shells"
   "${AW_ROOT_DIR}/engine"
   "${AW_ROOT_DIR}/src"
 )

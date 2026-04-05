@@ -7,7 +7,7 @@
 #include "app/cef/ipc_snapshot_handler.h"
 #include "app/cef/ipc_workspace_handler.h"
 #include "app/cef/ipc_capability_handler.h"
-#include "app/cef/ipc_handler_support.h"
+#include "cef-shell/ipc_handler_support.h"
 #include "app/cef/ipc_settings_plugin_storage_handler.h"
 #include "app/world_state_service.h"
 

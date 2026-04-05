@@ -3,7 +3,7 @@
 #include <string>
 
 #include "app/capability_handler_deps.h"
-#include "app/cef/ipc_handler_support.h"
+#include "cef-shell/ipc_handler_support.h"
 #include "include/wrapper/cef_message_router.h"
 
 namespace aw
