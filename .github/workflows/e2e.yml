@@ -662,23 +662,6 @@ jobs:
             throw "world state selfcheck failed"
           }
 
-      - name: Run world events selfcheck
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $worldRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "world_events_selfcheck"
-          New-Item -ItemType Directory -Force -Path $worldRoot | Out-Null
-          $stdoutPath = Join-Path $worldRoot "world_events_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --world-events-selfcheck --out-dir="$worldRoot" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_WORLD_EVENTS_ROOT=$worldRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($LASTEXITCODE -ne 0) {
-            throw "world events selfcheck failed"
-          }
-
       - name: Run collab selfcheck
         shell: pwsh
         run: |

@@ -178,6 +178,10 @@ file(GLOB INTEGRI_HEADLESS_SHELL_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/shells/headless-shell/*.cc"
   "${AW_ROOT_DIR}/shells/headless-shell/*.h"
 )
+set(INTEGRI_RUNNER_SHARED_SOURCES
+  "${AW_ROOT_DIR}/src/runner/world_events_selfcheck.cc"
+  "${AW_ROOT_DIR}/src/runner/world_events_selfcheck.h"
+)
 
 add_library(integri_contracts STATIC ${INTEGRI_CONTRACT_SOURCES})
 aw_apply_common_includes(integri_contracts)
@@ -299,6 +303,7 @@ if (AW_BUILD_HEADLESS_SHELL)
   add_executable(IntegritellentRunnerCore
     src/runner/core_main.cc
   )
+  target_sources(IntegritellentRunnerCore PRIVATE ${INTEGRI_RUNNER_SHARED_SOURCES})
   target_include_directories(IntegritellentRunnerCore PRIVATE
     "${AW_GENERATED_SRC_DIR}"
     "${AW_ROOT_DIR}/engine"
@@ -322,6 +327,7 @@ if (AW_BUILD_HEADLESS_SHELL)
     integri_storage
     integri_core_integrations
     integri_live_shell
+    integri_app_support
     integri_headless_shell
     spdlog::spdlog
     fmt::fmt
