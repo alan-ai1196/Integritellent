@@ -258,6 +258,8 @@ set(INTEGRI_APP_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/src/app/storage_gc_command.h"
   "${AW_ROOT_DIR}/src/app/storage_governance_query.cc"
   "${AW_ROOT_DIR}/src/app/storage_governance_query.h"
+  "${AW_ROOT_DIR}/src/app/sync_capability_queries.cc"
+  "${AW_ROOT_DIR}/src/app/sync_capability_queries.h"
   "${AW_ROOT_DIR}/src/app/ui_settings_query.cc"
   "${AW_ROOT_DIR}/src/app/ui_settings_query.h"
 )
@@ -413,8 +415,6 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/sync_capability_invoke.h
   shells/cef-shell/sync_capability_query_invoke.cc
   shells/cef-shell/sync_capability_query_invoke.h
-  src/app/cef/sync_capability_queries.cc
-  src/app/cef/sync_capability_queries.h
   shells/cef-shell/ipc_capability_handler.cc
   shells/cef-shell/ipc_capability_handler.h
   shells/cef-shell/ipc_handler_support.cc

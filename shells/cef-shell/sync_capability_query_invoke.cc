@@ -2,7 +2,7 @@
 
 #include "app/capability_registry_support.h"
 #include "cef-shell/ipc_handler_support.h"
-#include "app/cef/sync_capability_queries.h"
+#include "app/sync_capability_queries.h"
 #include "contracts/envelope.h"
 #include "util/json.h"
 #include "util/json_canon.h"

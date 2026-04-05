@@ -115,6 +115,7 @@ Examples:
 - `src/app/policy_runtime_support.cc`
 - `shells/cef-shell/plugin_invoke_capabilities.cc`
 - `src/app/collab_invoke_capabilities.cc`
+- `src/app/sync_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_invokes.cc`
 - `shells/cef-shell/agent_action_invoke_capability.cc`

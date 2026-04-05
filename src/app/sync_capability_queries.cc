@@ -1,4 +1,4 @@
-#include "app/cef/sync_capability_queries.h"
+#include "app/sync_capability_queries.h"
 
 #include "app/capability_registry_support.h"
 #include "app/plugin_registry_query.h"

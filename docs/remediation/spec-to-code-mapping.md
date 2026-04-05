@@ -54,6 +54,8 @@ Recent portability wins on the same lane:
 - `src/app/capability_registry_query.*`, `src/app/capability_registry_support.*`, `src/app/plugin_registry_query.*`, `src/app/plugin_registry_policy_projection.*`, and `src/app/policy_runtime_support.*` now also live outside the `src/app/cef/*` tree
 - sync/plugin invoke helper headers now depend on `src/app/capability_handler_deps.h` directly instead of pulling the full `ipc_capability_handler.h` entrypoint
 - `src/app/agent_action_command.*`, `src/app/agent_replay_command.*`, and `src/app/agent_audit_config_command.*` now also live outside the `src/app/cef/*` tree
+- `src/app/sync_capability_queries.*` now also lives outside the `src/app/cef/*` tree
+- `src/app/sync_capability_queries.*` now also lives outside the `src/app/cef/*` tree
 - `src/app/collab_invoke_capabilities.*` and `src/app/settings_update_capabilities.*` now also live outside the `src/app/cef/*` tree
 - `shells/cef-shell/ipc_handler_support.*` now holds the remaining CEF callback glue instead of keeping it under `src/app/cef/*`
 - shell-owned capability callback/invoke helpers now also live under `shells/cef-shell/*`
