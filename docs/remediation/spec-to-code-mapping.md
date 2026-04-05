@@ -48,7 +48,7 @@ Recent portability wins on the same lane:
 - `integri_app_support` now builds part of the CEF-free service layer that used to be compiled only through `integri_cef_shared`
 - `IntegritellentRunnerCore` now also runs `--world-state-selfcheck`
 - `IntegritellentRunnerCore` now also runs `--world-events-selfcheck`
-- `src/app/world_state_service.*` now holds the shared world-state/world-action implementation instead of keeping that logic embedded in `src/app/cef/ipc_router.cc`
+- `src/app/world_state_service.*` now holds the shared world-state/world-action implementation instead of keeping that logic embedded in the older CEF router path
 - `src/runner/world_state_selfcheck.*` now validates `src/app/world_state_service.*` and `src/app/agent_state_query.*` from the core runner instead of leaving `world-state` coverage exclusive to the CEF runner
 - `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now also live outside the `src/app/cef/*` directory tree
 - `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside the `src/app/cef/*` directory tree
@@ -106,8 +106,7 @@ Migrated selfchecks on that lane:
 | Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
 | Optional CEF lane still owns a large shell-specific source aggregation | `CMakeLists.txt` | The default path is fixed, and the optional CEF lane now links shared libs via `integri_cef_shared`, but it still needs cleaner shell-only boundaries | Continue decomposing optional CEF targets around the new core libs |
-| Pure query/command support still lives under `src/app/cef/*` path prefixes | `src/app/cef/plugin_registry_query.*`, selected capability dispatch helpers | state/event/settings/storage services have already moved out, but some pure query and dispatch code still advertises CEF ownership by path | Continue pulling pure services toward core-neutral ownership and eventually move file paths out of `src/app/cef/*` |
-| `MainWindow` still lives in the old shell location | `src/app/win/main_window.h`, `src/app/win/main_window.cc` | The header is shell-specific and still sits outside the final shell target layout | Keep shrinking/moving Win32+CEF host ownership into shell-only target structure |
+| Remaining browser shell skeleton still spans shell and Win32 host layers | `shells/cef-shell/*`, `src/app/win/*` | Callback handler ownership is now correct, but browser orchestration still spans the shell-specific router/client/scheme layer and the Win32 host shell | Keep shrinking the browser shell around explicit shell-only orchestration seams |
 | `DevToolsClient` still exists as a CEF implementation header | `src/bridge/devtools_client.h` | It no longer leaks through shared seams, but it is still not in the final shell-owned location | Continue consolidating CEF implementation headers under shell-only ownership |
 
 ### Remaining Link-Time Coupling
@@ -148,12 +147,12 @@ It is workflow and target-graph cleanup.
 
 | Area | Current conflict files | Mandatory code move |
 | --- | --- | --- |
-| Optional CEF lane cleanup | `CMakeLists.txt`, `src/app/win/*`, `src/app/cef/*`, `src/bridge/devtools_client.*` | Continue reducing the CEF lane to shell-specific support over the new core libs |
+| Optional CEF lane cleanup | `CMakeLists.txt`, `shells/cef-shell/*`, `src/app/win/*`, `src/bridge/devtools_client.*` | Continue reducing the CEF lane to shell-specific support over the new core libs |
 | Optional CEF workflow cleanup | `.github/workflows/e2e.yml` | Keep core/headless as the default lane and reduce the CEF workflow to shell-only validation |
 | Script/workflow target assumptions | scripts/workflows | Teach remaining scripts to distinguish core runner vs optional CEF targets |
 
 ## Immediate Next Code Moves
 
-1. Keep shrinking optional CEF targets around the new core libraries.
+1. Keep shrinking the remaining browser shell around `shells/cef-shell/*`, `src/app/win/*`, and `src/bridge/devtools_client.*`.
 2. Add more no-CEF selfchecks to `IntegritellentRunnerCore`, with `share` / `snapshot` now ahead of `world-state` and `world-events`.
 3. Update remaining packaging or release flows to understand the new target graph.

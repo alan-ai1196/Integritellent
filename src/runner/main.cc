@@ -28,15 +28,15 @@
 #include <utility>
 #include <vector>
 
-#include "app/cef/native_bridge_injection.h"
+#include "cef-shell/native_bridge_injection.h"
 #include "app/cef/agent_audit_config_command.h"
 #include "app/event_stream_query.h"
 #include "app/cef/agent_replay_command.h"
 #include "app/capability_registry_query.h"
 #include "cef-shell/ipc_capability_handler.h"
-#include "app/cef/message_names.h"
+#include "cef-shell/message_names.h"
 #include "app/plugin_registry_query.h"
-#include "app/cef/scheme_handler.h"
+#include "cef-shell/scheme_handler.h"
 #include "contracts/action_envelope.h"
 #include "contracts/discovery_report.h"
 #include "contracts/envelope.h"

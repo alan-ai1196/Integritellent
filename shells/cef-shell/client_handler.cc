@@ -1,9 +1,9 @@
-#include "app/cef/client_handler.h"
+#include "cef-shell/client_handler.h"
 
 #include <string>
 
-#include "app/cef/ipc_router.h"
-#include "app/cef/message_names.h"
+#include "cef-shell/ipc_router.h"
+#include "cef-shell/message_names.h"
 #include "app/win/main_window.h"
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"

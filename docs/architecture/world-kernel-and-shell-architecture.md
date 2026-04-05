@@ -91,7 +91,7 @@ In the current repository, the reference shell is primarily:
 - `shells/cef-shell/*`
 - `shells/headless-shell/*`
 - `shells/swift-shell/*`
-- `src/app/cef/*`
+- `shells/cef-shell/*`
 - `src/app/win/*`
 
 Current planned shell set is:
@@ -290,9 +290,9 @@ The main shell-side debt is now concentrated in a few places rather than spread 
   - remaining dispatch glue and registration shell for extracted services
 - `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/package.ps1`, `.github/workflows/e2e.yml`
   - optional shell lane cleanup and packaging/release wiring still concentrate CEF-specific ownership
-- `src/app/cef/ipc_workspace_handler.cc`
+- `shells/cef-shell/ipc_workspace_handler.cc`
   - shell projection commands still carry final shell-specific tab/pane controls
-- `src/app/cef/ipc_snapshot_handler.cc`
+- `shells/cef-shell/ipc_snapshot_handler.cc`
   - shell snapshot route remains a dedicated shell handler even though its contract surface is much cleaner than before
 
 That is a tractable problem set.

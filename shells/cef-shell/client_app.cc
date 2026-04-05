@@ -1,4 +1,4 @@
-#include "app/cef/client_app.h"
+#include "cef-shell/client_app.h"
 
 #include <string>
 
@@ -11,8 +11,8 @@
 #include <cstdlib>
 #include <optional>
 
-#include "app/cef/native_bridge_injection.h"
-#include "app/cef/message_names.h"
+#include "cef-shell/native_bridge_injection.h"
+#include "cef-shell/message_names.h"
 #include "include/cef_command_line.h"
 #include "util/fs.h"
 #include "util/json_canon.h"

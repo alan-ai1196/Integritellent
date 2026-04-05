@@ -398,8 +398,8 @@ target_link_libraries(integri_cef_adapters
 )
 
 set(INTEGRI_CEF_SHARED_SOURCES
-  src/app/cef/scheme_handler.cc
-  src/app/cef/scheme_handler.h
+  shells/cef-shell/scheme_handler.cc
+  shells/cef-shell/scheme_handler.h
   src/app/agent_action_command.cc
   src/app/agent_action_command.h
   shells/cef-shell/agent_action_invoke_capability.cc
@@ -474,8 +474,8 @@ set(INTEGRI_CEF_APP_SOURCES
   src/app/win/layout.cc
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
-  src/app/cef/client_app.cc
-  src/app/cef/client_handler.cc
+  shells/cef-shell/client_app.cc
+  shells/cef-shell/client_handler.cc
   shells/cef-shell/ipc_live_browser_handler.cc
   shells/cef-shell/ipc_live_browser_handler.h
   shells/cef-shell/ipc_share_template_handler.cc
@@ -490,7 +490,7 @@ set(INTEGRI_CEF_APP_SOURCES
   shells/cef-shell/ipc_infrastructure_handler.h
   shells/cef-shell/ipc_settings_plugin_storage_handler.cc
   shells/cef-shell/ipc_settings_plugin_storage_handler.h
-  src/app/cef/ipc_router.cc
+  shells/cef-shell/ipc_router.cc
   src/integrations/support_bundle.cc
   src/integrations/support_bundle.h
 )

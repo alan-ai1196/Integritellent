@@ -112,6 +112,9 @@ The current migrated no-CEF selfcheck set on `IntegritellentRunnerCore` includes
 - `--world-state-selfcheck`
 - `--world-events-selfcheck`
 
+The legacy `src/app/cef/*` path is no longer an active ownership layer.
+It has been reduced away in favor of `shells/cef-shell/*`, leaving the browser shell concentrated in shell-owned code plus the Win32 host.
+
 ## 3. Current State
 
 ### 3.1 Configure-Time Coupling
@@ -327,6 +330,14 @@ The most immediate technical hotspots are now:
   - still carries the older large CEF integration lane
 - `scripts/package.ps1`
   - intentionally remains a shell-on Windows packaging path and must continue opting into `out/build-cef`
+- `shells/cef-shell/ipc_router.h`
+  - still the browser-side message-router shell coordinator
+- `shells/cef-shell/client_handler.h`
+  - still the shared browser-instance CEF client implementation
+- `shells/cef-shell/client_app.h`
+  - still the browser/renderer process shell entrypoint
+- `shells/cef-shell/scheme_handler.h`
+  - still the CEF resource/scheme shell implementation
 - `src/app/win/main_window.h`
   - still a shell-specific host header in the old location
 - `src/bridge/devtools_client.h`

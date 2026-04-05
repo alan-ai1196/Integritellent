@@ -5,8 +5,8 @@
 #include <functional>
 #include <utility>
 
-#include "app/cef/ipc_router.h"
-#include "app/cef/message_names.h"
+#include "cef-shell/ipc_router.h"
+#include "cef-shell/message_names.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "include/cef_parser.h"

@@ -11,7 +11,7 @@
 
 #include <windows.h>
 
-#include "app/cef/client_handler.h"
+#include "cef-shell/client_handler.h"
 #include "app/live_browser_manager.h"
 #include "app/offline_cache_manager.h"
 #include "app/operation_manager.h"

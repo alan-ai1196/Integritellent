@@ -7,8 +7,8 @@
 #include <thread>
 #include <vector>
 
-#include "app/cef/client_app.h"
-#include "app/cef/scheme_handler.h"
+#include "cef-shell/client_app.h"
+#include "cef-shell/scheme_handler.h"
 #include "app/win/main_window.h"
 #include "include/cef_app.h"
 #include "include/cef_command_line.h"
