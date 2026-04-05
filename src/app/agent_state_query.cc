@@ -1,4 +1,4 @@
-#include "app/cef/agent_state_query.h"
+#include "app/agent_state_query.h"
 
 #include "integrations/agent_runtime.h"
 #include "util/json.h"

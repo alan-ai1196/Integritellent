@@ -30,7 +30,7 @@
 
 #include "app/cef/native_bridge_injection.h"
 #include "app/cef/agent_audit_config_command.h"
-#include "app/cef/event_stream_query.h"
+#include "app/event_stream_query.h"
 #include "app/cef/agent_replay_command.h"
 #include "app/cef/capability_registry_query.h"
 #include "app/cef/ipc_capability_handler.h"

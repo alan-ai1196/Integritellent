@@ -1,4 +1,4 @@
-#include "app/cef/event_stream_query.h"
+#include "app/event_stream_query.h"
 
 #include <algorithm>
 #include <atomic>

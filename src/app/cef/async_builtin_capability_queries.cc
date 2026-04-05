@@ -3,9 +3,9 @@
 #include <future>
 #include <optional>
 
-#include "app/cef/agent_state_query.h"
+#include "app/agent_state_query.h"
 #include "app/cef/capability_registry_support.h"
-#include "app/cef/event_stream_query.h"
+#include "app/event_stream_query.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/envelope.h"
 #include "store/store_worker.h"
