@@ -4,28 +4,17 @@
 #include <future>
 #include <string>
 
+#include "app/ipc_response.h"
 #include "include/wrapper/cef_message_router.h"
-#include "nlohmann/json.hpp"
 
 namespace aw
 {
-
-  struct IpcResponse
-  {
-    bool ok = false;
-    int error_code = 500;
-    std::string payload;
-    std::string error;
-  };
 
   struct IpcAsyncDeps
   {
     std::function<bool()> is_query_canceled;
     std::function<void()> forget_query_cancellation;
   };
-
-  IpcResponse OkResponse(const nlohmann::json &resp);
-  IpcResponse ErrorResponse(int code, std::string message);
 
   void PostSuccess(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
                    std::string payload);

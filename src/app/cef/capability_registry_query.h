@@ -1,7 +1,7 @@
 #pragma once
 
+#include "app/ipc_response.h"
 #include "app/cef/ipc_capability_handler.h"
-#include "app/cef/ipc_handler_support.h"
 
 namespace aw
 {

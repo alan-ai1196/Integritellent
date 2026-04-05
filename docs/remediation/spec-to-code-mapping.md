@@ -44,6 +44,7 @@ Recent portability wins on the same lane:
 - `vcpkg.json` now depends on `libsodium` instead of `bcrypt`
 - `src/util/hash.cc` and `src/store/store_api.cc` initialize `libsodium`
 - `src/integrations/storage_governance.cc` now applies storage-GC deletion as permanent delete on every platform
+- `src/app/ipc_response.*` now holds the response carrier used by pure query/command services, instead of forcing them through `src/app/cef/ipc_handler_support.*`
 
 The official shell-on lane is now explicit:
 
@@ -82,6 +83,7 @@ Migrated selfchecks on that lane:
 | Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
 | Optional CEF lane still owns a large shell-specific source aggregation | `CMakeLists.txt` | The default path is fixed, and the optional CEF lane now links shared libs via `integri_cef_shared`, but it still needs cleaner shell-only boundaries | Continue decomposing optional CEF targets around the new core libs |
+| Pure query/command support still lives under `src/app/cef/*` path prefixes | `src/app/cef/event_stream_query.*`, `src/app/cef/agent_state_query.*`, `src/app/cef/ui_settings_query.*`, `src/app/cef/storage_governance_query.*` | The new `src/app/ipc_response.*` seam removes the direct return-type dependency on CEF glue, but these files still need path/target cleanup | Keep pulling pure services toward core-neutral support libraries and out of CEF-only ownership |
 | `MainWindow` still lives in the old shell location | `src/app/win/main_window.h`, `src/app/win/main_window.cc` | The header is shell-specific and still sits outside the final shell target layout | Keep shrinking/moving Win32+CEF host ownership into shell-only target structure |
 | `DevToolsClient` still exists as a CEF implementation header | `src/bridge/devtools_client.h` | It no longer leaks through shared seams, but it is still not in the final shell-owned location | Continue consolidating CEF implementation headers under shell-only ownership |
 

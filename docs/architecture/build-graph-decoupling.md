@@ -58,6 +58,7 @@ Additional portability wins already landed on the same line:
 
 - hashing/crypto-sensitive utility paths now use `libsodium` instead of Windows-only `bcrypt`
 - storage-governance deletion now uses cross-platform permanent delete semantics rather than Win32 recycle-bin APIs
+- `src/app/ipc_response.*` now carries the core `IpcResponse`/`OkResponse`/`ErrorResponse` contract so pure query/command services no longer need to include CEF callback glue just to express a response type
 
 The build graph now has an initial split:
 

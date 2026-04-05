@@ -4,7 +4,7 @@
 #include <string>
 #include <utility>
 
-#include "app/cef/ipc_handler_support.h"
+#include "app/ipc_response.h"
 #include "audit/action_log.h"
 #include "contracts/envelope.h"
 #include "nlohmann/json.hpp"

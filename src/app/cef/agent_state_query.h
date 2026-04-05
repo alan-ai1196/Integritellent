@@ -3,7 +3,8 @@
 #include <functional>
 #include <string>
 
-#include "app/cef/ipc_handler_support.h"
+#include "app/ipc_response.h"
+#include "nlohmann/json.hpp"
 
 namespace aw
 {

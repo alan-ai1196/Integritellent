@@ -4,8 +4,8 @@
 #include <functional>
 #include <utility>
 
+#include "app/ipc_response.h"
 #include "include/cef_task.h"
-#include "util/json_canon.h"
 
 namespace aw
 {
@@ -29,23 +29,6 @@ namespace aw
     }
 
   } // namespace
-
-  IpcResponse OkResponse(const nlohmann::json &resp)
-  {
-    IpcResponse out;
-    out.ok = true;
-    out.payload = util::DumpCanonical(resp);
-    return out;
-  }
-
-  IpcResponse ErrorResponse(int code, std::string message)
-  {
-    IpcResponse out;
-    out.ok = false;
-    out.error_code = code;
-    out.error = std::move(message);
-    return out;
-  }
 
   void PostSuccess(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
                    std::string payload)
