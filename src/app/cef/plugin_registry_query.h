@@ -3,7 +3,7 @@
 #include <functional>
 #include <string>
 
-#include "app/cef/ipc_capability_handler.h"
+#include "app/capability_handler_deps.h"
 #include "app/cef/ipc_handler_support.h"
 #include "integrations/plugin_runtime.h"
 #include "nlohmann/json.hpp"

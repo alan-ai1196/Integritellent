@@ -2,7 +2,7 @@
 
 #include <functional>
 
-#include "app/cef/ipc_capability_handler.h"
+#include "app/capability_handler_deps.h"
 #include "app/cef/ipc_handler_support.h"
 #include "include/wrapper/cef_message_router.h"
 

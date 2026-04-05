@@ -3,8 +3,8 @@
 #include <optional>
 #include <string>
 
+#include "app/capability_handler_deps.h"
 #include "app/ipc_response.h"
-#include "app/cef/ipc_capability_handler.h"
 
 namespace aw
 {

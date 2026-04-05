@@ -49,6 +49,7 @@ Recent portability wins on the same lane:
 - `src/app/world_state_service.*` now holds the shared world-state/world-action implementation instead of keeping that logic embedded in `src/app/cef/ipc_router.cc`
 - `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now also live outside the `src/app/cef/*` directory tree
 - `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside the `src/app/cef/*` directory tree
+- `src/app/capability_handler_deps.h` now holds the shared dependency bundle that used to be declared inside `src/app/cef/ipc_capability_handler.h`
 
 The official shell-on lane is now explicit:
 

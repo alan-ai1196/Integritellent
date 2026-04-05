@@ -225,6 +225,7 @@ aw_apply_common_includes(integri_live_shell)
 target_link_libraries(integri_live_shell PUBLIC integri_shell_api nlohmann_json::nlohmann_json spdlog::spdlog)
 
 set(INTEGRI_APP_SUPPORT_SOURCES
+  "${AW_ROOT_DIR}/src/app/capability_handler_deps.h"
   "${AW_ROOT_DIR}/src/app/ipc_response.cc"
   "${AW_ROOT_DIR}/src/app/ipc_response.h"
   "${AW_ROOT_DIR}/src/app/operation_manager.cc"

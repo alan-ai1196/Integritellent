@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "app/cef/ipc_capability_handler.h"
+#include "app/capability_handler_deps.h"
 #include "policy/policy_decision.h"
 #include "policy/policy_subject_descriptor.h"
 

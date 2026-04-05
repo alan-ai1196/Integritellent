@@ -2,7 +2,7 @@
 
 #include <string>
 
-#include "app/cef/ipc_capability_handler.h"
+#include "app/capability_handler_deps.h"
 
 namespace aw
 {
