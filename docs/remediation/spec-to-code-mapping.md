@@ -64,6 +64,8 @@ Recent portability wins on the same lane:
 - shell-owned capability callback/invoke helpers now also live under `shells/cef-shell/*`
 - `shells/cef-shell/ipc_desktop_graph_handler.*` now owns the `world.state.query` / `world.action.apply` CEF callback shell
 - `shells/cef-shell/ipc_env_handler.*`, `shells/cef-shell/ipc_infrastructure_handler.*`, and `shells/cef-shell/ipc_share_template_handler.*` now also own their CEF callback shells
+- `shells/cef-shell/ipc_snapshot_handler.*`, `shells/cef-shell/ipc_workspace_handler.*`, and `shells/cef-shell/ipc_live_browser_handler.*` now also own their CEF callback shells
+- `shells/cef-shell/ipc_settings_plugin_storage_handler.*` now also owns the settings/plugin-storage callback shell
 
 The official shell-on lane is now explicit:
 

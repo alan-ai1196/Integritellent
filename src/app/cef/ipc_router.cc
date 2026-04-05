@@ -1,14 +1,14 @@
 #include "app/cef/ipc_router.h"
 #include "cef-shell/ipc_env_handler.h"
 #include "cef-shell/ipc_infrastructure_handler.h"
-#include "app/cef/ipc_live_browser_handler.h"
+#include "cef-shell/ipc_live_browser_handler.h"
 #include "cef-shell/ipc_share_template_handler.h"
-#include "app/cef/ipc_snapshot_handler.h"
-#include "app/cef/ipc_workspace_handler.h"
+#include "cef-shell/ipc_snapshot_handler.h"
+#include "cef-shell/ipc_workspace_handler.h"
 #include "cef-shell/ipc_desktop_graph_handler.h"
 #include "cef-shell/ipc_capability_handler.h"
 #include "cef-shell/ipc_handler_support.h"
-#include "app/cef/ipc_settings_plugin_storage_handler.h"
+#include "cef-shell/ipc_settings_plugin_storage_handler.h"
 #include "app/world_state_service.h"
 
 #include <algorithm>

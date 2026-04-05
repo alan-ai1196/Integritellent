@@ -1,4 +1,4 @@
-#include "app/cef/ipc_snapshot_handler.h"
+#include "cef-shell/ipc_snapshot_handler.h"
 
 #include <optional>
 #include <string>

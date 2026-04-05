@@ -1,5 +1,5 @@
-#include "app/cef/ipc_live_browser_handler.h"
-#include "app/cef/ipc_infrastructure_envelope.h"
+#include "cef-shell/ipc_live_browser_handler.h"
+#include "app/ipc_infrastructure_envelope.h"
 #include "cef-shell/ipc_handler_support.h"
 
 #include <algorithm>

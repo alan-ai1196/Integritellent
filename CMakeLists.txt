@@ -476,20 +476,20 @@ set(INTEGRI_CEF_APP_SOURCES
   src/app/workspace_layout.h
   src/app/cef/client_app.cc
   src/app/cef/client_handler.cc
-  src/app/cef/ipc_live_browser_handler.cc
-  src/app/cef/ipc_live_browser_handler.h
+  shells/cef-shell/ipc_live_browser_handler.cc
+  shells/cef-shell/ipc_live_browser_handler.h
   shells/cef-shell/ipc_share_template_handler.cc
   shells/cef-shell/ipc_share_template_handler.h
-  src/app/cef/ipc_snapshot_handler.cc
-  src/app/cef/ipc_snapshot_handler.h
-  src/app/cef/ipc_workspace_handler.cc
-  src/app/cef/ipc_workspace_handler.h
+  shells/cef-shell/ipc_snapshot_handler.cc
+  shells/cef-shell/ipc_snapshot_handler.h
+  shells/cef-shell/ipc_workspace_handler.cc
+  shells/cef-shell/ipc_workspace_handler.h
   shells/cef-shell/ipc_env_handler.cc
   shells/cef-shell/ipc_env_handler.h
   shells/cef-shell/ipc_infrastructure_handler.cc
   shells/cef-shell/ipc_infrastructure_handler.h
-  src/app/cef/ipc_settings_plugin_storage_handler.cc
-  src/app/cef/ipc_settings_plugin_storage_handler.h
+  shells/cef-shell/ipc_settings_plugin_storage_handler.cc
+  shells/cef-shell/ipc_settings_plugin_storage_handler.h
   src/app/cef/ipc_router.cc
   src/integrations/support_bundle.cc
   src/integrations/support_bundle.h
