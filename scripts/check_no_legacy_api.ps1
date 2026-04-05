@@ -1325,7 +1325,7 @@ if ($EnforceCoreRunnerCrossPlatformPaths) {
       -Patterns @(
         '#include\s+[<"]windows\.h[>"]'
       ) `
-      -PathRoots @("src/runner") `
+      -PathRoots @("tools/runner-core", "tools/runner-common") `
       -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
   if ($matches.Count -gt 0) {
     Write-Host "Core runner cross-platform violations found:"

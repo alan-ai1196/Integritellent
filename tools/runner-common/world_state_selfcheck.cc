@@ -1,4 +1,4 @@
-#include "runner/world_state_selfcheck.h"
+#include "runner-common/world_state_selfcheck.h"
 
 #include <algorithm>
 #include <atomic>

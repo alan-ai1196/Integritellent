@@ -54,7 +54,7 @@ Recent portability wins on the same lane:
 - `IntegritellentRunnerCore` now also runs `--world-state-selfcheck`
 - `IntegritellentRunnerCore` now also runs `--world-events-selfcheck`
 - `src/app/world_state_service.*` now holds the shared world-state/world-action implementation instead of keeping that logic embedded in the older CEF router path
-- `src/runner/world_state_selfcheck.*` now validates `src/app/world_state_service.*` and `src/app/agent_state_query.*` from the core runner instead of leaving `world-state` coverage exclusive to the CEF runner
+- `tools/runner-common/world_state_selfcheck.*` now validates `src/app/world_state_service.*` and `src/app/agent_state_query.*` from the core runner instead of leaving `world-state` coverage exclusive to the CEF runner
 - `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now also live outside the `src/app/cef/*` directory tree
 - `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside the `src/app/cef/*` directory tree
 - `src/app/capability_handler_deps.h` now holds the shared dependency bundle that used to be declared inside `shells/cef-shell/ipc_capability_handler.h`
@@ -134,11 +134,7 @@ Yellow ownership problems discovered in the current tree:
 
 Green transition area that still needs relocation but is no longer a shell-boundary violation:
 
-- `src/runner/core_main.cc`
-- `src/runner/world_state_selfcheck.*`
-- `src/runner/world_events_selfcheck.*`
-
-These are already shell-free, but they still belong in a final `apps/*` or `tools/*` runner location rather than `src/runner/*`.
+- none at the moment
 
 Migrated selfchecks on that lane:
 
@@ -203,5 +199,5 @@ It is workflow and target-graph cleanup.
 ## Immediate Next Code Moves
 
 1. Move the remaining shell-free `src/integrations/*`, `src/util/*`, `src/store/*`, and `src/app/*` business/runtime code into `engine/*`.
-2. Move the shell-free runner path out of `src/runner/*` into `apps/*` or `tools/*`.
-3. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and the shell-on workflows/scripts that still assume Windows-specific packaging.
+2. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and the shell-on workflows/scripts that still assume Windows-specific packaging.
+3. Continue converting core runner/tooling ownership to `tools/*` instead of letting new entrypoints drift back into `src/*`.

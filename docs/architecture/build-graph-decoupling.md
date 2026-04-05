@@ -128,6 +128,11 @@ The current migrated no-CEF selfcheck set on `IntegritellentRunnerCore` includes
 - `--world-state-selfcheck`
 - `--world-events-selfcheck`
 
+The shell-free runner entrypoint and shared world selfchecks now live under:
+
+- `tools/runner-core/*`
+- `tools/runner-common/*`
+
 The legacy `src/app/cef/*` path is no longer an active ownership layer.
 It has been reduced away in favor of `shells/cef-shell/*`, leaving the browser shell concentrated in shell-owned code plus the Win32 host.
 

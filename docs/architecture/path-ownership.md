@@ -112,7 +112,6 @@ The repository still contains transitional ownership under:
 - `src/util/*`
 - shell-free `src/app/*` services
 - `src/bridge/*`
-- `src/runner/*`
 
 This is temporary.
 It does not weaken the ownership contract above.
@@ -121,7 +120,7 @@ The current migration priority is:
 
 1. eliminate shell/platform dependencies from remaining `src/*` files
 2. move shell-free business/runtime/storage code into `engine/*`
-3. move shell-free runner/tooling code into `apps/*` or `tools/*`
+3. keep `tools/*` and `apps/*` as the only valid homes for shell-free runners and tooling
 4. keep `shells/cef-shell/*` as the only CEF implementation root
 
 ## 4. CI Enforcement
