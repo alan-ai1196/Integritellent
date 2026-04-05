@@ -94,6 +94,11 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1 -EnforceBuildGraphConsistency
 
+      - name: Enforce cross-platform delete semantics
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceCrossPlatformDeleteSemantics
+
       - name: Run headless shell selfcheck
         shell: ${{ matrix.shell }}
         run: ${{ matrix.runner_bin }} --headless-shell-selfcheck --out-dir=out/core-selfchecks/headless

@@ -564,7 +564,7 @@ namespace aw::runner::core
       size_t deleted_entries = 0;
       uint64_t freed_bytes = 0;
       std::string gc_err;
-      if (!integrations::ApplyStorageGcPlan(plan, false, &deleted_entries, &freed_bytes, &gc_err))
+      if (!integrations::ApplyStorageGcPlan(plan, &deleted_entries, &freed_bytes, &gc_err))
       {
         return fail(gc_err.empty() ? "ApplyStorageGcPlan failed" : gc_err);
       }
@@ -587,6 +587,7 @@ namespace aw::runner::core
       report_text += "gc_candidates=" + std::to_string(plan.candidates.size()) + "\n";
       report_text += "deleted_entries=" + std::to_string(deleted_entries) + "\n";
       report_text += "freed_bytes=" + std::to_string(freed_bytes) + "\n";
+      report_text += "delete_mode=permanent\n";
       report_text += "persistent_assets_blocked=true\n";
       if (report)
       {

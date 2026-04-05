@@ -13,6 +13,7 @@ param(
   [switch]$EnforceLiveRuntimeHelperPaths,
   [switch]$EnforceWorkspaceDomainQueryClientPaths,
   [switch]$EnforceEngineCefLeakPaths,
+  [switch]$EnforceCrossPlatformDeleteSemantics,
   [switch]$EnforceBuildGraphConsistency,
   [switch]$InventoryOnly,
   [switch]$InventoryWorldEnvelopeClientPaths,
@@ -1232,6 +1233,25 @@ if ($EnforceEngineCefLeakPaths) {
     exit 1
   }
   Write-Host "Engine CEF leak check passed."
+  exit 0
+}
+
+if ($EnforceCrossPlatformDeleteSemantics) {
+  $matches = @(Invoke-PatternSearchInPaths `
+      -Patterns @(
+        '\bprefer_recycle_bin\b',
+        '\bSHFileOperationW\b',
+        '\bFOF_ALLOWUNDO\b',
+        'move path to recycle bin'
+      ) `
+      -PathRoots @("src/integrations", "src/app/cef", "src/runner") `
+      -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
+  if ($matches.Count -gt 0) {
+    Write-Host "Cross-platform delete semantic violations found:"
+    $matches | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+  Write-Host "Cross-platform delete semantic check passed."
   exit 0
 }
 

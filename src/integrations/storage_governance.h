@@ -60,11 +60,9 @@ StorageUsageSnapshot ComputeStorageUsage(const std::filesystem::path& appdata_di
 StorageGcPlan BuildStorageGcPlan(const std::filesystem::path& appdata_dir,
                                  const StorageQuotaConfig& config);
 bool ApplyStorageGcPlan(const StorageGcPlan& plan,
-                        bool prefer_recycle_bin,
                         size_t* deleted_entries,
                         uint64_t* freed_bytes,
                         std::string* error);
 bool ShouldBlockNewPersistentAssets(const StorageQuotaConfig& config);
 
 }  // namespace aw::integrations
-

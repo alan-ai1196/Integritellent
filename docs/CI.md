@@ -10,6 +10,7 @@ Default lane highlights:
 - no fetched CEF
 - `out/build-core`
 - `IntegritellentRunnerCore`
+- cross-platform delete semantic gate
 
 Optional shell workflow: `.github/workflows/e2e.yml`
 

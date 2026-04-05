@@ -83,6 +83,7 @@ It must not:
 - invent shell-only capability semantics
 - create shell-specific discovery contracts when a shared registry contract exists
 - persist hidden product truth that cannot be reconstructed from world/kernel/runtime inputs
+- smuggle shell-specific delete semantics such as recycle-bin behavior into core storage governance
 
 In the current repository, the reference shell is primarily:
 

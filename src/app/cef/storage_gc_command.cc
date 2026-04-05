@@ -42,20 +42,15 @@ namespace aw
       size_t deleted_entries = 0;
       uint64_t freed_bytes = 0;
       std::string gc_err;
-      const bool prefer_recycle_bin =
-#ifdef _WIN32
-          true;
-#else
-          false;
-#endif
       if (!integrations::ApplyStorageGcPlan(
-              plan, prefer_recycle_bin, &deleted_entries, &freed_bytes, &gc_err))
+              plan, &deleted_entries, &freed_bytes, &gc_err))
       {
         return ErrorResponse(500, gc_err.empty() ? "gc failed" : gc_err);
       }
       resp["applied"] = true;
       resp["deleted_entries"] = static_cast<int64_t>(deleted_entries);
       resp["freed_bytes"] = static_cast<int64_t>(freed_bytes);
+      resp["delete_mode"] = "permanent";
     }
 
     const auto usage_after = integrations::ComputeStorageUsage(appdata_dir);

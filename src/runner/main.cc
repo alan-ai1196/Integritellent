@@ -13453,7 +13453,7 @@ namespace aw::runner
       size_t deleted_entries = 0;
       uint64_t freed_bytes = 0;
       std::string gc_err;
-      if (!integrations::ApplyStorageGcPlan(plan, false, &deleted_entries, &freed_bytes, &gc_err))
+      if (!integrations::ApplyStorageGcPlan(plan, &deleted_entries, &freed_bytes, &gc_err))
       {
         fail(gc_err.empty() ? "ApplyStorageGcPlan failed" : gc_err);
       }
@@ -13461,6 +13461,7 @@ namespace aw::runner
       lines.push_back("after_total_bytes=" + std::to_string(after.total_bytes));
       lines.push_back("deleted_entries=" + std::to_string(deleted_entries));
       lines.push_back("freed_bytes=" + std::to_string(freed_bytes));
+      lines.push_back("delete_mode=permanent");
       if (after.total_bytes >= before.total_bytes)
       {
         fail("gc did not reduce usage");

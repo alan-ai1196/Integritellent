@@ -103,6 +103,11 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1
 
+      - name: Enforce cross-platform delete semantics
+        shell: pwsh
+        run: |
+          ./scripts/check_no_legacy_api.ps1 -EnforceCrossPlatformDeleteSemantics
+
       - name: Inventory world action helper bypasses
         shell: pwsh
         run: |

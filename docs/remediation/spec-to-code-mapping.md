@@ -39,6 +39,12 @@ The repository now has a real default no-CEF lane:
 - `cmake --preset ninja-release`
 - `IntegritellentRunnerCore`
 
+Recent portability wins on the same lane:
+
+- `vcpkg.json` now depends on `libsodium` instead of `bcrypt`
+- `src/util/hash.cc` and `src/store/store_api.cc` initialize `libsodium`
+- `src/integrations/storage_governance.cc` now applies storage-GC deletion as permanent delete on every platform
+
 The official shell-on lane is now explicit:
 
 - `./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell`
@@ -91,6 +97,7 @@ Migrated selfchecks on that lane:
 | --- | --- | --- | --- |
 | Optional CEF workflow still carries the old large shell lane | `.github/workflows/e2e.yml` | Core/headless is now the default lane, but the optional CEF job still needs cleanup | Continue reducing the CEF workflow to true shell integration checks |
 | Shell-specific packaging and launch flows still need explicit shell ownership | `scripts/package.ps1`, `scripts/run.ps1`, release workflow/script surface | The default path is fixed, but shell-on flows must stay explicit and must not drift back into the default lane | Keep packaging/run scripts pinned to `out/build-cef` and explicit shell opt-in |
+| Cross-platform delete semantics must stay shell-free | `src/integrations/storage_governance.cc`, `src/app/cef/storage_gc_command.cc`, runner selfchecks | Storage governance is now part of the core/headless path, so delete semantics must not depend on recycle-bin shell APIs | Keep storage GC on permanent delete semantics and guard against `SHFileOperationW` / `FOF_ALLOWUNDO` reintroduction |
 
 ## Shell Reality Check
 

@@ -6,11 +6,6 @@
 #include <system_error>
 #include <utility>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <shellapi.h>
-#endif
-
 namespace aw::integrations {
 namespace {
 
@@ -177,33 +172,12 @@ std::vector<std::filesystem::path> CategoryRoots(const std::filesystem::path& ap
   return roots;
 }
 
-bool DeletePathPreferRecycleBin(const std::filesystem::path& path,
-                                bool prefer_recycle_bin,
-                                std::string* error) {
+bool DeletePathPermanently(const std::filesystem::path& path,
+                           std::string* error) {
   std::error_code ec;
   if (!std::filesystem::exists(path, ec) || ec) {
     return true;
   }
-#ifdef _WIN32
-  if (prefer_recycle_bin) {
-    std::wstring from = path.wstring();
-    from.push_back(L'\0');
-    SHFILEOPSTRUCTW op{};
-    op.wFunc = FO_DELETE;
-    op.pFrom = from.c_str();
-    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
-    const int rc = SHFileOperationW(&op);
-    if (rc != 0 || op.fAnyOperationsAborted) {
-      if (error) {
-        *error = "failed to move path to recycle bin: " + path.string();
-      }
-      return false;
-    }
-    return true;
-  }
-#else
-  (void)prefer_recycle_bin;
-#endif
 
   if (std::filesystem::is_directory(path, ec) && !ec) {
     std::filesystem::remove_all(path, ec);
@@ -397,7 +371,6 @@ StorageGcPlan BuildStorageGcPlan(const std::filesystem::path& appdata_dir,
 }
 
 bool ApplyStorageGcPlan(const StorageGcPlan& plan,
-                        bool prefer_recycle_bin,
                         size_t* deleted_entries,
                         uint64_t* freed_bytes,
                         std::string* error) {
@@ -415,7 +388,7 @@ bool ApplyStorageGcPlan(const StorageGcPlan& plan,
   size_t deleted = 0;
   for (const auto& candidate : plan.candidates) {
     std::string delete_err;
-    if (!DeletePathPreferRecycleBin(candidate.path, prefer_recycle_bin, &delete_err)) {
+    if (!DeletePathPermanently(candidate.path, &delete_err)) {
       if (error) {
         *error = delete_err.empty() ? "failed to delete gc candidate" : delete_err;
       }

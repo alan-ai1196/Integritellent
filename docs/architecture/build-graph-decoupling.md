@@ -54,6 +54,11 @@ The most important public-header wins in this step are:
   - now only exposes generic JSON parsing
 
 This means the repository has started to convert semantic shell boundaries into compile-time boundaries.
+Additional portability wins already landed on the same line:
+
+- hashing/crypto-sensitive utility paths now use `libsodium` instead of Windows-only `bcrypt`
+- storage-governance deletion now uses cross-platform permanent delete semantics rather than Win32 recycle-bin APIs
+
 The build graph now has an initial split:
 
 - default no-CEF path:
