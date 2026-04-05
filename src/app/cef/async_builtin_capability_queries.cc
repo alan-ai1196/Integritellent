@@ -4,7 +4,7 @@
 #include <optional>
 
 #include "app/agent_state_query.h"
-#include "app/cef/capability_registry_support.h"
+#include "app/capability_registry_support.h"
 #include "app/event_stream_query.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/envelope.h"

@@ -3,7 +3,7 @@
 #include <optional>
 
 #include "app/cef/agent_action_command.h"
-#include "app/cef/capability_registry_support.h"
+#include "app/capability_registry_support.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/envelope.h"
 #include "store/store_worker.h"

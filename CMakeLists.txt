@@ -230,6 +230,16 @@ set(INTEGRI_APP_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/src/app/ipc_response.h"
   "${AW_ROOT_DIR}/src/app/operation_manager.cc"
   "${AW_ROOT_DIR}/src/app/operation_manager.h"
+  "${AW_ROOT_DIR}/src/app/capability_registry_query.cc"
+  "${AW_ROOT_DIR}/src/app/capability_registry_query.h"
+  "${AW_ROOT_DIR}/src/app/capability_registry_support.cc"
+  "${AW_ROOT_DIR}/src/app/capability_registry_support.h"
+  "${AW_ROOT_DIR}/src/app/plugin_registry_policy_projection.cc"
+  "${AW_ROOT_DIR}/src/app/plugin_registry_policy_projection.h"
+  "${AW_ROOT_DIR}/src/app/plugin_registry_query.cc"
+  "${AW_ROOT_DIR}/src/app/plugin_registry_query.h"
+  "${AW_ROOT_DIR}/src/app/policy_runtime_support.cc"
+  "${AW_ROOT_DIR}/src/app/policy_runtime_support.h"
   "${AW_ROOT_DIR}/src/app/world_state_service.cc"
   "${AW_ROOT_DIR}/src/app/world_state_service.h"
   "${AW_ROOT_DIR}/src/app/agent_state_query.cc"
@@ -388,20 +398,10 @@ set(INTEGRI_CEF_SHARED_SOURCES
   src/app/cef/async_builtin_capability_queries.h
   src/app/cef/async_builtin_capability_invokes.cc
   src/app/cef/async_builtin_capability_invokes.h
-  src/app/cef/capability_registry_query.cc
-  src/app/cef/capability_registry_query.h
-  src/app/cef/capability_registry_support.cc
-  src/app/cef/capability_registry_support.h
   src/app/cef/collab_invoke_capabilities.cc
   src/app/cef/collab_invoke_capabilities.h
-  src/app/cef/plugin_registry_query.cc
-  src/app/cef/plugin_registry_query.h
   src/app/cef/plugin_invoke_capabilities.cc
   src/app/cef/plugin_invoke_capabilities.h
-  src/app/cef/plugin_registry_policy_projection.cc
-  src/app/cef/plugin_registry_policy_projection.h
-  src/app/cef/policy_runtime_support.cc
-  src/app/cef/policy_runtime_support.h
   src/app/cef/settings_update_capabilities.cc
   src/app/cef/settings_update_capabilities.h
   src/app/cef/sync_capability_invoke.h

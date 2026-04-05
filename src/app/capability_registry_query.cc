@@ -1,7 +1,7 @@
-#include "app/cef/capability_registry_query.h"
+#include "app/capability_registry_query.h"
 
-#include "app/cef/capability_registry_support.h"
-#include "app/cef/policy_runtime_support.h"
+#include "app/capability_registry_support.h"
+#include "app/policy_runtime_support.h"
 #include "contracts/discovery_report.h"
 #include <map>
 

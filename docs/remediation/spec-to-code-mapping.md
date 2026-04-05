@@ -50,6 +50,7 @@ Recent portability wins on the same lane:
 - `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now also live outside the `src/app/cef/*` directory tree
 - `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside the `src/app/cef/*` directory tree
 - `src/app/capability_handler_deps.h` now holds the shared dependency bundle that used to be declared inside `src/app/cef/ipc_capability_handler.h`
+- `src/app/capability_registry_query.*`, `src/app/capability_registry_support.*`, `src/app/plugin_registry_query.*`, `src/app/plugin_registry_policy_projection.*`, and `src/app/policy_runtime_support.*` now also live outside the `src/app/cef/*` tree
 
 The official shell-on lane is now explicit:
 

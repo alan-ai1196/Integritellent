@@ -64,6 +64,7 @@ Additional portability wins already landed on the same line:
 - `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now live outside `src/app/cef/*`, so their file paths match their already-CEF-free target ownership
 - `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside `src/app/cef/*`
 - `src/app/capability_handler_deps.h` now carries the pure dependency bundle used by capability query/invoke helpers, while `ipc_capability_handler.h` keeps the CEF callback-facing entrypoint
+- `src/app/capability_registry_query.*`, `src/app/capability_registry_support.*`, `src/app/plugin_registry_query.*`, `src/app/plugin_registry_policy_projection.*`, and `src/app/policy_runtime_support.*` now also live outside `src/app/cef/*`
 
 The build graph now has an initial split:
 

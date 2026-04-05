@@ -4,7 +4,7 @@
 #include <string>
 
 #include "app/capability_handler_deps.h"
-#include "app/cef/ipc_handler_support.h"
+#include "app/ipc_response.h"
 #include "integrations/plugin_runtime.h"
 #include "nlohmann/json.hpp"
 

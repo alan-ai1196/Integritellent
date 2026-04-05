@@ -1,8 +1,8 @@
 #include "app/cef/sync_capability_queries.h"
 
-#include "app/cef/capability_registry_support.h"
-#include "app/cef/plugin_registry_query.h"
-#include "app/cef/policy_runtime_support.h"
+#include "app/capability_registry_support.h"
+#include "app/plugin_registry_query.h"
+#include "app/policy_runtime_support.h"
 #include "app/storage_governance_query.h"
 #include "app/ui_settings_query.h"
 #include "integrations/collab_query_service.h"

@@ -1,6 +1,6 @@
-#include "app/cef/plugin_registry_query.h"
+#include "app/plugin_registry_query.h"
 
-#include "app/cef/plugin_registry_policy_projection.h"
+#include "app/plugin_registry_policy_projection.h"
 #include "util/json.h"
 
 namespace aw

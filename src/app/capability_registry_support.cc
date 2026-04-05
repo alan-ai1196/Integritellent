@@ -1,4 +1,4 @@
-#include "app/cef/capability_registry_support.h"
+#include "app/capability_registry_support.h"
 
 #include "integrations/plugin_runtime.h"
 
