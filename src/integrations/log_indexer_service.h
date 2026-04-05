@@ -9,13 +9,14 @@
 #include <thread>
 
 namespace aw {
+namespace runtime {
+class ILogEventSink;
+}
 namespace store {
 class StoreWorker;
 }
 
 namespace integrations {
-
-class Snapshotter;
 
 struct LogIndexerStatus {
   std::string state = "idle";
@@ -29,7 +30,7 @@ class LogIndexerService {
   LogIndexerService(std::shared_ptr<store::StoreWorker> worker,
                     std::filesystem::path actions_path,
                     std::string source,
-                    Snapshotter* snapshotter = nullptr);
+                    runtime::ILogEventSink* event_sink = nullptr);
   ~LogIndexerService();
 
   LogIndexerService(const LogIndexerService&) = delete;
@@ -46,7 +47,7 @@ class LogIndexerService {
   std::shared_ptr<store::StoreWorker> worker_;
   std::filesystem::path actions_path_;
   std::string source_;
-  Snapshotter* snapshotter_ = nullptr;
+  runtime::ILogEventSink* event_sink_ = nullptr;
   std::thread thread_;
   mutable std::mutex mu_;
   std::condition_variable cv_;

@@ -91,8 +91,6 @@ In the current repository, the reference shell is primarily:
 - `shells/cef-shell/*`
 - `shells/headless-shell/*`
 - `shells/swift-shell/*`
-- `shells/cef-shell/*`
-- `src/app/win/*`
 
 Current planned shell set is:
 
@@ -150,6 +148,8 @@ Current notable extraction points include:
 - `src/app/plugin_registry_query.cc`
 - `src/app/plugin_registry_policy_projection.cc`
 - `src/app/policy_runtime_support.cc`
+- `engine/runtime/log_event_sink.h`
+- `engine/shell_api/task_runner.h`
 - `src/app/settings_update_capabilities.cc`
 - `shells/cef-shell/plugin_invoke_capabilities.cc`
 - `src/app/collab_invoke_capabilities.cc`
@@ -157,6 +157,8 @@ Current notable extraction points include:
 - `shells/cef-shell/async_builtin_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_invokes.cc`
 - `shells/cef-shell/agent_action_invoke_capability.cc`
+- `shells/cef-shell/offline_cache_manager.cc`
+- `shells/cef-shell/snapshotter.cc`
 
 This means `ipc_capability_handler.cc` is now much closer to a dispatch shell than it was during the earlier audit phase.
 It still coordinates routing, envelope bridging, and final glue, but it no longer owns every capability implementation inline.
@@ -278,6 +280,7 @@ The following statements are true as of the current repository state:
 - the build graph now has a real no-CEF default lane and an opt-in CEF lane; remaining decoupling work is concentrated in optional shell cleanup
 - `LiveBrowserManager` and generic JSON utilities no longer expose CEF types in their public headers
 - a real headless shell now exists and is linked into the standalone core/headless lane
+- the headless shell now also owns a concrete `ITaskRunner` implementation instead of validating only window/file/browser seams
 - a standalone no-CEF runner now exists (`IntegritellentRunnerCore`) and CI now uses it as the default validation lane via `core-headless.yml`
 
 ## 8. Active Technical Debt

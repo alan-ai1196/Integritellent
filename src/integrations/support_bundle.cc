@@ -578,7 +578,7 @@ SupportBundleResult ExportSupportBundle(const SupportBundleParams& params) {
     manifest["commit"] = aw::util::GetGitCommitShort();
     manifest["build_ts_utc"] = aw::util::GetBuildTimestampUtc();
     manifest["build_config"] = aw::util::GetBuildConfig();
-    manifest["cef_version"] = aw::util::GetCefVersion();
+    manifest["reference_shell_version"] = aw::util::GetCefVersion();
     manifest["db_schema_version"] = schema_version;
     manifest["export_ts_utc"] = NowIsoUtc();
     manifest["params"] = nlohmann::json{

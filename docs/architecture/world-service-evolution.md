@@ -113,12 +113,16 @@ Examples:
 - `src/app/plugin_registry_query.cc`
 - `src/app/plugin_registry_policy_projection.cc`
 - `src/app/policy_runtime_support.cc`
+- `engine/runtime/log_event_sink.h`
+- `engine/shell_api/task_runner.h`
 - `shells/cef-shell/plugin_invoke_capabilities.cc`
 - `src/app/collab_invoke_capabilities.cc`
 - `src/app/sync_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_invokes.cc`
 - `shells/cef-shell/agent_action_invoke_capability.cc`
+- `shells/cef-shell/offline_cache_manager.cc`
+- `shells/cef-shell/snapshotter.cc`
 
 These are not the world service yet.
 They are the necessary decomposition step before any future service boundary can be taken seriously.
@@ -200,7 +204,7 @@ The main blockers to credible service evolution are now narrower than before:
 
 - remaining Workbench orchestration concentration in `apps/ui/src/App.tsx`
 - remaining dispatch glue in `shells/cef-shell/ipc_capability_handler.cc`
-- remaining browser-shell orchestration split across `shells/cef-shell/*` and `src/app/win/*`
+- remaining browser-shell orchestration concentrated under `shells/cef-shell/*`
 - mixed-language or outdated docs that still describe earlier shell-owned behavior as if it were current truth
 - the shell-on runner entrypoint still remains a large validation/orchestration surface in `shells/cef-shell/runner_main.cc`
 

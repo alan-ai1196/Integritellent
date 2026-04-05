@@ -337,7 +337,15 @@ $handlerManifestReadPatterns = @(
   '\bLoadPluginManifests\s*\(',
   '\bfind_plugin_manifest\b'
 )
-$handlerManifestReadRoots = @("src/app/cef")
+$handlerManifestReadRoots = @("shells/cef-shell")
+$handlerManifestReadExcludeRegexes = @(
+  '/shells/cef-shell/runner_main\.cc$',
+  '/shells/cef-shell/app_main\.cc$'
+)
+$handlerManifestReadExcludeGlobs = @(
+  "!shells/cef-shell/runner_main.cc",
+  "!shells/cef-shell/app_main.cc"
+)
 
 $capabilityClientBypassPatterns = @(
   '"capability\.invoke"',
@@ -679,7 +687,9 @@ if ($EnforcePluginCapabilityHelperPaths) {
 if ($InventoryHandlerManifestReadPaths) {
   $inventoryMatches = Invoke-PatternSearchInPaths `
     -Patterns $handlerManifestReadPatterns `
-    -PathRoots $handlerManifestReadRoots
+    -PathRoots $handlerManifestReadRoots `
+    -ExcludeRegexes $handlerManifestReadExcludeRegexes `
+    -ExtraRgGlobs $handlerManifestReadExcludeGlobs
   $reportLines = @()
   $reportLines += "handler_manifest_read_inventory"
   $reportLines += "generated_at=$(Get-Date -Format o)"
@@ -713,11 +723,13 @@ if ($InventoryHandlerManifestReadPaths) {
 if ($EnforceHandlerManifestReadPaths) {
   $inventoryMatches = Invoke-PatternSearchInPaths `
     -Patterns $handlerManifestReadPatterns `
-    -PathRoots $handlerManifestReadRoots
+    -PathRoots $handlerManifestReadRoots `
+    -ExcludeRegexes $handlerManifestReadExcludeRegexes `
+    -ExtraRgGlobs $handlerManifestReadExcludeGlobs
   if ($inventoryMatches.Count -gt 0) {
     Write-Host "Handler manifest-read bypasses found:"
     Write-Host ($inventoryMatches -join [Environment]::NewLine)
-    throw "Handler manifest-read gate failed. Move raw manifest reads out of src/app/cef and into plugin runtime normalization services."
+    throw "Handler manifest-read gate failed. Move raw manifest reads out of shell callback handlers and into plugin runtime normalization services."
   }
 
   Write-Host "Handler manifest-read gate passed."
@@ -1273,6 +1285,16 @@ if ($EnforcePathOwnershipRules) {
   if ($existingRetired.Count -gt 0) {
     Write-Host "Retired src shell paths found:"
     $existingRetired | ForEach-Object { Write-Host $_ }
+    exit 1
+  }
+
+  $srcBoundaryMatches = @(Invoke-PatternSearchInPaths `
+      -Patterns $engineShellBoundaryPatterns `
+      -PathRoots @("src/app", "src/integrations", "src/store", "src/audit", "src/util", "src/bridge") `
+      -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
+  if ($srcBoundaryMatches.Count -gt 0) {
+    Write-Host "Transitional src path ownership violations found:"
+    $srcBoundaryMatches | ForEach-Object { Write-Host $_ }
     exit 1
   }
 

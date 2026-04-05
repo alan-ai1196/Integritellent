@@ -30,11 +30,11 @@ namespace aw::integrations
   LogIndexerService::LogIndexerService(std::shared_ptr<store::StoreWorker> worker,
                                        std::filesystem::path actions_path,
                                        std::string source,
-                                       Snapshotter *snapshotter)
+                                       runtime::ILogEventSink *event_sink)
       : worker_(std::move(worker)),
         actions_path_(std::move(actions_path)),
         source_(std::move(source)),
-        snapshotter_(snapshotter) {}
+        event_sink_(event_sink) {}
 
   LogIndexerService::~LogIndexerService() { Stop(); }
 
@@ -144,12 +144,12 @@ namespace aw::integrations
 
       auto future = worker_->Post(
           [path = actions_path_, source = source_, do_reindex, from_beginning,
-           snapshotter = snapshotter_](aw::store::StoreApi &api)
+           event_sink = event_sink_](aw::store::StoreApi &api)
           {
             return IndexActionsLogIncremental(api, path, source, kMaxLinesPerTick,
                                               kMaxBytesPerTick,
                                               do_reindex && from_beginning,
-                                              snapshotter);
+                                              event_sink);
           });
 
       LogIndexResult result;

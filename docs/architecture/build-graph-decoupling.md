@@ -36,13 +36,18 @@ The following pieces are now real code:
   - `window_host.h`
   - `file_picker.h`
   - `external_open.h`
+  - `task_runner.h`
   - `shell_services.h`
 - `shells/cef-shell/*`
   - `cef_browser_surface.h/.cc`
   - `cef_json.h/.cc`
+  - `cef_task_runner.h/.cc`
+  - `offline_cache_manager.h/.cc`
+  - `snapshotter.h/.cc`
 - `shells/headless-shell/*`
   - `headless_browser_surface.h/.cc`
   - `headless_live_browser_host.h/.cc`
+  - `headless_task_runner.h/.cc`
   - `headless_shell_services.h/.cc`
 
 The most important public-header wins in this step are:
@@ -61,6 +66,8 @@ Additional portability wins already landed on the same line:
 - storage-governance deletion now uses cross-platform permanent delete semantics rather than Win32 recycle-bin APIs
 - `src/util/build_info.cc` now reads the CEF version from generated build metadata instead of including `cef_version.h` directly from a shared util path
 - `engine/util/archive_zip.*` now provides the cross-platform ZIP/archive helper used by shell-owned share/support flows, replacing direct CEF zip reader/writer calls
+- `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
+- `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
 - `src/app/ipc_response.*` now carries the core `IpcResponse`/`OkResponse`/`ErrorResponse` contract so pure query/command services no longer need to include CEF callback glue just to express a response type
 - `integri_app_support` now owns part of the pure query/command support layer (`event_stream_query`, `agent_state_query`, `ui_settings_query`, `storage_governance_query`, `storage_gc_command`) instead of leaving those sources inside `integri_cef_shared`
 - `src/app/world_state_service.*` now owns the `world.state.query` / `world.action.apply` implementation that used to live inline inside `ipc_router.cc`
@@ -84,6 +91,8 @@ Additional portability wins already landed on the same line:
 - `shells/cef-shell/client_app.*`, `shells/cef-shell/client_handler.*`, `shells/cef-shell/ipc_router.*`, `shells/cef-shell/scheme_handler.*`, `shells/cef-shell/message_names.h`, and `shells/cef-shell/native_bridge_injection.h` now also own the remaining browser shell skeleton that used to live under `src/app/cef/*`
 - `shells/cef-shell/devtools_client.*` now owns the CEF-only DevTools protocol client instead of leaving that implementation under `src/bridge/*`
 - `shells/cef-shell/win/main_window.*` now owns the Win32+CEF host shell instead of leaving that implementation under `src/app/win/*`
+- `shells/cef-shell/offline_cache_manager.*` now owns offline browser capture orchestration instead of leaving it under `src/app/*`
+- `shells/cef-shell/snapshotter.*` now owns shell-triggered auto-snapshot capture instead of leaving it under `src/integrations/*`
 - `shells/cef-shell/app_main.cc` and `shells/cef-shell/runner_main.cc` now own the shell-on CEF entrypoints instead of leaving them under the generic app/runner roots
 
 The build graph now has an initial split:
@@ -263,8 +272,9 @@ The current repository now satisfies that rule for:
 
 It does not yet satisfy it for the full host graph because:
 
-- `MainWindow` is still shell-specific host code living in the old location
+- `MainWindow` is still a large shell-specific host coordinator under `shells/cef-shell/win/*`
 - file picker / external open / window host are declared but not yet broadly adopted
+- task-runner usage is only partially migrated and still needs broader adoption outside the current offline-cache / snapshot capture seam
 
 ## 7. Headless Shell Rule
 

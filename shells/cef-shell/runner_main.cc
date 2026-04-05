@@ -10814,7 +10814,9 @@ namespace aw::runner
     }
     aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
     auto future = worker.Post([&](aw::store::StoreApi &api)
-                              { return aw::integrations::IndexActionsLog(api, actions_path, source); });
+                              {
+                                return aw::integrations::IndexActionsLog(api, actions_path, source);
+                              });
     try
     {
       const auto result = future.get();

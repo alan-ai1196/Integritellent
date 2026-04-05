@@ -5,11 +5,10 @@
 #include <string>
 
 #include "nlohmann/json.hpp"
+#include "runtime/log_event_sink.h"
 #include "store/store_api.h"
 
 namespace aw::integrations {
-
-class Snapshotter;
 
 struct LogIndexStats {
   int64_t lines_read = 0;
@@ -31,7 +30,7 @@ struct LogEventPayload {
 LogIndexResult IndexActionsLog(aw::store::StoreApi& api,
                                const std::filesystem::path& actions_path,
                                const std::string& source,
-                               Snapshotter* snapshotter = nullptr);
+                               aw::runtime::ILogEventSink* event_sink = nullptr);
 
 LogIndexResult IndexActionsLogIncremental(aw::store::StoreApi& api,
                                           const std::filesystem::path& actions_path,
@@ -39,7 +38,7 @@ LogIndexResult IndexActionsLogIncremental(aw::store::StoreApi& api,
                                           int64_t max_lines,
                                           int64_t max_bytes,
                                           bool from_beginning,
-                                          Snapshotter* snapshotter = nullptr);
+                                          aw::runtime::ILogEventSink* event_sink = nullptr);
 
 std::optional<LogEventPayload> FetchLogEventPayload(aw::store::StoreApi& api,
                                                     const std::string& event_id,

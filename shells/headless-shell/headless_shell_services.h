@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "shell_api/shell_services.h"
+#include "headless_task_runner.h"
 
 namespace aw::shells::headless
 {
@@ -51,15 +52,18 @@ namespace aw::shells::headless
     shell_api::IWindowHost *WindowHost() override { return &window_host_; }
     shell_api::IFilePicker *FilePicker() override { return &file_picker_; }
     shell_api::IExternalOpen *ExternalOpen() override { return &external_open_; }
+    shell_api::ITaskRunner *TaskRunner() override { return &task_runner_; }
 
     HeadlessWindowHost &window_host() { return window_host_; }
     HeadlessFilePicker &file_picker() { return file_picker_; }
     HeadlessExternalOpen &external_open() { return external_open_; }
+    HeadlessTaskRunner &task_runner() { return task_runner_; }
 
   private:
     HeadlessWindowHost window_host_;
     HeadlessFilePicker file_picker_;
     HeadlessExternalOpen external_open_;
+    HeadlessTaskRunner task_runner_;
   };
 
 } // namespace aw::shells::headless

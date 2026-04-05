@@ -1,4 +1,4 @@
-#include "integrations/snapshotter.h"
+#include "cef-shell/snapshotter.h"
 
 #include <algorithm>
 #include <chrono>
@@ -7,7 +7,6 @@
 
 #include "cef-shell/win/main_window.h"
 #include "app/workspace_layout.h"
-#include "include/cef_task.h"
 #include "integrations/workspace_snapshot.h"
 #include "shell_api/browser_surface.h"
 #include "shell_api/devtools_host.h"
@@ -17,18 +16,12 @@
 namespace aw::integrations {
 namespace {
 
-class LambdaTask final : public CefTask {
- public:
-  explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-  void Execute() override { fn_(); }
-
- private:
-  std::function<void()> fn_;
-  IMPLEMENT_REFCOUNTING(LambdaTask);
-};
-
-void PostDelayedToUi(int delay_ms, std::function<void()> fn) {
-  CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
+void PostDelayedToUi(const std::shared_ptr<shell_api::ITaskRunner>& task_runner,
+                     int delay_ms,
+                     std::function<void()> fn) {
+  if (task_runner) {
+    task_runner->PostDelayed(std::chrono::milliseconds(delay_ms), std::move(fn));
+  }
 }
 
 int64_t NowUnixMs() {
@@ -92,6 +85,7 @@ std::string BuildIdemKey(const std::string& workspace_id,
 
 struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnapshotCaptureContext> {
   std::shared_ptr<store::StoreWorker> worker;
+  std::shared_ptr<shell_api::ITaskRunner> task_runner;
   MainWindow* main_window = nullptr;
   Snapshotter::PendingEvent event;
   std::string idem_key;
@@ -105,7 +99,7 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
   nlohmann::json web_state = nlohmann::json::object();
 
   void Start() {
-    if (!main_window || !worker) {
+    if (!main_window || !worker || !task_runner) {
       return;
     }
     payload["snapshot_version"] = "0.1";
@@ -140,7 +134,7 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
     const std::string url = web ? web->GetMainUrl() : std::string();
     web_state["url"] = url;
 
-    PostDelayedToUi(total_budget_ms, [weak = weak_from_this()]() {
+    PostDelayedToUi(task_runner, total_budget_ms, [weak = weak_from_this()]() {
       if (auto self = weak.lock()) {
         self->OnTotalTimeout();
       }
@@ -162,7 +156,7 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
     }
 
     panel_pending = true;
-    PostDelayedToUi(per_panel_budget_ms, [weak = weak_from_this()]() {
+    PostDelayedToUi(task_runner, per_panel_budget_ms, [weak = weak_from_this()]() {
       if (auto self = weak.lock()) {
         self->OnPanelTimeout();
       }
@@ -289,8 +283,11 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
 }  // namespace
 
 Snapshotter::Snapshotter(std::shared_ptr<store::StoreWorker> worker,
+                         std::shared_ptr<shell_api::ITaskRunner> task_runner,
                          MainWindow* main_window)
-    : worker_(std::move(worker)), main_window_(main_window) {}
+    : worker_(std::move(worker)),
+      task_runner_(std::move(task_runner)),
+      main_window_(main_window) {}
 
 void Snapshotter::OnLogEvent(const store::LogEventIndexRow& row) {
   const auto reason = MapEventTypeToReason(row.event_type);
@@ -314,7 +311,7 @@ void Snapshotter::OnLogEvent(const store::LogEventIndexRow& row) {
   }
 
   const auto gen = ++generation_;
-  PostDelayedToUi(2000, [this, gen]() { FlushIfDue(gen); });
+  PostDelayedToUi(task_runner_, 2000, [this, gen]() { FlushIfDue(gen); });
 }
 
 void Snapshotter::FlushIfDue(uint64_t generation) {
@@ -336,6 +333,7 @@ void Snapshotter::FlushIfDue(uint64_t generation) {
 
   auto ctx = std::make_shared<AutoSnapshotCaptureContext>();
   ctx->worker = worker_;
+  ctx->task_runner = task_runner_;
   ctx->main_window = main_window_;
   ctx->event = pending;
   ctx->idem_key =

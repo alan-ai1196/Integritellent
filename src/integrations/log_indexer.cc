@@ -13,7 +13,6 @@
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json_canon.h"
-#include "integrations/snapshotter.h"
 
 namespace aw::integrations
 {
@@ -179,7 +178,7 @@ namespace aw::integrations
                                          int64_t max_lines,
                                          int64_t max_bytes,
                                          bool from_beginning,
-                                         Snapshotter *snapshotter)
+                                         aw::runtime::ILogEventSink *event_sink)
   {
     LogIndexResult result;
     if (source.empty())
@@ -359,9 +358,9 @@ namespace aw::integrations
         return result;
       }
       result.stats.events_indexed++;
-      if (snapshotter)
+      if (event_sink)
       {
-        snapshotter->OnLogEvent(row);
+        event_sink->OnLogEvent(row);
       }
 
       if (event_type == "run_start")
@@ -575,9 +574,9 @@ namespace aw::integrations
   LogIndexResult IndexActionsLog(aw::store::StoreApi &api,
                                  const std::filesystem::path &actions_path,
                                  const std::string &source,
-                                 Snapshotter *snapshotter)
+                                 aw::runtime::ILogEventSink *event_sink)
   {
-    return IndexActionsLogInternal(api, actions_path, source, 0, 0, false, snapshotter);
+    return IndexActionsLogInternal(api, actions_path, source, 0, 0, false, event_sink);
   }
 
   LogIndexResult IndexActionsLogIncremental(aw::store::StoreApi &api,
@@ -586,7 +585,7 @@ namespace aw::integrations
                                             int64_t max_lines,
                                             int64_t max_bytes,
                                             bool from_beginning,
-                                            Snapshotter *snapshotter)
+                                            aw::runtime::ILogEventSink *event_sink)
   {
     LogIndexResult result;
     std::string err;
@@ -595,7 +594,7 @@ namespace aw::integrations
         {
           result =
               IndexActionsLogInternal(api_ref, actions_path, source, max_lines, max_bytes,
-                                      from_beginning, snapshotter);
+                                      from_beginning, event_sink);
           return result.ok;
         },
         &err);

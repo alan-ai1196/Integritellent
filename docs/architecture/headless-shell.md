@@ -25,10 +25,14 @@ The current implementation lives under `shells/headless-shell/*`:
 - `headless_live_browser_host.h/.cc`
   - `LiveBrowserHost` implementation for `LiveBrowserManager`
   - creates and tracks headless browser surfaces
+- `headless_task_runner.h/.cc`
+  - `ITaskRunner` implementation
+  - runs queued immediate and delayed work on a deterministic worker thread
 - `headless_shell_services.h/.cc`
   - `IWindowHost`
   - `IFilePicker`
   - `IExternalOpen`
+  - `ITaskRunner`
   - `IShellServices`
 
 ## 3. Current Behavior
@@ -37,6 +41,7 @@ The headless shell currently supports:
 
 - deterministic file picker results
 - deterministic external open/reveal/open-url recording
+- deterministic immediate and delayed task execution through `ITaskRunner`
 - deterministic live browser attachment/navigation/back/forward/reload/stop
 - deterministic devtools-style responses for:
   - `Runtime.evaluate`
@@ -55,6 +60,7 @@ This is enough to validate the shell-api seam and to support future migration of
 The selfcheck validates:
 
 - `HeadlessShellServices` file picker / external open / window host behavior
+- `HeadlessTaskRunner` immediate and delayed dispatch behavior
 - `HeadlessLiveBrowserHost` integration with `LiveBrowserManager`
 - live browser attach, navigate, back, forward, reload, stop, detach
 - devtools-style responses from the headless browser surface

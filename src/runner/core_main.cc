@@ -6,6 +6,9 @@
 #include <string_view>
 #include <vector>
 #include <cstdlib>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 
 #include "../../shells/headless-shell/headless_live_browser_host.h"
 #include "../../shells/headless-shell/headless_shell_services.h"
@@ -169,6 +172,30 @@ namespace aw::runner::core
     {
       return fail(io_error.empty() ? "headless external open failed" : io_error);
     }
+    std::mutex task_mu;
+    std::condition_variable task_cv;
+    bool immediate_ran = false;
+    bool delayed_ran = false;
+    services.TaskRunner()->Post([&]()
+                                {
+                                  std::lock_guard<std::mutex> lock(task_mu);
+                                  immediate_ran = true;
+                                  task_cv.notify_all();
+                                });
+    services.TaskRunner()->PostDelayed(std::chrono::milliseconds(10), [&]()
+                                       {
+                                         std::lock_guard<std::mutex> lock(task_mu);
+                                         delayed_ran = true;
+                                         task_cv.notify_all();
+                                       });
+    {
+      std::unique_lock<std::mutex> lock(task_mu);
+      if (!task_cv.wait_for(lock, std::chrono::seconds(2), [&]()
+                            { return immediate_ran && delayed_ran; }))
+      {
+        return fail("headless task runner did not execute queued work");
+      }
+    }
     services.WindowHost()->ActivateWindow();
     services.WindowHost()->RequestClose();
 
@@ -269,6 +296,8 @@ namespace aw::runner::core
     report_text += "picked_folder=" + picked_folder->string() + "\n";
     report_text += "picked_save=" + picked_save->string() + "\n";
     report_text += "opened_urls=" + std::to_string(services.external_open().opened_urls.size()) + "\n";
+    report_text += "task_runner_immediate=true\n";
+    report_text += "task_runner_delayed=true\n";
     report_text += "live_url=" + state->url + "\n";
     report_text += "screenshot_payload=" + shot.payload.value("data", std::string()) + "\n";
     if (report)

@@ -12,8 +12,9 @@
 #include <windows.h>
 
 #include "cef-shell/client_handler.h"
+#include "cef-shell/offline_cache_manager.h"
+#include "cef-shell/snapshotter.h"
 #include "app/live_browser_manager.h"
-#include "app/offline_cache_manager.h"
 #include "app/operation_manager.h"
 #include "bridge/risk_policy.h"
 #include "include/cef_browser.h"
@@ -30,7 +31,10 @@ namespace aw
   {
     class LogIndexerService;
     struct LogIndexerStatus;
-    class Snapshotter;
+  }
+  namespace shell_api
+  {
+    class ITaskRunner;
   }
 
   struct SplitLayout
@@ -198,6 +202,7 @@ namespace aw
     std::unordered_map<std::string, int> live_active_browser_id_by_pane_;
     std::unordered_map<std::string, CefRefPtr<CefRequestContext>> env_request_contexts_;
     std::shared_ptr<store::StoreWorker> store_worker_;
+    std::shared_ptr<shell_api::ITaskRunner> task_runner_;
     std::unique_ptr<integrations::LogIndexerService> log_indexer_;
     std::unique_ptr<integrations::Snapshotter> snapshotter_;
     aw::app::OperationManager op_manager_;

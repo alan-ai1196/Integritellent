@@ -9,6 +9,10 @@
 namespace aw
 {
   class MainWindow;
+  namespace shell_api
+  {
+    class ITaskRunner;
+  }
   namespace store
   {
     class StoreWorker;
@@ -34,7 +38,8 @@ namespace aw
     {
     public:
       OfflineCacheManager(MainWindow *main_window,
-                          std::shared_ptr<store::StoreWorker> worker);
+                          std::shared_ptr<store::StoreWorker> worker,
+                          std::shared_ptr<shell_api::ITaskRunner> task_runner);
       ~OfflineCacheManager();
 
       OfflineCacheManager(const OfflineCacheManager &) = delete;
@@ -51,6 +56,7 @@ namespace aw
 
       MainWindow *main_window_ = nullptr;
       std::shared_ptr<store::StoreWorker> worker_;
+      std::shared_ptr<shell_api::ITaskRunner> task_runner_;
       std::mutex mu_;
       std::deque<std::shared_ptr<Task>> queue_;
       std::unordered_map<std::string, std::weak_ptr<Task>> tasks_;

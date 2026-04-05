@@ -173,8 +173,6 @@ file(GLOB INTEGRI_CORE_INTEGRATION_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/src/integrations/*.h"
 )
 list(REMOVE_ITEM INTEGRI_CORE_INTEGRATION_SOURCES
-  "${AW_ROOT_DIR}/src/integrations/snapshotter.cc"
-  "${AW_ROOT_DIR}/src/integrations/snapshotter.h"
   "${AW_ROOT_DIR}/src/integrations/support_bundle.cc"
   "${AW_ROOT_DIR}/src/integrations/support_bundle.h"
   "${AW_ROOT_DIR}/src/integrations/template_share.cc"
@@ -385,6 +383,8 @@ add_library(integri_cef_adapters STATIC
   shells/cef-shell/cef_browser_surface.h
   shells/cef-shell/cef_json.cc
   shells/cef-shell/cef_json.h
+  shells/cef-shell/cef_task_runner.cc
+  shells/cef-shell/cef_task_runner.h
   shells/cef-shell/devtools_client.cc
   shells/cef-shell/devtools_client.h
 )
@@ -436,8 +436,6 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/ipc_handler_support.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
-  src/integrations/snapshotter.cc
-  src/integrations/snapshotter.h
   src/integrations/template_share.cc
   src/integrations/template_share.h
   src/util/build_info.cc
@@ -478,8 +476,10 @@ target_link_libraries(integri_cef_shared
 
 set(INTEGRI_CEF_APP_SOURCES
   shells/cef-shell/app_main.cc
-  src/app/offline_cache_manager.cc
-  src/app/offline_cache_manager.h
+  shells/cef-shell/offline_cache_manager.cc
+  shells/cef-shell/offline_cache_manager.h
+  shells/cef-shell/snapshotter.cc
+  shells/cef-shell/snapshotter.h
   shells/cef-shell/win/main_window.cc
   shells/cef-shell/win/main_window.h
   shells/cef-shell/win/layout.cc

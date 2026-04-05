@@ -5,6 +5,7 @@
 #include <functional>
 #include <utility>
 
+#include "cef-shell/cef_task_runner.h"
 #include "cef-shell/ipc_router.h"
 #include "cef-shell/message_names.h"
 #include "include/cef_app.h"
@@ -14,7 +15,6 @@
 #include "include/cef_task.h"
 #include "include/cef_request_context.h"
 #include "integrations/log_indexer_service.h"
-#include "integrations/snapshotter.h"
 #include "integrations/workspace_snapshot.h"
 #include "nlohmann/json.hpp"
 #include "../../../shells/cef-shell/cef_browser_surface.h"
@@ -161,8 +161,12 @@ namespace aw
   void MainWindow::InitWorkspaceServices()
   {
     store_worker_ = std::make_shared<store::StoreWorker>(store::StoreDbConfig{});
+    if (!task_runner_)
+    {
+      task_runner_ = std::make_shared<shells::cef::CefTaskRunner>();
+    }
     offline_cache_manager_ =
-        std::make_unique<aw::app::OfflineCacheManager>(this, store_worker_);
+        std::make_unique<aw::app::OfflineCacheManager>(this, store_worker_, task_runner_);
     const auto log_path = util::GetActionsLogPath();
     {
       std::string err;
@@ -172,7 +176,7 @@ namespace aw
                      log_path.string(), err);
       }
     }
-    snapshotter_ = std::make_unique<integrations::Snapshotter>(store_worker_, this);
+    snapshotter_ = std::make_unique<integrations::Snapshotter>(store_worker_, task_runner_, this);
     log_indexer_ = std::make_unique<integrations::LogIndexerService>(
         store_worker_, log_path, "ui", snapshotter_.get());
     log_indexer_->Start();

@@ -1,4 +1,4 @@
-#include "app/offline_cache_manager.h"
+#include "cef-shell/offline_cache_manager.h"
 
 #include <algorithm>
 #include <atomic>
@@ -13,8 +13,8 @@
 
 #include "cef-shell/win/main_window.h"
 #include "include/cef_parser.h"
-#include "include/cef_task.h"
 #include "shell_api/devtools_host.h"
+#include "shell_api/task_runner.h"
 #include "spdlog/spdlog.h"
 #include "store/store_api.h"
 #include "store/store_worker.h"
@@ -49,25 +49,23 @@ namespace aw::app
       return out;
     }
 
-    class LambdaTask final : public CefTask
+    void PostToUi(const std::shared_ptr<shell_api::ITaskRunner> &task_runner,
+                  std::function<void()> fn)
     {
-    public:
-      explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(LambdaTask);
-    };
-
-    void PostToUi(std::function<void()> fn)
-    {
-      CefPostTask(TID_UI, new LambdaTask(std::move(fn)));
+      if (task_runner)
+      {
+        task_runner->Post(std::move(fn));
+      }
     }
 
-    void PostDelayedToUi(int delay_ms, std::function<void()> fn)
+    void PostDelayedToUi(const std::shared_ptr<shell_api::ITaskRunner> &task_runner,
+                         int delay_ms,
+                         std::function<void()> fn)
     {
-      CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
+      if (task_runner)
+      {
+        task_runner->PostDelayed(std::chrono::milliseconds(delay_ms), std::move(fn));
+      }
     }
 
     bool WriteBytes(const std::filesystem::path &path,
@@ -167,6 +165,7 @@ namespace aw::app
     OfflineCacheManager *owner = nullptr;
     MainWindow *main_window = nullptr;
     std::shared_ptr<store::StoreWorker> worker;
+    std::shared_ptr<shell_api::ITaskRunner> task_runner;
     OfflineCacheRequest params;
     std::string op_id;
 
@@ -245,13 +244,15 @@ namespace aw::app
     void ScheduleTotalTimeout()
     {
       auto weak = weak_from_this();
-      PostDelayedToUi(total_timeout_ms, [weak]()
+      PostDelayedToUi(task_runner, total_timeout_ms, [weak]()
                       {
-      auto self = weak.lock();
-      if (!self || self->finished.load()) {
-        return;
-      }
-      self->Fail("TIMEOUT", "offline cache timed out", 504); });
+                        auto self = weak.lock();
+                        if (!self || self->finished.load())
+                        {
+                          return;
+                        }
+                        self->Fail("TIMEOUT", "offline cache timed out", 504);
+                      });
     }
 
     void CaptureScroll()
@@ -281,15 +282,17 @@ namespace aw::app
 
       auto done = std::make_shared<bool>(false);
       auto weak = weak_from_this();
-      PostDelayedToUi(scroll_timeout_ms, [weak, done]()
+      PostDelayedToUi(task_runner, scroll_timeout_ms, [weak, done]()
                       {
-      auto self = weak.lock();
-      if (!self || self->finished.load() || *done) {
-        return;
-      }
-      *done = true;
-      self->scroll_ok = false;
-      self->CaptureScreenshot(); });
+                        auto self = weak.lock();
+                        if (!self || self->finished.load() || *done)
+                        {
+                          return;
+                        }
+                        *done = true;
+                        self->scroll_ok = false;
+                        self->CaptureScreenshot();
+                      });
       devtools->Execute(
           "Runtime.evaluate", p,
           [weak, done](bool ok, const nlohmann::json &payload, const std::string &error)
@@ -362,17 +365,19 @@ namespace aw::app
 
       auto done = std::make_shared<bool>(false);
       auto weak = weak_from_this();
-      PostDelayedToUi(screenshot_timeout_ms, [weak, done]()
+      PostDelayedToUi(task_runner, screenshot_timeout_ms, [weak, done]()
                       {
-      auto self = weak.lock();
-      if (!self || self->finished.load() || *done) {
-        return;
-      }
-      *done = true;
-      self->screenshot_ok = false;
-      self->error_code = "SCREENSHOT_TIMEOUT";
-      self->error_message = "screenshot capture timed out";
-      self->CaptureMhtml(); });
+                        auto self = weak.lock();
+                        if (!self || self->finished.load() || *done)
+                        {
+                          return;
+                        }
+                        *done = true;
+                        self->screenshot_ok = false;
+                        self->error_code = "SCREENSHOT_TIMEOUT";
+                        self->error_message = "screenshot capture timed out";
+                        self->CaptureMhtml();
+                      });
       devtools->Execute(
           "Page.captureScreenshot", p,
           [weak, done](bool ok, const nlohmann::json &payload, const std::string &error)
@@ -439,17 +444,19 @@ namespace aw::app
 
       auto done = std::make_shared<bool>(false);
       auto weak = weak_from_this();
-      PostDelayedToUi(mhtml_timeout_ms, [weak, done]()
+      PostDelayedToUi(task_runner, mhtml_timeout_ms, [weak, done]()
                       {
-      auto self = weak.lock();
-      if (!self || self->finished.load() || *done) {
-        return;
-      }
-      *done = true;
-      self->mhtml_ok = false;
-      self->error_code = "MHTML_TIMEOUT";
-      self->error_message = "mhtml capture timed out";
-      self->WriteArtifacts(); });
+                        auto self = weak.lock();
+                        if (!self || self->finished.load() || *done)
+                        {
+                          return;
+                        }
+                        *done = true;
+                        self->mhtml_ok = false;
+                        self->error_code = "MHTML_TIMEOUT";
+                        self->error_message = "mhtml capture timed out";
+                        self->WriteArtifacts();
+                      });
       devtools->Execute(
           "Page.captureSnapshot", p,
           [weak, done](bool ok, const nlohmann::json &payload, const std::string &error)
@@ -545,20 +552,25 @@ namespace aw::app
             self->op_id, mhtml_rel, screenshot_rel, self->mhtml_ok ? "true" : "false",
             self->screenshot_ok ? "true" : "false");
 
-        PostToUi([weak,
-                  workspace_root,
-                  offline_dir,
-                  mhtml_rel,
-                  screenshot_rel,
-                  mhtml_path,
-                  screenshot_path]() mutable
-                 {
-          auto self2 = weak.lock();
-          if (!self2 || self2->finished.load()) {
-            return;
-          }
-          self2->UpdateDb(mhtml_rel, screenshot_rel);
-        });
+        if (auto self2 = weak.lock())
+        {
+          PostToUi(self2->task_runner,
+                   [weak,
+                    workspace_root,
+                    offline_dir,
+                    mhtml_rel,
+                    screenshot_rel,
+                    mhtml_path,
+                    screenshot_path]() mutable
+                   {
+                     auto self3 = weak.lock();
+                     if (!self3 || self3->finished.load())
+                     {
+                       return;
+                     }
+                     self3->UpdateDb(mhtml_rel, screenshot_rel);
+                   });
+        }
       }).detach();
     }
 
@@ -662,43 +674,60 @@ namespace aw::app
           err_msg = e.what();
         }
 
-        PostToUi([weak, ok, err_msg, resume_state]()
-                 {
-          auto self = weak.lock();
-          if (!self || self->finished.load()) {
-            return;
-          }
-          if (!self->main_window) {
-            self->Finish();
-            return;
-          }
-          nlohmann::json details = nlohmann::json::object();
-          if (!self->error_code.empty()) {
-            details["error_code"] = self->error_code;
-          }
-          if (!self->error_message.empty()) {
-            details["error_message"] = self->error_message;
-          }
-          details["mhtml_ok"] = self->mhtml_ok;
-          details["screenshot_ok"] = self->screenshot_ok;
-          details["scroll_ok"] = self->scroll_ok;
+        if (auto self = weak.lock())
+        {
+          PostToUi(self->task_runner, [weak, ok, err_msg, resume_state]()
+                   {
+                     auto self2 = weak.lock();
+                     if (!self2 || self2->finished.load())
+                     {
+                       return;
+                     }
+                     if (!self2->main_window)
+                     {
+                       self2->Finish();
+                       return;
+                     }
+                     nlohmann::json details = nlohmann::json::object();
+                     if (!self2->error_code.empty())
+                     {
+                       details["error_code"] = self2->error_code;
+                     }
+                     if (!self2->error_message.empty())
+                     {
+                       details["error_message"] = self2->error_message;
+                     }
+                     details["mhtml_ok"] = self2->mhtml_ok;
+                     details["screenshot_ok"] = self2->screenshot_ok;
+                     details["scroll_ok"] = self2->scroll_ok;
 
-          if (ok && resume_state == "offline_ready") {
-            self->main_window->op_manager().Succeed(self->op_id, "Offline cache ready",
-                                                    details);
-          } else if (ok) {
-            self->main_window->op_manager().Fail(self->op_id, 422,
-                                                 err_msg.empty() ? "offline unavailable" : err_msg,
-                                                 "Offline cache unavailable",
-                                                 details);
-          } else {
-            self->main_window->op_manager().Fail(self->op_id, 500,
-                                                 err_msg.empty() ? "update failed" : err_msg,
-                                                 "Offline cache failed",
-                                                 details);
-          }
-          self->Finish();
-        });
+                     if (ok && resume_state == "offline_ready")
+                     {
+                       self2->main_window->op_manager().Succeed(self2->op_id,
+                                                                "Offline cache ready",
+                                                                details);
+                     }
+                     else if (ok)
+                     {
+                       self2->main_window->op_manager().Fail(
+                           self2->op_id,
+                           422,
+                           err_msg.empty() ? "offline unavailable" : err_msg,
+                           "Offline cache unavailable",
+                           details);
+                     }
+                     else
+                     {
+                       self2->main_window->op_manager().Fail(
+                           self2->op_id,
+                           500,
+                           err_msg.empty() ? "update failed" : err_msg,
+                           "Offline cache failed",
+                           details);
+                     }
+                     self2->Finish();
+                   });
+        }
       }).detach();
     }
 
@@ -741,8 +770,11 @@ namespace aw::app
   };
 
   OfflineCacheManager::OfflineCacheManager(MainWindow *main_window,
-                                           std::shared_ptr<store::StoreWorker> worker)
-      : main_window_(main_window), worker_(std::move(worker)) {}
+                                           std::shared_ptr<store::StoreWorker> worker,
+                                           std::shared_ptr<shell_api::ITaskRunner> task_runner)
+      : main_window_(main_window),
+        worker_(std::move(worker)),
+        task_runner_(std::move(task_runner)) {}
 
   OfflineCacheManager::~OfflineCacheManager()
   {
@@ -779,6 +811,7 @@ namespace aw::app
     task->owner = this;
     task->main_window = main_window_;
     task->worker = worker_;
+    task->task_runner = task_runner_;
     task->params = req;
     task->op_id = op_id;
 
@@ -863,7 +896,7 @@ namespace aw::app
     active_ = queue_.front();
     queue_.pop_front();
     auto task = active_;
-    PostToUi([task]()
+    PostToUi(task_runner_, [task]()
              { task->Start(); });
   }
 

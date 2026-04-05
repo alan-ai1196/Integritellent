@@ -232,7 +232,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $targets = @(
-            @{ Path = "src/app/cef/ipc_router.cc"; WarnAt = 5000 },
+            @{ Path = "shells/cef-shell/ipc_router.cc"; WarnAt = 5000 },
             @{ Path = "apps/ui/src/App.tsx"; WarnAt = 4000 }
           )
           foreach ($target in $targets) {
