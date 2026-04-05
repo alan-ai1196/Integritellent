@@ -224,7 +224,7 @@ Current repository status against this rule:
 - `shells/cef-shell/*` is now real and no longer only a placeholder
 - `shells/swift-shell/*` now exists as an Apple-native shell placeholder
 - `shells/cef-shell/devtools_client.h` now owns the CEF-only DevTools protocol client instead of leaving that implementation under `src/bridge/*`
-- `src/app/win/main_window.h` still mixes Win32/CEF host responsibilities inside `src/app`
+- `shells/cef-shell/win/main_window.h` now owns the Win32/CEF host responsibilities that used to sit under `src/app/win/*`
 
 ## 5. Required Target Model
 
