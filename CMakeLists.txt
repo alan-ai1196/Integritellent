@@ -467,7 +467,7 @@ target_link_libraries(integri_cef_shared
 )
 
 set(INTEGRI_CEF_APP_SOURCES
-  src/app/main.cc
+  shells/cef-shell/app_main.cc
   src/app/offline_cache_manager.cc
   src/app/offline_cache_manager.h
   shells/cef-shell/win/main_window.cc
@@ -499,7 +499,7 @@ list(REMOVE_ITEM INTEGRI_CEF_APP_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})
 add_executable(Integritellent WIN32 ${INTEGRI_CEF_APP_SOURCES})
 
 set(INTEGRI_CEF_RUNNER_SOURCES
-  src/runner/main.cc
+  shells/cef-shell/runner_main.cc
 )
 list(REMOVE_ITEM INTEGRI_CEF_RUNNER_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})
 add_executable(IntegritellentRunner ${INTEGRI_CEF_RUNNER_SOURCES})

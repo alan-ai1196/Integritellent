@@ -81,6 +81,7 @@ Additional portability wins already landed on the same line:
 - `shells/cef-shell/client_app.*`, `shells/cef-shell/client_handler.*`, `shells/cef-shell/ipc_router.*`, `shells/cef-shell/scheme_handler.*`, `shells/cef-shell/message_names.h`, and `shells/cef-shell/native_bridge_injection.h` now also own the remaining browser shell skeleton that used to live under `src/app/cef/*`
 - `shells/cef-shell/devtools_client.*` now owns the CEF-only DevTools protocol client instead of leaving that implementation under `src/bridge/*`
 - `shells/cef-shell/win/main_window.*` now owns the Win32+CEF host shell instead of leaving that implementation under `src/app/win/*`
+- `shells/cef-shell/app_main.cc` and `shells/cef-shell/runner_main.cc` now own the shell-on CEF entrypoints instead of leaving them under the generic app/runner roots
 
 The build graph now has an initial split:
 
@@ -276,7 +277,7 @@ It should provide at least:
 
 ## 8. Runner Split Rule
 
-`src/runner/main.cc` still mixes:
+`shells/cef-shell/runner_main.cc` still mixes:
 
 - contract/runtime/storage selfchecks
 - CEF/browser lifecycle selfchecks
@@ -345,7 +346,7 @@ The most immediate technical hotspots are now:
   - still the Win32 host shell implementation
 - `shells/cef-shell/devtools_client.h`
   - still a shell-owned DevTools implementation detail, but no longer in a shared bridge path
-- `src/runner/main.cc`
+- `shells/cef-shell/runner_main.cc`
   - still the mixed core + CEF runner
 - `.github/workflows/core-headless.yml`
   - now defines the default no-CEF lane, but still needs broader selfcheck coverage over time

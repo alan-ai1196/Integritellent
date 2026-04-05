@@ -69,6 +69,7 @@ Recent portability wins on the same lane:
 - `shells/cef-shell/client_app.*`, `shells/cef-shell/client_handler.*`, `shells/cef-shell/ipc_router.*`, `shells/cef-shell/scheme_handler.*`, `shells/cef-shell/message_names.h`, and `shells/cef-shell/native_bridge_injection.h` now also own the remaining browser shell skeleton that used to live under `src/app/cef/*`
 - `shells/cef-shell/devtools_client.*` now also owns the DevTools protocol implementation
 - `shells/cef-shell/win/main_window.*` now also owns the Win32+CEF host shell
+- `shells/cef-shell/app_main.cc` and `shells/cef-shell/runner_main.cc` now also own the shell-on CEF entrypoints
 
 The official shell-on lane is now explicit:
 
