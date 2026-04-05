@@ -69,22 +69,22 @@ Additional portability wins already landed on the same line:
 - `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
 - `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now hold shell-free integration logic that no longer belongs in `src/integrations/*`
-- `src/app/ipc_response.*` now carries the core `IpcResponse`/`OkResponse`/`ErrorResponse` contract so pure query/command services no longer need to include CEF callback glue just to express a response type
+- `engine/app/*` now holds most of the shell-free query/command/service support layer that used to live under `src/app/*`
+- `engine/app/ipc_response.*` now carries the core `IpcResponse`/`OkResponse`/`ErrorResponse` contract so pure query/command services no longer need to include CEF callback glue just to express a response type
 - `integri_app_support` now owns part of the pure query/command support layer (`event_stream_query`, `agent_state_query`, `ui_settings_query`, `storage_governance_query`, `storage_gc_command`) instead of leaving those sources inside `integri_cef_shared`
-- `src/app/world_state_service.*` now owns the `world.state.query` / `world.action.apply` implementation that used to live inline inside `ipc_router.cc`
-- `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now live outside `src/app/cef/*`, so their file paths match their already-CEF-free target ownership
-- `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside `src/app/cef/*`
-- `src/app/capability_handler_deps.h` now carries the pure dependency bundle used by capability query/invoke helpers, while `ipc_capability_handler.h` keeps the CEF callback-facing entrypoint
-- `src/app/capability_registry_query.*`, `src/app/capability_registry_support.*`, `src/app/plugin_registry_query.*`, `src/app/plugin_registry_policy_projection.*`, and `src/app/policy_runtime_support.*` now also live outside `src/app/cef/*`
-- `plugin_invoke_capabilities.h` and `sync_capability_invoke.h` now include `src/app/capability_handler_deps.h` directly instead of pulling `ipc_capability_handler.h` just to see the dependency bundle
-- `src/app/agent_action_command.*`, `src/app/agent_replay_command.*`, and `src/app/agent_audit_config_command.*` now also live outside `src/app/cef/*`
-- `src/app/sync_capability_queries.*` now also lives outside `src/app/cef/*`
-- `src/app/ipc_infrastructure_envelope.h` now also lives outside `src/app/cef/*`
-- `src/app/sync_capability_queries.*` now also lives outside `src/app/cef/*`
-- `src/app/collab_invoke_capabilities.*` and `src/app/settings_update_capabilities.*` now also live outside `src/app/cef/*`
+- `engine/app/world_state_service.*` now owns the `world.state.query` / `world.action.apply` implementation that used to live inline inside `ipc_router.cc`
+- `engine/app/agent_state_query.*` and `engine/app/event_stream_query.*` now live outside `src/app/*`
+- `engine/app/ui_settings_query.*`, `engine/app/storage_governance_query.*`, and `engine/app/storage_gc_command.*` now also live outside `src/app/*`
+- `engine/app/capability_handler_deps.h` now carries the pure dependency bundle used by capability query/invoke helpers, while `ipc_capability_handler.h` keeps the CEF callback-facing entrypoint
+- `engine/app/capability_registry_query.*`, `engine/app/capability_registry_support.*`, `engine/app/plugin_registry_query.*`, `engine/app/plugin_registry_policy_projection.*`, and `engine/app/policy_runtime_support.*` now also live outside `src/app/*`
+- `plugin_invoke_capabilities.h` and `sync_capability_invoke.h` now include `engine/app/capability_handler_deps.h` directly instead of pulling `ipc_capability_handler.h` just to see the dependency bundle
+- `engine/app/agent_action_command.*`, `engine/app/agent_replay_command.*`, and `engine/app/agent_audit_config_command.*` now also live outside `src/app/*`
+- `engine/app/sync_capability_queries.*` now also lives outside `src/app/*`
+- `engine/app/ipc_infrastructure_envelope.h` now also lives outside `src/app/*`
+- `engine/app/collab_invoke_capabilities.*` and `engine/app/settings_update_capabilities.*` now also live outside `src/app/*`
 - `shells/cef-shell/ipc_handler_support.*` now owns the CEF callback/async response glue that used to live under `src/app/cef/*`
 - `shells/cef-shell/agent_action_invoke_capability.*`, `shells/cef-shell/async_builtin_capability_*.{cc,h}`, `shells/cef-shell/plugin_invoke_capabilities.*`, and `shells/cef-shell/sync_capability_*` now also sit under shell-owned paths
-- `shells/cef-shell/ipc_desktop_graph_handler.*` now owns the CEF callback entrypoint for `world.state.query` / `world.action.apply`, while `src/app/world_state_service.*` remains the shared implementation
+- `shells/cef-shell/ipc_desktop_graph_handler.*` now owns the CEF callback entrypoint for `world.state.query` / `world.action.apply`, while `engine/app/world_state_service.*` remains the shared implementation
 - `shells/cef-shell/ipc_env_handler.*`, `shells/cef-shell/ipc_infrastructure_handler.*`, and `shells/cef-shell/ipc_share_template_handler.*` now also own their CEF callback entrypoints instead of advertising `src/app/cef/*` ownership
 - `shells/cef-shell/ipc_snapshot_handler.*`, `shells/cef-shell/ipc_workspace_handler.*`, and `shells/cef-shell/ipc_live_browser_handler.*` now also own their CEF callback entrypoints instead of advertising `src/app/cef/*` ownership
 - `shells/cef-shell/ipc_settings_plugin_storage_handler.*` now also owns the CEF callback entrypoint for settings/plugin-storage shell operations

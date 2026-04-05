@@ -143,17 +143,17 @@ The current source-of-truth files are:
 The CEF layer is moving from a giant handler model to a service/discovery/invoke split.
 Current notable extraction points include:
 
-- `src/app/capability_registry_query.cc`
-- `src/app/capability_registry_support.cc`
-- `src/app/plugin_registry_query.cc`
-- `src/app/plugin_registry_policy_projection.cc`
-- `src/app/policy_runtime_support.cc`
+- `engine/app/capability_registry_query.cc`
+- `engine/app/capability_registry_support.cc`
+- `engine/app/plugin_registry_query.cc`
+- `engine/app/plugin_registry_policy_projection.cc`
+- `engine/app/policy_runtime_support.cc`
 - `engine/runtime/log_event_sink.h`
 - `engine/shell_api/task_runner.h`
-- `src/app/settings_update_capabilities.cc`
+- `engine/app/settings_update_capabilities.cc`
 - `shells/cef-shell/plugin_invoke_capabilities.cc`
-- `src/app/collab_invoke_capabilities.cc`
-- `src/app/sync_capability_queries.cc`
+- `engine/app/collab_invoke_capabilities.cc`
+- `engine/app/sync_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_invokes.cc`
 - `shells/cef-shell/agent_action_invoke_capability.cc`
@@ -279,6 +279,7 @@ The following statements are true as of the current repository state:
 - `ipc_capability_handler.cc` is materially smaller than the original audit snapshot, but final dispatch glue still remains there
 - the build graph now has a real no-CEF default lane and an opt-in CEF lane; remaining decoupling work is concentrated in optional shell cleanup
 - `LiveBrowserManager` and generic JSON utilities no longer expose CEF types in their public headers
+- most shell-free app support/query/service code now lives under `engine/app/*` instead of `src/app/*`
 - a real headless shell now exists and is linked into the standalone core/headless lane
 - the headless shell now also owns a concrete `ITaskRunner` implementation instead of validating only window/file/browser seams
 - a standalone no-CEF runner now exists (`IntegritellentRunnerCore`) and CI now uses it as the default validation lane via `core-headless.yml`

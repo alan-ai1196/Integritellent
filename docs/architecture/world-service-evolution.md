@@ -108,16 +108,16 @@ The CEF layer has already started separating routing from implementation by extr
 
 Examples:
 
-- `src/app/capability_registry_query.cc`
-- `src/app/capability_registry_support.cc`
-- `src/app/plugin_registry_query.cc`
-- `src/app/plugin_registry_policy_projection.cc`
-- `src/app/policy_runtime_support.cc`
+- `engine/app/capability_registry_query.cc`
+- `engine/app/capability_registry_support.cc`
+- `engine/app/plugin_registry_query.cc`
+- `engine/app/plugin_registry_policy_projection.cc`
+- `engine/app/policy_runtime_support.cc`
 - `engine/runtime/log_event_sink.h`
 - `engine/shell_api/task_runner.h`
 - `shells/cef-shell/plugin_invoke_capabilities.cc`
-- `src/app/collab_invoke_capabilities.cc`
-- `src/app/sync_capability_queries.cc`
+- `engine/app/collab_invoke_capabilities.cc`
+- `engine/app/sync_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_queries.cc`
 - `shells/cef-shell/async_builtin_capability_invokes.cc`
 - `shells/cef-shell/agent_action_invoke_capability.cc`

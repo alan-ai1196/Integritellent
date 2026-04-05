@@ -50,22 +50,22 @@ Recent portability wins on the same lane:
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`
-- `src/app/ipc_response.*` now holds the response carrier used by pure query/command services, instead of forcing them through `src/app/cef/ipc_handler_support.*`
+- `engine/app/*` now owns most of the shell-free query/command/service support layer that used to live under `src/app/*`
+- `engine/app/ipc_response.*` now holds the response carrier used by pure query/command services, instead of forcing them through `shells/cef-shell/ipc_handler_support.*`
 - `integri_app_support` now builds part of the CEF-free service layer that used to be compiled only through `integri_cef_shared`
 - `IntegritellentRunnerCore` now also runs `--world-state-selfcheck`
 - `IntegritellentRunnerCore` now also runs `--world-events-selfcheck`
-- `src/app/world_state_service.*` now holds the shared world-state/world-action implementation instead of keeping that logic embedded in the older CEF router path
-- `tools/runner-common/world_state_selfcheck.*` now validates `src/app/world_state_service.*` and `src/app/agent_state_query.*` from the core runner instead of leaving `world-state` coverage exclusive to the CEF runner
-- `src/app/agent_state_query.*` and `src/app/event_stream_query.*` now also live outside the `src/app/cef/*` directory tree
-- `src/app/ui_settings_query.*`, `src/app/storage_governance_query.*`, and `src/app/storage_gc_command.*` now also live outside the `src/app/cef/*` directory tree
-- `src/app/capability_handler_deps.h` now holds the shared dependency bundle that used to be declared inside `shells/cef-shell/ipc_capability_handler.h`
-- `src/app/capability_registry_query.*`, `src/app/capability_registry_support.*`, `src/app/plugin_registry_query.*`, `src/app/plugin_registry_policy_projection.*`, and `src/app/policy_runtime_support.*` now also live outside the `src/app/cef/*` tree
-- sync/plugin invoke helper headers now depend on `src/app/capability_handler_deps.h` directly instead of pulling the full `ipc_capability_handler.h` entrypoint
-- `src/app/agent_action_command.*`, `src/app/agent_replay_command.*`, and `src/app/agent_audit_config_command.*` now also live outside the `src/app/cef/*` tree
-- `src/app/sync_capability_queries.*` now also lives outside the `src/app/cef/*` tree
-- `src/app/ipc_infrastructure_envelope.h` now also lives outside the `src/app/cef/*` tree
-- `src/app/sync_capability_queries.*` now also lives outside the `src/app/cef/*` tree
-- `src/app/collab_invoke_capabilities.*` and `src/app/settings_update_capabilities.*` now also live outside the `src/app/cef/*` tree
+- `engine/app/world_state_service.*` now holds the shared world-state/world-action implementation instead of keeping that logic embedded in the older CEF router path
+- `tools/runner-common/world_state_selfcheck.*` now validates `engine/app/world_state_service.*` and `engine/app/agent_state_query.*` from the core runner instead of leaving `world-state` coverage exclusive to the CEF runner
+- `engine/app/agent_state_query.*` and `engine/app/event_stream_query.*` now also live outside `src/app/*`
+- `engine/app/ui_settings_query.*`, `engine/app/storage_governance_query.*`, and `engine/app/storage_gc_command.*` now also live outside `src/app/*`
+- `engine/app/capability_handler_deps.h` now holds the shared dependency bundle that used to be declared inside `shells/cef-shell/ipc_capability_handler.h`
+- `engine/app/capability_registry_query.*`, `engine/app/capability_registry_support.*`, `engine/app/plugin_registry_query.*`, `engine/app/plugin_registry_policy_projection.*`, and `engine/app/policy_runtime_support.*` now also live outside `src/app/*`
+- sync/plugin invoke helper headers now depend on `engine/app/capability_handler_deps.h` directly instead of pulling the full `ipc_capability_handler.h` entrypoint
+- `engine/app/agent_action_command.*`, `engine/app/agent_replay_command.*`, and `engine/app/agent_audit_config_command.*` now also live outside `src/app/*`
+- `engine/app/sync_capability_queries.*` now also lives outside `src/app/*`
+- `engine/app/ipc_infrastructure_envelope.h` now also lives outside `src/app/*`
+- `engine/app/collab_invoke_capabilities.*` and `engine/app/settings_update_capabilities.*` now also live outside `src/app/*`
 - `shells/cef-shell/ipc_handler_support.*` now holds the remaining CEF callback glue instead of keeping it under `src/app/cef/*`
 - shell-owned capability callback/invoke helpers now also live under `shells/cef-shell/*`
 - `shells/cef-shell/ipc_desktop_graph_handler.*` now owns the `world.state.query` / `world.action.apply` CEF callback shell
@@ -122,10 +122,8 @@ Yellow ownership problems discovered in the current tree:
   - still lives outside `engine/audit/*`
 - `src/util/*`
   - still acts as a generic implementation bucket instead of an engine-owned utility layer
-- `src/app/world_state_service.*`
-  - shell-free service logic, but still under `src/app/*`
-- `src/app/agent_state_query.*`, `src/app/event_stream_query.*`, `src/app/capability_registry_query.*`
-  - shell-free runtime/query support still under `src/app/*`
+- the remaining shell-aware subset of `src/app/*`
+  - now mostly `workspace_layout.*`, while the shell-free support/query/service cluster has moved to `engine/app/*`
 - the remaining shell-free subset of `src/integrations/*`
   - still lives in a transitional `src/integrations/*` bucket
 - `src/bridge/*`
@@ -165,7 +163,7 @@ Migrated selfchecks on that lane:
 | --- | --- | --- | --- |
 | Optional CEF workflow still carries the old large shell lane | `.github/workflows/e2e.yml` | Core/headless is now the default lane, but the optional CEF job still needs cleanup | Continue reducing the CEF workflow to true shell integration checks |
 | Shell-specific packaging and launch flows still need explicit shell ownership | `scripts/package.ps1`, `scripts/run.ps1`, release workflow/script surface | The default path is fixed, but shell-on flows must stay explicit and must not drift back into the default lane | Keep packaging/run scripts pinned to `out/build-cef` and explicit shell opt-in |
-| Cross-platform delete semantics must stay shell-free | `src/integrations/storage_governance.cc`, `src/app/storage_gc_command.cc`, runner selfchecks | Storage governance is now part of the core/headless path, so delete semantics must not depend on recycle-bin shell APIs | Keep storage GC on permanent delete semantics and guard against `SHFileOperationW` / `FOF_ALLOWUNDO` reintroduction |
+| Cross-platform delete semantics must stay shell-free | `src/integrations/storage_governance.cc`, `engine/app/storage_gc_command.cc`, runner selfchecks | Storage governance is now part of the core/headless path, so delete semantics must not depend on recycle-bin shell APIs | Keep storage GC on permanent delete semantics and guard against `SHFileOperationW` / `FOF_ALLOWUNDO` reintroduction |
 
 ## Shell Reality Check
 

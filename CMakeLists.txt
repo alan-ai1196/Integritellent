@@ -175,8 +175,8 @@ file(GLOB INTEGRI_CORE_INTEGRATION_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/src/integrations/*.h"
 )
 set(INTEGRI_LIVE_SHELL_SOURCES
-  "${AW_ROOT_DIR}/src/app/live_browser_manager.cc"
-  "${AW_ROOT_DIR}/src/app/live_browser_manager.h"
+  "${AW_ROOT_DIR}/engine/app/live_browser_manager.cc"
+  "${AW_ROOT_DIR}/engine/app/live_browser_manager.h"
 )
 file(GLOB INTEGRI_HEADLESS_SHELL_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/shells/headless-shell/*.cc"
@@ -235,39 +235,39 @@ aw_apply_common_includes(integri_live_shell)
 target_link_libraries(integri_live_shell PUBLIC integri_shell_api nlohmann_json::nlohmann_json spdlog::spdlog)
 
 set(INTEGRI_APP_SUPPORT_SOURCES
-  "${AW_ROOT_DIR}/src/app/capability_handler_deps.h"
-  "${AW_ROOT_DIR}/src/app/ipc_response.cc"
-  "${AW_ROOT_DIR}/src/app/ipc_response.h"
-  "${AW_ROOT_DIR}/src/app/operation_manager.cc"
-  "${AW_ROOT_DIR}/src/app/operation_manager.h"
-  "${AW_ROOT_DIR}/src/app/capability_registry_query.cc"
-  "${AW_ROOT_DIR}/src/app/capability_registry_query.h"
-  "${AW_ROOT_DIR}/src/app/capability_registry_support.cc"
-  "${AW_ROOT_DIR}/src/app/capability_registry_support.h"
-  "${AW_ROOT_DIR}/src/app/plugin_registry_policy_projection.cc"
-  "${AW_ROOT_DIR}/src/app/plugin_registry_policy_projection.h"
-  "${AW_ROOT_DIR}/src/app/plugin_registry_query.cc"
-  "${AW_ROOT_DIR}/src/app/plugin_registry_query.h"
-  "${AW_ROOT_DIR}/src/app/policy_runtime_support.cc"
-  "${AW_ROOT_DIR}/src/app/policy_runtime_support.h"
-  "${AW_ROOT_DIR}/src/app/collab_invoke_capabilities.cc"
-  "${AW_ROOT_DIR}/src/app/collab_invoke_capabilities.h"
-  "${AW_ROOT_DIR}/src/app/settings_update_capabilities.cc"
-  "${AW_ROOT_DIR}/src/app/settings_update_capabilities.h"
-  "${AW_ROOT_DIR}/src/app/world_state_service.cc"
-  "${AW_ROOT_DIR}/src/app/world_state_service.h"
-  "${AW_ROOT_DIR}/src/app/agent_state_query.cc"
-  "${AW_ROOT_DIR}/src/app/agent_state_query.h"
-  "${AW_ROOT_DIR}/src/app/event_stream_query.cc"
-  "${AW_ROOT_DIR}/src/app/event_stream_query.h"
-  "${AW_ROOT_DIR}/src/app/storage_gc_command.cc"
-  "${AW_ROOT_DIR}/src/app/storage_gc_command.h"
-  "${AW_ROOT_DIR}/src/app/storage_governance_query.cc"
-  "${AW_ROOT_DIR}/src/app/storage_governance_query.h"
-  "${AW_ROOT_DIR}/src/app/sync_capability_queries.cc"
-  "${AW_ROOT_DIR}/src/app/sync_capability_queries.h"
-  "${AW_ROOT_DIR}/src/app/ui_settings_query.cc"
-  "${AW_ROOT_DIR}/src/app/ui_settings_query.h"
+  "${AW_ROOT_DIR}/engine/app/capability_handler_deps.h"
+  "${AW_ROOT_DIR}/engine/app/ipc_response.cc"
+  "${AW_ROOT_DIR}/engine/app/ipc_response.h"
+  "${AW_ROOT_DIR}/engine/app/operation_manager.cc"
+  "${AW_ROOT_DIR}/engine/app/operation_manager.h"
+  "${AW_ROOT_DIR}/engine/app/capability_registry_query.cc"
+  "${AW_ROOT_DIR}/engine/app/capability_registry_query.h"
+  "${AW_ROOT_DIR}/engine/app/capability_registry_support.cc"
+  "${AW_ROOT_DIR}/engine/app/capability_registry_support.h"
+  "${AW_ROOT_DIR}/engine/app/plugin_registry_policy_projection.cc"
+  "${AW_ROOT_DIR}/engine/app/plugin_registry_policy_projection.h"
+  "${AW_ROOT_DIR}/engine/app/plugin_registry_query.cc"
+  "${AW_ROOT_DIR}/engine/app/plugin_registry_query.h"
+  "${AW_ROOT_DIR}/engine/app/policy_runtime_support.cc"
+  "${AW_ROOT_DIR}/engine/app/policy_runtime_support.h"
+  "${AW_ROOT_DIR}/engine/app/collab_invoke_capabilities.cc"
+  "${AW_ROOT_DIR}/engine/app/collab_invoke_capabilities.h"
+  "${AW_ROOT_DIR}/engine/app/settings_update_capabilities.cc"
+  "${AW_ROOT_DIR}/engine/app/settings_update_capabilities.h"
+  "${AW_ROOT_DIR}/engine/app/world_state_service.cc"
+  "${AW_ROOT_DIR}/engine/app/world_state_service.h"
+  "${AW_ROOT_DIR}/engine/app/agent_state_query.cc"
+  "${AW_ROOT_DIR}/engine/app/agent_state_query.h"
+  "${AW_ROOT_DIR}/engine/app/event_stream_query.cc"
+  "${AW_ROOT_DIR}/engine/app/event_stream_query.h"
+  "${AW_ROOT_DIR}/engine/app/storage_gc_command.cc"
+  "${AW_ROOT_DIR}/engine/app/storage_gc_command.h"
+  "${AW_ROOT_DIR}/engine/app/storage_governance_query.cc"
+  "${AW_ROOT_DIR}/engine/app/storage_governance_query.h"
+  "${AW_ROOT_DIR}/engine/app/sync_capability_queries.cc"
+  "${AW_ROOT_DIR}/engine/app/sync_capability_queries.h"
+  "${AW_ROOT_DIR}/engine/app/ui_settings_query.cc"
+  "${AW_ROOT_DIR}/engine/app/ui_settings_query.h"
 )
 add_library(integri_app_support STATIC ${INTEGRI_APP_SUPPORT_SOURCES})
 aw_apply_common_includes(integri_app_support)
@@ -408,14 +408,14 @@ target_link_libraries(integri_cef_adapters
 set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/scheme_handler.cc
   shells/cef-shell/scheme_handler.h
-  src/app/agent_action_command.cc
-  src/app/agent_action_command.h
+  engine/app/agent_action_command.cc
+  engine/app/agent_action_command.h
   shells/cef-shell/agent_action_invoke_capability.cc
   shells/cef-shell/agent_action_invoke_capability.h
-  src/app/agent_replay_command.cc
-  src/app/agent_replay_command.h
-  src/app/agent_audit_config_command.cc
-  src/app/agent_audit_config_command.h
+  engine/app/agent_replay_command.cc
+  engine/app/agent_replay_command.h
+  engine/app/agent_audit_config_command.cc
+  engine/app/agent_audit_config_command.h
   shells/cef-shell/async_builtin_capability_queries.cc
   shells/cef-shell/async_builtin_capability_queries.h
   shells/cef-shell/async_builtin_capability_invokes.cc

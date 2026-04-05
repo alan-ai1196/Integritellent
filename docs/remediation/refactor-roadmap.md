@@ -65,7 +65,7 @@ The priority order is now:
 - consolidate actual CEF shell code under `shells/cef-shell`
 - current landing:
   - `shells/cef-shell/cef_browser_surface.*` and `shells/cef-shell/cef_json.*` now exist
-  - `src/app/live_browser_manager.h` is now CEF-free
+  - `engine/app/live_browser_manager.h` is now CEF-free
   - `src/util/json.h` is now CEF-free
 
 ### AUTO-DECOUPLE-3
