@@ -52,6 +52,7 @@ Recent portability wins on the same lane:
 - `src/app/capability_handler_deps.h` now holds the shared dependency bundle that used to be declared inside `src/app/cef/ipc_capability_handler.h`
 - `src/app/capability_registry_query.*`, `src/app/capability_registry_support.*`, `src/app/plugin_registry_query.*`, `src/app/plugin_registry_policy_projection.*`, and `src/app/policy_runtime_support.*` now also live outside the `src/app/cef/*` tree
 - sync/plugin invoke helper headers now depend on `src/app/capability_handler_deps.h` directly instead of pulling the full `ipc_capability_handler.h` entrypoint
+- `src/app/collab_invoke_capabilities.*` and `src/app/settings_update_capabilities.*` now also live outside the `src/app/cef/*` tree
 
 The official shell-on lane is now explicit:
 

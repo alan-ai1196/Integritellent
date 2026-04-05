@@ -1,4 +1,4 @@
-#include "app/cef/collab_invoke_capabilities.h"
+#include "app/collab_invoke_capabilities.h"
 
 #include <vector>
 

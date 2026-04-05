@@ -1,7 +1,7 @@
 #include "app/cef/plugin_invoke_capabilities.h"
 
 #include "app/capability_registry_support.h"
-#include "app/cef/settings_update_capabilities.h"
+#include "app/settings_update_capabilities.h"
 #include "integrations/plugin_runtime.h"
 
 namespace aw

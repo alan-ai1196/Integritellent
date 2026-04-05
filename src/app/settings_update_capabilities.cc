@@ -1,4 +1,4 @@
-#include "app/cef/settings_update_capabilities.h"
+#include "app/settings_update_capabilities.h"
 
 #include <algorithm>
 

@@ -114,7 +114,7 @@ Examples:
 - `src/app/plugin_registry_policy_projection.cc`
 - `src/app/policy_runtime_support.cc`
 - `src/app/cef/plugin_invoke_capabilities.cc`
-- `src/app/cef/collab_invoke_capabilities.cc`
+- `src/app/collab_invoke_capabilities.cc`
 - `src/app/cef/async_builtin_capability_queries.cc`
 - `src/app/cef/async_builtin_capability_invokes.cc`
 - `src/app/cef/agent_action_invoke_capability.cc`
