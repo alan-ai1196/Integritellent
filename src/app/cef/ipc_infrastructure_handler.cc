@@ -15,7 +15,7 @@
 #include <string>
 #include <vector>
 
-#include "app/cef/ipc_infrastructure_envelope.h"
+#include "app/ipc_infrastructure_envelope.h"
 #include "app/win/main_window.h"
 #include "audit/action_log.h"
 #include "integrations/support_bundle.h"
