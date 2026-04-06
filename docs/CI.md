@@ -21,7 +21,7 @@ Optional shell lane highlights:
 - Build UI (`apps/ui`)
 - Fetch/cache CEF
 - Configure and build the explicit CEF lane in `out/build-cef`
-- Enforce legacy symbol gate (`scripts/check_no_legacy_api.ps1`)
+- Enforce boundary gates (`scripts/check_boundaries.sh`)
 - Run E2E runner flow and targeted selfchecks
 - Upload diagnostics artifacts on failure
 
@@ -47,7 +47,7 @@ cmake --workflow --preset ninja-workflow-release
 ./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
 ./scripts/build.ps1 -BuildDir out/build-cef -Config Release
 
-./scripts/check_no_legacy_api.ps1
+bash ./scripts/check_boundaries.sh --enforce-path-ownership
 ```
 
 ## Selfchecks Covered in CI

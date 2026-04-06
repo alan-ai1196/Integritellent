@@ -7,8 +7,9 @@
 ./scripts/configure.ps1 -BuildDir out/build-core -Config Release
 ./scripts/build.ps1 -BuildDir out/build-core -Config Release
 
-# Legacy symbol ban
-./scripts/check_no_legacy_api.ps1
+# Boundary checks
+bash ./scripts/check_boundaries.sh --enforce-path-ownership
+bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
 
 # Core data/layout checks
 out/build-core/bin/Release/IntegritellentRunnerCore.exe --plugin-selfcheck --out-dir=out/selfcheck/plugin

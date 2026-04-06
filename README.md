@@ -79,4 +79,4 @@ Output:
 ## Notes
 
 - `state.md` is local execution state and must never be committed.
-- The workflow enforces a legacy-symbol gate (`scripts/check_no_legacy_api.ps1`) for old IPC symbols.
+- The workflow enforces boundary gates (`scripts/check_boundaries.sh`) for architecture ownership and cross-platform constraints.
