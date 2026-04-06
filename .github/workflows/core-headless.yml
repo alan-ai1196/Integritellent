@@ -15,6 +15,8 @@ jobs:
   matrix-core-headless:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
+    env:
+      VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay-ports
     strategy:
       fail-fast: false
       matrix:
@@ -52,14 +54,6 @@ jobs:
         shell: pwsh
         run: |
           pnpm -C apps/ui test:native-bridge
-
-      - name: Install macOS build prerequisites
-        if: matrix.os == 'macos-latest'
-        shell: bash
-        run: |
-          if ! command -v autoconf >/dev/null 2>&1 || ! command -v automake >/dev/null 2>&1 || ! command -v glibtoolize >/dev/null 2>&1; then
-            brew install autoconf automake libtool
-          fi
 
       - name: Setup vcpkg
         uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
