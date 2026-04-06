@@ -21,7 +21,7 @@ Optional shell lane highlights:
 - Build UI (`apps/ui`)
 - Fetch/cache CEF
 - Configure and build the explicit CEF lane in `out/build-cef`
-- Enforce boundary gates (`scripts/check_boundaries.ps1` on Windows, `scripts/check_boundaries.sh` on Linux/macOS)
+- Enforce boundary gates through `scripts/check_boundaries.sh`
 - Run E2E runner flow and targeted selfchecks
 - Upload diagnostics artifacts on failure
 
@@ -35,21 +35,25 @@ Optional shell lane highlights:
 
 ## Recommended Local Commands
 
-```powershell
+```bash
 # Default core/headless lane
-./scripts/configure.ps1 -BuildDir out/build-core -Config Release
-./scripts/build.ps1 -BuildDir out/build-core -Config Release
+bash ./scripts/configure.sh --preset ninja-release
+bash ./scripts/build.sh --preset ninja-build-release
 
 # Equivalent preset workflow
 cmake --workflow --preset ninja-workflow-release
 
 # Optional CEF shell lane
-./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
-./scripts/build.ps1 -BuildDir out/build-cef -Config Release
+bash ./scripts/fetch_cef.sh
+bash ./scripts/configure.sh --preset ninja-release-cef
+bash ./scripts/build.sh --preset ninja-build-release-cef
 
-./scripts/check_boundaries.ps1 -EnforcePathOwnershipRules
 bash ./scripts/check_boundaries.sh --enforce-path-ownership
 ```
+
+Windows note:
+- If `cl.exe` is not preconfigured, run `scripts/windows_msvc_bootstrap.ps1` before Bash configure/build.
+- `scripts/configure.ps1` and `scripts/build.ps1` remain compatibility shims and are not the primary entrypoints.
 
 ## Selfchecks Covered in CI
 

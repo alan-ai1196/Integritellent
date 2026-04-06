@@ -16,7 +16,7 @@ Audit scope includes:
 - `engine/app/capability_registry_query.cc`
 - `engine/app/plugin_registry_policy_projection.cc`
 - `tools/runner-core/core_main.cc`
-- `scripts/run_core_selfchecks.ps1`
+- `scripts/run_core_selfchecks.sh`
 
 ## Findings
 
@@ -72,7 +72,7 @@ Resolution:
 
 ## Runtime Verification
 
-`run_core_selfchecks.ps1` now includes `--contract-semantics-selfcheck` as part of the core regression suite.
+`run_core_selfchecks.sh` now includes `--contract-semantics-selfcheck` as part of the core regression suite.
 
 Expected selfcheck report fields:
 

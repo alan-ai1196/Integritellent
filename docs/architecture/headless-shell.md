@@ -94,8 +94,8 @@ What already exists now:
 - a dedicated no-CEF runner executable: `IntegritellentRunnerCore`
 - a cross-platform default CI lane: `.github/workflows/core-headless.yml`
 - a Ninja-only shell-off configure/build path driven by:
-  - `scripts/configure.ps1` / `scripts/build.ps1`
   - `scripts/configure.sh` / `scripts/build.sh`
+  - `scripts/windows_msvc_bootstrap.ps1` on Windows when MSVC env is not preloaded
   - `CMakePresets.json`
 
 ## 6. Boundary Rule

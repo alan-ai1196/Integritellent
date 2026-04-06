@@ -2,13 +2,18 @@
 
 ## Build and Package
 
-```powershell
-# Packaging is a shell-on Windows lane.
-./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
-./scripts/build.ps1 -BuildDir out/build-cef -Config Release
+```bash
+# Packaging is a shell-on lane. Build via Bash-first entrypoints.
+bash ./scripts/fetch_cef.sh
+bash ./scripts/configure.sh --preset ninja-release-cef
+bash ./scripts/build.sh --preset ninja-build-release-cef
 pnpm -C apps/ui install --frozen-lockfile
 pnpm -C apps/ui build
 python scripts/build_templates.py
+```
+
+```powershell
+# Windows-specific packaging/smoke helper
 ./scripts/package.ps1 -BuildDir out/build-cef -Config Release -OutDir out/packages
 ```
 

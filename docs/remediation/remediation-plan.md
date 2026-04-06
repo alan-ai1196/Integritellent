@@ -159,7 +159,7 @@ Deliverables:
 - `apps/ui/src/App.tsx`
 - `src/app/cef/ipc_router.cc`
 - `.github/workflows/e2e.yml`
-- `scripts/check_no_legacy_api.ps1`
+- `scripts/check_boundaries.sh`
 - remediation docs and future IPC contract docs
 
 ### Depends on contract decisions

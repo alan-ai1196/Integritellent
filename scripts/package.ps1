@@ -8,6 +8,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+Write-Warning "Windows packaging helper only: scripts/package.ps1 is for release packaging/smoke and is not the default configure/build workflow."
+
 function Resolve-RepoRoot {
   $here = Split-Path -Parent $PSCommandPath
   return (Resolve-Path (Join-Path $here "..")).Path
@@ -17,6 +19,36 @@ function Resolve-Pnpm {
   $cmd = Get-Command pnpm -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
   throw "pnpm not found. Install pnpm or ensure it is on PATH."
+}
+
+function Resolve-Bash {
+  $cmd = Get-Command bash -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  throw "bash not found. Install Git Bash (or compatible bash) and ensure it is on PATH."
+}
+
+function Invoke-BashScript {
+  param(
+    [string]$Root,
+    [string[]]$Arguments
+  )
+
+  $bash = Resolve-Bash
+  if ($IsWindows) {
+    & (Join-Path $Root "scripts/windows_msvc_bootstrap.ps1") -Executable $bash -Arguments $Arguments -WorkingDirectory $Root
+    return
+  }
+
+  Push-Location $Root
+  try {
+    & $bash @Arguments
+    if ($LASTEXITCODE -ne 0) {
+      throw "Bash command failed with exit code $LASTEXITCODE"
+    }
+  }
+  finally {
+    Pop-Location
+  }
 }
 
 function Read-Version {
@@ -64,13 +96,13 @@ function Ensure-NativeBuild {
   param([string]$Root, [string]$ConfigName, [string]$BuildDirPath)
   $buildRoot = Join-Path $Root $BuildDirPath
   if (-not (Test-Path $buildRoot)) {
-    & (Join-Path $Root "scripts/configure.ps1") -BuildDir $BuildDirPath -Config $ConfigName -BuildCefShell
+    Invoke-BashScript -Root $Root -Arguments @("./scripts/configure.sh", "--build-dir", $BuildDirPath, "--config", $ConfigName, "--build-cef-shell")
   }
   $binDir = Join-Path $buildRoot "bin/$ConfigName"
   $appExe = Join-Path $binDir "Integritellent.exe"
   $runnerExe = Join-Path $binDir "IntegritellentRunner.exe"
   if ((-not (Test-Path $appExe)) -or (-not (Test-Path $runnerExe))) {
-    & (Join-Path $Root "scripts/build.ps1") -BuildDir $BuildDirPath -Config $ConfigName
+    Invoke-BashScript -Root $Root -Arguments @("./scripts/build.sh", "--build-dir", $BuildDirPath, "--config", $ConfigName)
   }
 }
 

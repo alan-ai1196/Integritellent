@@ -47,7 +47,7 @@ jobs:
 
       - name: Install pnpm
         run: npm install -g pnpm@10.27.0
-        shell: pwsh
+        shell: bash
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -58,13 +58,13 @@ jobs:
             apps/ui/pnpm-lock.yaml
 
       - name: Build UI
-        shell: pwsh
+        shell: bash
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
 
       - name: Run UI native bridge and world contract tests
-        shell: pwsh
+        shell: bash
         run: |
           pnpm -C apps/ui test:native-bridge
 
@@ -72,12 +72,12 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/cef
-          key: cef-${{ runner.os }}-${{ hashFiles('scripts/fetch_cef.ps1') }}
+          key: cef-${{ runner.os }}-${{ hashFiles('scripts/fetch_cef.py', 'scripts/fetch_cef.sh', 'scripts/cef_manifest.json') }}
 
       - name: Fetch CEF
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/fetch_cef.ps1
+          bash ./scripts/fetch_cef.sh
 
       - name: Setup vcpkg
         uses: lukka/run-vcpkg@v11
@@ -86,51 +86,56 @@ jobs:
           runVcpkgInstall: true
           vcpkgDirectory: "${{ github.workspace }}\\vcpkg"
 
-      - name: Configure (CMake + vcpkg)
+      - name: Bootstrap MSVC toolchain env
         shell: pwsh
         run: |
-          $env:VCPKG_ROOT = "${{ github.workspace }}\\vcpkg"
-          ./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
+          ./scripts/windows_msvc_bootstrap.ps1 -ExportGitHubEnv
+
+      - name: Configure (CMake + vcpkg)
+        shell: bash
+        run: |
+          export VCPKG_ROOT="$PWD/vcpkg"
+          bash ./scripts/configure.sh --preset ninja-release-cef
 
       - name: Build (Release)
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/build.ps1 -BuildDir out/build-cef -Config Release
+          bash ./scripts/build.sh --preset ninja-build-release-cef
 
       - name: Inventory engine CEF leak paths
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
+          bash ./scripts/check_boundaries.sh --inventory-engine-cef-leak --report-path out/engine_cef_leak_inventory.txt
 
       - name: Enforce engine CEF leak paths
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/check_boundaries.ps1 -EnforceEngineCefLeakPaths
+          bash ./scripts/check_boundaries.sh --enforce-engine-cef-leak
 
       - name: Enforce path ownership rules
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/check_boundaries.ps1 -EnforcePathOwnershipRules
+          bash ./scripts/check_boundaries.sh --enforce-path-ownership
 
       - name: Enforce core archive independence
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/check_boundaries.ps1 -EnforceCoreArchiveIndependence
+          bash ./scripts/check_boundaries.sh --enforce-core-archive-independence
 
       - name: Enforce core runner cross-platform paths
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/check_boundaries.ps1 -EnforceCoreRunnerCrossPlatformPaths
+          bash ./scripts/check_boundaries.sh --enforce-core-runner-cross-platform-paths
 
       - name: Enforce build graph consistency
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/check_boundaries.ps1 -EnforceBuildGraphConsistency
+          bash ./scripts/check_boundaries.sh --enforce-build-graph-consistency
 
       - name: Enforce cross-platform delete semantics
-        shell: pwsh
+        shell: bash
         run: |
-          ./scripts/check_boundaries.ps1 -EnforceCrossPlatformDeleteSemantics
+          bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
 
       - name: Bootstrap runner selfcheck root
         shell: pwsh

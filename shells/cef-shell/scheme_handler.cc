@@ -225,7 +225,7 @@ namespace aw
     <pre><code>pnpm -C apps/ui install
 pnpm -C apps/ui build</code></pre>
     <p>Then reload this window.</p>
-    <p style="opacity: 0.7">Tip: If you launched the exe directly from <code>out/build/bin</code>, use <code>scripts/run.ps1</code> or pass <code>--root=&lt;repo&gt;</code>.</p>
+    <p style="opacity: 0.7">Tip: If you launched the exe directly from <code>out/build-cef/bin</code>, pass <code>--root=&lt;repo&gt;</code> so UI assets resolve correctly.</p>
   </body>
 </html>
 )HTML");

@@ -31,7 +31,7 @@
       "name": "ninja-release",
       "displayName": "Ninja Release",
       "inherits": "ninja-base",
-      "binaryDir": "${sourceDir}/out/ninja-release",
+      "binaryDir": "${sourceDir}/out/build-core",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
@@ -50,7 +50,7 @@
       "name": "ninja-release-cef",
       "displayName": "Ninja Release (CEF)",
       "inherits": "ninja-release",
-      "binaryDir": "${sourceDir}/out/ninja-release-cef",
+      "binaryDir": "${sourceDir}/out/build-cef",
       "cacheVariables": {
         "AW_BUILD_CEF_SHELL": "ON",
         "AW_CEF_ROOT": "${sourceDir}/third_party/cef"

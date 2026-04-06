@@ -443,7 +443,7 @@ ${AW_ROOT_DIR}/src'
     required_e2e_workflow_fragments=(
       "vars.AW_ENABLE_CEF_E2E == 'true'"
       'out/build-cef'
-      '-BuildCefShell'
+      '--preset ninja-release-cef'
     )
 
     missing_e2e_workflow=()

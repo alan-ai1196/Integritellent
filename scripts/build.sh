@@ -1,11 +1,87 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+preset=""
 build_dir="out/build-core"
 config="Debug"
 
+usage() {
+  cat <<'EOF'
+Usage:
+  bash ./scripts/build.sh [--preset <build-preset>]
+  bash ./scripts/build.sh [--build-dir <path>] [--config <Debug|Release>]
+
+Options:
+  --preset <name>     Build preset name (preferred)
+  --build-dir <path>  Legacy mapping input (maps to a build preset)
+  --config <name>     Debug or Release (default: Debug)
+  -h, --help          Show this help
+
+Preset-first notes:
+  - This script resolves to 'cmake --build --preset ...'.
+  - Build truth lives in CMakePresets.json.
+EOF
+}
+
+normalize_config() {
+  case "${1,,}" in
+    debug)
+      echo "Debug"
+      ;;
+    release)
+      echo "Release"
+      ;;
+    *)
+      echo "Unsupported config: $1 (expected Debug or Release)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+lane_from_build_dir() {
+  local value="$1"
+  case "$value" in
+    *build-cef*|*ninja-debug-cef*|*ninja-release-cef*)
+      echo "cef"
+      ;;
+    *build-core*|*ninja-debug*|*ninja-release*)
+      echo "core"
+      ;;
+    *)
+      echo ""
+      ;;
+  esac
+}
+
+resolve_build_preset() {
+  local cfg="$1"
+  local lane="$2"
+  case "${cfg}:${lane}" in
+    Debug:core)
+      echo "ninja-build-debug"
+      ;;
+    Release:core)
+      echo "ninja-build-release"
+      ;;
+    Debug:cef)
+      echo "ninja-build-debug-cef"
+      ;;
+    Release:cef)
+      echo "ninja-build-release-cef"
+      ;;
+    *)
+      echo "Unable to map config/lane to build preset: ${cfg}:${lane}" >&2
+      exit 2
+      ;;
+  esac
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --preset)
+      preset="$2"
+      shift 2
+      ;;
     --build-dir)
       build_dir="$2"
       shift 2
@@ -14,37 +90,35 @@ while [[ $# -gt 0 ]]; do
       config="$2"
       shift 2
       ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
     *)
       echo "Unknown argument: $1" >&2
+      usage >&2
       exit 2
       ;;
   esac
 done
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cmake_bin="${CMAKE:-cmake}"
-if [[ "$build_dir" = /* ]]; then
-  build_dir_abs="$build_dir"
+config="$(normalize_config "$config")"
+
+if [[ -z "$preset" ]]; then
+  lane="$(lane_from_build_dir "$build_dir")"
+  if [[ -z "$lane" ]]; then
+    lane="core"
+  fi
+  preset="$(resolve_build_preset "$config" "$lane")"
 else
-  build_dir_abs="${repo_root}/${build_dir}"
-fi
-cache_path="${build_dir_abs}/CMakeCache.txt"
-
-if [[ ! -f "$cache_path" ]]; then
-  echo "Build dir not found: ${build_dir_abs} (run configure.ps1 or configure.sh first)" >&2
-  exit 1
+  if [[ "$build_dir" != "out/build-core" || "$config" != "Debug" ]]; then
+    echo "warning: --preset is set; legacy mapping flags are ignored." >&2
+  fi
 fi
 
-generator="$(grep '^CMAKE_GENERATOR:' "$cache_path" | head -n1 | cut -d= -f2- || true)"
-if [[ -n "$generator" && "$generator" != Ninja* ]]; then
-  echo "Unsupported generator '${generator}'. Official build path is Ninja-only." >&2
-  exit 1
-fi
-
-configured_type="$(grep '^CMAKE_BUILD_TYPE:' "$cache_path" | head -n1 | cut -d= -f2- || true)"
-if [[ -n "$configured_type" && "$configured_type" != "$config" ]]; then
-  echo "Build dir '${build_dir}' was configured for '${configured_type}', not '${config}'. Re-run configure with --config ${config}." >&2
-  exit 1
-fi
-
-"$cmake_bin" --build "${build_dir_abs}" --parallel
+echo "Building with preset: $preset"
+cmake --build --preset "$preset"

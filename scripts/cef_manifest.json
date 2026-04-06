@@ -1,0 +1,21 @@
+{
+    "base_url": "https://cef-builds.spotifycdn.com",
+    "default": {
+        "version": "138.0.54+gf75f6a3+chromium-138.0.7204.298",
+        "dist": "standard",
+        "platform": "windows64"
+    },
+    "artifacts": [
+        {
+            "version": "138.0.54+gf75f6a3+chromium-138.0.7204.298",
+            "dist": "standard",
+            "platform": "windows64",
+            "sha1": "52cd1a3264a1649d2526fa0ceb06f73e2b632870",
+            "required_files": [
+                "include/cef_version.h",
+                "Release/libcef.dll",
+                "cmake/cef_variables.cmake"
+            ]
+        }
+    ]
+}

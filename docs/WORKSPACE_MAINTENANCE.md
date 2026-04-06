@@ -2,14 +2,12 @@
 
 ## Recommended Maintenance Commands
 
-```powershell
+```bash
 # Default core/headless build gate
-./scripts/configure.ps1 -BuildDir out/build-core -Config Release
-./scripts/build.ps1 -BuildDir out/build-core -Config Release
+bash ./scripts/configure.sh --preset ninja-release
+bash ./scripts/build.sh --preset ninja-build-release
 
 # Boundary checks
-./scripts/check_boundaries.ps1 -EnforcePathOwnershipRules
-./scripts/check_boundaries.ps1 -EnforceCrossPlatformDeleteSemantics
 bash ./scripts/check_boundaries.sh --enforce-path-ownership
 bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
 
@@ -23,9 +21,10 @@ out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfchec
 
 ## Shell-Specific Workspace Validation
 
-```powershell
-./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell
-./scripts/build.ps1 -BuildDir out/build-cef -Config Release
+```bash
+bash ./scripts/fetch_cef.sh
+bash ./scripts/configure.sh --preset ninja-release-cef
+bash ./scripts/build.sh --preset ninja-build-release-cef
 out/build-cef/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir=out/selfcheck/workspace
 out/build-cef/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir=out/selfcheck/node_migration
 ```

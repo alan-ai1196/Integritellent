@@ -1,38 +1,95 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+preset=""
 build_dir="out/build-core"
 config="Debug"
-required_cmake_version="3.25.0"
-triplet="${VCPKG_TARGET_TRIPLET:-}"
-build_cef_shell="OFF"
-fetch_cef="OFF"
-build_headless_shell="ON"
+triplet=""
+build_cef_shell="false"
+fetch_cef="false"
+skip_headless_shell="false"
 
-version_ge() {
-  local current="$1"
-  local required="$2"
-  local i
-  local current_parts required_parts
+usage() {
+  cat <<'EOF'
+Usage:
+  bash ./scripts/configure.sh [--preset <name>]
+  bash ./scripts/configure.sh [--build-dir <path>] [--config <Debug|Release>] [--build-cef-shell]
 
-  IFS='.' read -r -a current_parts <<< "$current"
-  IFS='.' read -r -a required_parts <<< "$required"
+Options:
+  --preset <name>         Configure preset name (preferred)
+  --build-dir <path>      Legacy mapping input (maps to a preset)
+  --config <name>         Debug or Release (default: Debug)
+  --triplet <name>        Optional VCPKG_TARGET_TRIPLET override
+  --build-cef-shell       Select CEF lane when using legacy mapping inputs
+  --fetch-cef             Temporary AW_FETCH_CEF override (legacy)
+  --skip-headless-shell   Temporary AW_BUILD_HEADLESS_SHELL=OFF override
+  -h, --help              Show this help
 
-  for i in 0 1 2; do
-    local c="${current_parts[$i]:-0}"
-    local r="${required_parts[$i]:-0}"
-    if (( c > r )); then
-      return 0
-    fi
-    if (( c < r )); then
-      return 1
-    fi
-  done
-  return 0
+Preset-first notes:
+  - This script resolves to 'cmake --preset ...'.
+  - Configure/build truth lives in CMakePresets.json.
+EOF
+}
+
+normalize_config() {
+  case "${1,,}" in
+    debug)
+      echo "Debug"
+      ;;
+    release)
+      echo "Release"
+      ;;
+    *)
+      echo "Unsupported config: $1 (expected Debug or Release)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+lane_from_build_dir() {
+  local value="$1"
+  case "$value" in
+    *build-cef*|*ninja-debug-cef*|*ninja-release-cef*)
+      echo "cef"
+      ;;
+    *build-core*|*ninja-debug*|*ninja-release*)
+      echo "core"
+      ;;
+    *)
+      echo ""
+      ;;
+  esac
+}
+
+resolve_configure_preset() {
+  local cfg="$1"
+  local lane="$2"
+  case "${cfg}:${lane}" in
+    Debug:core)
+      echo "ninja-debug"
+      ;;
+    Release:core)
+      echo "ninja-release"
+      ;;
+    Debug:cef)
+      echo "ninja-debug-cef"
+      ;;
+    Release:cef)
+      echo "ninja-release-cef"
+      ;;
+    *)
+      echo "Unable to map config/lane to preset: ${cfg}:${lane}" >&2
+      exit 2
+      ;;
+  esac
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --preset)
+      preset="$2"
+      shift 2
+      ;;
     --build-dir)
       build_dir="$2"
       shift 2
@@ -46,95 +103,76 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --build-cef-shell)
-      build_cef_shell="ON"
+      build_cef_shell="true"
       shift
       ;;
     --fetch-cef)
-      fetch_cef="ON"
+      fetch_cef="true"
       shift
       ;;
     --skip-headless-shell)
-      build_headless_shell="OFF"
+      skip_headless_shell="true"
       shift
       ;;
-    *)
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -* )
       echo "Unknown argument: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      echo "Unexpected positional argument: $1" >&2
+      usage >&2
       exit 2
       ;;
   esac
 done
+
+repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
 
 if [[ -z "${VCPKG_ROOT:-}" && -z "${VCPKG_INSTALLATION_ROOT:-}" ]]; then
   echo "VCPKG_ROOT not set. Export VCPKG_ROOT to your vcpkg checkout root." >&2
   exit 1
 fi
 
-repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cmake_bin="${CMAKE:-cmake}"
-cmake_version="$($cmake_bin --version | head -n1 | awk '{print $3}')"
-if [[ -z "$cmake_version" ]]; then
-  echo "failed to detect CMake version via '$cmake_bin --version'" >&2
-  exit 1
-fi
-if ! version_ge "$cmake_version" "$required_cmake_version"; then
-  echo "CMake ${cmake_version} is too old. Minimum required is ${required_cmake_version}." >&2
-  exit 1
-fi
-vcpkg_root="${VCPKG_ROOT:-${VCPKG_INSTALLATION_ROOT}}"
-toolchain="${vcpkg_root}/scripts/buildsystems/vcpkg.cmake"
-cef_root="${repo_root}/third_party/cef"
+config="$(normalize_config "$config")"
 
-if [[ "$build_dir" = /* ]]; then
-  build_dir_abs="$build_dir"
+if [[ -z "$preset" ]]; then
+  lane="$(lane_from_build_dir "$build_dir")"
+  if [[ -z "$lane" ]]; then
+    lane="core"
+  fi
+  if [[ "$build_cef_shell" == "true" ]]; then
+    lane="cef"
+  fi
+  preset="$(resolve_configure_preset "$config" "$lane")"
 else
-  build_dir_abs="${repo_root}/${build_dir}"
-fi
-
-cache_path="${build_dir_abs}/CMakeCache.txt"
-if [[ -f "$cache_path" ]]; then
-  existing_generator="$(grep '^CMAKE_GENERATOR:' "$cache_path" | head -n1 | cut -d= -f2- || true)"
-  if [[ -n "$existing_generator" && "$existing_generator" != Ninja* ]]; then
-    echo "warning: build dir '${build_dir_abs}' was configured with '${existing_generator}'. Resetting it to the official Ninja-only path." >&2
-    rm -rf "$build_dir_abs"
+  if [[ "$build_cef_shell" == "true" || "$build_dir" != "out/build-core" ]]; then
+    echo "warning: --preset is set; legacy mapping flags are ignored." >&2
   fi
 fi
 
-if [[ -z "$triplet" ]]; then
-  case "$(uname -s)" in
-    Darwin)
-      if [[ "$(uname -m)" == "arm64" ]]; then
-        triplet="arm64-osx"
-      else
-        triplet="x64-osx"
-      fi
-      ;;
-    Linux)
-      triplet="x64-linux"
-      ;;
-    *)
-      triplet="x64-windows"
-      ;;
-  esac
+cmake_args=(--preset "$preset")
+
+if [[ -n "$triplet" ]]; then
+  cmake_args+=("-DVCPKG_TARGET_TRIPLET=$triplet")
 fi
 
-mkdir -p "$build_dir_abs"
-
-cmake_args=(
-  -S "$repo_root"
-  -B "$build_dir_abs"
-  -G Ninja
-  -DCMAKE_BUILD_TYPE="$config"
-  -DCMAKE_TOOLCHAIN_FILE="$toolchain"
-  -DVCPKG_TARGET_TRIPLET="$triplet"
-  -DAW_BUILD_CEF_SHELL="$build_cef_shell"
-  -DAW_FETCH_CEF="$fetch_cef"
-  -DAW_BUILD_HEADLESS_SHELL="$build_headless_shell"
-)
-
-if [[ -f "${cef_root}/include/cef_version.h" ]]; then
-  cmake_args+=("-DAW_CEF_ROOT=${cef_root}")
-elif [[ "$build_cef_shell" == "ON" ]]; then
-  echo "warning: CEF not found at ${cef_root}; CEF shell targets will be skipped." >&2
+if [[ "$fetch_cef" == "true" ]]; then
+  cmake_args+=("-DAW_FETCH_CEF=ON")
 fi
 
-"$cmake_bin" "${cmake_args[@]}"
+if [[ "$skip_headless_shell" == "true" ]]; then
+  cmake_args+=("-DAW_BUILD_HEADLESS_SHELL=OFF")
+fi
+
+echo "Configuring with preset: $preset"
+cmake "${cmake_args[@]}"

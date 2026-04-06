@@ -33,10 +33,8 @@ The current repository now has a real no-CEF configure/build path and a default 
 
 The repository now has a real default no-CEF lane:
 
-- `./scripts/configure.ps1 -BuildDir out/build-core -Config Release`
-- `./scripts/build.ps1 -BuildDir out/build-core -Config Release`
-- `bash ./scripts/configure.sh --build-dir out/build-core --config Release`
-- `bash ./scripts/build.sh --build-dir out/build-core --config Release`
+- `bash ./scripts/configure.sh --preset ninja-release`
+- `bash ./scripts/build.sh --preset ninja-build-release`
 - `cmake --preset ninja-release`
 - `IntegritellentRunnerCore`
 
@@ -87,12 +85,13 @@ Recent portability wins on the same lane:
 
 The official shell-on lane is now explicit:
 
-- `./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell`
-- `./scripts/build.ps1 -BuildDir out/build-cef -Config Release`
+- `bash ./scripts/fetch_cef.sh`
+- `bash ./scripts/configure.sh --preset ninja-release-cef`
+- `bash ./scripts/build.sh --preset ninja-build-release-cef`
 - `cmake --preset ninja-release-cef`
 
 Direct `cmake --preset ...` invocation assumes CMake, Ninja, and the host compiler environment are already available in the current shell.
-On Windows, the wrapper scripts remain the supported way to provision that environment automatically.
+On Windows, `scripts/windows_msvc_bootstrap.ps1` is the minimal helper for provisioning MSVC env when needed.
 
 The optional CEF lane now also links more shared support instead of recompiling all of it:
 
@@ -157,7 +156,7 @@ Migrated selfchecks on that lane:
 | Coupling point | Current files | Why it still matters | Required move |
 | --- | --- | --- | --- |
 | Optional CEF workflow still carries the old large shell lane | `.github/workflows/e2e.yml` | Core/headless is now the default lane, but the optional CEF job still needs cleanup | Continue reducing the CEF workflow to true shell integration checks |
-| Shell-specific packaging and launch flows still need explicit shell ownership | `scripts/package.ps1`, `scripts/run.ps1`, release workflow/script surface | The default path is fixed, but shell-on flows must stay explicit and must not drift back into the default lane | Keep packaging/run scripts pinned to `out/build-cef` and explicit shell opt-in |
+| Shell-specific packaging flows still need explicit shell ownership | `scripts/package.ps1`, release workflow/script surface | The default path is fixed, but shell-on flows must stay explicit and must not drift back into the default lane | Keep packaging pinned to `out/build-cef` and explicit shell opt-in |
 | Cross-platform delete semantics must stay shell-free | `engine/integrations/storage_governance.cc`, `engine/app/storage_gc_command.cc`, runner selfchecks | Storage governance is now part of the core/headless path, so delete semantics must not depend on recycle-bin shell APIs | Keep storage GC on permanent delete semantics and guard against `SHFileOperationW` / `FOF_ALLOWUNDO` reintroduction |
 
 ## Shell Reality Check

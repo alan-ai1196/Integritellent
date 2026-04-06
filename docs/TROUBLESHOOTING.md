@@ -13,7 +13,7 @@ If UI behavior is unexpected, export a support bundle from Settings -> Support.
 
 ### Build fails
 
-- Confirm CEF artifacts exist (`scripts/fetch_cef.ps1`)
+- Confirm CEF artifacts exist (`bash ./scripts/fetch_cef.sh`)
 - Re-run configure + release build
 - Verify `VCPKG_ROOT` and toolchain setup
 

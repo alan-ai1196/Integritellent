@@ -26,17 +26,13 @@
 		{
 			"label": "R2.11 selfcheck regression",
 			"type": "shell",
-			"command": "powershell",
+			"command": "bash",
 			"args": [
-				"-NoProfile",
-				"-ExecutionPolicy",
-				"Bypass",
-				"-File",
-				".\\scripts\\run_core_selfchecks.ps1",
-				"-RunnerBin",
-				".\\out\\ninja-debug\\bin\\Debug\\IntegritellentRunnerCore.exe",
-				"-OutRoot",
-				"out\\core-selfchecks\\local"
+				"./scripts/run_core_selfchecks.sh",
+				"--runner-bin",
+				"./out/ninja-debug/bin/Debug/IntegritellentRunnerCore.exe",
+				"--out-root",
+				"out/core-selfchecks/local"
 			],
 			"isBackground": false,
 			"group": "test"
