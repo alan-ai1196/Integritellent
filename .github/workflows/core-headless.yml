@@ -15,8 +15,6 @@ jobs:
   matrix-core-headless:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
-    env:
-      VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay-ports
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +53,18 @@ jobs:
         run: |
           pnpm -C apps/ui test:native-bridge
 
+      - name: Setup vcpkg (macOS overlay)
+        if: matrix.os == 'macos-latest'
+        uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
+        env:
+          VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay-ports
+        with:
+          vcpkgJsonGlob: "vcpkg.json"
+          runVcpkgInstall: true
+          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+
       - name: Setup vcpkg
+        if: matrix.os != 'macos-latest'
         uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
         with:
           vcpkgJsonGlob: "vcpkg.json"
