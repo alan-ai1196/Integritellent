@@ -22,6 +22,7 @@ The staged package includes:
 - `IntegritellentRunner.exe`
 - UI assets
 - CEF runtime files
+- shared runtime support DLLs staged from `out/build-cef/bin/<config>` and `out/build-cef/vcpkg_installed/x64-windows/bin`
 - `docs/` and `templates/`
 - `README.txt`, `QUICKSTART.txt`, `VERSION`, `build_info.txt`
 

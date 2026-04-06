@@ -169,6 +169,8 @@ if (Test-Path $stageRoot) {
 New-Item -ItemType Directory -Force -Path $stageRoot | Out-Null
 
 $buildBin = Join-Path $root (Join-Path $BuildDir "bin/$Config")
+$vcpkgBin = Join-Path $root (Join-Path $BuildDir "vcpkg_installed/x64-windows/bin")
+$runtimeSearchRoots = @($buildBin, $vcpkgBin)
 $uiDist = Join-Path $root "apps/ui/dist"
 
 Copy-Item -Path (Join-Path $buildBin "Integritellent.exe") -Destination (Join-Path $stageRoot "Integritellent.exe") -Force
@@ -190,14 +192,30 @@ $cefFiles = @(
   "vk_swiftshader_icd.json",
   "vk_swiftshader.dll",
   "vulkan-1.dll",
+  "archive.dll",
+  "bz2.dll",
   "fmt.dll",
+  "libcrypto-3-x64.dll",
+  "liblzma.dll",
+  "libsodium.dll",
+  "libssl-3-x64.dll",
+  "lz4.dll",
   "spdlog.dll",
-  "sqlite3.dll"
+  "sqlite3.dll",
+  "zlib1.dll",
+  "zstd.dll"
 )
 
 foreach ($file in $cefFiles) {
-  $src = Join-Path $buildBin $file
-  if (-not (Test-Path $src)) { throw "Required runtime file missing: $src" }
+  $src = $null
+  foreach ($searchRoot in $runtimeSearchRoots) {
+    $candidate = Join-Path $searchRoot $file
+    if (Test-Path $candidate) {
+      $src = $candidate
+      break
+    }
+  }
+  if (-not $src) { throw "Required runtime file missing: $file" }
   Copy-Item -Path $src -Destination (Join-Path $stageRoot $file) -Force
 }
 

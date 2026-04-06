@@ -359,6 +359,7 @@ The most immediate technical hotspots are now:
   - still carries the older large CEF integration lane
 - `scripts/package.ps1`
   - intentionally remains a shell-on Windows packaging path and must continue opting into `out/build-cef`
+  - now stages non-CEF runtime support DLLs from both the shell build output and the vcpkg runtime bin instead of assuming every dependency is emitted directly into `bin/<config>`
 - `shells/cef-shell/ipc_router.h`
   - still the browser-side message-router shell coordinator
 - `shells/cef-shell/client_handler.h`
