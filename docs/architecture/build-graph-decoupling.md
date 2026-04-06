@@ -70,6 +70,7 @@ Additional portability wins already landed on the same line:
 - `engine/store/*` now owns the shell-free storage layer that no longer belongs in `src/store/*`
 - `engine/util/archive_zip.*` now provides the cross-platform ZIP/archive helper used by shell-owned share/support flows, replacing direct CEF zip reader/writer calls
 - `engine/util/archive_zip.*` now also serves the shell-on `share-selfcheck` ZIP inspection path, so share validation no longer depends on `CefZipReader`
+- `tools/runner-common/runner_support.*` now owns shared run-root/APPDATA/SQLite runner helpers that no longer need to stay embedded in `shells/cef-shell/runner_main.cc`
 - `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
 - `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now hold shell-free integration logic that no longer belongs in `src/integrations/*`

@@ -173,7 +173,12 @@ file(GLOB INTEGRI_HEADLESS_SHELL_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/shells/headless-shell/*.cc"
   "${AW_ROOT_DIR}/shells/headless-shell/*.h"
 )
+set(INTEGRI_RUNNER_SUPPORT_SOURCES
+  "${AW_ROOT_DIR}/tools/runner-common/runner_support.cc"
+  "${AW_ROOT_DIR}/tools/runner-common/runner_support.h"
+)
 set(INTEGRI_RUNNER_SHARED_SOURCES
+  ${INTEGRI_RUNNER_SUPPORT_SOURCES}
   "${AW_ROOT_DIR}/tools/runner-common/world_state_selfcheck.cc"
   "${AW_ROOT_DIR}/tools/runner-common/world_state_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/world_events_selfcheck.cc"
@@ -507,6 +512,7 @@ set(INTEGRI_CEF_RUNNER_SOURCES
   shells/cef-shell/runner_main.cc
 )
 list(REMOVE_ITEM INTEGRI_CEF_RUNNER_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})
+list(APPEND INTEGRI_CEF_RUNNER_SOURCES ${INTEGRI_RUNNER_SUPPORT_SOURCES})
 add_executable(IntegritellentRunner ${INTEGRI_CEF_RUNNER_SOURCES})
 
 # =========================
@@ -522,6 +528,7 @@ target_include_directories(Integritellent PRIVATE
 target_include_directories(IntegritellentRunner PRIVATE
   "${AW_GENERATED_SRC_DIR}"
   "${AW_ROOT_DIR}/shells"
+  "${AW_ROOT_DIR}/tools"
   "${AW_ROOT_DIR}/engine"
 )
 

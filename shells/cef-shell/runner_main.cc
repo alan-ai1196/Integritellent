@@ -73,6 +73,7 @@
 #include "spdlog/sinks/stdout_color_sinks.h"
 #include "spdlog/spdlog.h"
 #include "sqlite3.h"
+#include "runner-common/runner_support.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
 #include "store/store_seed.h"
@@ -107,24 +108,6 @@ namespace aw::runner
     CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
   }
 
-  std::string NowIsoUtc()
-  {
-    using namespace std::chrono;
-    const auto now = system_clock::now();
-    const auto now_t = system_clock::to_time_t(now);
-
-    std::tm tm{};
-    gmtime_s(&tm, &now_t);
-
-    char buf[32];
-    strftime(buf, sizeof(buf), "%Y-%m-%dT%H-%M-%S", &tm);
-
-    const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
-    char out[48];
-    snprintf(out, sizeof(out), "%s-%03lldZ", buf, static_cast<long long>(ms));
-    return out;
-  }
-
   std::string NowIsoUtcForLog()
   {
     using namespace std::chrono;
@@ -141,12 +124,6 @@ namespace aw::runner
     char out[40];
     snprintf(out, sizeof(out), "%s.%03lldZ", buf, static_cast<long long>(ms));
     return out;
-  }
-
-  int64_t NowUnixMs()
-  {
-    using namespace std::chrono;
-    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
   }
 
   std::optional<std::wstring> GetArgValue(std::wstring_view arg, std::wstring_view key)
@@ -415,50 +392,6 @@ namespace aw::runner
 
 #undef AW_RUNNER_SELFHECK_FLAGS
 
-  struct ScopedSqlite
-  {
-    sqlite3 *db = nullptr;
-    ~ScopedSqlite()
-    {
-      if (db)
-      {
-        sqlite3_close(db);
-      }
-    }
-  };
-
-  bool OpenSqlite(const std::filesystem::path &path, int flags, sqlite3 **out,
-                  std::string *error)
-  {
-    if (!out)
-    {
-      if (error)
-        *error = "sqlite output is null";
-      return false;
-    }
-    *out = nullptr;
-    const int rc = sqlite3_open_v2(path.string().c_str(), out, flags, nullptr);
-    if (rc != SQLITE_OK)
-    {
-      if (error)
-      {
-        *error = *out ? sqlite3_errmsg(*out) : sqlite3_errstr(rc);
-      }
-      if (*out)
-      {
-        sqlite3_close(*out);
-        *out = nullptr;
-      }
-      return false;
-    }
-    sqlite3_busy_timeout(*out, 2000);
-    return true;
-  }
-
-  std::filesystem::path DefaultOutDir();
-  std::filesystem::path MakeRunRoot(const std::filesystem::path &out_dir,
-                                    const std::string &tag);
-  bool SetAppDataForRun(const std::filesystem::path &run_root);
   void InitLogging(const std::filesystem::path &log_path);
 
   enum class RepairMode
@@ -13462,24 +13395,6 @@ namespace aw::runner
       }
     }
     return out.ok;
-  }
-
-  bool SetAppDataForRun(const std::filesystem::path &run_root)
-  {
-    return _wputenv_s(L"APPDATA", run_root.wstring().c_str()) == 0;
-  }
-
-  std::filesystem::path DefaultOutDir()
-  {
-    return aw::util::GetAppDataDir() / "runs";
-  }
-
-  std::filesystem::path MakeRunRoot(const std::filesystem::path &out_dir,
-                                    const std::string &tag)
-  {
-    const auto stamp = NowIsoUtc();
-    const auto pid = GetCurrentProcessId();
-    return out_dir / (tag + "_" + stamp + "_" + std::to_string(pid));
   }
 
   void InitLogging(const std::filesystem::path &log_path)
