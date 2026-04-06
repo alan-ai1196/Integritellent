@@ -7,7 +7,7 @@
 - `engine/contracts/context_action_descriptor.h`
 - `engine/contracts/settings_descriptor.h`
 - `engine/contracts/capability_descriptor.h`
-- `src/integrations/plugin_runtime.cc`
+- `engine/integrations/plugin_runtime.cc`
 
 ## Summary
 

@@ -17,7 +17,7 @@ Integritellent already has a meaningful semantic split in the repository:
 - `engine/contracts/*`
 - `engine/policy/*`
 - `engine/runtime/*`
-- `src/integrations/*`
+- `engine/integrations/*`
 - `src/store/*`
 
 But the current build graph still treats CEF as a hard prerequisite and still compiles core code together with CEF and Win32 shell code.
@@ -96,7 +96,7 @@ Additional portability wins already landed on the same line:
 - `shells/cef-shell/devtools_client.*` now owns the CEF-only DevTools protocol client instead of leaving that implementation under `src/bridge/*`
 - `shells/cef-shell/win/main_window.*` now owns the Win32+CEF host shell instead of leaving that implementation under `src/app/win/*`
 - `shells/cef-shell/offline_cache_manager.*` now owns offline browser capture orchestration instead of leaving it under `src/app/*`
-- `shells/cef-shell/snapshotter.*` now owns shell-triggered auto-snapshot capture instead of leaving it under `src/integrations/*`
+- `shells/cef-shell/snapshotter.*` now owns shell-triggered auto-snapshot capture instead of leaving it under the old transition-layer integration path
 - `shells/cef-shell/app_main.cc` and `shells/cef-shell/runner_main.cc` now own the shell-on CEF entrypoints instead of leaving them under the generic app/runner roots
 
 The build graph now has an initial split:

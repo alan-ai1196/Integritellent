@@ -49,7 +49,7 @@ Source of truth for code: `engine/contracts/plugin_manifest.h`
 
 ## Current runtime behavior
 
-- `src/integrations/plugin_runtime.cc` loads and validates manifests.
+- `engine/integrations/plugin_runtime.cc` loads and validates manifests.
 - `shells/cef-shell/ipc_capability_handler.cc` exposes validated manifests through `capability.query("builtin.plugin.registry.query")` and capability descriptors through `registry.listCapabilities`.
 - both discovery surfaces now use the shared reporting contract defined in `docs/contracts/discovery-report.md`.
 - `src/runner/main.cc` validates manifest and registry behavior through plugin and capability selfchecks.

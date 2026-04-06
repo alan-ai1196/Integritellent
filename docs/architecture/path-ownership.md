@@ -108,7 +108,6 @@ These must not return.
 The repository still contains transitional ownership under:
 
 - `src/store/*`
-- the remaining shell-free subset of `src/integrations/*`
 
 This is temporary.
 It does not weaken the ownership contract above.
