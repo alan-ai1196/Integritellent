@@ -5,6 +5,7 @@
 #include <future>
 #include <functional>
 #include <mutex>
+#include <stop_token>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -55,10 +56,10 @@ class StoreWorker {
   void StopAndJoin();
 
  private:
-  void ThreadMain();
+  void ThreadMain(std::stop_token stop_token);
 
   StoreDbConfig config_;
-  std::thread thread_;
+  std::jthread thread_;
   std::mutex mu_;
   std::condition_variable cv_;
   bool stopping_ = false;

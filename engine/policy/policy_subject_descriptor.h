@@ -16,10 +16,10 @@ namespace aw::engine::policy
   {
     std::string subject_kind;
     std::string subject_id;
-    std::string provider_kind;
+    aw::engine::contracts::ProviderKind provider_kind = aw::engine::contracts::ProviderKind::kPlugin;
     std::string provider_id;
     std::vector<std::string> required_permissions;
-    std::string audit_level = "basic";
+    aw::engine::contracts::AuditLevel audit_level = aw::engine::contracts::AuditLevel::kBasic;
     std::vector<std::string> policy_tags;
     std::vector<std::string> side_effect_profile;
     aw::engine::contracts::CapabilityStorageProfile storage_profile;

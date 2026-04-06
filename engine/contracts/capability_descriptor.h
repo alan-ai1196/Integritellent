@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "nlohmann/json.hpp"
@@ -9,19 +10,85 @@
 namespace aw::engine::contracts
 {
 
+  enum class AuditLevel
+  {
+    kNone,
+    kBasic,
+    kFull,
+    kRequired,
+  };
+
+  enum class ProviderKind
+  {
+    kBuiltin,
+    kPlugin,
+    kExternal,
+    kWorkflow,
+    kAgent,
+  };
+
+  enum class PersistenceMode
+  {
+    kNone,
+    kEphemeral,
+    kSession,
+    kPersistent,
+  };
+
+  enum class QuotaScopeHint
+  {
+    kApp,
+    kWorkspace,
+    kEnv,
+    kPlugin,
+  };
+
+  enum class GcBehavior
+  {
+    kNone,
+    kEligible,
+    kProtected,
+    kPriority,
+  };
+
+  std::string_view AuditLevelToString(AuditLevel value);
+  bool TryParseAuditLevel(std::string_view raw, AuditLevel *out);
+  AuditLevel ParseAuditLevel(std::string_view raw,
+                             AuditLevel fallback = AuditLevel::kBasic);
+
+  std::string_view ProviderKindToString(ProviderKind value);
+  bool TryParseProviderKind(std::string_view raw, ProviderKind *out);
+  ProviderKind ParseProviderKind(std::string_view raw,
+                                 ProviderKind fallback = ProviderKind::kBuiltin);
+
+  std::string_view PersistenceModeToString(PersistenceMode value);
+  bool TryParsePersistenceMode(std::string_view raw, PersistenceMode *out);
+  PersistenceMode ParsePersistenceMode(std::string_view raw,
+                                       PersistenceMode fallback = PersistenceMode::kNone);
+
+  std::string_view QuotaScopeHintToString(QuotaScopeHint value);
+  bool TryParseQuotaScopeHint(std::string_view raw, QuotaScopeHint *out);
+  QuotaScopeHint ParseQuotaScopeHint(std::string_view raw,
+                                     QuotaScopeHint fallback = QuotaScopeHint::kApp);
+
+  std::string_view GcBehaviorToString(GcBehavior value);
+  bool TryParseGcBehavior(std::string_view raw, GcBehavior *out);
+  GcBehavior ParseGcBehavior(std::string_view raw,
+                             GcBehavior fallback = GcBehavior::kNone);
+
   struct CapabilityStorageProfile
   {
     std::vector<std::string> allowed_classes;
-    std::string persistence_mode = "none";
+    PersistenceMode persistence_mode = PersistenceMode::kNone;
     std::vector<std::string> expected_side_effects;
-    std::string quota_scope_hint = "app";
-    std::string gc_behavior = "none";
+    QuotaScopeHint quota_scope_hint = QuotaScopeHint::kApp;
+    GcBehavior gc_behavior = GcBehavior::kNone;
   };
 
   struct CapabilityDescriptor
   {
     std::string capability_id;
-    std::string provider_kind;
+    ProviderKind provider_kind = ProviderKind::kBuiltin;
     std::string provider_id;
     std::string display_name;
     std::string description;
@@ -30,7 +97,7 @@ namespace aw::engine::contracts
     std::string input_schema_ref;
     std::string output_schema_ref;
     std::vector<std::string> required_permissions;
-    std::string audit_level = "basic";
+    AuditLevel audit_level = AuditLevel::kBasic;
     std::vector<std::string> policy_tags;
     std::vector<std::string> capability_refs;
     CapabilityStorageProfile storage_profile;

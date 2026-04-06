@@ -1,28 +1,58 @@
 #include "contracts/discovery_report.h"
 
 #include <algorithm>
+#include <string_view>
 #include <unordered_set>
 
 namespace aw::engine::contracts
 {
 
-  bool ValidateDiscoveryWarning(const DiscoveryWarning &warning, std::string *error)
+  std::string_view DiscoveryWarningSeverityToString(DiscoveryWarningSeverity severity)
   {
-    if (warning.code.empty() || warning.severity.empty() || warning.message.empty())
+    switch (severity)
     {
-      if (error)
-      {
-        *error = "discovery warning code, severity, and message are required";
-      }
+    case DiscoveryWarningSeverity::kWarning:
+      return "warning";
+    case DiscoveryWarningSeverity::kError:
+      return "error";
+    case DiscoveryWarningSeverity::kInfo:
+    default:
+      return "info";
+    }
+  }
+
+  bool ParseDiscoveryWarningSeverity(std::string_view raw,
+                                     DiscoveryWarningSeverity *out)
+  {
+    if (!out)
+    {
       return false;
     }
-    if (warning.severity != "info" &&
-        warning.severity != "warning" &&
-        warning.severity != "error")
+    if (raw == "info")
+    {
+      *out = DiscoveryWarningSeverity::kInfo;
+      return true;
+    }
+    if (raw == "warning")
+    {
+      *out = DiscoveryWarningSeverity::kWarning;
+      return true;
+    }
+    if (raw == "error")
+    {
+      *out = DiscoveryWarningSeverity::kError;
+      return true;
+    }
+    return false;
+  }
+
+  bool ValidateDiscoveryWarning(const DiscoveryWarning &warning, std::string *error)
+  {
+    if (warning.code.empty() || warning.message.empty())
     {
       if (error)
       {
-        *error = "discovery warning severity must be info|warning|error";
+        *error = "discovery warning code and message are required";
       }
       return false;
     }
@@ -59,7 +89,15 @@ namespace aw::engine::contracts
     }
     DiscoveryWarning warning;
     warning.code = input.value("code", std::string());
-    warning.severity = input.value("severity", std::string("info"));
+    const auto severity_raw = input.value("severity", std::string("info"));
+    if (!ParseDiscoveryWarningSeverity(severity_raw, &warning.severity))
+    {
+      if (error)
+      {
+        *error = "discovery warning severity must be info|warning|error";
+      }
+      return false;
+    }
     warning.message = input.value("message", std::string());
     warning.count = input.value("count", 0);
     if (input.contains("subject_refs") && input.at("subject_refs").is_array())
@@ -215,7 +253,7 @@ namespace aw::engine::contracts
   {
     return nlohmann::json{
         {"code", warning.code},
-        {"severity", warning.severity},
+        {"severity", std::string(DiscoveryWarningSeverityToString(warning.severity))},
         {"message", warning.message},
         {"count", warning.count},
         {"subject_refs", warning.subject_refs},

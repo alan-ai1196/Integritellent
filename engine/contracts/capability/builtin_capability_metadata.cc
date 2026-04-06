@@ -14,10 +14,10 @@ namespace aw::engine::contracts
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = {"settings_state"};
-      profile.persistence_mode = "persistent";
+            profile.persistence_mode = PersistenceMode::kPersistent;
       profile.expected_side_effects = {"local_state_write"};
-      profile.quota_scope_hint = "app";
-      profile.gc_behavior = "protected";
+            profile.quota_scope_hint = QuotaScopeHint::kApp;
+            profile.gc_behavior = GcBehavior::kProtected;
       return profile;
     }
 
@@ -25,10 +25,10 @@ namespace aw::engine::contracts
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = {"snapshots_workspace", "snapshots_pane"};
-      profile.persistence_mode = "persistent";
+            profile.persistence_mode = PersistenceMode::kPersistent;
       profile.expected_side_effects = {"artifact_generation", "local_state_write"};
-      profile.quota_scope_hint = "workspace";
-      profile.gc_behavior = "protected";
+            profile.quota_scope_hint = QuotaScopeHint::kWorkspace;
+            profile.gc_behavior = GcBehavior::kProtected;
       return profile;
     }
 
@@ -36,10 +36,10 @@ namespace aw::engine::contracts
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = {"plugin_storage"};
-      profile.persistence_mode = "persistent";
+            profile.persistence_mode = PersistenceMode::kPersistent;
       profile.expected_side_effects = {"local_state_write"};
-      profile.quota_scope_hint = "plugin";
-      profile.gc_behavior = "protected";
+            profile.quota_scope_hint = QuotaScopeHint::kPlugin;
+            profile.gc_behavior = GcBehavior::kProtected;
       return profile;
     }
 
@@ -47,10 +47,10 @@ namespace aw::engine::contracts
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = {"collab_cache"};
-      profile.persistence_mode = persistence_mode;
+            profile.persistence_mode = ParsePersistenceMode(persistence_mode, PersistenceMode::kSession);
       profile.expected_side_effects = {"local_state_write"};
-      profile.quota_scope_hint = "app";
-      profile.gc_behavior = "eligible";
+            profile.quota_scope_hint = QuotaScopeHint::kApp;
+            profile.gc_behavior = GcBehavior::kEligible;
       return profile;
     }
 
@@ -62,10 +62,10 @@ namespace aw::engine::contracts
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = allowed_classes;
-      profile.persistence_mode = persistence_mode;
+            profile.persistence_mode = ParsePersistenceMode(persistence_mode, PersistenceMode::kNone);
       profile.expected_side_effects = expected_side_effects;
-      profile.quota_scope_hint = quota_scope_hint;
-      profile.gc_behavior = gc_behavior;
+            profile.quota_scope_hint = ParseQuotaScopeHint(quota_scope_hint, QuotaScopeHint::kApp);
+            profile.gc_behavior = ParseGcBehavior(gc_behavior, GcBehavior::kNone);
       return profile;
     }
 
@@ -88,7 +88,7 @@ namespace aw::engine::contracts
     {
       BuiltinCapabilityMetadata metadata;
       metadata.descriptor.capability_id = std::move(capability_id);
-      metadata.descriptor.provider_kind = "builtin";
+    metadata.descriptor.provider_kind = ProviderKind::kBuiltin;
       metadata.descriptor.provider_id = "integritellent.core";
       metadata.descriptor.display_name = std::move(display_name);
       metadata.descriptor.description = std::move(description);
@@ -97,7 +97,7 @@ namespace aw::engine::contracts
       metadata.descriptor.input_schema_ref = std::move(input_schema_ref);
       metadata.descriptor.output_schema_ref = std::move(output_schema_ref);
       metadata.descriptor.required_permissions = std::move(required_permissions);
-      metadata.descriptor.audit_level = std::move(audit_level);
+    metadata.descriptor.audit_level = ParseAuditLevel(audit_level, AuditLevel::kBasic);
       metadata.descriptor.policy_tags = std::move(policy_tags);
       metadata.descriptor.capability_refs = std::move(capability_refs);
       metadata.descriptor.storage_profile = std::move(storage_profile);

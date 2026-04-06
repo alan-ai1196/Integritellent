@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <stop_token>
 #include <string>
 #include <thread>
 
@@ -42,13 +43,13 @@ class LogIndexerService {
   LogIndexerStatus GetStatus() const;
 
  private:
-  void ThreadMain();
+  void ThreadMain(std::stop_token stop_token);
 
   std::shared_ptr<store::StoreWorker> worker_;
   std::filesystem::path actions_path_;
   std::string source_;
   runtime::ILogEventSink* event_sink_ = nullptr;
-  std::thread thread_;
+  std::jthread thread_;
   mutable std::mutex mu_;
   std::condition_variable cv_;
   bool stopping_ = false;

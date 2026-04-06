@@ -1,5 +1,7 @@
 #include "contracts/capability_descriptor.h"
 
+#include <string_view>
+
 namespace aw::engine::contracts
 {
   namespace
@@ -50,34 +52,297 @@ namespace aw::engine::contracts
 
   } // namespace
 
+  std::string_view AuditLevelToString(AuditLevel value)
+  {
+    switch (value)
+    {
+    case AuditLevel::kNone:
+      return "none";
+    case AuditLevel::kFull:
+      return "full";
+    case AuditLevel::kRequired:
+      return "required";
+    case AuditLevel::kBasic:
+    default:
+      return "basic";
+    }
+  }
+
+  bool TryParseAuditLevel(std::string_view raw, AuditLevel *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "none")
+    {
+      *out = AuditLevel::kNone;
+      return true;
+    }
+    if (raw == "basic")
+    {
+      *out = AuditLevel::kBasic;
+      return true;
+    }
+    if (raw == "full")
+    {
+      *out = AuditLevel::kFull;
+      return true;
+    }
+    if (raw == "required")
+    {
+      *out = AuditLevel::kRequired;
+      return true;
+    }
+    return false;
+  }
+
+  AuditLevel ParseAuditLevel(std::string_view raw,
+                             AuditLevel fallback)
+  {
+    AuditLevel out = fallback;
+    if (TryParseAuditLevel(raw, &out))
+    {
+      return out;
+    }
+    return fallback;
+  }
+
+  std::string_view ProviderKindToString(ProviderKind value)
+  {
+    switch (value)
+    {
+    case ProviderKind::kPlugin:
+      return "plugin";
+    case ProviderKind::kExternal:
+      return "external";
+    case ProviderKind::kWorkflow:
+      return "workflow";
+    case ProviderKind::kAgent:
+      return "agent";
+    case ProviderKind::kBuiltin:
+    default:
+      return "builtin";
+    }
+  }
+
+  bool TryParseProviderKind(std::string_view raw, ProviderKind *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "builtin")
+    {
+      *out = ProviderKind::kBuiltin;
+      return true;
+    }
+    if (raw == "plugin")
+    {
+      *out = ProviderKind::kPlugin;
+      return true;
+    }
+    if (raw == "external")
+    {
+      *out = ProviderKind::kExternal;
+      return true;
+    }
+    if (raw == "workflow")
+    {
+      *out = ProviderKind::kWorkflow;
+      return true;
+    }
+    if (raw == "agent")
+    {
+      *out = ProviderKind::kAgent;
+      return true;
+    }
+    return false;
+  }
+
+  ProviderKind ParseProviderKind(std::string_view raw,
+                                 ProviderKind fallback)
+  {
+    ProviderKind out = fallback;
+    if (TryParseProviderKind(raw, &out))
+    {
+      return out;
+    }
+    return fallback;
+  }
+
+  std::string_view PersistenceModeToString(PersistenceMode value)
+  {
+    switch (value)
+    {
+    case PersistenceMode::kEphemeral:
+      return "ephemeral";
+    case PersistenceMode::kSession:
+      return "session";
+    case PersistenceMode::kPersistent:
+      return "persistent";
+    case PersistenceMode::kNone:
+    default:
+      return "none";
+    }
+  }
+
+  bool TryParsePersistenceMode(std::string_view raw, PersistenceMode *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "none")
+    {
+      *out = PersistenceMode::kNone;
+      return true;
+    }
+    if (raw == "ephemeral")
+    {
+      *out = PersistenceMode::kEphemeral;
+      return true;
+    }
+    if (raw == "session")
+    {
+      *out = PersistenceMode::kSession;
+      return true;
+    }
+    if (raw == "persistent")
+    {
+      *out = PersistenceMode::kPersistent;
+      return true;
+    }
+    return false;
+  }
+
+  PersistenceMode ParsePersistenceMode(std::string_view raw,
+                                       PersistenceMode fallback)
+  {
+    PersistenceMode out = fallback;
+    if (TryParsePersistenceMode(raw, &out))
+    {
+      return out;
+    }
+    return fallback;
+  }
+
+  std::string_view QuotaScopeHintToString(QuotaScopeHint value)
+  {
+    switch (value)
+    {
+    case QuotaScopeHint::kWorkspace:
+      return "workspace";
+    case QuotaScopeHint::kEnv:
+      return "env";
+    case QuotaScopeHint::kPlugin:
+      return "plugin";
+    case QuotaScopeHint::kApp:
+    default:
+      return "app";
+    }
+  }
+
+  bool TryParseQuotaScopeHint(std::string_view raw, QuotaScopeHint *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "app")
+    {
+      *out = QuotaScopeHint::kApp;
+      return true;
+    }
+    if (raw == "workspace")
+    {
+      *out = QuotaScopeHint::kWorkspace;
+      return true;
+    }
+    if (raw == "env")
+    {
+      *out = QuotaScopeHint::kEnv;
+      return true;
+    }
+    if (raw == "plugin")
+    {
+      *out = QuotaScopeHint::kPlugin;
+      return true;
+    }
+    return false;
+  }
+
+  QuotaScopeHint ParseQuotaScopeHint(std::string_view raw,
+                                     QuotaScopeHint fallback)
+  {
+    QuotaScopeHint out = fallback;
+    if (TryParseQuotaScopeHint(raw, &out))
+    {
+      return out;
+    }
+    return fallback;
+  }
+
+  std::string_view GcBehaviorToString(GcBehavior value)
+  {
+    switch (value)
+    {
+    case GcBehavior::kEligible:
+      return "eligible";
+    case GcBehavior::kProtected:
+      return "protected";
+    case GcBehavior::kPriority:
+      return "priority";
+    case GcBehavior::kNone:
+    default:
+      return "none";
+    }
+  }
+
+  bool TryParseGcBehavior(std::string_view raw, GcBehavior *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "none")
+    {
+      *out = GcBehavior::kNone;
+      return true;
+    }
+    if (raw == "eligible")
+    {
+      *out = GcBehavior::kEligible;
+      return true;
+    }
+    if (raw == "protected")
+    {
+      *out = GcBehavior::kProtected;
+      return true;
+    }
+    if (raw == "priority")
+    {
+      *out = GcBehavior::kPriority;
+      return true;
+    }
+    return false;
+  }
+
+  GcBehavior ParseGcBehavior(std::string_view raw,
+                             GcBehavior fallback)
+  {
+    GcBehavior out = fallback;
+    if (TryParseGcBehavior(raw, &out))
+    {
+      return out;
+    }
+    return fallback;
+  }
+
   bool ValidateCapabilityStorageProfile(const CapabilityStorageProfile &profile,
                                         std::string *error)
   {
-    if (!IsOneOf(profile.persistence_mode, {"none", "ephemeral", "session", "persistent"}))
-    {
-      if (error)
-      {
-        *error = "storage_profile.persistence_mode invalid";
-      }
-      return false;
-    }
-    if (!IsOneOf(profile.quota_scope_hint, {"app", "workspace", "env", "plugin"}))
-    {
-      if (error)
-      {
-        *error = "storage_profile.quota_scope_hint invalid";
-      }
-      return false;
-    }
-    if (!IsOneOf(profile.gc_behavior, {"none", "eligible", "protected", "priority"}))
-    {
-      if (error)
-      {
-        *error = "storage_profile.gc_behavior invalid";
-      }
-      return false;
-    }
-    if (profile.persistence_mode != "none" && profile.allowed_classes.empty())
+    if (profile.persistence_mode != PersistenceMode::kNone && profile.allowed_classes.empty())
     {
       if (error)
       {
@@ -92,10 +357,10 @@ namespace aw::engine::contracts
   {
     return nlohmann::json{
         {"allowed_classes", profile.allowed_classes},
-        {"persistence_mode", profile.persistence_mode},
+        {"persistence_mode", std::string(PersistenceModeToString(profile.persistence_mode))},
         {"expected_side_effects", profile.expected_side_effects},
-        {"quota_scope_hint", profile.quota_scope_hint},
-        {"gc_behavior", profile.gc_behavior},
+        {"quota_scope_hint", std::string(QuotaScopeHintToString(profile.quota_scope_hint))},
+        {"gc_behavior", std::string(GcBehaviorToString(profile.gc_behavior))},
     };
   }
 
@@ -129,43 +394,50 @@ namespace aw::engine::contracts
     {
       return false;
     }
-    out->persistence_mode = input.value("persistence_mode", std::string("none"));
+    const auto persistence_mode_raw = input.value("persistence_mode", std::string("none"));
+    if (!TryParsePersistenceMode(persistence_mode_raw, &out->persistence_mode))
+    {
+      if (error)
+      {
+        *error = "storage_profile.persistence_mode invalid";
+      }
+      return false;
+    }
     out->expected_side_effects = ParseStringArray(input, "expected_side_effects", error);
     if (error && !error->empty())
     {
       return false;
     }
-    out->quota_scope_hint = input.value("quota_scope_hint", std::string("app"));
-    out->gc_behavior = input.value("gc_behavior", std::string("none"));
+    const auto quota_scope_hint_raw = input.value("quota_scope_hint", std::string("app"));
+    if (!TryParseQuotaScopeHint(quota_scope_hint_raw, &out->quota_scope_hint))
+    {
+      if (error)
+      {
+        *error = "storage_profile.quota_scope_hint invalid";
+      }
+      return false;
+    }
+    const auto gc_behavior_raw = input.value("gc_behavior", std::string("none"));
+    if (!TryParseGcBehavior(gc_behavior_raw, &out->gc_behavior))
+    {
+      if (error)
+      {
+        *error = "storage_profile.gc_behavior invalid";
+      }
+      return false;
+    }
     return ValidateCapabilityStorageProfile(*out, error);
   }
 
   bool ValidateCapabilityDescriptor(const CapabilityDescriptor &descriptor, std::string *error)
   {
     if (descriptor.capability_id.empty() ||
-        descriptor.provider_kind.empty() ||
         descriptor.provider_id.empty() ||
         descriptor.display_name.empty())
     {
       if (error)
       {
         *error = "capability_id, provider_kind, provider_id, and display_name are required";
-      }
-      return false;
-    }
-    if (!IsOneOf(descriptor.provider_kind, {"builtin", "plugin", "external", "workflow", "agent"}))
-    {
-      if (error)
-      {
-        *error = "provider_kind invalid";
-      }
-      return false;
-    }
-    if (!IsOneOf(descriptor.audit_level, {"none", "basic", "full", "required"}))
-    {
-      if (error)
-      {
-        *error = "audit_level invalid";
       }
       return false;
     }
@@ -215,7 +487,15 @@ namespace aw::engine::contracts
 
     CapabilityDescriptor descriptor;
     descriptor.capability_id = input.value("capability_id", std::string());
-    descriptor.provider_kind = input.value("provider_kind", std::string());
+    const auto provider_kind_raw = input.value("provider_kind", std::string());
+    if (!TryParseProviderKind(provider_kind_raw, &descriptor.provider_kind))
+    {
+      if (error)
+      {
+        *error = "provider_kind invalid";
+      }
+      return false;
+    }
     descriptor.provider_id = input.value("provider_id", std::string());
     descriptor.display_name = input.value("display_name", std::string());
     descriptor.description = input.value("description", std::string());
@@ -228,7 +508,15 @@ namespace aw::engine::contracts
     {
       return false;
     }
-    descriptor.audit_level = input.value("audit_level", std::string("basic"));
+    const auto audit_level_raw = input.value("audit_level", std::string("basic"));
+    if (!TryParseAuditLevel(audit_level_raw, &descriptor.audit_level))
+    {
+      if (error)
+      {
+        *error = "audit_level invalid";
+      }
+      return false;
+    }
     descriptor.policy_tags = ParseStringArray(input, "policy_tags", error);
     if (error && !error->empty())
     {
@@ -282,7 +570,7 @@ namespace aw::engine::contracts
   {
     return nlohmann::json{
         {"capability_id", descriptor.capability_id},
-        {"provider_kind", descriptor.provider_kind},
+        {"provider_kind", std::string(ProviderKindToString(descriptor.provider_kind))},
         {"provider_id", descriptor.provider_id},
         {"display_name", descriptor.display_name},
         {"description", descriptor.description},
@@ -291,7 +579,7 @@ namespace aw::engine::contracts
         {"input_schema_ref", descriptor.input_schema_ref},
         {"output_schema_ref", descriptor.output_schema_ref},
         {"required_permissions", descriptor.required_permissions},
-        {"audit_level", descriptor.audit_level},
+        {"audit_level", std::string(AuditLevelToString(descriptor.audit_level))},
         {"policy_tags", descriptor.policy_tags},
         {"capability_refs", descriptor.capability_refs},
         {"storage_profile", CapabilityStorageProfileToJson(descriptor.storage_profile)},

@@ -52,15 +52,22 @@ namespace aw::integrations
     }
     {
       std::lock_guard<std::mutex> lock(mu_);
+      stopping_ = false;
+      reindex_requested_ = false;
+      reindex_from_beginning_ = false;
       status_.state = "idle";
       status_.last_error.clear();
     }
-    thread_ = std::thread([this]()
-                          { ThreadMain(); });
+    thread_ = std::jthread([this](std::stop_token stop_token)
+                           { ThreadMain(stop_token); });
   }
 
   void LogIndexerService::Stop()
   {
+    if (!thread_.joinable())
+    {
+      return;
+    }
     {
       std::lock_guard<std::mutex> lock(mu_);
       if (stopping_)
@@ -70,18 +77,27 @@ namespace aw::integrations
       stopping_ = true;
       status_.state = "idle";
     }
+    thread_.request_stop();
     cv_.notify_one();
     if (thread_.joinable())
     {
       // Bounded wait for thread to stop
       auto future = std::async(std::launch::async, [this]()
-                               { thread_.join(); });
+                               {
+                                 if (thread_.joinable())
+                                 {
+                                   thread_.join();
+                                 }
+                               });
       const auto status = future.wait_for(std::chrono::seconds(3));
       if (status != std::future_status::ready)
       {
         spdlog::warn("LOG_INDEXER_SERVICE_STOP_TIMEOUT");
         // Thread will be left running but we continue shutdown
-        thread_.detach();
+        if (thread_.joinable())
+        {
+          thread_.detach();
+        }
       }
     }
   }
@@ -104,7 +120,7 @@ namespace aw::integrations
     return status_;
   }
 
-  void LogIndexerService::ThreadMain()
+  void LogIndexerService::ThreadMain(std::stop_token stop_token)
   {
     spdlog::info("LogIndexerService thread start");
     int backoff_ms = kBackoffMinMs;
@@ -115,11 +131,11 @@ namespace aw::integrations
       bool from_beginning = false;
       {
         std::unique_lock<std::mutex> lock(mu_);
-        if (!stopping_ && !reindex_requested_)
+        if (!stop_token.stop_requested() && !stopping_ && !reindex_requested_)
         {
           cv_.wait_for(lock, std::chrono::milliseconds(backoff_ms));
         }
-        if (stopping_)
+        if (stop_token.stop_requested() || stopping_)
         {
           break;
         }

@@ -56,8 +56,8 @@ namespace aw
         continue;
       }
       items.push_back(aw::engine::contracts::CapabilityDescriptorToJson(descriptor));
-      provider_kind_buckets[descriptor.provider_kind] += 1;
-      audit_level_buckets[descriptor.audit_level] += 1;
+      provider_kind_buckets[std::string(aw::engine::contracts::ProviderKindToString(descriptor.provider_kind))] += 1;
+      audit_level_buckets[std::string(aw::engine::contracts::AuditLevelToString(descriptor.audit_level))] += 1;
       for (const auto &mode : descriptor.execution_modes)
       {
         execution_mode_buckets[mode] += 1;
@@ -89,7 +89,7 @@ namespace aw
       report.summary_tags.push_back("policy_filtered");
       report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
           .code = "capability.policy_filtered",
-          .severity = "info",
+          .severity = aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
           .message = "Some capability descriptors were filtered by policy.",
           .count = static_cast<int>(hidden_count),
       });

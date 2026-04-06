@@ -10,7 +10,7 @@ namespace aw
 {
 
   aw::engine::policy::PolicyRuntimeContext BuildPolicyRuntimeContext(
-      const std::string &provider_kind,
+      aw::engine::contracts::ProviderKind provider_kind,
       const std::string &provider_id,
       const nlohmann::json &params,
       const aw::engine::contracts::CapabilityStorageProfile &storage_profile,

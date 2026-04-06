@@ -104,7 +104,7 @@ namespace aw::engine::policy
     {
       decision.resolved_capability_refs.push_back(descriptor.resolved_capability_ref);
     }
-    decision.audit_mode = descriptor.audit_level.empty() ? "basic" : descriptor.audit_level;
+    decision.audit_mode = descriptor.audit_level;
     decision.storage_grant.allow = true;
     decision.storage_grant.allowed_classes = descriptor.storage_profile.allowed_classes;
     decision.storage_grant.persistence_mode = descriptor.storage_profile.persistence_mode;
@@ -146,18 +146,19 @@ namespace aw::engine::policy
     }
 
     const bool has_write_like_side_effect = HasWriteLikeSideEffect(descriptor.side_effect_profile);
-    if (has_write_like_side_effect && decision.audit_mode == "none")
+    if (has_write_like_side_effect && decision.audit_mode == contracts::AuditLevel::kNone)
     {
       decision.allow = false;
       decision.denial_reasons.push_back("audit_level none is invalid for side-effecting capability");
     }
-    if (IsHighRisk(descriptor.side_effect_profile) && decision.audit_mode != "required" &&
-        decision.audit_mode != "full")
+    if (IsHighRisk(descriptor.side_effect_profile) &&
+        decision.audit_mode != contracts::AuditLevel::kRequired &&
+        decision.audit_mode != contracts::AuditLevel::kFull)
     {
       decision.allow = false;
       decision.denial_reasons.push_back("audit_level below full for high-risk capability");
     }
-    if (decision.audit_mode != "none" && !context.audit_sink_available)
+    if (decision.audit_mode != contracts::AuditLevel::kNone && !context.audit_sink_available)
     {
       decision.allow = false;
       decision.denial_reasons.push_back("audit sink unavailable");
@@ -165,7 +166,7 @@ namespace aw::engine::policy
 
     if (context.persistent_write_requested)
     {
-      if (descriptor.storage_profile.persistence_mode == "none" ||
+      if (descriptor.storage_profile.persistence_mode == contracts::PersistenceMode::kNone ||
           descriptor.storage_profile.allowed_classes.empty())
       {
         decision.allow = false;
@@ -220,13 +221,13 @@ namespace aw::engine::policy
         {"denial_reasons", decision.denial_reasons},
         {"required_confirmations", decision.required_confirmations},
         {"effective_permissions", decision.effective_permissions},
-        {"audit_mode", decision.audit_mode},
+           {"audit_mode", std::string(contracts::AuditLevelToString(decision.audit_mode))},
         {"storage_grant", nlohmann::json{
              {"allow", decision.storage_grant.allow},
              {"allowed_classes", decision.storage_grant.allowed_classes},
-             {"persistence_mode", decision.storage_grant.persistence_mode},
-             {"quota_scope_hint", decision.storage_grant.quota_scope_hint},
-             {"gc_behavior", decision.storage_grant.gc_behavior},
+             {"persistence_mode", std::string(contracts::PersistenceModeToString(decision.storage_grant.persistence_mode))},
+             {"quota_scope_hint", std::string(contracts::QuotaScopeHintToString(decision.storage_grant.quota_scope_hint))},
+             {"gc_behavior", std::string(contracts::GcBehaviorToString(decision.storage_grant.gc_behavior))},
          }},
         {"resolved_capability_refs", decision.resolved_capability_refs},
         {"policy_refs_used", decision.policy_refs_used},

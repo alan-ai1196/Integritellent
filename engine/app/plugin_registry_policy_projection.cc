@@ -182,7 +182,7 @@ namespace aw
                   &capability_registry,
                   &descriptor_row,
                   &descriptor_err) ||
-              descriptor_row.provider_kind != "plugin" ||
+              descriptor_row.provider_kind != aw::engine::contracts::ProviderKind::kPlugin ||
               descriptor_row.provider_id != plugin_id)
           {
             ++permission_blocked_count;
@@ -258,7 +258,7 @@ namespace aw
       report.summary_tags.push_back("policy_filtered");
       report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
           .code = "plugin.permission_blocked",
-          .severity = "info",
+          .severity = aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
           .message = "Some plugin surfaces were filtered by policy.",
           .count = static_cast<int>(permission_blocked_count),
       });
@@ -268,7 +268,7 @@ namespace aw
       report.summary_tags.push_back("settings_read_denied");
       report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
           .code = "plugin.settings_read_denied",
-          .severity = "warning",
+          .severity = aw::engine::contracts::DiscoveryWarningSeverity::kWarning,
           .message = "Some plugin settings schemas were hidden because settings read was denied.",
           .count = static_cast<int>(settings_denied_plugin_ids.size()),
           .subject_refs = settings_denied_plugin_ids,
@@ -287,7 +287,7 @@ namespace aw
       report.summary_tags.push_back("settings_normalized");
       report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
           .code = "plugin.settings_normalized",
-          .severity = "info",
+          .severity = aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
           .message = "Some plugin settings were normalized to manifest defaults.",
           .count = static_cast<int>(normalized_refs.size()),
           .subject_refs = normalized_refs,

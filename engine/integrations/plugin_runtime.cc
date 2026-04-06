@@ -210,8 +210,8 @@ namespace aw::integrations
       out->sensitive_fields.clear();
       out->required_permissions_read.clear();
       out->required_permissions_write.clear();
-      out->audit_level_read = "basic";
-      out->audit_level_write = "basic";
+      out->audit_level_read = engine::contracts::AuditLevel::kBasic;
+      out->audit_level_write = engine::contracts::AuditLevel::kBasic;
       out->storage_profile = storage_profile;
       out->export_policy = "manifest_only";
       out->policy_tags.clear();
@@ -221,8 +221,10 @@ namespace aw::integrations
         out->settings_id = plugin_id + ".settings";
         out->required_permissions_read = manifest_permissions;
         out->required_permissions_write = manifest_permissions;
-        out->audit_level_read = "basic";
-        out->audit_level_write = audit_profile.required ? "required" : "basic";
+        out->audit_level_read = engine::contracts::AuditLevel::kBasic;
+        out->audit_level_write = audit_profile.required
+                                     ? engine::contracts::AuditLevel::kRequired
+                                     : engine::contracts::AuditLevel::kBasic;
         return true;
       }
       if (!settings_json.is_object())
@@ -309,14 +311,20 @@ namespace aw::integrations
       {
         out->required_permissions_write = manifest_permissions;
       }
-      out->audit_level_read = settings_json.value("audit_level_read", std::string("basic"));
+      out->audit_level_read = engine::contracts::ParseAuditLevel(
+          settings_json.value("audit_level_read", std::string("basic")),
+          engine::contracts::AuditLevel::kBasic);
       if (settings_json.contains("audit_level_write") && settings_json.at("audit_level_write").is_string())
       {
-        out->audit_level_write = settings_json.at("audit_level_write").get<std::string>();
+        out->audit_level_write = engine::contracts::ParseAuditLevel(
+            settings_json.at("audit_level_write").get<std::string>(),
+            engine::contracts::AuditLevel::kBasic);
       }
       else
       {
-        out->audit_level_write = audit_profile.required || !out->sensitive_fields.empty() ? "required" : "basic";
+        out->audit_level_write = audit_profile.required || !out->sensitive_fields.empty()
+                                     ? engine::contracts::AuditLevel::kRequired
+                                     : engine::contracts::AuditLevel::kBasic;
       }
       out->export_policy = settings_json.value("export_policy", std::string("manifest_only"));
       out->policy_tags = ParseStringArray(settings_json, "policy_tags", error);
@@ -528,13 +536,16 @@ namespace aw::integrations
         command.category = row.value("category", std::string());
         command.args_schema_ref = row.value("args_schema_ref", std::string());
         command.result_schema_ref = row.value("result_schema_ref", std::string());
-        command.run_mode = row.value("run_mode", std::string("manual"));
+        command.run_mode = engine::contracts::ParseCommandRunMode(
+            row.value("run_mode", std::string("manual")));
         command.required_permissions = ParseStringArray(row, "required_permissions", error);
         if (error && !error->empty())
         {
           return false;
         }
-        command.audit_level = row.value("audit_level", std::string("basic"));
+        command.audit_level = engine::contracts::ParseAuditLevel(
+          row.value("audit_level", std::string("basic")),
+          engine::contracts::AuditLevel::kBasic);
         command.policy_tags = ParseStringArray(row, "policy_tags", error);
         if (error && !error->empty())
         {
@@ -546,9 +557,16 @@ namespace aw::integrations
         {
           command.target_url = "plugin://" + plugin_id + "/" + default_route;
         }
-        command.command_kind = row.value("command_kind", command.action == "open_plugin_pane"
-                                                             ? std::string("open_pane")
-                                                             : std::string("shell_action"));
+        const auto default_command_kind =
+            command.action == "open_plugin_pane"
+                ? engine::contracts::CommandKind::kOpenPane
+                : engine::contracts::CommandKind::kShellAction;
+        const auto command_kind_raw = row.value("command_kind", std::string());
+        command.command_kind = command_kind_raw.empty()
+                                   ? default_command_kind
+                                   : engine::contracts::ParseCommandKind(
+                                         command_kind_raw,
+                                         default_command_kind);
         command.target_ref = row.value("target_ref", command.target_url);
         command.side_effect_profile = ParseStringArray(row, "side_effect_profile", error);
         if (error && !error->empty())
@@ -638,7 +656,9 @@ namespace aw::integrations
         {
           return false;
         }
-        action.audit_level = row.value("audit_level", std::string("basic"));
+        action.audit_level = engine::contracts::ParseAuditLevel(
+          row.value("audit_level", std::string("basic")),
+          engine::contracts::AuditLevel::kBasic);
         action.policy_tags = ParseStringArray(row, "policy_tags", error);
         if (error && !error->empty())
         {
@@ -714,7 +734,7 @@ namespace aw::integrations
         {
           return false;
         }
-        descriptor.provider_kind = "plugin";
+        descriptor.provider_kind = engine::contracts::ProviderKind::kPlugin;
         descriptor.provider_id = plugin_id;
         if (descriptor.display_name.empty())
         {
@@ -757,20 +777,20 @@ namespace aw::integrations
               });
           if (audit_profile.required)
           {
-            descriptor.audit_level = "required";
+            descriptor.audit_level = engine::contracts::AuditLevel::kRequired;
           }
           else if (!has_side_effect &&
-                   descriptor.storage_profile.persistence_mode == "none")
+                   descriptor.storage_profile.persistence_mode == engine::contracts::PersistenceMode::kNone)
           {
-            descriptor.audit_level = "none";
+            descriptor.audit_level = engine::contracts::AuditLevel::kNone;
           }
           else if (has_high_risk_side_effect)
           {
-            descriptor.audit_level = "full";
+            descriptor.audit_level = engine::contracts::AuditLevel::kFull;
           }
           else
           {
-            descriptor.audit_level = "basic";
+            descriptor.audit_level = engine::contracts::AuditLevel::kBasic;
           }
         }
         if (!engine::contracts::ValidateCapabilityDescriptor(descriptor, error))
@@ -810,53 +830,6 @@ namespace aw::integrations
       out->required = input.value("required", true);
       out->level = input.value("level", std::string("basic"));
       return true;
-    }
-
-    bool ParseStorageProfile(const nlohmann::json &input,
-                             engine::contracts::CapabilityStorageProfile *out,
-                             std::string *error)
-    {
-      if (!out)
-      {
-        if (error)
-        {
-          *error = "storage profile output is null";
-        }
-        return false;
-      }
-      *out = engine::contracts::CapabilityStorageProfile{};
-      if (input.is_null())
-      {
-        return true;
-      }
-      if (!input.is_object())
-      {
-        if (error)
-        {
-          *error = "storage_profile must be an object";
-        }
-        return false;
-      }
-      out->allowed_classes = ParseStringArray(input, "allowed_classes", error);
-      if (error && !error->empty())
-      {
-        return false;
-      }
-      out->persistence_mode = input.value("persistence_mode", std::string("none"));
-      out->expected_side_effects = ParseStringArray(input, "expected_side_effects", error);
-      if (error && !error->empty())
-      {
-        return false;
-      }
-      out->quota_scope_hint = input.value("quota_scope_hint", std::string("app"));
-      out->gc_behavior = input.value("gc_behavior", std::string("none"));
-      engine::contracts::CapabilityStorageProfile normalized;
-      normalized.allowed_classes = out->allowed_classes;
-      normalized.persistence_mode = out->persistence_mode;
-      normalized.expected_side_effects = out->expected_side_effects;
-      normalized.quota_scope_hint = out->quota_scope_hint;
-      normalized.gc_behavior = out->gc_behavior;
-      return engine::contracts::ValidateCapabilityStorageProfile(normalized, error);
     }
 
     bool ParseDocumentation(const nlohmann::json &input,
@@ -1258,8 +1231,10 @@ namespace aw::integrations
       return false;
     }
     engine::contracts::CapabilityStorageProfile storage_profile;
-    if (!ParseStorageProfile(parsed.value("storage_profile", nlohmann::json::object()),
-                             &storage_profile, error))
+    if (!engine::contracts::ParseCapabilityStorageProfile(
+            parsed.value("storage_profile", nlohmann::json::object()),
+            &storage_profile,
+            error))
     {
       return false;
     }
@@ -1789,7 +1764,7 @@ namespace aw::integrations
         {"action", command_descriptor.action},
         {"target_url", target_url},
         {"required_permissions", command_descriptor.required_permissions},
-        {"audit_level", command_descriptor.audit_level},
+        {"audit_level", std::string(engine::contracts::AuditLevelToString(command_descriptor.audit_level))},
       };
     return true;
   }
@@ -1878,7 +1853,7 @@ namespace aw::integrations
           {"title", title},
           {"action", "open_plugin_pane"},
           {"target_url", target_url},
-          {"provider_kind", descriptor_it->provider_kind},
+            {"provider_kind", std::string(engine::contracts::ProviderKindToString(descriptor_it->provider_kind))},
       };
       return true;
     }

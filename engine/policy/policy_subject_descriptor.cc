@@ -29,7 +29,7 @@ namespace aw::engine::policy
     return PolicySubjectDescriptor{
         .subject_kind = "command",
         .subject_id = descriptor.command_id,
-        .provider_kind = "plugin",
+      .provider_kind = aw::engine::contracts::ProviderKind::kPlugin,
         .provider_id = descriptor.plugin_id,
         .required_permissions = descriptor.required_permissions,
         .audit_level = descriptor.audit_level,
@@ -38,7 +38,7 @@ namespace aw::engine::policy
         .storage_profile = descriptor.storage_profile,
         .target_ref = descriptor.target_ref,
         .visibility_rules = descriptor.visibility_rules,
-        .resolved_capability_ref = descriptor.command_kind == "invoke_capability" ? descriptor.target_ref : std::string(),
+        .resolved_capability_ref = descriptor.command_kind == aw::engine::contracts::CommandKind::kInvokeCapability ? descriptor.target_ref : std::string(),
         .scope_ref = "",
     };
   }
@@ -49,7 +49,7 @@ namespace aw::engine::policy
     return PolicySubjectDescriptor{
         .subject_kind = "context_action",
         .subject_id = descriptor.action_id,
-        .provider_kind = "plugin",
+      .provider_kind = aw::engine::contracts::ProviderKind::kPlugin,
         .provider_id = descriptor.plugin_id,
         .required_permissions = descriptor.required_permissions,
         .audit_level = descriptor.audit_level,
@@ -72,7 +72,7 @@ namespace aw::engine::policy
     return PolicySubjectDescriptor{
         .subject_kind = subject_kind,
         .subject_id = descriptor.settings_id,
-        .provider_kind = "plugin",
+      .provider_kind = aw::engine::contracts::ProviderKind::kPlugin,
         .provider_id = descriptor.plugin_id,
         .required_permissions = is_write ? descriptor.required_permissions_write : descriptor.required_permissions_read,
         .audit_level = is_write ? descriptor.audit_level_write : descriptor.audit_level_read,
@@ -91,10 +91,10 @@ namespace aw::engine::policy
     return nlohmann::json{
         {"subject_kind", descriptor.subject_kind},
         {"subject_id", descriptor.subject_id},
-        {"provider_kind", descriptor.provider_kind},
+      {"provider_kind", std::string(aw::engine::contracts::ProviderKindToString(descriptor.provider_kind))},
         {"provider_id", descriptor.provider_id},
         {"required_permissions", descriptor.required_permissions},
-        {"audit_level", descriptor.audit_level},
+      {"audit_level", std::string(aw::engine::contracts::AuditLevelToString(descriptor.audit_level))},
         {"policy_tags", descriptor.policy_tags},
         {"side_effect_profile", descriptor.side_effect_profile},
         {"storage_profile", aw::engine::contracts::CapabilityStorageProfileToJson(descriptor.storage_profile)},

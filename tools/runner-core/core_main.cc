@@ -443,14 +443,14 @@ namespace aw::runner::core
 
     auto make_descriptor = [](const std::string &capability_id,
                               const std::vector<std::string> &required_permissions,
-                              const std::string &audit_level,
+                              aw::engine::contracts::AuditLevel audit_level,
                               const aw::engine::contracts::CapabilityStorageProfile &storage_profile,
                               const std::vector<std::string> &side_effects,
                               const std::vector<std::string> &capability_refs = std::vector<std::string>{})
     {
       aw::engine::contracts::CapabilityDescriptor descriptor;
       descriptor.capability_id = capability_id;
-      descriptor.provider_kind = "plugin";
+      descriptor.provider_kind = aw::engine::contracts::ProviderKind::kPlugin;
       descriptor.provider_id = "plugin.selfcheck";
       descriptor.display_name = capability_id;
       descriptor.description = capability_id;
@@ -470,7 +470,7 @@ namespace aw::runner::core
     auto missing_permission = aw::engine::policy::EvaluatePolicyDecision(
         make_descriptor("selfcheck.missing_permission",
                         {"modify_workspace"},
-                        "basic",
+              aw::engine::contracts::AuditLevel::kBasic,
                         no_storage,
                         {"workspace_write"}),
         aw::engine::policy::PolicyRuntimeContext{
@@ -485,7 +485,7 @@ namespace aw::runner::core
     auto audit_required = aw::engine::policy::EvaluatePolicyDecision(
         make_descriptor("selfcheck.audit_required",
                         {"modify_workspace"},
-                        "required",
+              aw::engine::contracts::AuditLevel::kRequired,
                         no_storage,
                         {"workspace_write"}),
         aw::engine::policy::PolicyRuntimeContext{
@@ -500,7 +500,7 @@ namespace aw::runner::core
     auto storage_missing = aw::engine::policy::EvaluatePolicyDecision(
         make_descriptor("selfcheck.storage_missing",
                         {"write_artifacts"},
-                        "basic",
+              aw::engine::contracts::AuditLevel::kBasic,
                         no_storage,
                         {"artifact_generation"}),
         aw::engine::policy::PolicyRuntimeContext{

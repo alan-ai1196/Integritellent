@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "nlohmann/json.hpp"
@@ -9,10 +10,21 @@
 namespace aw::engine::contracts
 {
 
+  enum class DiscoveryWarningSeverity
+  {
+    kInfo,
+    kWarning,
+    kError,
+  };
+
+  std::string_view DiscoveryWarningSeverityToString(DiscoveryWarningSeverity severity);
+  bool ParseDiscoveryWarningSeverity(std::string_view raw,
+                                     DiscoveryWarningSeverity *out);
+
   struct DiscoveryWarning
   {
     std::string code;
-    std::string severity = "info";
+    DiscoveryWarningSeverity severity = DiscoveryWarningSeverity::kInfo;
     std::string message;
     int count = 0;
     std::vector<std::string> subject_refs;

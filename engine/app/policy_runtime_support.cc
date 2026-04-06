@@ -31,7 +31,7 @@ namespace aw
   } // namespace
 
   aw::engine::policy::PolicyRuntimeContext BuildPolicyRuntimeContext(
-      const std::string &provider_kind,
+      aw::engine::contracts::ProviderKind provider_kind,
       const std::string &provider_id,
       const nlohmann::json &params,
       const aw::engine::contracts::CapabilityStorageProfile &storage_profile,
@@ -41,7 +41,7 @@ namespace aw
     aw::engine::policy::PolicyRuntimeContext context;
     context.actor = params.value(
         "actor",
-        provider_kind == "plugin"
+      provider_kind == aw::engine::contracts::ProviderKind::kPlugin
             ? "local_plugin:" + provider_id
             : std::string("local_user"));
     const auto actor_grants = OptionalStringArray(params, "actor_grants");
@@ -59,7 +59,7 @@ namespace aw
     {
       context.context_overrides = context_overrides;
     }
-    if (provider_kind == "plugin")
+    if (provider_kind == aw::engine::contracts::ProviderKind::kPlugin)
     {
       std::vector<std::string> declared_permissions;
       std::string permission_err;
@@ -101,7 +101,7 @@ namespace aw
     else
     {
       context.persistent_write_requested =
-          storage_profile.persistence_mode != "none";
+          storage_profile.persistence_mode != aw::engine::contracts::PersistenceMode::kNone;
     }
 
     context.policy_refs_used = {"policy.default.local-runtime"};

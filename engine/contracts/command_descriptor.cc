@@ -1,7 +1,67 @@
 #include "contracts/command_descriptor.h"
 
+#include <string_view>
+
 namespace aw::engine::contracts
 {
+
+  std::string_view CommandRunModeToString(CommandRunMode mode)
+  {
+    switch (mode)
+    {
+    case CommandRunMode::kAuto:
+      return "auto";
+    case CommandRunMode::kManual:
+    default:
+      return "manual";
+    }
+  }
+
+  CommandRunMode ParseCommandRunMode(std::string_view raw,
+                                     CommandRunMode fallback)
+  {
+    if (raw == "manual")
+    {
+      return CommandRunMode::kManual;
+    }
+    if (raw == "auto")
+    {
+      return CommandRunMode::kAuto;
+    }
+    return fallback;
+  }
+
+  std::string_view CommandKindToString(CommandKind kind)
+  {
+    switch (kind)
+    {
+    case CommandKind::kShellAction:
+      return "shell_action";
+    case CommandKind::kInvokeCapability:
+      return "invoke_capability";
+    case CommandKind::kOpenPane:
+    default:
+      return "open_pane";
+    }
+  }
+
+  CommandKind ParseCommandKind(std::string_view raw,
+                               CommandKind fallback)
+  {
+    if (raw == "open_pane")
+    {
+      return CommandKind::kOpenPane;
+    }
+    if (raw == "shell_action")
+    {
+      return CommandKind::kShellAction;
+    }
+    if (raw == "invoke_capability")
+    {
+      return CommandKind::kInvokeCapability;
+    }
+    return fallback;
+  }
 
   bool ValidateCommandDescriptor(const CommandDescriptor &descriptor, std::string *error)
   {
@@ -30,11 +90,11 @@ namespace aw::engine::contracts
         {"category", descriptor.category},
         {"args_schema_ref", descriptor.args_schema_ref},
         {"result_schema_ref", descriptor.result_schema_ref},
-        {"run_mode", descriptor.run_mode},
+        {"run_mode", std::string(CommandRunModeToString(descriptor.run_mode))},
         {"required_permissions", descriptor.required_permissions},
-        {"audit_level", descriptor.audit_level},
+        {"audit_level", std::string(AuditLevelToString(descriptor.audit_level))},
         {"policy_tags", descriptor.policy_tags},
-        {"command_kind", descriptor.command_kind},
+        {"command_kind", std::string(CommandKindToString(descriptor.command_kind))},
         {"target_ref", descriptor.target_ref},
         {"side_effect_profile", descriptor.side_effect_profile},
         {"storage_profile", CapabilityStorageProfileToJson(descriptor.storage_profile)},
