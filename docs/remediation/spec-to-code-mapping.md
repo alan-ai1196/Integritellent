@@ -188,6 +188,6 @@ It is workflow and target-graph cleanup.
 
 ## Immediate Next Code Moves
 
-1. Remove the remaining build-graph references that still treat `src/*` as a fallback include/source root.
-2. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and the shell-on workflows/scripts that still assume Windows-specific packaging.
+1. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and the shell-on workflows/scripts that still assume Windows-specific packaging.
+2. Keep `src/*` mechanically retired through path-ownership and build-graph gates so new runtime code cannot drift back there.
 3. Continue converting core runner/tooling ownership to `tools/*` instead of letting new entrypoints drift back into `src/*`.

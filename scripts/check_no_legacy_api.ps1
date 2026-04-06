@@ -89,11 +89,16 @@ function Invoke-PatternSearch {
     return @(Invoke-SelectStringPatterns -Patterns $Patterns)
   }
 
+  $existingTargets = @(Get-ExistingPathRoots -PathRoots $targets)
+  if ($existingTargets.Count -eq 0) {
+    return @()
+  }
+
   $rgArgs = @("-n", "-S")
   foreach ($pattern in $Patterns) {
     $rgArgs += @("-e", $pattern)
   }
-  $rgArgs += $targets
+  $rgArgs += $existingTargets
   $rgArgs += $sharedGlobs
 
   $matches = & $rg.Source @rgArgs
@@ -134,6 +139,20 @@ function Get-PathFiles {
   return $files
 }
 
+function Get-ExistingPathRoots {
+  param(
+    [string[]]$PathRoots
+  )
+
+  $existing = @()
+  foreach ($root in $PathRoots) {
+    if ($root -and (Test-Path $root)) {
+      $existing += $root
+    }
+  }
+  return @($existing | Select-Object -Unique)
+}
+
 function Invoke-PatternSearchInPaths {
   param(
     [string[]]$Patterns,
@@ -155,11 +174,16 @@ function Invoke-PatternSearchInPaths {
     return $matches
   }
 
+  $existingRoots = @(Get-ExistingPathRoots -PathRoots $PathRoots)
+  if ($existingRoots.Count -eq 0) {
+    return @()
+  }
+
   $rgArgs = @("-n", "-S")
   foreach ($pattern in $Patterns) {
     $rgArgs += @("-e", $pattern)
   }
-  $rgArgs += $PathRoots
+  $rgArgs += $existingRoots
   foreach ($glob in $ExtraRgGlobs) {
     $rgArgs += @("--glob", $glob)
   }
@@ -1288,13 +1312,13 @@ if ($EnforcePathOwnershipRules) {
     exit 1
   }
 
-  $srcBoundaryMatches = @(Invoke-PatternSearchInPaths `
-      -Patterns $engineShellBoundaryPatterns `
-      -PathRoots @("src/app", "src/integrations", "src/store", "src/audit", "src/util", "src/bridge") `
-      -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
-  if ($srcBoundaryMatches.Count -gt 0) {
-    Write-Host "Transitional src path ownership violations found:"
-    $srcBoundaryMatches | ForEach-Object { Write-Host $_ }
+  $retiredSrcFiles = @(Get-PathFiles -PathRoots @("src") -ExcludeRegexes @('/\.gitkeep$'))
+  if ($retiredSrcFiles.Count -gt 0) {
+    Write-Host "Retired src ownership violations found:"
+    $retiredSrcFiles | ForEach-Object {
+      $relative = Resolve-Path -LiteralPath $_.FullName -Relative
+      Write-Host $relative
+    }
     exit 1
   }
 
@@ -1309,7 +1333,7 @@ if ($EnforceCoreArchiveIndependence) {
         '\bCefZipReader\b',
         '\bCefStreamReader\b'
       ) `
-      -PathRoots @("engine", "src/store", "src/audit", "src/util", "src/runner", "src/app") `
+      -PathRoots @("engine", "tools/runner-core", "tools/runner-common") `
       -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
   if ($matches.Count -gt 0) {
     Write-Host "Core archive independence violations found:"
@@ -1344,7 +1368,7 @@ if ($EnforceCrossPlatformDeleteSemantics) {
         '\bFOF_ALLOWUNDO\b',
         'move path to recycle bin'
       ) `
-      -PathRoots @("src/integrations", "src/app/cef", "src/runner") `
+      -PathRoots @("engine", "tools/runner-core", "tools/runner-common") `
       -ExtraRgGlobs @("!**/node_modules/**", "!**/out/**"))
   if ($matches.Count -gt 0) {
     Write-Host "Cross-platform delete semantic violations found:"
@@ -1377,7 +1401,12 @@ if ($EnforceBuildGraphConsistency) {
     exit 1
   }
   $forbiddenCoreFragments = @(
-    'add_executable(IntegritellentRunnerCore',
+    '${AW_ROOT_DIR}/src',
+    'src/store/',
+    'src/integrations/',
+    'src/audit/',
+    'src/util/',
+    'src/bridge/',
     'src/app/cef/',
     'src/app/win/',
     'src/app/main.cc',
@@ -1385,9 +1414,9 @@ if ($EnforceBuildGraphConsistency) {
     'src/bridge/devtools_client'
   )
   if ($cmakeText.Contains('add_executable(IntegritellentRunnerCore')) {
-    foreach ($fragment in @('src/app/cef/', 'src/app/win/', 'src/app/main.cc', 'src/runner/main.cc', 'src/bridge/devtools_client')) {
+    foreach ($fragment in $forbiddenCoreFragments) {
       if ($cmakeText.Contains($fragment)) {
-        Write-Host "Build graph consistency check failed: retired src shell path remains in CMakeLists.txt: $fragment"
+        Write-Host "Build graph consistency check failed: retired src path remains in CMakeLists.txt: $fragment"
         exit 1
       }
     }

@@ -129,7 +129,6 @@ function(aw_apply_common_includes target)
   target_include_directories(${target}
     PUBLIC
       "${AW_ROOT_DIR}/engine"
-      "${AW_ROOT_DIR}/src"
   )
 endfunction()
 
@@ -165,8 +164,6 @@ file(GLOB INTEGRI_STORAGE_SOURCES CONFIGURE_DEPENDS
 file(GLOB INTEGRI_CORE_INTEGRATION_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/engine/integrations/*.cc"
   "${AW_ROOT_DIR}/engine/integrations/*.h"
-  "${AW_ROOT_DIR}/src/integrations/*.cc"
-  "${AW_ROOT_DIR}/src/integrations/*.h"
 )
 set(INTEGRI_LIVE_SHELL_SOURCES
   "${AW_ROOT_DIR}/engine/app/live_browser_manager.cc"
@@ -322,7 +319,6 @@ if (AW_BUILD_HEADLESS_SHELL)
     "${AW_GENERATED_SRC_DIR}"
     "${AW_ROOT_DIR}/tools"
     "${AW_ROOT_DIR}/engine"
-    "${AW_ROOT_DIR}/src"
   )
   target_compile_definitions(IntegritellentRunnerCore PRIVATE
     INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
@@ -521,14 +517,12 @@ target_include_directories(Integritellent PRIVATE
   "${AW_GENERATED_SRC_DIR}"
   "${AW_ROOT_DIR}/shells"
   "${AW_ROOT_DIR}/engine"
-  "${AW_ROOT_DIR}/src"
 )
 
 target_include_directories(IntegritellentRunner PRIVATE
   "${AW_GENERATED_SRC_DIR}"
   "${AW_ROOT_DIR}/shells"
   "${AW_ROOT_DIR}/engine"
-  "${AW_ROOT_DIR}/src"
 )
 
 # Third-party headers (large, slow) -> SYSTEM to reduce IntelliSense overhead.

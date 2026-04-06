@@ -156,7 +156,7 @@ The priority order is now:
 ### AUTO-DECOUPLE-X7
 
 - add a source-of-truth path ownership contract
-- keep `src/*` in shrink-only mode
+- retire `src/*` as an active ownership root and remove it from fallback build-graph assumptions
 - move shell-specific code into `shells/*`
 - move kernel/business logic toward `engine/*`
 

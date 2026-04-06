@@ -67,6 +67,7 @@ Additional portability wins already landed on the same line:
 - `engine/util/build_info.cc` now reads the CEF version from generated build metadata instead of including `cef_version.h` directly from a shared util path
 - `engine/util/*` now owns the shell-free utility layer that no longer belongs in `src/util/*`
 - `engine/audit/action_log.*` now owns the append-only audit log implementation that no longer belongs in `src/audit/*`
+- `engine/store/*` now owns the shell-free storage layer that no longer belongs in `src/store/*`
 - `engine/util/archive_zip.*` now provides the cross-platform ZIP/archive helper used by shell-owned share/support flows, replacing direct CEF zip reader/writer calls
 - `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
 - `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
@@ -110,6 +111,8 @@ The build graph now has an initial split:
   - `IntegritellentRunner`
   - `integri_cef_shared`
   - `integri_cef_adapters`
+- retired transition root:
+  - `src/*` is no longer part of the active core source globs or include-directory defaults
 
 This is not the final graph, but it is a real default no-CEF build path.
 
