@@ -2,7 +2,7 @@
   "version": 6,
   "cmakeMinimumRequired": {
     "major": 3,
-    "minor": 26,
+    "minor": 25,
     "patch": 0
   },
   "configurePresets": [
@@ -73,6 +73,64 @@
     {
       "name": "ninja-build-release-cef",
       "configurePreset": "ninja-release-cef"
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "ninja-workflow-debug",
+      "displayName": "Ninja Workflow Debug",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-debug"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-debug"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-release",
+      "displayName": "Ninja Workflow Release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-release"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-release"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-debug-cef",
+      "displayName": "Ninja Workflow Debug (CEF)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-debug-cef"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-debug-cef"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-release-cef",
+      "displayName": "Ninja Workflow Release (CEF)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-release-cef"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-release-cef"
+        }
+      ]
     }
   ]
 }

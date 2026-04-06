@@ -3,10 +3,33 @@ set -euo pipefail
 
 build_dir="out/build-core"
 config="Debug"
+required_cmake_version="3.25.0"
 triplet="${VCPKG_TARGET_TRIPLET:-}"
 build_cef_shell="OFF"
 fetch_cef="OFF"
 build_headless_shell="ON"
+
+version_ge() {
+  local current="$1"
+  local required="$2"
+  local i
+  local current_parts required_parts
+
+  IFS='.' read -r -a current_parts <<< "$current"
+  IFS='.' read -r -a required_parts <<< "$required"
+
+  for i in 0 1 2; do
+    local c="${current_parts[$i]:-0}"
+    local r="${required_parts[$i]:-0}"
+    if (( c > r )); then
+      return 0
+    fi
+    if (( c < r )); then
+      return 1
+    fi
+  done
+  return 0
+}
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -48,6 +71,15 @@ fi
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cmake_bin="${CMAKE:-cmake}"
+cmake_version="$($cmake_bin --version | head -n1 | awk '{print $3}')"
+if [[ -z "$cmake_version" ]]; then
+  echo "failed to detect CMake version via '$cmake_bin --version'" >&2
+  exit 1
+fi
+if ! version_ge "$cmake_version" "$required_cmake_version"; then
+  echo "CMake ${cmake_version} is too old. Minimum required is ${required_cmake_version}." >&2
+  exit 1
+fi
 vcpkg_root="${VCPKG_ROOT:-${VCPKG_INSTALLATION_ROOT}}"
 toolchain="${vcpkg_root}/scripts/buildsystems/vcpkg.cmake"
 cef_root="${repo_root}/third_party/cef"

@@ -30,6 +30,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
+      - name: Verify CMake baseline (>= 3.25)
+        shell: pwsh
+        run: |
+          $required = [Version]"3.25.0"
+          $versionLine = (& cmake --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0) {
+            throw "cmake --version failed"
+          }
+          if ($versionLine -notmatch 'cmake version ([0-9]+\.[0-9]+\.[0-9]+)') {
+            throw "Unable to parse CMake version from: $versionLine"
+          }
+          $actual = [Version]$Matches[1]
+          if ($actual -lt $required) {
+            throw "CMake $actual is below required baseline $required"
+          }
+          Write-Host "CMake baseline check passed: $actual"
+
       - name: Install pnpm
         run: npm install -g pnpm@10.27.0
         shell: pwsh
@@ -79,10 +96,18 @@ jobs:
         run: ./scripts/configure.ps1 -BuildDir out/build-core -Config Release
 
       - name: Configure core/headless (posix)
-        if: matrix.os != 'windows-latest'
+        if: matrix.os == 'ubuntu-latest'
         shell: bash
         env:
           VCPKG_ROOT: '${{ github.workspace }}/vcpkg'
+        run: bash ./scripts/configure.sh --build-dir out/build-core --config Release
+
+      - name: Configure core/headless (macOS)
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        env:
+          VCPKG_ROOT: '${{ github.workspace }}/vcpkg'
+          VCPKG_OVERLAY_PORTS: '${{ github.workspace }}/vcpkg-overlay-ports'
         run: bash ./scripts/configure.sh --build-dir out/build-core --config Release
 
       - name: Build core/headless

@@ -1,25 +1,12 @@
-cmake_minimum_required(VERSION 3.29)
+cmake_minimum_required(VERSION 3.25...3.31)
 
 project(Integritellent LANGUAGES C CXX)
 
 # =========================
 # Tooling / IDE friendliness
 # =========================
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
 # Generate compile_commands.json to improve IntelliSense/Go-to-definition correctness & speed.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-
-# Reduce MSVC IntelliSense load for external headers.
-if (MSVC)
-  add_compile_options(
-    /utf-8
-    /external:W0
-    /external:anglebrackets
-  )
-endif()
 
 set(AW_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
@@ -98,12 +85,6 @@ configure_file(
 )
 
 # =========================
-# MSVC runtime
-# =========================
-# Use DLL runtime (/MD, /MDd) to match CEF + vcpkg typical linkage.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
-
-# =========================
 # Output layout
 # =========================
 # You said: build outputs expected under out/build/bin/Debug.
@@ -125,7 +106,31 @@ find_package(LibArchive REQUIRED)
 
 set(AW_SODIUM_TARGET unofficial-sodium::sodium)
 
+add_library(integri_project_options INTERFACE)
+target_compile_features(integri_project_options INTERFACE cxx_std_20)
+target_compile_definitions(integri_project_options
+  INTERFACE
+    INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
+    $<$<PLATFORM_ID:Windows>:UNICODE>
+    $<$<PLATFORM_ID:Windows>:_UNICODE>
+    $<$<PLATFORM_ID:Windows>:NOMINMAX>
+    $<$<PLATFORM_ID:Windows>:WIN32_LEAN_AND_MEAN>
+)
+target_compile_options(integri_project_options
+  INTERFACE
+    $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /permissive- /external:W0 /external:anglebrackets>
+)
+
+function(aw_apply_common_target_defaults target visibility)
+  target_link_libraries(${target} ${visibility} integri_project_options)
+  if (MSVC)
+    set_property(TARGET ${target} PROPERTY
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+  endif()
+endfunction()
+
 function(aw_apply_common_includes target)
+  aw_apply_common_target_defaults(${target} PUBLIC)
   target_include_directories(${target}
     PUBLIC
       "${AW_ROOT_DIR}/engine"
@@ -320,20 +325,11 @@ if (AW_BUILD_HEADLESS_SHELL)
     tools/runner-core/core_main.cc
   )
   target_sources(IntegritellentRunnerCore PRIVATE ${INTEGRI_RUNNER_SHARED_SOURCES})
+  aw_apply_common_target_defaults(IntegritellentRunnerCore PRIVATE)
   target_include_directories(IntegritellentRunnerCore PRIVATE
     "${AW_GENERATED_SRC_DIR}"
     "${AW_ROOT_DIR}/tools"
     "${AW_ROOT_DIR}/engine"
-  )
-  target_compile_definitions(IntegritellentRunnerCore PRIVATE
-    INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
-    UNICODE
-    _UNICODE
-    NOMINMAX
-    WIN32_LEAN_AND_MEAN
-  )
-  target_compile_options(IntegritellentRunnerCore PRIVATE
-    $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
   )
   target_link_libraries(IntegritellentRunnerCore PRIVATE
     integri_app_support
@@ -363,6 +359,10 @@ if (AW_BUILD_CEF_SHELL AND AW_CEF_AVAILABLE)
     target_include_directories(libcef_dll_wrapper PRIVATE
       "${CEF_ROOT}"
     )
+    if (MSVC)
+      set_property(TARGET libcef_dll_wrapper PROPERTY
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    endif()
   endif()
 endif()
 
@@ -383,15 +383,6 @@ add_library(integri_cef_adapters STATIC
 aw_apply_common_includes(integri_cef_adapters)
 target_include_directories(integri_cef_adapters PRIVATE "${AW_ROOT_DIR}/shells")
 target_include_directories(integri_cef_adapters SYSTEM PRIVATE "${AW_CEF_ROOT}")
-target_compile_definitions(integri_cef_adapters PRIVATE
-  UNICODE
-  _UNICODE
-  NOMINMAX
-  WIN32_LEAN_AND_MEAN
-)
-target_compile_options(integri_cef_adapters PRIVATE
-  $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
-)
 target_link_libraries(integri_cef_adapters
   PUBLIC
     integri_shell_api
@@ -434,15 +425,6 @@ add_library(integri_cef_shared STATIC ${INTEGRI_CEF_SHARED_SOURCES})
 aw_apply_common_includes(integri_cef_shared)
 target_include_directories(integri_cef_shared PRIVATE "${AW_GENERATED_SRC_DIR}" "${AW_ROOT_DIR}/shells")
 target_include_directories(integri_cef_shared SYSTEM PRIVATE "${AW_CEF_ROOT}")
-target_compile_definitions(integri_cef_shared PRIVATE
-  UNICODE
-  _UNICODE
-  NOMINMAX
-  WIN32_LEAN_AND_MEAN
-)
-target_compile_options(integri_cef_shared PRIVATE
-  $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
-)
 target_link_libraries(integri_cef_shared
   PUBLIC
     integri_contracts
@@ -494,6 +476,7 @@ set(INTEGRI_CEF_APP_SOURCES
 )
 list(REMOVE_ITEM INTEGRI_CEF_APP_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})
 add_executable(Integritellent WIN32 ${INTEGRI_CEF_APP_SOURCES})
+aw_apply_common_target_defaults(Integritellent PRIVATE)
 
 set(INTEGRI_CEF_RUNNER_SOURCES
   shells/cef-shell/runner_main.cc
@@ -501,6 +484,7 @@ set(INTEGRI_CEF_RUNNER_SOURCES
 list(REMOVE_ITEM INTEGRI_CEF_RUNNER_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})
 list(APPEND INTEGRI_CEF_RUNNER_SOURCES ${INTEGRI_RUNNER_SUPPORT_SOURCES})
 add_executable(IntegritellentRunner ${INTEGRI_CEF_RUNNER_SOURCES})
+aw_apply_common_target_defaults(IntegritellentRunner PRIVATE)
 
 # =========================
 # Include directories
@@ -529,25 +513,6 @@ target_include_directories(IntegritellentRunner SYSTEM PRIVATE
 )
 
 # =========================
-# Compile definitions
-# =========================
-target_compile_definitions(Integritellent PRIVATE
-  INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
-  UNICODE
-  _UNICODE
-  NOMINMAX
-  WIN32_LEAN_AND_MEAN
-)
-
-target_compile_definitions(IntegritellentRunner PRIVATE
-  INTEGRITELLENT_BUILD_CONFIG="$<CONFIG>"
-  UNICODE
-  _UNICODE
-  NOMINMAX
-  WIN32_LEAN_AND_MEAN
-)
-
-# =========================
 # Link libraries
 # =========================
 target_link_libraries(Integritellent PRIVATE
@@ -566,17 +531,6 @@ target_link_libraries(IntegritellentRunner PRIVATE
   ${CEF_STANDARD_LIBS}
   ws2_32
   Version
-)
-
-# =========================
-# Compiler options
-# =========================
-target_compile_options(Integritellent PRIVATE
-  $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
-)
-
-target_compile_options(IntegritellentRunner PRIVATE
-  $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
 )
 
 # =========================

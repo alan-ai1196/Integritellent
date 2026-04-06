@@ -9,6 +9,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$MinimumCMakeVersion = [Version]"3.25.0"
 
 function Resolve-RepoRoot {
   $here = Split-Path -Parent $PSCommandPath
@@ -29,6 +30,26 @@ function Resolve-CMake {
   }
 
   throw "cmake not found. Install CMake or ensure it is on PATH."
+}
+
+function Assert-MinimumCMakeVersion {
+  param(
+    [string]$CMakePath,
+    [Version]$MinimumVersion
+  )
+
+  $versionLine = (& $CMakePath --version | Select-Object -First 1)
+  if ($LASTEXITCODE -ne 0) {
+    throw "failed to query CMake version via '$CMakePath'"
+  }
+  if ($versionLine -notmatch 'cmake version ([0-9]+\.[0-9]+\.[0-9]+)') {
+    throw "unable to parse CMake version from: $versionLine"
+  }
+
+  $detected = [Version]$Matches[1]
+  if ($detected -lt $MinimumVersion) {
+    throw "CMake $detected is too old. Minimum required is $MinimumVersion."
+  }
 }
 
 function Resolve-Ninja {
@@ -111,6 +132,7 @@ function Get-CMakeCacheValue {
 $root = Resolve-RepoRoot
 Import-MSVCEnvironment
 $cmake = Resolve-CMake
+Assert-MinimumCMakeVersion -CMakePath $cmake -MinimumVersion $MinimumCMakeVersion
 $ninja = Resolve-Ninja
 $cefRoot = Join-Path $root "third_party\\cef"
 
@@ -150,7 +172,8 @@ $cmakeArgs = @(
 
 if (Test-Path (Join-Path $cefRoot "include\\cef_version.h")) {
   $cmakeArgs += "-DAW_CEF_ROOT=$cefRoot"
-} elseif ($BuildCefShell) {
+}
+elseif ($BuildCefShell) {
   Write-Warning "CEF not found at $cefRoot. Configure will continue, but CEF shell targets will be skipped."
 }
 
