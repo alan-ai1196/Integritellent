@@ -50,6 +50,7 @@ Recent portability wins on the same lane:
 - `engine/audit/action_log.*` now owns the append-only audit log implementation that no longer belongs in `src/audit/*`
 - `engine/store/*` now owns the shell-free storage layer that no longer belongs in `src/store/*`
 - `engine/util/archive_zip.*` now replaces direct CEF zip helpers for `engine/integrations/template_share.cc` and `engine/integrations/support_bundle.cc`
+- `engine/util/archive_zip.*` now also replaces the old `CefZipReader` inspection path used by the shell-on `share-selfcheck`
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`

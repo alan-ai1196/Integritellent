@@ -230,6 +230,114 @@ namespace aw::util
     return ok;
   }
 
+  bool ZipArchiveContainsEntry(const std::filesystem::path &zip_path,
+                               const std::string &entry_name,
+                               bool *contains,
+                               std::string *error)
+  {
+    if (contains)
+    {
+      *contains = false;
+    }
+
+    FILE *file = OpenFileRead(zip_path);
+    if (!file)
+    {
+      if (error)
+      {
+        *error = "failed to open zip file";
+      }
+      return false;
+    }
+
+    archive *reader = archive_read_new();
+    archive_read_support_filter_all(reader);
+    archive_read_support_format_zip(reader);
+    if (archive_read_open_FILE(reader, file) != ARCHIVE_OK)
+    {
+      if (error)
+      {
+        *error = archive_error_string(reader);
+      }
+      archive_read_free(reader);
+      fclose(file);
+      return false;
+    }
+
+    archive_entry *entry = nullptr;
+    while (archive_read_next_header(reader, &entry) == ARCHIVE_OK)
+    {
+      const char *name = archive_entry_pathname(entry);
+      if (name && entry_name == name)
+      {
+        if (contains)
+        {
+          *contains = true;
+        }
+        break;
+      }
+      archive_read_data_skip(reader);
+    }
+
+    archive_read_free(reader);
+    fclose(file);
+    return true;
+  }
+
+  bool ZipArchiveHasPrefix(const std::filesystem::path &zip_path,
+                           const std::string &prefix,
+                           bool *has_prefix,
+                           std::string *error)
+  {
+    if (has_prefix)
+    {
+      *has_prefix = false;
+    }
+
+    FILE *file = OpenFileRead(zip_path);
+    if (!file)
+    {
+      if (error)
+      {
+        *error = "failed to open zip file";
+      }
+      return false;
+    }
+
+    archive *reader = archive_read_new();
+    archive_read_support_filter_all(reader);
+    archive_read_support_format_zip(reader);
+    if (archive_read_open_FILE(reader, file) != ARCHIVE_OK)
+    {
+      if (error)
+      {
+        *error = archive_error_string(reader);
+      }
+      archive_read_free(reader);
+      fclose(file);
+      return false;
+    }
+
+    archive_entry *entry = nullptr;
+    while (archive_read_next_header(reader, &entry) == ARCHIVE_OK)
+    {
+      const char *name = archive_entry_pathname(entry);
+      if (name && prefix == std::string(name).substr(0, prefix.size()))
+      {
+        if (has_prefix)
+        {
+          *has_prefix = true;
+        }
+        break;
+      }
+      archive_read_data_skip(reader);
+    }
+
+    archive_read_free(reader);
+    fclose(file);
+    return true;
+  }
+
   bool CreateZipArchiveFromDirectory(const std::filesystem::path &source_dir,
                                      const std::filesystem::path &zip_path,
                                      std::string *error)

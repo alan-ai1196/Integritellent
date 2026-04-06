@@ -65,11 +65,9 @@
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"
 #include "include/cef_process_message.h"
-#include "include/cef_stream.h"
 #include "include/cef_task.h"
 #include "include/cef_v8.h"
 #include "include/cef_version.h"
-#include "include/cef_zip_reader.h"
 #include "nlohmann/json.hpp"
 #include "spdlog/sinks/basic_file_sink.h"
 #include "spdlog/sinks/stdout_color_sinks.h"
@@ -81,6 +79,7 @@
 #include "store/store_worker.h"
 #include "util/build_info.h"
 #include "util/app_paths.h"
+#include "util/archive_zip.h"
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json.h"
@@ -3510,37 +3509,18 @@ namespace aw::runner
                              const std::string &entry_name,
                              std::string *error)
   {
-    CefRefPtr<CefStreamReader> stream =
-        CefStreamReader::CreateForFile(zip_path.wstring());
-    if (!stream)
+    bool contains = false;
+    if (!aw::util::ZipArchiveContainsEntry(zip_path, entry_name, &contains, error))
     {
-      if (error)
-        *error = "failed to open zip stream";
       return false;
     }
-    CefRefPtr<CefZipReader> reader = CefZipReader::Create(stream);
-    if (!reader)
+    if (!contains)
     {
       if (error)
-        *error = "failed to open zip";
+        *error = "zip missing entry: " + entry_name;
       return false;
     }
-    if (!reader->MoveToFirstFile())
-    {
-      if (error)
-        *error = "zip is empty";
-      return false;
-    }
-    do
-    {
-      if (reader->GetFileName() == entry_name)
-      {
-        return true;
-      }
-    } while (reader->MoveToNextFile());
-    if (error)
-      *error = "zip missing entry: " + entry_name;
-    return false;
+    return true;
   }
 
   bool ShareZipHasPrefix(const std::filesystem::path &zip_path,
@@ -3548,38 +3528,7 @@ namespace aw::runner
                          bool *has_prefix,
                          std::string *error)
   {
-    if (has_prefix)
-      *has_prefix = false;
-    CefRefPtr<CefStreamReader> stream =
-        CefStreamReader::CreateForFile(zip_path.wstring());
-    if (!stream)
-    {
-      if (error)
-        *error = "failed to open zip stream";
-      return false;
-    }
-    CefRefPtr<CefZipReader> reader = CefZipReader::Create(stream);
-    if (!reader)
-    {
-      if (error)
-        *error = "failed to open zip";
-      return false;
-    }
-    if (!reader->MoveToFirstFile())
-    {
-      return true;
-    }
-    do
-    {
-      const std::string name = reader->GetFileName();
-      if (!name.empty() && name.rfind(prefix, 0) == 0)
-      {
-        if (has_prefix)
-          *has_prefix = true;
-        return true;
-      }
-    } while (reader->MoveToNextFile());
-    return true;
+    return aw::util::ZipArchiveHasPrefix(zip_path, prefix, has_prefix, error);
   }
 
   struct ShareManifestIncludes
