@@ -17,17 +17,14 @@ jobs:
       matrix:
         include:
           - os: windows-latest
-            shell: pwsh
             runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore.exe
             configure_cmd: "$env:VCPKG_ROOT='${{ github.workspace }}\\vcpkg'; ./scripts/configure.ps1 -BuildDir out/build-core -Config Release"
             build_cmd: "./scripts/build.ps1 -BuildDir out/build-core -Config Release"
           - os: ubuntu-latest
-            shell: bash
             runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore
             configure_cmd: "export VCPKG_ROOT='${{ github.workspace }}/vcpkg'; bash ./scripts/configure.sh --build-dir out/build-core --config Release"
             build_cmd: "bash ./scripts/build.sh --build-dir out/build-core --config Release"
           - os: macos-latest
-            shell: bash
             runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore
             configure_cmd: "export VCPKG_ROOT='${{ github.workspace }}/vcpkg'; bash ./scripts/configure.sh --build-dir out/build-core --config Release"
             build_cmd: "bash ./scripts/build.sh --build-dir out/build-core --config Release"
@@ -49,13 +46,13 @@ jobs:
             apps/ui/pnpm-lock.yaml
 
       - name: Build UI
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
 
       - name: Run UI native bridge tests
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: |
           pnpm -C apps/ui test:native-bridge
 
@@ -67,11 +64,23 @@ jobs:
           vcpkgDirectory: ${{ github.workspace }}/vcpkg
 
       - name: Configure core/headless
-        shell: ${{ matrix.shell }}
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ${{ matrix.configure_cmd }}
+
+      - name: Configure core/headless (posix)
+        if: matrix.os != 'windows-latest'
+        shell: bash
         run: ${{ matrix.configure_cmd }}
 
       - name: Build core/headless
-        shell: ${{ matrix.shell }}
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ${{ matrix.build_cmd }}
+
+      - name: Build core/headless (posix)
+        if: matrix.os != 'windows-latest'
+        shell: bash
         run: ${{ matrix.build_cmd }}
 
       - name: Enforce no legacy IPC symbols
@@ -115,35 +124,35 @@ jobs:
           ./scripts/check_no_legacy_api.ps1 -EnforceCrossPlatformDeleteSemantics
 
       - name: Run headless shell selfcheck
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: ${{ matrix.runner_bin }} --headless-shell-selfcheck --out-dir=out/core-selfchecks/headless
 
       - name: Run plugin selfcheck
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: ${{ matrix.runner_bin }} --plugin-selfcheck --out-dir=out/core-selfchecks/plugin
 
       - name: Run capability registry selfcheck
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: ${{ matrix.runner_bin }} --capability-registry-selfcheck --out-dir=out/core-selfchecks/capability
 
       - name: Run policy decision selfcheck
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: ${{ matrix.runner_bin }} --policy-decision-selfcheck --out-dir=out/core-selfchecks/policy
 
       - name: Run storage GC selfcheck
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: ${{ matrix.runner_bin }} --storage-gc-selfcheck --out-dir=out/core-selfchecks/storage_gc
 
       - name: Run env isolation selfcheck
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: ${{ matrix.runner_bin }} --env-isolation-selfcheck --out-dir=out/core-selfchecks/env_isolation
 
       - name: Run world state selfcheck
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: ${{ matrix.runner_bin }} --world-state-selfcheck --out-dir=out/core-selfchecks/world_state
 
       - name: Run world events selfcheck
-        shell: ${{ matrix.shell }}
+        shell: pwsh
         run: ${{ matrix.runner_bin }} --world-events-selfcheck --out-dir=out/core-selfchecks/world_events
 
       - name: Upload engine CEF leak inventory
