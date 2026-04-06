@@ -43,9 +43,11 @@ The repository now has a real default no-CEF lane:
 Recent portability wins on the same lane:
 
 - `vcpkg.json` now depends on `libsodium` instead of `bcrypt`
-- `src/util/hash.cc` and `src/store/store_api.cc` initialize `libsodium`
+- `engine/util/hash.cc` and `src/store/store_api.cc` initialize `libsodium`
 - `src/integrations/storage_governance.cc` now applies storage-GC deletion as permanent delete on every platform
-- `src/util/build_info.cc` now reads the optional shell CEF version from generated build metadata instead of including `cef_version.h`
+- `engine/util/build_info.cc` now reads the optional shell CEF version from generated build metadata instead of including `cef_version.h`
+- `engine/util/*` now owns the shell-free utility layer that no longer belongs in `src/util/*`
+- `engine/audit/action_log.*` now owns the append-only audit log implementation that no longer belongs in `src/audit/*`
 - `engine/util/archive_zip.*` now replaces direct CEF zip helpers for `engine/integrations/template_share.cc` and `engine/integrations/support_bundle.cc`
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
@@ -118,10 +120,6 @@ Yellow ownership problems discovered in the current tree:
 
 - `src/store/*`
   - still owns core storage logic even though this is part of the shell-free kernel path
-- `src/audit/action_log.*`
-  - still lives outside `engine/audit/*`
-- `src/util/*`
-  - still acts as a generic implementation bucket instead of an engine-owned utility layer
 - the remaining shell-aware subset of `src/app/*`
   - now mostly `workspace_layout.*`, while the shell-free support/query/service cluster has moved to `engine/app/*`
 - the remaining shell-free subset of `src/integrations/*`
@@ -195,6 +193,6 @@ It is workflow and target-graph cleanup.
 
 ## Immediate Next Code Moves
 
-1. Move the remaining shell-free `src/util/*`, `src/store/*`, `src/audit/*`, `src/app/*`, and the remaining `src/integrations/*` subset into `engine/*`.
+1. Move the remaining shell-free `src/store/*`, `src/app/*`, and the remaining `src/integrations/*` subset into `engine/*`.
 2. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and the shell-on workflows/scripts that still assume Windows-specific packaging.
 3. Continue converting core runner/tooling ownership to `tools/*` instead of letting new entrypoints drift back into `src/*`.

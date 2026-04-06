@@ -92,7 +92,7 @@ endif()
 set(AW_GENERATED_SRC_DIR "${CMAKE_BINARY_DIR}/generated/src")
 file(MAKE_DIRECTORY "${AW_GENERATED_SRC_DIR}/util")
 configure_file(
-  "${AW_ROOT_DIR}/src/util/build_info_generated.h.in"
+  "${AW_ROOT_DIR}/engine/util/build_info_generated.h.in"
   "${AW_GENERATED_SRC_DIR}/util/build_info_generated.h"
   @ONLY
 )
@@ -153,20 +153,14 @@ file(GLOB INTEGRI_RUNTIME_SOURCES CONFIGURE_DEPENDS
 file(GLOB INTEGRI_UTIL_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/engine/util/*.cc"
   "${AW_ROOT_DIR}/engine/util/*.h"
-  "${AW_ROOT_DIR}/src/util/*.cc"
-  "${AW_ROOT_DIR}/src/util/*.h"
 )
-list(REMOVE_ITEM INTEGRI_UTIL_SOURCES
-  "${AW_ROOT_DIR}/src/util/build_info.cc"
-  "${AW_ROOT_DIR}/src/util/build_info.h"
+file(GLOB INTEGRI_AUDIT_SOURCES CONFIGURE_DEPENDS
+  "${AW_ROOT_DIR}/engine/audit/*.cc"
+  "${AW_ROOT_DIR}/engine/audit/*.h"
 )
 file(GLOB INTEGRI_STORAGE_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/src/store/*.cc"
   "${AW_ROOT_DIR}/src/store/*.h"
-)
-list(APPEND INTEGRI_STORAGE_SOURCES
-  "${AW_ROOT_DIR}/src/audit/action_log.cc"
-  "${AW_ROOT_DIR}/src/audit/action_log.h"
 )
 file(GLOB INTEGRI_CORE_INTEGRATION_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/engine/integrations/*.cc"
@@ -203,7 +197,17 @@ target_link_libraries(integri_runtime PUBLIC integri_contracts nlohmann_json::nl
 
 add_library(integri_util STATIC ${INTEGRI_UTIL_SOURCES})
 aw_apply_common_includes(integri_util)
+target_include_directories(integri_util PRIVATE "${AW_GENERATED_SRC_DIR}")
 target_link_libraries(integri_util PUBLIC nlohmann_json::nlohmann_json spdlog::spdlog fmt::fmt ${AW_SODIUM_TARGET} LibArchive::LibArchive)
+
+add_library(integri_audit STATIC ${INTEGRI_AUDIT_SOURCES})
+aw_apply_common_includes(integri_audit)
+target_link_libraries(integri_audit
+  PUBLIC
+    integri_util
+    nlohmann_json::nlohmann_json
+    spdlog::spdlog
+)
 
 add_library(integri_storage STATIC ${INTEGRI_STORAGE_SOURCES})
 aw_apply_common_includes(integri_storage)
@@ -223,6 +227,7 @@ target_link_libraries(integri_core_integrations
     integri_contracts
     integri_policy
     integri_runtime
+    integri_audit
     integri_storage
     integri_util
     nlohmann_json::nlohmann_json
@@ -275,6 +280,7 @@ target_link_libraries(integri_app_support
   PUBLIC
     integri_contracts
     integri_core_integrations
+    integri_audit
     integri_util
     nlohmann_json::nlohmann_json
 )
@@ -333,6 +339,7 @@ if (AW_BUILD_HEADLESS_SHELL)
     integri_policy
     integri_runtime
     integri_util
+    integri_audit
     integri_storage
     integri_core_integrations
     integri_live_shell
@@ -433,8 +440,6 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/ipc_handler_support.h
   src/app/workspace_layout.cc
   src/app/workspace_layout.h
-  src/util/build_info.cc
-  src/util/build_info.h
 )
 
 add_library(integri_cef_shared STATIC ${INTEGRI_CEF_SHARED_SOURCES})
@@ -456,6 +461,7 @@ target_link_libraries(integri_cef_shared
     integri_policy
     integri_runtime
     integri_util
+    integri_audit
     integri_storage
     integri_core_integrations
     integri_live_shell

@@ -52,10 +52,10 @@ The following pieces are now real code:
 
 The most important public-header wins in this step are:
 
-- `src/app/live_browser_manager.h`
+- `engine/app/live_browser_manager.h`
   - now CEF-free
   - now depends on `IBrowserSurface`, `IDevtoolsHost`, and `Rect`
-- `src/util/json.h`
+- `engine/util/json.h`
   - now CEF-free
   - now only exposes generic JSON parsing
 
@@ -64,7 +64,9 @@ Additional portability wins already landed on the same line:
 
 - hashing/crypto-sensitive utility paths now use `libsodium` instead of Windows-only `bcrypt`
 - storage-governance deletion now uses cross-platform permanent delete semantics rather than Win32 recycle-bin APIs
-- `src/util/build_info.cc` now reads the CEF version from generated build metadata instead of including `cef_version.h` directly from a shared util path
+- `engine/util/build_info.cc` now reads the CEF version from generated build metadata instead of including `cef_version.h` directly from a shared util path
+- `engine/util/*` now owns the shell-free utility layer that no longer belongs in `src/util/*`
+- `engine/audit/action_log.*` now owns the append-only audit log implementation that no longer belongs in `src/audit/*`
 - `engine/util/archive_zip.*` now provides the cross-platform ZIP/archive helper used by shell-owned share/support flows, replacing direct CEF zip reader/writer calls
 - `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
 - `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
