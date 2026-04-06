@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -44,7 +45,11 @@ namespace aw::integrations
       const auto now = std::chrono::system_clock::now();
       const auto now_t = std::chrono::system_clock::to_time_t(now);
       std::tm tm{};
+#if defined(_WIN32)
       gmtime_s(&tm, &now_t);
+#else
+      gmtime_r(&now_t, &tm);
+#endif
       char buf[32];
       strftime(buf, sizeof(buf), "%Y-%m-%dT%H-%M-%S", &tm);
       return std::string(buf) + "Z";
@@ -55,7 +60,11 @@ namespace aw::integrations
       const auto now = std::chrono::system_clock::now();
       const auto now_t = std::chrono::system_clock::to_time_t(now);
       std::tm tm{};
+#if defined(_WIN32)
       gmtime_s(&tm, &now_t);
+#else
+      gmtime_r(&now_t, &tm);
+#endif
       char buf[32];
       strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
       return std::string(buf) + "Z";

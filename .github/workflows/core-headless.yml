@@ -14,7 +14,7 @@ permissions:
 jobs:
   matrix-core-headless:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 70
     strategy:
       fail-fast: false
       matrix:
@@ -57,8 +57,8 @@ jobs:
         if: matrix.os == 'macos-latest'
         shell: bash
         run: |
-          if ! command -v autoconf >/dev/null 2>&1; then
-            brew install autoconf automake
+          if ! command -v autoconf >/dev/null 2>&1 || ! command -v automake >/dev/null 2>&1 || ! command -v glibtoolize >/dev/null 2>&1; then
+            brew install autoconf automake libtool
           fi
 
       - name: Setup vcpkg
