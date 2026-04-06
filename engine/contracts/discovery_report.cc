@@ -1,4 +1,5 @@
 #include "contracts/discovery_report.h"
+#include "contracts/parse_semantics.h"
 
 #include <algorithm>
 #include <string_view>
@@ -6,6 +7,96 @@
 
 namespace aw::engine::contracts
 {
+
+  namespace
+  {
+
+    template <typename EnumT, typename TryParseFn>
+    bool ParseEnumStringField(const nlohmann::json &input,
+                              std::string_view key,
+                              std::string_view field_label,
+                              bool required,
+                              EnumT default_value,
+                              TryParseFn try_parse,
+                              std::string_view expected,
+                              EnumT *out,
+                              std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = std::string(field_label) + " output is null";
+        }
+        return false;
+      }
+
+      std::string raw;
+      const auto state = ReadContractStringField(input, key, &raw);
+      if (state == ContractStringFieldState::kMissing)
+      {
+        if (required)
+        {
+          SetContractParseError(error, field_label, state, expected);
+          return false;
+        }
+        *out = default_value;
+        return true;
+      }
+      if (state != ContractStringFieldState::kValid)
+      {
+        SetContractParseError(error, field_label, state, expected);
+        return false;
+      }
+      if (!try_parse(raw, out))
+      {
+        SetContractParseError(error, field_label, ContractStringFieldState::kInvalid, expected);
+        return false;
+      }
+      return true;
+    }
+
+    bool ParseNonNegativeIntField(const nlohmann::json &input,
+                                  std::string_view key,
+                                  int fallback,
+                                  int *out,
+                                  std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = std::string(key) + " output is null";
+        }
+        return false;
+      }
+      const auto it = input.find(std::string(key));
+      if (it == input.end())
+      {
+        *out = fallback;
+        return true;
+      }
+      if (!it->is_number_integer())
+      {
+        if (error)
+        {
+          *error = std::string(key) + " invalid; expected non-negative integer";
+        }
+        return false;
+      }
+      *out = it->get<int>();
+      if (*out < 0)
+      {
+        if (error)
+        {
+          *error = std::string(key) + " invalid; expected non-negative integer";
+        }
+        return false;
+      }
+      return true;
+    }
+
+  } // namespace
 
   std::string_view DiscoverySubjectKindToString(DiscoverySubjectKind kind)
   {
@@ -53,6 +144,31 @@ namespace aw::engine::contracts
     }
   }
 
+  bool TryParseDiscoverySummaryTag(std::string_view raw,
+                                   DiscoverySummaryTag *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "policy_filtered")
+    {
+      *out = DiscoverySummaryTag::kPolicyFiltered;
+      return true;
+    }
+    if (raw == "settings_read_denied")
+    {
+      *out = DiscoverySummaryTag::kSettingsReadDenied;
+      return true;
+    }
+    if (raw == "settings_normalized")
+    {
+      *out = DiscoverySummaryTag::kSettingsNormalized;
+      return true;
+    }
+    return false;
+  }
+
   std::string_view DiscoveryWarningCodeToString(DiscoveryWarningCode code)
   {
     switch (code)
@@ -67,6 +183,36 @@ namespace aw::engine::contracts
     default:
       return "capability.policy_filtered";
     }
+  }
+
+  bool TryParseDiscoveryWarningCode(std::string_view raw,
+                                    DiscoveryWarningCode *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "capability.policy_filtered")
+    {
+      *out = DiscoveryWarningCode::kCapabilityPolicyFiltered;
+      return true;
+    }
+    if (raw == "plugin.permission_blocked")
+    {
+      *out = DiscoveryWarningCode::kPluginPermissionBlocked;
+      return true;
+    }
+    if (raw == "plugin.settings_read_denied")
+    {
+      *out = DiscoveryWarningCode::kPluginSettingsReadDenied;
+      return true;
+    }
+    if (raw == "plugin.settings_normalized")
+    {
+      *out = DiscoveryWarningCode::kPluginSettingsNormalized;
+      return true;
+    }
+    return false;
   }
 
   std::string_view DiscoveryWarningDefaultMessage(DiscoveryWarningCode code)
@@ -164,6 +310,27 @@ namespace aw::engine::contracts
       }
       return false;
     }
+
+    DiscoveryWarningCode code = DiscoveryWarningCode::kCapabilityPolicyFiltered;
+    if (!TryParseDiscoveryWarningCode(warning.code, &code))
+    {
+      if (error)
+      {
+        *error = "discovery warning code invalid; expected canonical warning code";
+      }
+      return false;
+    }
+
+    const auto expected_message = DiscoveryWarningDefaultMessage(code);
+    if (warning.message != expected_message)
+    {
+      if (error)
+      {
+        *error = "discovery warning message invalid; expected canonical message for code";
+      }
+      return false;
+    }
+
     if (warning.count < 0)
     {
       if (error)
@@ -196,30 +363,103 @@ namespace aw::engine::contracts
       return false;
     }
     DiscoveryWarning warning;
-    warning.code = input.value("code", std::string());
-    const auto severity_raw = input.value("severity", std::string("info"));
-    if (!ParseDiscoveryWarningSeverity(severity_raw, &warning.severity))
+    DiscoveryWarningCode warning_code = DiscoveryWarningCode::kCapabilityPolicyFiltered;
+    if (!ParseEnumStringField(input,
+                              "code",
+                              "warning.code",
+                              true,
+                              DiscoveryWarningCode::kCapabilityPolicyFiltered,
+                              TryParseDiscoveryWarningCode,
+                              "capability.policy_filtered|plugin.permission_blocked|plugin.settings_read_denied|plugin.settings_normalized",
+                              &warning_code,
+                              error))
     {
-      if (error)
-      {
-        *error = "discovery warning severity must be info|warning|error";
-      }
       return false;
     }
-    warning.message = input.value("message", std::string());
-    warning.count = input.value("count", 0);
-    if (input.contains("subject_refs") && input.at("subject_refs").is_array())
+    warning.code = std::string(DiscoveryWarningCodeToString(warning_code));
+
+    if (!ParseEnumStringField(input,
+                              "severity",
+                              "warning.severity",
+                              false,
+                              DiscoveryWarningSeverity::kInfo,
+                              ParseDiscoveryWarningSeverity,
+                              "info|warning|error",
+                              &warning.severity,
+                              error))
     {
+      return false;
+    }
+
+    const auto default_message = std::string(DiscoveryWarningDefaultMessage(warning_code));
+    std::string parsed_message;
+    const auto message_state = ReadContractStringField(input, "message", &parsed_message);
+    if (message_state == ContractStringFieldState::kMissing)
+    {
+      warning.message = default_message;
+    }
+    else if (message_state != ContractStringFieldState::kValid)
+    {
+      SetContractParseError(
+          error,
+          "warning.message",
+          message_state,
+          "canonical message for warning.code");
+      return false;
+    }
+    else if (parsed_message != default_message)
+    {
+      SetContractParseError(
+          error,
+          "warning.message",
+          ContractStringFieldState::kInvalid,
+          "canonical message for warning.code");
+      return false;
+    }
+    else
+    {
+      warning.message = std::move(parsed_message);
+    }
+
+    if (!ParseNonNegativeIntField(input, "count", 0, &warning.count, error))
+    {
+      return false;
+    }
+
+    if (input.contains("subject_refs"))
+    {
+      if (!input.at("subject_refs").is_array())
+      {
+        if (error)
+        {
+          *error = "warning.subject_refs invalid; expected array of strings";
+        }
+        return false;
+      }
       for (const auto &entry : input.at("subject_refs"))
       {
-        if (entry.is_string())
+        if (!entry.is_string())
         {
-          warning.subject_refs.push_back(entry.get<std::string>());
+          if (error)
+          {
+            *error = "warning.subject_refs invalid; expected array of strings";
+          }
+          return false;
         }
+        warning.subject_refs.push_back(entry.get<std::string>());
       }
     }
-    if (input.contains("hint") && input.at("hint").is_string())
+
+    if (input.contains("hint"))
     {
+      if (!input.at("hint").is_string())
+      {
+        if (error)
+        {
+          *error = "warning.hint invalid; expected string";
+        }
+        return false;
+      }
       warning.hint = input.at("hint").get<std::string>();
     }
     if (!ValidateDiscoveryWarning(warning, error))
@@ -278,6 +518,30 @@ namespace aw::engine::contracts
         return false;
       }
     }
+
+    std::unordered_set<std::string> summary_tags;
+    for (const auto &tag : report.summary_tags)
+    {
+      DiscoverySummaryTag parsed = DiscoverySummaryTag::kPolicyFiltered;
+      if (!TryParseDiscoverySummaryTag(tag, &parsed))
+      {
+        if (error)
+        {
+          *error = "discovery summary tag invalid; expected canonical summary tag";
+        }
+        return false;
+      }
+      const auto canonical = std::string(DiscoverySummaryTagToString(parsed));
+      if (!summary_tags.insert(canonical).second)
+      {
+        if (error)
+        {
+          *error = "discovery summary tags must be unique";
+        }
+        return false;
+      }
+    }
+
     return true;
   }
 
@@ -302,27 +566,33 @@ namespace aw::engine::contracts
       return false;
     }
     DiscoveryReport report;
-    const auto subject_kind_raw = input.value("subject_kind", std::string());
-    if (!TryParseDiscoverySubjectKind(subject_kind_raw, &report.subject_kind))
+    if (!ParseEnumStringField(input,
+                              "subject_kind",
+                              "discovery report subject_kind",
+                              true,
+                              DiscoverySubjectKind::kCapability,
+                              TryParseDiscoverySubjectKind,
+                              "capability|plugin",
+                              &report.subject_kind,
+                              error))
     {
-      if (error)
-      {
-        *error = "discovery report subject_kind invalid";
-      }
       return false;
     }
-    report.total_count = input.value("total_count", 0);
-    report.returned_count = input.value("returned_count", 0);
-    report.visible_count = input.value("visible_count", 0);
-    report.hidden_count = input.value("hidden_count", 0);
-    report.policy_filtered_count = input.value("policy_filtered_count", 0);
-    report.compatibility_filtered_count = input.value("compatibility_filtered_count", 0);
-    report.provider_filtered_count = input.value("provider_filtered_count", 0);
-    report.scope_filtered_count = input.value("scope_filtered_count", 0);
-    report.env_filtered_count = input.value("env_filtered_count", 0);
-    report.search_filtered_count = input.value("search_filtered_count", 0);
-    report.deprecated_count = input.value("deprecated_count", 0);
-    report.disabled_count = input.value("disabled_count", 0);
+    if (!ParseNonNegativeIntField(input, "total_count", 0, &report.total_count, error) ||
+        !ParseNonNegativeIntField(input, "returned_count", 0, &report.returned_count, error) ||
+        !ParseNonNegativeIntField(input, "visible_count", 0, &report.visible_count, error) ||
+        !ParseNonNegativeIntField(input, "hidden_count", 0, &report.hidden_count, error) ||
+        !ParseNonNegativeIntField(input, "policy_filtered_count", 0, &report.policy_filtered_count, error) ||
+        !ParseNonNegativeIntField(input, "compatibility_filtered_count", 0, &report.compatibility_filtered_count, error) ||
+        !ParseNonNegativeIntField(input, "provider_filtered_count", 0, &report.provider_filtered_count, error) ||
+        !ParseNonNegativeIntField(input, "scope_filtered_count", 0, &report.scope_filtered_count, error) ||
+        !ParseNonNegativeIntField(input, "env_filtered_count", 0, &report.env_filtered_count, error) ||
+        !ParseNonNegativeIntField(input, "search_filtered_count", 0, &report.search_filtered_count, error) ||
+        !ParseNonNegativeIntField(input, "deprecated_count", 0, &report.deprecated_count, error) ||
+        !ParseNonNegativeIntField(input, "disabled_count", 0, &report.disabled_count, error))
+    {
+      return false;
+    }
     if (input.contains("warnings") && input.at("warnings").is_array())
     {
       for (const auto &entry : input.at("warnings"))
@@ -335,14 +605,48 @@ namespace aw::engine::contracts
         report.warnings.push_back(std::move(warning));
       }
     }
-    if (input.contains("summary_tags") && input.at("summary_tags").is_array())
+    if (input.contains("summary_tags"))
     {
+      if (!input.at("summary_tags").is_array())
+      {
+        if (error)
+        {
+          *error = "summary_tags invalid; expected array of canonical tags";
+        }
+        return false;
+      }
+      int index = 0;
       for (const auto &entry : input.at("summary_tags"))
       {
-        if (entry.is_string())
+        std::string raw_tag;
+        if (!entry.is_string())
         {
-          report.summary_tags.push_back(entry.get<std::string>());
+          if (error)
+          {
+            *error = "summary_tags[" + std::to_string(index) + "] invalid; expected canonical tag string";
+          }
+          return false;
         }
+        raw_tag = entry.get<std::string>();
+        if (raw_tag.empty())
+        {
+          if (error)
+          {
+            *error = "summary_tags[" + std::to_string(index) + "] empty; expected canonical tag string";
+          }
+          return false;
+        }
+        DiscoverySummaryTag tag = DiscoverySummaryTag::kPolicyFiltered;
+        if (!TryParseDiscoverySummaryTag(raw_tag, &tag))
+        {
+          if (error)
+          {
+            *error = "summary_tags[" + std::to_string(index) + "] invalid; expected canonical summary tag";
+          }
+          return false;
+        }
+        AddDiscoverySummaryTag(&report, tag);
+        ++index;
       }
     }
     if (input.contains("subject_specific") && input.at("subject_specific").is_object())

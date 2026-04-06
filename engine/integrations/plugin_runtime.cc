@@ -1,5 +1,7 @@
 #include "integrations/plugin_runtime.h"
 
+#include "contracts/parse_semantics.h"
+
 #include <algorithm>
 #include <deque>
 #include <fstream>
@@ -99,6 +101,55 @@ namespace aw::integrations
         start = slash + 1;
       }
       return route;
+    }
+
+    template <typename EnumT, typename TryParseFn>
+    bool ParseEnumStringField(const nlohmann::json &input,
+                              std::string_view key,
+                              std::string_view field_label,
+                              bool required,
+                              EnumT default_value,
+                              TryParseFn try_parse,
+                              std::string_view expected,
+                              EnumT *out,
+                              std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = std::string(field_label) + " output is null";
+        }
+        return false;
+      }
+
+      std::string raw;
+      const auto state = engine::contracts::ReadContractStringField(input, key, &raw);
+      if (state == engine::contracts::ContractStringFieldState::kMissing)
+      {
+        if (required)
+        {
+          engine::contracts::SetContractParseError(error, field_label, state, expected);
+          return false;
+        }
+        *out = default_value;
+        return true;
+      }
+      if (state != engine::contracts::ContractStringFieldState::kValid)
+      {
+        engine::contracts::SetContractParseError(error, field_label, state, expected);
+        return false;
+      }
+      if (!try_parse(raw, out))
+      {
+        engine::contracts::SetContractParseError(
+            error,
+            field_label,
+            engine::contracts::ContractStringFieldState::kInvalid,
+            expected);
+        return false;
+      }
+      return true;
     }
 
     bool ReadTextFile(const std::filesystem::path &path,
@@ -311,20 +362,47 @@ namespace aw::integrations
       {
         out->required_permissions_write = manifest_permissions;
       }
-      out->audit_level_read = engine::contracts::ParseAuditLevel(
-          settings_json.value("audit_level_read", std::string("basic")),
-          engine::contracts::AuditLevel::kBasic);
-      if (settings_json.contains("audit_level_write") && settings_json.at("audit_level_write").is_string())
+      if (!ParseEnumStringField(settings_json,
+                                "audit_level_read",
+                                "settings.audit_level_read",
+                                false,
+                                engine::contracts::AuditLevel::kBasic,
+                                engine::contracts::TryParseAuditLevel,
+                                "none|basic|normal|full|required",
+                                &out->audit_level_read,
+                                error))
       {
-        out->audit_level_write = engine::contracts::ParseAuditLevel(
-            settings_json.at("audit_level_write").get<std::string>(),
-            engine::contracts::AuditLevel::kBasic);
+        return false;
       }
-      else
+
+      std::string audit_level_write_raw;
+      const auto audit_level_write_state = engine::contracts::ReadContractStringField(
+          settings_json,
+          "audit_level_write",
+          &audit_level_write_raw);
+      if (audit_level_write_state == engine::contracts::ContractStringFieldState::kMissing)
       {
         out->audit_level_write = audit_profile.required || !out->sensitive_fields.empty()
                                      ? engine::contracts::AuditLevel::kRequired
                                      : engine::contracts::AuditLevel::kBasic;
+      }
+      else if (audit_level_write_state != engine::contracts::ContractStringFieldState::kValid)
+      {
+        engine::contracts::SetContractParseError(
+            error,
+            "settings.audit_level_write",
+            audit_level_write_state,
+            "none|basic|normal|full|required");
+        return false;
+      }
+      else if (!engine::contracts::TryParseAuditLevel(audit_level_write_raw, &out->audit_level_write))
+      {
+        engine::contracts::SetContractParseError(
+            error,
+            "settings.audit_level_write",
+            engine::contracts::ContractStringFieldState::kInvalid,
+            "none|basic|normal|full|required");
+        return false;
       }
       out->export_policy = settings_json.value("export_policy", std::string("manifest_only"));
       out->policy_tags = ParseStringArray(settings_json, "policy_tags", error);
@@ -543,9 +621,18 @@ namespace aw::integrations
         {
           return false;
         }
-        command.audit_level = engine::contracts::ParseAuditLevel(
-          row.value("audit_level", std::string("basic")),
-          engine::contracts::AuditLevel::kBasic);
+        if (!ParseEnumStringField(row,
+                                  "audit_level",
+                                  "command.audit_level",
+                                  false,
+                                  engine::contracts::AuditLevel::kBasic,
+                                  engine::contracts::TryParseAuditLevel,
+                                  "none|basic|normal|full|required",
+                                  &command.audit_level,
+                                  error))
+        {
+          return false;
+        }
         command.policy_tags = ParseStringArray(row, "policy_tags", error);
         if (error && !error->empty())
         {
@@ -656,9 +743,18 @@ namespace aw::integrations
         {
           return false;
         }
-        action.audit_level = engine::contracts::ParseAuditLevel(
-          row.value("audit_level", std::string("basic")),
-          engine::contracts::AuditLevel::kBasic);
+        if (!ParseEnumStringField(row,
+                                  "audit_level",
+                                  "context_action.audit_level",
+                                  false,
+                                  engine::contracts::AuditLevel::kBasic,
+                                  engine::contracts::TryParseAuditLevel,
+                                  "none|basic|normal|full|required",
+                                  &action.audit_level,
+                                  error))
+        {
+          return false;
+        }
         action.policy_tags = ParseStringArray(row, "policy_tags", error);
         if (error && !error->empty())
         {
@@ -977,13 +1073,16 @@ namespace aw::integrations
         }
         return false;
       }
-      const auto status_raw = input.value("status", std::string("active"));
-      if (!engine::contracts::TryParseDeprecationStatus(status_raw, &out->status))
+      if (!ParseEnumStringField(input,
+                                "status",
+                                "deprecation.status",
+                                false,
+                                engine::contracts::DeprecationStatus::kActive,
+                                engine::contracts::TryParseDeprecationStatus,
+                                "active|deprecated|disabled",
+                                &out->status,
+                                error))
       {
-        if (error)
-        {
-          *error = "deprecation.status invalid";
-        }
         return false;
       }
       out->note = input.value("note", std::string());

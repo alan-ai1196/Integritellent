@@ -3,6 +3,7 @@
 #include "app/capability_registry_support.h"
 #include "app/policy_runtime_support.h"
 #include "contracts/discovery_report.h"
+#include "contracts/parse_semantics.h"
 #include "integrations/plugin_runtime.h"
 
 #include <map>
@@ -20,6 +21,58 @@ namespace aw
         out[key] = value;
       }
       return out;
+    }
+
+    bool ParseProjectionDeprecationStatus(const nlohmann::json &deprecation,
+                                          aw::engine::contracts::DeprecationStatus *out,
+                                          std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "projection deprecation.status output is null";
+        }
+        return false;
+      }
+      if (!deprecation.is_object())
+      {
+        if (error)
+        {
+          *error = "deprecation invalid; expected object";
+        }
+        return false;
+      }
+
+      std::string raw;
+      const auto state = aw::engine::contracts::ReadContractStringField(
+          deprecation,
+          "status",
+          &raw);
+      if (state == aw::engine::contracts::ContractStringFieldState::kMissing)
+      {
+        *out = aw::engine::contracts::DeprecationStatus::kActive;
+        return true;
+      }
+      if (state != aw::engine::contracts::ContractStringFieldState::kValid)
+      {
+        aw::engine::contracts::SetContractParseError(
+            error,
+            "deprecation.status",
+            state,
+            "active|deprecated|disabled");
+        return false;
+      }
+      if (!aw::engine::contracts::TryParseDeprecationStatus(raw, out))
+      {
+        aw::engine::contracts::SetContractParseError(
+            error,
+            "deprecation.status",
+            aw::engine::contracts::ContractStringFieldState::kInvalid,
+            "active|deprecated|disabled");
+        return false;
+      }
+      return true;
     }
 
   } // namespace
@@ -97,22 +150,20 @@ namespace aw
       {
         settings_schema_count_total += 1;
       }
-      const auto deprecation =
-          plugin_row.value("deprecation", nlohmann::json::object());
-      if (deprecation.is_object())
+      const auto deprecation = plugin_row.value("deprecation", nlohmann::json::object());
+      aw::engine::contracts::DeprecationStatus status = aw::engine::contracts::DeprecationStatus::kActive;
+      if (!ParseProjectionDeprecationStatus(deprecation, &status, error))
       {
-        const auto status = aw::engine::contracts::ParseDeprecationStatus(
-            deprecation.value("status", std::string("active")),
-            aw::engine::contracts::DeprecationStatus::kActive);
-        deprecation_status_buckets[std::string(aw::engine::contracts::DeprecationStatusToString(status))] += 1;
-        if (status == aw::engine::contracts::DeprecationStatus::kDeprecated)
-        {
-          ++deprecated_count;
-        }
-        else if (status == aw::engine::contracts::DeprecationStatus::kDisabled)
-        {
-          ++disabled_count;
-        }
+        return false;
+      }
+      deprecation_status_buckets[std::string(aw::engine::contracts::DeprecationStatusToString(status))] += 1;
+      if (status == aw::engine::contracts::DeprecationStatus::kDeprecated)
+      {
+        ++deprecated_count;
+      }
+      else if (status == aw::engine::contracts::DeprecationStatus::kDisabled)
+      {
+        ++disabled_count;
       }
       if (plugin_row.contains("commands") && plugin_row.at("commands").is_array())
       {

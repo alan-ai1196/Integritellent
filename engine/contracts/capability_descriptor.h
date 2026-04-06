@@ -60,34 +60,21 @@ namespace aw::engine::contracts
 
   std::string_view AuditLevelToString(AuditLevel value);
   bool TryParseAuditLevel(std::string_view raw, AuditLevel *out);
-  AuditLevel ParseAuditLevel(std::string_view raw,
-                             AuditLevel fallback = AuditLevel::kBasic);
 
   std::string_view ProviderKindToString(ProviderKind value);
   bool TryParseProviderKind(std::string_view raw, ProviderKind *out);
-  ProviderKind ParseProviderKind(std::string_view raw,
-                                 ProviderKind fallback = ProviderKind::kBuiltin);
 
   std::string_view PersistenceModeToString(PersistenceMode value);
   bool TryParsePersistenceMode(std::string_view raw, PersistenceMode *out);
-  PersistenceMode ParsePersistenceMode(std::string_view raw,
-                                       PersistenceMode fallback = PersistenceMode::kNone);
 
   std::string_view QuotaScopeHintToString(QuotaScopeHint value);
   bool TryParseQuotaScopeHint(std::string_view raw, QuotaScopeHint *out);
-  QuotaScopeHint ParseQuotaScopeHint(std::string_view raw,
-                                     QuotaScopeHint fallback = QuotaScopeHint::kApp);
 
   std::string_view GcBehaviorToString(GcBehavior value);
   bool TryParseGcBehavior(std::string_view raw, GcBehavior *out);
-  GcBehavior ParseGcBehavior(std::string_view raw,
-                             GcBehavior fallback = GcBehavior::kNone);
 
   std::string_view DeprecationStatusToString(DeprecationStatus value);
   bool TryParseDeprecationStatus(std::string_view raw, DeprecationStatus *out);
-  DeprecationStatus ParseDeprecationStatus(
-      std::string_view raw,
-      DeprecationStatus fallback = DeprecationStatus::kActive);
 
   std::string CanonicalExecutionModeBucketKey(std::string_view raw);
   std::string CanonicalSideEffectBucketKey(std::string_view raw);

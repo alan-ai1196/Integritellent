@@ -35,7 +35,11 @@ namespace aw::engine::contracts
   bool TryParseDiscoverySubjectKind(std::string_view raw,
                                     DiscoverySubjectKind *out);
   std::string_view DiscoverySummaryTagToString(DiscoverySummaryTag tag);
+  bool TryParseDiscoverySummaryTag(std::string_view raw,
+                                   DiscoverySummaryTag *out);
   std::string_view DiscoveryWarningCodeToString(DiscoveryWarningCode code);
+  bool TryParseDiscoveryWarningCode(std::string_view raw,
+                                    DiscoveryWarningCode *out);
   std::string_view DiscoveryWarningDefaultMessage(DiscoveryWarningCode code);
 
   enum class DiscoveryWarningSeverity

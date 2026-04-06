@@ -53,7 +53,8 @@ $checks = @(
   @{ Flag = "--storage-gc-selfcheck"; Dir = "storage_gc" },
   @{ Flag = "--env-isolation-selfcheck"; Dir = "env_isolation" },
   @{ Flag = "--world-state-selfcheck"; Dir = "world_state" },
-  @{ Flag = "--world-events-selfcheck"; Dir = "world_events" }
+  @{ Flag = "--world-events-selfcheck"; Dir = "world_events" },
+  @{ Flag = "--contract-semantics-selfcheck"; Dir = "contract_semantics" }
 )
 
 $repoRoot = Resolve-RepoRoot

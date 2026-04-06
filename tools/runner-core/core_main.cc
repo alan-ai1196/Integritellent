@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <sstream>
 #include <cstdlib>
 #include <chrono>
 #include <condition_variable>
@@ -15,6 +16,8 @@
 #include "app/live_browser_manager.h"
 #include "runner-common/world_state_selfcheck.h"
 #include "runner-common/world_events_selfcheck.h"
+#include "contracts/capability_descriptor.h"
+#include "contracts/discovery_report.h"
 #include "integrations/plugin_runtime.h"
 #include "integrations/storage_governance.h"
 #include "store/store_seed.h"
@@ -37,6 +40,7 @@ namespace aw::runner::core
     bool env_isolation_selfcheck = false;
     bool world_state_selfcheck = false;
     bool world_events_selfcheck = false;
+    bool contract_semantics_selfcheck = false;
     std::optional<std::filesystem::path> out_dir;
     bool ok = true;
     std::string error;
@@ -85,6 +89,10 @@ namespace aw::runner::core
       {
         out.world_events_selfcheck = true;
       }
+      else if (arg == "--contract-semantics-selfcheck")
+      {
+        out.contract_semantics_selfcheck = true;
+      }
       else if (arg.rfind("--out-dir=", 0) == 0)
       {
         out.out_dir = std::filesystem::path(std::string(arg.substr(10)));
@@ -104,7 +112,8 @@ namespace aw::runner::core
                          static_cast<int>(out.storage_gc_selfcheck) +
                          static_cast<int>(out.env_isolation_selfcheck) +
                          static_cast<int>(out.world_state_selfcheck) +
-                         static_cast<int>(out.world_events_selfcheck);
+                         static_cast<int>(out.world_events_selfcheck) +
+                         static_cast<int>(out.contract_semantics_selfcheck);
     if (selected != 1)
     {
       out.ok = false;
@@ -115,7 +124,7 @@ namespace aw::runner::core
 
   void PrintUsage()
   {
-    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck] [--out-dir=PATH]\n");
+    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck | --contract-semantics-selfcheck] [--out-dir=PATH]\n");
   }
 
   void WriteReport(const std::optional<std::filesystem::path> &out_dir,
@@ -903,6 +912,427 @@ namespace aw::runner::core
     return result.ok;
   }
 
+  bool RunContractSemanticsSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                     std::string *report,
+                                     std::string *error)
+  {
+    auto fail = [&](const std::string &message)
+    {
+      if (error)
+      {
+        *error = message;
+      }
+      std::string fail_report = "contract_semantics_selfcheck=FAIL\n";
+      fail_report += "error=" + message + "\n";
+      if (report)
+      {
+        *report = fail_report;
+      }
+      WriteReport(out_dir, "contract_semantics_selfcheck.txt", fail_report);
+      return false;
+    };
+
+    aw::engine::contracts::CapabilityDescriptor descriptor;
+    nlohmann::json descriptor_base = {
+        {"capability_id", "selfcheck.contract.parse"},
+        {"provider_kind", "plugin"},
+        {"provider_id", "selfcheck.plugin"},
+        {"display_name", "Contract Parse Selfcheck"},
+        {"description", "contract parse selfcheck"},
+        {"category", "selfcheck"},
+        {"version", "1.0"},
+        {"input_schema_ref", "docs/contracts/command-query-event-envelope.md#command-envelope"},
+        {"output_schema_ref", "docs/contracts/command-query-event-envelope.md#command-envelope"},
+        {"required_permissions", nlohmann::json::array({"read_world_state"})},
+        {"audit_level", "basic"},
+        {"policy_tags", nlohmann::json::array()},
+        {"capability_refs", nlohmann::json::array()},
+        {"storage_profile", nlohmann::json::object()},
+        {"side_effect_profile", nlohmann::json::array()},
+        {"execution_modes", nlohmann::json::array({"manual"})},
+        {"env_requirements", nlohmann::json::array()},
+        {"ui_hints", nlohmann::json::object()},
+        {"documentation_ref", "docs/contracts/capability-plane.md"},
+        {"examples_ref", "docs/contracts/capability-plane.md"},
+    };
+
+    std::string parse_error;
+
+    auto expect_descriptor_parse_failure = [&](nlohmann::json payload,
+                                               std::string_view expected_fragment,
+                                               std::string_view label) -> bool
+    {
+      parse_error.clear();
+      if (aw::engine::contracts::ParseCapabilityDescriptor(payload, &descriptor, &parse_error))
+      {
+        return fail(std::string(label) + " should fail");
+      }
+      if (parse_error.find(expected_fragment) == std::string::npos)
+      {
+        return fail(std::string(label) + " unexpected error: " + parse_error);
+      }
+      return true;
+    };
+
+    auto missing_provider_kind = descriptor_base;
+    missing_provider_kind.erase("provider_kind");
+    if (!expect_descriptor_parse_failure(missing_provider_kind, "provider_kind missing", "provider_kind missing"))
+    {
+      return false;
+    }
+
+    auto empty_provider_kind = descriptor_base;
+    empty_provider_kind["provider_kind"] = "";
+    if (!expect_descriptor_parse_failure(empty_provider_kind, "provider_kind empty", "provider_kind empty"))
+    {
+      return false;
+    }
+
+    auto invalid_provider_kind = descriptor_base;
+    invalid_provider_kind["provider_kind"] = "invalid_kind";
+    if (!expect_descriptor_parse_failure(invalid_provider_kind, "provider_kind invalid", "provider_kind invalid"))
+    {
+      return false;
+    }
+
+    auto missing_deprecation_status = descriptor_base;
+    missing_deprecation_status.erase("deprecation_status");
+    parse_error.clear();
+    if (!aw::engine::contracts::ParseCapabilityDescriptor(missing_deprecation_status, &descriptor, &parse_error))
+    {
+      return fail("deprecation_status missing should default at boundary");
+    }
+    if (descriptor.deprecation_status != aw::engine::contracts::DeprecationStatus::kActive)
+    {
+      return fail("deprecation_status missing did not default to active");
+    }
+
+    auto empty_deprecation_status = descriptor_base;
+    empty_deprecation_status["deprecation_status"] = "";
+    if (!expect_descriptor_parse_failure(empty_deprecation_status, "deprecation_status empty", "deprecation_status empty"))
+    {
+      return false;
+    }
+
+    auto invalid_deprecation_status = descriptor_base;
+    invalid_deprecation_status["deprecation_status"] = "deprecated_soon";
+    if (!expect_descriptor_parse_failure(invalid_deprecation_status, "deprecation_status invalid", "deprecation_status invalid"))
+    {
+      return false;
+    }
+
+    aw::engine::contracts::CapabilityStorageProfile storage_profile;
+    parse_error.clear();
+    if (!aw::engine::contracts::ParseCapabilityStorageProfile(nlohmann::json::object(), &storage_profile, &parse_error))
+    {
+      return fail("storage_profile object should parse with defaults");
+    }
+    if (storage_profile.persistence_mode != aw::engine::contracts::PersistenceMode::kNone)
+    {
+      return fail("storage_profile.persistence_mode missing did not default to none");
+    }
+
+    parse_error.clear();
+    if (aw::engine::contracts::ParseCapabilityStorageProfile(
+            nlohmann::json{{"persistence_mode", ""}},
+            &storage_profile,
+            &parse_error) ||
+        parse_error.find("storage_profile.persistence_mode empty") == std::string::npos)
+    {
+      return fail("storage_profile.persistence_mode empty should fail");
+    }
+
+    parse_error.clear();
+    if (aw::engine::contracts::ParseCapabilityStorageProfile(
+            nlohmann::json{{"gc_behavior", "bad_value"}},
+            &storage_profile,
+            &parse_error) ||
+        parse_error.find("storage_profile.gc_behavior invalid") == std::string::npos)
+    {
+      return fail("storage_profile.gc_behavior invalid should fail");
+    }
+
+    aw::engine::contracts::DiscoveryWarning warning;
+    auto expect_warning_parse_failure = [&](const nlohmann::json &payload,
+                                            std::string_view expected_fragment,
+                                            std::string_view label) -> bool
+    {
+      parse_error.clear();
+      if (aw::engine::contracts::ParseDiscoveryWarning(payload, &warning, &parse_error))
+      {
+        return fail(std::string(label) + " should fail");
+      }
+      if (parse_error.find(expected_fragment) == std::string::npos)
+      {
+        return fail(std::string(label) + " unexpected error: " + parse_error);
+      }
+      return true;
+    };
+
+    if (!expect_warning_parse_failure(
+            nlohmann::json{{"severity", "info"}, {"count", 1}},
+            "warning.code missing",
+            "warning.code missing"))
+    {
+      return false;
+    }
+
+    if (!expect_warning_parse_failure(
+            nlohmann::json{{"code", ""}, {"severity", "info"}, {"count", 1}},
+            "warning.code empty",
+            "warning.code empty"))
+    {
+      return false;
+    }
+
+    if (!expect_warning_parse_failure(
+            nlohmann::json{{"code", "plugin.permission.denied"}, {"severity", "info"}, {"count", 1}},
+            "warning.code invalid",
+            "warning.code invalid"))
+    {
+      return false;
+    }
+
+    parse_error.clear();
+    if (!aw::engine::contracts::ParseDiscoveryWarning(
+            nlohmann::json{{"code", "plugin.permission_blocked"}, {"severity", "info"}, {"count", 1}},
+            &warning,
+            &parse_error))
+    {
+      return fail("canonical warning payload should parse");
+    }
+    if (warning.message != "Some plugin surfaces were filtered by policy.")
+    {
+      return fail("warning message was not canonicalized from warning code");
+    }
+
+    if (!expect_warning_parse_failure(
+            nlohmann::json{{"code", "plugin.permission_blocked"}, {"message", "custom"}, {"severity", "info"}, {"count", 1}},
+            "warning.message invalid",
+            "warning.message mismatch"))
+    {
+      return false;
+    }
+
+    if (!expect_warning_parse_failure(
+            nlohmann::json{{"code", "plugin.permission_blocked"}, {"severity", ""}, {"count", 1}},
+            "warning.severity empty",
+            "warning.severity empty"))
+    {
+      return false;
+    }
+
+    if (!expect_warning_parse_failure(
+            nlohmann::json{{"code", "plugin.permission_blocked"},
+                           {"severity", "info"},
+                           {"count", 1},
+                           {"subject_refs", nlohmann::json::array({"plugin.a", 7})}},
+            "warning.subject_refs invalid",
+            "warning.subject_refs invalid"))
+    {
+      return false;
+    }
+
+    aw::engine::contracts::DiscoveryReport discovery_report;
+    auto expect_report_parse_failure = [&](const nlohmann::json &payload,
+                                           std::string_view expected_fragment,
+                                           std::string_view label) -> bool
+    {
+      parse_error.clear();
+      if (aw::engine::contracts::ParseDiscoveryReport(payload, &discovery_report, &parse_error))
+      {
+        return fail(std::string(label) + " should fail");
+      }
+      if (parse_error.find(expected_fragment) == std::string::npos)
+      {
+        return fail(std::string(label) + " unexpected error: " + parse_error);
+      }
+      return true;
+    };
+
+    if (!expect_report_parse_failure(
+            nlohmann::json{{"summary_tags", nlohmann::json::array()}},
+            "discovery report subject_kind missing",
+            "subject_kind missing"))
+    {
+      return false;
+    }
+
+    const nlohmann::json canonical_warning = {
+        {"code", "plugin.permission_blocked"},
+        {"severity", "info"},
+        {"count", 1},
+    };
+
+    parse_error.clear();
+    if (!aw::engine::contracts::ParseDiscoveryReport(
+            nlohmann::json{{"subject_kind", "plugin"},
+                           {"summary_tags", nlohmann::json::array({"policy_filtered", "settings_normalized", "policy_filtered"})},
+                           {"warnings", nlohmann::json::array({canonical_warning})},
+                           {"subject_specific", nlohmann::json::object()}},
+            &discovery_report,
+            &parse_error))
+    {
+      return fail("canonical discovery report should parse");
+    }
+    if (discovery_report.summary_tags.size() != 2)
+    {
+      return fail("discovery summary tags were not canonicalized and deduplicated");
+    }
+
+    if (!expect_report_parse_failure(
+            nlohmann::json{{"subject_kind", "plugin"},
+                           {"summary_tags", nlohmann::json::array({"policy_filtered", "unknown_tag"})}},
+            "summary_tags[1] invalid",
+            "summary tag invalid"))
+    {
+      return false;
+    }
+
+    if (aw::engine::contracts::CanonicalExecutionModeBucketKey("Assisted-Flow") != "assisted_flow")
+    {
+      return fail("CanonicalExecutionModeBucketKey did not normalize expected value");
+    }
+    if (aw::engine::contracts::CanonicalSideEffectBucketKey("") != "unknown")
+    {
+      return fail("CanonicalSideEffectBucketKey did not normalize empty value to unknown");
+    }
+
+    std::error_code ec;
+    auto repo_root = std::filesystem::current_path(ec);
+    bool found_repo_root = false;
+    for (int depth = 0; depth < 8; ++depth)
+    {
+      if (std::filesystem::exists(repo_root / "CMakeLists.txt", ec) &&
+          std::filesystem::exists(repo_root / "engine", ec))
+      {
+        found_repo_root = true;
+        break;
+      }
+      if (!repo_root.has_parent_path())
+      {
+        break;
+      }
+      repo_root = repo_root.parent_path();
+    }
+    if (!found_repo_root)
+    {
+      return fail("failed to locate repository root for contract literal guard scan");
+    }
+
+    const std::vector<std::string> banned_literals = {
+        "\"policy_filtered\"",
+        "\"settings_read_denied\"",
+        "\"settings_normalized\"",
+        "\"capability.policy_filtered\"",
+        "\"plugin.permission_blocked\"",
+        "\"plugin.settings_read_denied\"",
+        "\"plugin.settings_normalized\"",
+    };
+
+    const std::vector<std::filesystem::path> scan_roots = {
+        repo_root / "engine" / "app",
+        repo_root / "engine" / "policy",
+        repo_root / "engine" / "runtime",
+    };
+
+    size_t scanned_files = 0;
+    std::vector<std::string> violations;
+
+    for (const auto &scan_root : scan_roots)
+    {
+      if (!std::filesystem::exists(scan_root, ec))
+      {
+        continue;
+      }
+      for (std::filesystem::recursive_directory_iterator it(scan_root, ec), end;
+           it != end;
+           it.increment(ec))
+      {
+        if (ec)
+        {
+          return fail("contract literal guard scan failed to walk source tree");
+        }
+        if (!it->is_regular_file(ec))
+        {
+          continue;
+        }
+        const auto ext = it->path().extension().string();
+        if (ext != ".cc" && ext != ".h")
+        {
+          continue;
+        }
+
+        ++scanned_files;
+        std::ifstream in(it->path(), std::ios::binary);
+        if (!in.is_open())
+        {
+          return fail("contract literal guard scan failed to read source file: " + it->path().string());
+        }
+        const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+        for (const auto &token : banned_literals)
+        {
+          if (content.find(token) != std::string::npos)
+          {
+            violations.push_back(it->path().string() + " contains banned literal token " + token);
+          }
+        }
+
+        std::istringstream lines(content);
+        std::string line;
+        int line_no = 0;
+        while (std::getline(lines, line))
+        {
+          ++line_no;
+          if (line.find("summary_tags.push_back(") != std::string::npos)
+          {
+            violations.push_back(it->path().string() + ":" + std::to_string(line_no) + " uses summary_tags.push_back outside helper");
+          }
+          if (line.find("DiscoveryWarning{") != std::string::npos)
+          {
+            violations.push_back(it->path().string() + ":" + std::to_string(line_no) + " builds DiscoveryWarning directly");
+          }
+          if (line.find("execution_mode_buckets[") != std::string::npos &&
+              line.find("CanonicalExecutionModeBucketKey(") == std::string::npos)
+          {
+            violations.push_back(it->path().string() + ":" + std::to_string(line_no) + " uses execution_mode bucket without canonical helper");
+          }
+          if (line.find("side_effect_buckets[") != std::string::npos &&
+              line.find("CanonicalSideEffectBucketKey(") == std::string::npos)
+          {
+            violations.push_back(it->path().string() + ":" + std::to_string(line_no) + " uses side_effect bucket without canonical helper");
+          }
+          if (line.find("deprecation_status_buckets[") != std::string::npos &&
+              line.find("DeprecationStatusToString(") == std::string::npos)
+          {
+            violations.push_back(it->path().string() + ":" + std::to_string(line_no) + " uses deprecation status bucket without canonical helper");
+          }
+        }
+      }
+    }
+
+    if (!violations.empty())
+    {
+      return fail("contract literal guard scan found violations: " + violations.front());
+    }
+
+    std::string report_text;
+    report_text += "contract_semantics_selfcheck=PASS\n";
+    report_text += "descriptor_semantics=PASS\n";
+    report_text += "discovery_semantics=PASS\n";
+    report_text += "canonical_bucket_keys=PASS\n";
+    report_text += "literal_guard_scan=PASS\n";
+    report_text += "scanned_files=" + std::to_string(scanned_files) + "\n";
+    report_text += "violations=0\n";
+    if (report)
+    {
+      *report = report_text;
+    }
+    WriteReport(out_dir, "contract_semantics_selfcheck.txt", report_text);
+    return true;
+  }
+
 } // namespace aw::runner::core
 
 int main(int argc, char *argv[])
@@ -968,6 +1398,12 @@ int main(int argc, char *argv[])
     ok = aw::runner::shared::RunWorldEventsSelfcheck(args.out_dir, &report, &error);
     ok_label = "WORLD EVENTS SELFCHECK OK";
     fail_label = "WORLD EVENTS SELFCHECK FAIL";
+  }
+  else if (args.contract_semantics_selfcheck)
+  {
+    ok = aw::runner::core::RunContractSemanticsSelfcheck(args.out_dir, &report, &error);
+    ok_label = "CONTRACT SEMANTICS SELFCHECK OK";
+    fail_label = "CONTRACT SEMANTICS SELFCHECK FAIL";
   }
 
   if (!report.empty())

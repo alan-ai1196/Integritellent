@@ -1,4 +1,5 @@
 #include "contracts/capability_descriptor.h"
+#include "contracts/parse_semantics.h"
 
 #include <string_view>
 
@@ -62,6 +63,71 @@ namespace aw::engine::contracts
       return out;
     }
 
+    template <typename EnumT, typename TryParseFn>
+    bool ParseEnumStringField(const nlohmann::json &input,
+                              std::string_view key,
+                              std::string_view field_label,
+                              bool required,
+                              EnumT default_value,
+                              TryParseFn try_parse,
+                              std::string_view expected,
+                              EnumT *out,
+                              std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = std::string(field_label) + " output is null";
+        }
+        return false;
+      }
+
+      std::string raw;
+      const auto state = ReadContractStringField(input, key, &raw);
+      if (state == ContractStringFieldState::kMissing)
+      {
+        if (required)
+        {
+          SetContractParseError(error, field_label, state, expected);
+          return false;
+        }
+        *out = default_value;
+        return true;
+      }
+      if (state != ContractStringFieldState::kValid)
+      {
+        SetContractParseError(error, field_label, state, expected);
+        return false;
+      }
+
+      if (!try_parse(raw, out))
+      {
+        SetContractParseError(error, field_label, ContractStringFieldState::kInvalid, expected);
+        return false;
+      }
+      return true;
+    }
+
+    bool ParseRequiredStringField(const nlohmann::json &input,
+                                  std::string_view key,
+                                  std::string *out,
+                                  std::string *error)
+    {
+      std::string value;
+      const auto state = ReadContractStringField(input, key, &value);
+      if (state != ContractStringFieldState::kValid)
+      {
+        SetContractParseError(error, key, state, "non-empty string");
+        return false;
+      }
+      if (out)
+      {
+        *out = std::move(value);
+      }
+      return true;
+    }
+
   } // namespace
 
   std::string_view AuditLevelToString(AuditLevel value)
@@ -91,7 +157,7 @@ namespace aw::engine::contracts
       *out = AuditLevel::kNone;
       return true;
     }
-    if (raw == "basic")
+    if (raw == "basic" || raw == "normal")
     {
       *out = AuditLevel::kBasic;
       return true;
@@ -107,17 +173,6 @@ namespace aw::engine::contracts
       return true;
     }
     return false;
-  }
-
-  AuditLevel ParseAuditLevel(std::string_view raw,
-                             AuditLevel fallback)
-  {
-    AuditLevel out = fallback;
-    if (TryParseAuditLevel(raw, &out))
-    {
-      return out;
-    }
-    return fallback;
   }
 
   std::string_view ProviderKindToString(ProviderKind value)
@@ -172,17 +227,6 @@ namespace aw::engine::contracts
     return false;
   }
 
-  ProviderKind ParseProviderKind(std::string_view raw,
-                                 ProviderKind fallback)
-  {
-    ProviderKind out = fallback;
-    if (TryParseProviderKind(raw, &out))
-    {
-      return out;
-    }
-    return fallback;
-  }
-
   std::string_view PersistenceModeToString(PersistenceMode value)
   {
     switch (value)
@@ -226,17 +270,6 @@ namespace aw::engine::contracts
       return true;
     }
     return false;
-  }
-
-  PersistenceMode ParsePersistenceMode(std::string_view raw,
-                                       PersistenceMode fallback)
-  {
-    PersistenceMode out = fallback;
-    if (TryParsePersistenceMode(raw, &out))
-    {
-      return out;
-    }
-    return fallback;
   }
 
   std::string_view QuotaScopeHintToString(QuotaScopeHint value)
@@ -284,17 +317,6 @@ namespace aw::engine::contracts
     return false;
   }
 
-  QuotaScopeHint ParseQuotaScopeHint(std::string_view raw,
-                                     QuotaScopeHint fallback)
-  {
-    QuotaScopeHint out = fallback;
-    if (TryParseQuotaScopeHint(raw, &out))
-    {
-      return out;
-    }
-    return fallback;
-  }
-
   std::string_view GcBehaviorToString(GcBehavior value)
   {
     switch (value)
@@ -340,17 +362,6 @@ namespace aw::engine::contracts
     return false;
   }
 
-  GcBehavior ParseGcBehavior(std::string_view raw,
-                             GcBehavior fallback)
-  {
-    GcBehavior out = fallback;
-    if (TryParseGcBehavior(raw, &out))
-    {
-      return out;
-    }
-    return fallback;
-  }
-
   std::string_view DeprecationStatusToString(DeprecationStatus value)
   {
     switch (value)
@@ -387,17 +398,6 @@ namespace aw::engine::contracts
       return true;
     }
     return false;
-  }
-
-  DeprecationStatus ParseDeprecationStatus(std::string_view raw,
-                                           DeprecationStatus fallback)
-  {
-    DeprecationStatus out = fallback;
-    if (TryParseDeprecationStatus(raw, &out))
-    {
-      return out;
-    }
-    return fallback;
   }
 
   std::string CanonicalExecutionModeBucketKey(std::string_view raw)
@@ -465,13 +465,16 @@ namespace aw::engine::contracts
     {
       return false;
     }
-    const auto persistence_mode_raw = input.value("persistence_mode", std::string("none"));
-    if (!TryParsePersistenceMode(persistence_mode_raw, &out->persistence_mode))
+    if (!ParseEnumStringField(input,
+                              "persistence_mode",
+                              "storage_profile.persistence_mode",
+                              false,
+                              PersistenceMode::kNone,
+                              TryParsePersistenceMode,
+                              "none|ephemeral|session|persistent",
+                              &out->persistence_mode,
+                              error))
     {
-      if (error)
-      {
-        *error = "storage_profile.persistence_mode invalid";
-      }
       return false;
     }
     out->expected_side_effects = ParseStringArray(input, "expected_side_effects", error);
@@ -479,22 +482,28 @@ namespace aw::engine::contracts
     {
       return false;
     }
-    const auto quota_scope_hint_raw = input.value("quota_scope_hint", std::string("app"));
-    if (!TryParseQuotaScopeHint(quota_scope_hint_raw, &out->quota_scope_hint))
+    if (!ParseEnumStringField(input,
+                              "quota_scope_hint",
+                              "storage_profile.quota_scope_hint",
+                              false,
+                              QuotaScopeHint::kApp,
+                              TryParseQuotaScopeHint,
+                              "app|workspace|env|plugin",
+                              &out->quota_scope_hint,
+                              error))
     {
-      if (error)
-      {
-        *error = "storage_profile.quota_scope_hint invalid";
-      }
       return false;
     }
-    const auto gc_behavior_raw = input.value("gc_behavior", std::string("none"));
-    if (!TryParseGcBehavior(gc_behavior_raw, &out->gc_behavior))
+    if (!ParseEnumStringField(input,
+                              "gc_behavior",
+                              "storage_profile.gc_behavior",
+                              false,
+                              GcBehavior::kNone,
+                              TryParseGcBehavior,
+                              "none|eligible|protected|priority",
+                              &out->gc_behavior,
+                              error))
     {
-      if (error)
-      {
-        *error = "storage_profile.gc_behavior invalid";
-      }
       return false;
     }
     return ValidateCapabilityStorageProfile(*out, error);
@@ -549,18 +558,30 @@ namespace aw::engine::contracts
     }
 
     CapabilityDescriptor descriptor;
-    descriptor.capability_id = input.value("capability_id", std::string());
-    const auto provider_kind_raw = input.value("provider_kind", std::string());
-    if (!TryParseProviderKind(provider_kind_raw, &descriptor.provider_kind))
+    if (!ParseRequiredStringField(input, "capability_id", &descriptor.capability_id, error))
     {
-      if (error)
-      {
-        *error = "provider_kind invalid";
-      }
       return false;
     }
-    descriptor.provider_id = input.value("provider_id", std::string());
-    descriptor.display_name = input.value("display_name", std::string());
+    if (!ParseEnumStringField(input,
+                              "provider_kind",
+                              "provider_kind",
+                              true,
+                              ProviderKind::kBuiltin,
+                              TryParseProviderKind,
+                              "builtin|plugin|external|workflow|agent",
+                              &descriptor.provider_kind,
+                              error))
+    {
+      return false;
+    }
+    if (!ParseRequiredStringField(input, "provider_id", &descriptor.provider_id, error))
+    {
+      return false;
+    }
+    if (!ParseRequiredStringField(input, "display_name", &descriptor.display_name, error))
+    {
+      return false;
+    }
     descriptor.description = input.value("description", std::string());
     descriptor.category = input.value("category", std::string());
     descriptor.version = input.value("version", std::string("1.0"));
@@ -571,13 +592,16 @@ namespace aw::engine::contracts
     {
       return false;
     }
-    const auto audit_level_raw = input.value("audit_level", std::string("basic"));
-    if (!TryParseAuditLevel(audit_level_raw, &descriptor.audit_level))
+    if (!ParseEnumStringField(input,
+                              "audit_level",
+                              "audit_level",
+                              false,
+                              AuditLevel::kBasic,
+                              TryParseAuditLevel,
+                              "none|basic|normal|full|required",
+                              &descriptor.audit_level,
+                              error))
     {
-      if (error)
-      {
-        *error = "audit_level invalid";
-      }
       return false;
     }
     descriptor.policy_tags = ParseStringArray(input, "policy_tags", error);
@@ -623,13 +647,16 @@ namespace aw::engine::contracts
     {
       descriptor.source_builtin_metadata_ref = input.at("source_builtin_metadata_ref").get<std::string>();
     }
-    const auto deprecation_status_raw = input.value("deprecation_status", std::string("active"));
-    if (!TryParseDeprecationStatus(deprecation_status_raw, &descriptor.deprecation_status))
+    if (!ParseEnumStringField(input,
+                              "deprecation_status",
+                              "deprecation_status",
+                              false,
+                              DeprecationStatus::kActive,
+                              TryParseDeprecationStatus,
+                              "active|deprecated|disabled",
+                              &descriptor.deprecation_status,
+                              error))
     {
-      if (error)
-      {
-        *error = "deprecation_status invalid";
-      }
       return false;
     }
 
