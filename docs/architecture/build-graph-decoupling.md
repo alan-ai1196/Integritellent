@@ -18,7 +18,7 @@ Integritellent already has a meaningful semantic split in the repository:
 - `engine/policy/*`
 - `engine/runtime/*`
 - `engine/integrations/*`
-- `src/store/*`
+- `engine/store/*`
 
 But the current build graph still treats CEF as a hard prerequisite and still compiles core code together with CEF and Win32 shell code.
 

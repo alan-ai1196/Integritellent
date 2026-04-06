@@ -43,11 +43,12 @@ The repository now has a real default no-CEF lane:
 Recent portability wins on the same lane:
 
 - `vcpkg.json` now depends on `libsodium` instead of `bcrypt`
-- `engine/util/hash.cc` and `src/store/store_api.cc` initialize `libsodium`
+- `engine/util/hash.cc` and `engine/store/store_api.cc` initialize `libsodium`
 - `engine/integrations/storage_governance.cc` now applies storage-GC deletion as permanent delete on every platform
 - `engine/util/build_info.cc` now reads the optional shell CEF version from generated build metadata instead of including `cef_version.h`
 - `engine/util/*` now owns the shell-free utility layer that no longer belongs in `src/util/*`
 - `engine/audit/action_log.*` now owns the append-only audit log implementation that no longer belongs in `src/audit/*`
+- `engine/store/*` now owns the shell-free storage layer that no longer belongs in `src/store/*`
 - `engine/util/archive_zip.*` now replaces direct CEF zip helpers for `engine/integrations/template_share.cc` and `engine/integrations/support_bundle.cc`
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
@@ -119,8 +120,7 @@ The remaining problem is ownership, not compile-time shell leakage.
 
 Yellow ownership problems discovered in the current tree:
 
-- `src/store/*`
-  - still owns core storage logic even though this is part of the shell-free kernel path
+- none at the moment
 
 Green transition area that still needs relocation but is no longer a shell-boundary violation:
 
@@ -188,6 +188,6 @@ It is workflow and target-graph cleanup.
 
 ## Immediate Next Code Moves
 
-1. Move the remaining shell-free `src/store/*` into `engine/*`.
+1. Remove the remaining build-graph references that still treat `src/*` as a fallback include/source root.
 2. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and the shell-on workflows/scripts that still assume Windows-specific packaging.
 3. Continue converting core runner/tooling ownership to `tools/*` instead of letting new entrypoints drift back into `src/*`.

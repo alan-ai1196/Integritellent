@@ -18,7 +18,7 @@ The rule is simple:
 - kernel truth belongs in `engine/*`
 - shell implementations belong in `shells/*`
 - application or tool entrypoints belong in `apps/*` or `tools/*`
-- `src/*` is in shrink-only transition mode
+- `src/*` is retired as an active ownership root
 
 ## 2. Ownership Rules
 
@@ -79,19 +79,17 @@ They may orchestrate, but they must not become new generic dumping grounds for k
 
 ### 2.4 `src/*`
 
-`src/*` is now a transition zone, not a destination.
-
-Allowed in the current transition:
-
-- shell-free services that have not yet been relocated to `engine/*`
-- shell-free storage/audit/util code that is being migrated module-by-module
-- shell-free runner support that will move into `apps/*` or `tools/*`
+`src/*` is no longer a valid ownership destination.
 
 Forbidden from this point forward:
 
 - new CEF shell implementation under `src/*`
 - new Win32 host implementation under `src/*`
-- new business/runtime logic in `src/*` when an `engine/*` module is the right owner
+- new business/runtime logic under `src/*`
+- reintroducing core storage, app support, bridge, audit, util, integration, or runner ownership under `src/*`
+
+The only acceptable future use of `src/*` is a short-lived, explicitly allowlisted glue fragment during an active migration.
+That use must be temporary and must be documented in `state.md` and `docs/remediation/legacy-removal-checklist.md`.
 
 The retired path set already includes:
 
@@ -105,19 +103,14 @@ These must not return.
 
 ## 3. Transitional Reality
 
-The repository still contains transitional ownership under:
-
-- `src/store/*`
-
-This is temporary.
-It does not weaken the ownership contract above.
+There is no active business/runtime ownership left under `src/*`.
+Any reappearance is a regression unless it is a documented, explicit, short-lived glue exception.
 
 The current migration priority is:
 
-1. eliminate shell/platform dependencies from remaining `src/*` files
-2. move shell-free business/runtime/storage code into `engine/*`
-3. keep `tools/*` and `apps/*` as the only valid homes for shell-free runners and tooling
-4. keep `shells/cef-shell/*` as the only CEF implementation root
+1. remove the last build-graph references that still treat `src/*` as a fallback include/source root
+2. keep `tools/*` and `apps/*` as the only valid homes for shell-free runners and tooling
+3. keep `shells/cef-shell/*` as the only CEF implementation root
 
 ## 4. CI Enforcement
 

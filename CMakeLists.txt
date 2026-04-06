@@ -159,8 +159,8 @@ file(GLOB INTEGRI_AUDIT_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/engine/audit/*.h"
 )
 file(GLOB INTEGRI_STORAGE_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/src/store/*.cc"
-  "${AW_ROOT_DIR}/src/store/*.h"
+  "${AW_ROOT_DIR}/engine/store/*.cc"
+  "${AW_ROOT_DIR}/engine/store/*.h"
 )
 file(GLOB INTEGRI_CORE_INTEGRATION_SOURCES CONFIGURE_DEPENDS
   "${AW_ROOT_DIR}/engine/integrations/*.cc"

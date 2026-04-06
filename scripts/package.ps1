@@ -41,7 +41,7 @@ function Get-DefineValue {
 
 function Get-LatestSchemaVersion {
   param([string]$Root)
-  $migrationsDir = Join-Path $Root "src/store/migrations"
+  $migrationsDir = Join-Path $Root "engine/store/migrations"
   if (-not (Test-Path $migrationsDir)) { return 0 }
   $versions = Get-ChildItem -Path $migrationsDir -Filter "*.sql" | ForEach-Object {
     if ($_.BaseName -match "^(\d+)") { [int]$Matches[1] }
