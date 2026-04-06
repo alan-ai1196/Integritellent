@@ -51,6 +51,13 @@ namespace aw::engine::contracts
     kPriority,
   };
 
+  enum class DeprecationStatus
+  {
+    kActive,
+    kDeprecated,
+    kDisabled,
+  };
+
   std::string_view AuditLevelToString(AuditLevel value);
   bool TryParseAuditLevel(std::string_view raw, AuditLevel *out);
   AuditLevel ParseAuditLevel(std::string_view raw,
@@ -75,6 +82,15 @@ namespace aw::engine::contracts
   bool TryParseGcBehavior(std::string_view raw, GcBehavior *out);
   GcBehavior ParseGcBehavior(std::string_view raw,
                              GcBehavior fallback = GcBehavior::kNone);
+
+  std::string_view DeprecationStatusToString(DeprecationStatus value);
+  bool TryParseDeprecationStatus(std::string_view raw, DeprecationStatus *out);
+  DeprecationStatus ParseDeprecationStatus(
+      std::string_view raw,
+      DeprecationStatus fallback = DeprecationStatus::kActive);
+
+  std::string CanonicalExecutionModeBucketKey(std::string_view raw);
+  std::string CanonicalSideEffectBucketKey(std::string_view raw);
 
   struct CapabilityStorageProfile
   {
@@ -109,7 +125,7 @@ namespace aw::engine::contracts
     std::string examples_ref;
     std::optional<std::string> source_manifest_ref;
     std::optional<std::string> source_builtin_metadata_ref;
-    std::string deprecation_status = "active";
+    DeprecationStatus deprecation_status = DeprecationStatus::kActive;
   };
 
   bool ValidateCapabilityStorageProfile(const CapabilityStorageProfile &profile,

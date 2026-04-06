@@ -223,7 +223,7 @@ namespace aw::engine::contracts
         {"required_templates", manifest.dependencies.required_templates},
     };
     out["deprecation"] = nlohmann::json{
-        {"status", manifest.deprecation.status},
+        {"status", std::string(DeprecationStatusToString(manifest.deprecation.status))},
         {"note", manifest.deprecation.note},
     };
     return out;

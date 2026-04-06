@@ -6,17 +6,29 @@ namespace aw::engine::contracts
 {
   namespace
   {
-
-    bool IsOneOf(const std::string &value, std::initializer_list<const char *> allowed)
+    std::string NormalizeBucketKey(std::string_view raw)
     {
-      for (const auto *entry : allowed)
+      if (raw.empty())
       {
-        if (value == entry)
-        {
-          return true;
-        }
+        return "unknown";
       }
-      return false;
+      std::string out;
+      out.reserve(raw.size());
+      for (const auto ch : raw)
+      {
+        if (ch >= 'A' && ch <= 'Z')
+        {
+          out.push_back(static_cast<char>(ch - 'A' + 'a'));
+          continue;
+        }
+        if (ch == ' ' || ch == '-')
+        {
+          out.push_back('_');
+          continue;
+        }
+        out.push_back(static_cast<char>(ch));
+      }
+      return out;
     }
 
     std::vector<std::string> ParseStringArray(const nlohmann::json &input, const char *key,
@@ -339,6 +351,65 @@ namespace aw::engine::contracts
     return fallback;
   }
 
+  std::string_view DeprecationStatusToString(DeprecationStatus value)
+  {
+    switch (value)
+    {
+    case DeprecationStatus::kDeprecated:
+      return "deprecated";
+    case DeprecationStatus::kDisabled:
+      return "disabled";
+    case DeprecationStatus::kActive:
+    default:
+      return "active";
+    }
+  }
+
+  bool TryParseDeprecationStatus(std::string_view raw, DeprecationStatus *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "active")
+    {
+      *out = DeprecationStatus::kActive;
+      return true;
+    }
+    if (raw == "deprecated")
+    {
+      *out = DeprecationStatus::kDeprecated;
+      return true;
+    }
+    if (raw == "disabled")
+    {
+      *out = DeprecationStatus::kDisabled;
+      return true;
+    }
+    return false;
+  }
+
+  DeprecationStatus ParseDeprecationStatus(std::string_view raw,
+                                           DeprecationStatus fallback)
+  {
+    DeprecationStatus out = fallback;
+    if (TryParseDeprecationStatus(raw, &out))
+    {
+      return out;
+    }
+    return fallback;
+  }
+
+  std::string CanonicalExecutionModeBucketKey(std::string_view raw)
+  {
+    return NormalizeBucketKey(raw);
+  }
+
+  std::string CanonicalSideEffectBucketKey(std::string_view raw)
+  {
+    return NormalizeBucketKey(raw);
+  }
+
   bool ValidateCapabilityStorageProfile(const CapabilityStorageProfile &profile,
                                         std::string *error)
   {
@@ -437,7 +508,7 @@ namespace aw::engine::contracts
     {
       if (error)
       {
-        *error = "capability_id, provider_kind, provider_id, and display_name are required";
+        *error = "capability_id, provider_id, and display_name are required";
       }
       return false;
     }
@@ -450,14 +521,6 @@ namespace aw::engine::contracts
       if (error)
       {
         *error = "ui_hints must be an object";
-      }
-      return false;
-    }
-    if (!IsOneOf(descriptor.deprecation_status, {"active", "deprecated", "disabled"}))
-    {
-      if (error)
-      {
-        *error = "deprecation_status invalid";
       }
       return false;
     }
@@ -560,7 +623,15 @@ namespace aw::engine::contracts
     {
       descriptor.source_builtin_metadata_ref = input.at("source_builtin_metadata_ref").get<std::string>();
     }
-    descriptor.deprecation_status = input.value("deprecation_status", std::string("active"));
+    const auto deprecation_status_raw = input.value("deprecation_status", std::string("active"));
+    if (!TryParseDeprecationStatus(deprecation_status_raw, &descriptor.deprecation_status))
+    {
+      if (error)
+      {
+        *error = "deprecation_status invalid";
+      }
+      return false;
+    }
 
     *out = std::move(descriptor);
     return true;
@@ -591,7 +662,7 @@ namespace aw::engine::contracts
         {"examples_ref", descriptor.examples_ref},
         {"source_manifest_ref", descriptor.source_manifest_ref ? nlohmann::json(*descriptor.source_manifest_ref) : nlohmann::json(nullptr)},
         {"source_builtin_metadata_ref", descriptor.source_builtin_metadata_ref ? nlohmann::json(*descriptor.source_builtin_metadata_ref) : nlohmann::json(nullptr)},
-        {"deprecation_status", descriptor.deprecation_status},
+        {"deprecation_status", std::string(DeprecationStatusToString(descriptor.deprecation_status))},
     };
   }
 

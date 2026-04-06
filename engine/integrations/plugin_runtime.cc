@@ -977,7 +977,15 @@ namespace aw::integrations
         }
         return false;
       }
-      out->status = input.value("status", std::string("active"));
+      const auto status_raw = input.value("status", std::string("active"));
+      if (!engine::contracts::TryParseDeprecationStatus(status_raw, &out->status))
+      {
+        if (error)
+        {
+          *error = "deprecation.status invalid";
+        }
+        return false;
+      }
       out->note = input.value("note", std::string());
       return true;
     }

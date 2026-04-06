@@ -61,7 +61,7 @@ namespace aw::engine::contracts
 
   struct PluginDeprecation
   {
-    std::string status = "active";
+    DeprecationStatus status = DeprecationStatus::kActive;
     std::string note;
   };
 

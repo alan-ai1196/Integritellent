@@ -60,16 +60,16 @@ namespace aw
       audit_level_buckets[std::string(aw::engine::contracts::AuditLevelToString(descriptor.audit_level))] += 1;
       for (const auto &mode : descriptor.execution_modes)
       {
-        execution_mode_buckets[mode] += 1;
+        execution_mode_buckets[aw::engine::contracts::CanonicalExecutionModeBucketKey(mode)] += 1;
       }
       for (const auto &effect : descriptor.side_effect_profile)
       {
-        side_effect_buckets[effect] += 1;
+        side_effect_buckets[aw::engine::contracts::CanonicalSideEffectBucketKey(effect)] += 1;
       }
     }
 
     aw::engine::contracts::DiscoveryReport report;
-    report.subject_kind = "capability";
+    report.subject_kind = aw::engine::contracts::DiscoverySubjectKind::kCapability;
     report.total_count = static_cast<int>(registry.size());
     report.returned_count = static_cast<int>(items.size());
     report.visible_count = static_cast<int>(items.size());
@@ -86,13 +86,13 @@ namespace aw
     };
     if (hidden_count > 0)
     {
-      report.summary_tags.push_back("policy_filtered");
-      report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
-          .code = "capability.policy_filtered",
-          .severity = aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
-          .message = "Some capability descriptors were filtered by policy.",
-          .count = static_cast<int>(hidden_count),
-      });
+      aw::engine::contracts::AddDiscoverySummaryTag(
+          &report,
+          aw::engine::contracts::DiscoverySummaryTag::kPolicyFiltered);
+      report.warnings.push_back(aw::engine::contracts::BuildDiscoveryWarning(
+          aw::engine::contracts::DiscoveryWarningCode::kCapabilityPolicyFiltered,
+          aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
+          static_cast<int>(hidden_count)));
     }
     std::string report_err;
     if (!aw::engine::contracts::ValidateDiscoveryReport(report, &report_err))

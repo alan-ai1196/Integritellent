@@ -108,7 +108,7 @@ namespace aw::engine::contracts
       metadata.descriptor.examples_ref = std::move(examples_ref);
       metadata.descriptor.source_builtin_metadata_ref =
           "engine/contracts/capability/builtin_capability_metadata.cc#" + metadata.descriptor.capability_id;
-      metadata.descriptor.deprecation_status = "active";
+      metadata.descriptor.deprecation_status = DeprecationStatus::kActive;
       return metadata;
     }
 

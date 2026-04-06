@@ -10,6 +10,34 @@
 namespace aw::engine::contracts
 {
 
+  enum class DiscoverySubjectKind
+  {
+    kCapability,
+    kPlugin,
+  };
+
+  enum class DiscoverySummaryTag
+  {
+    kPolicyFiltered,
+    kSettingsReadDenied,
+    kSettingsNormalized,
+  };
+
+  enum class DiscoveryWarningCode
+  {
+    kCapabilityPolicyFiltered,
+    kPluginPermissionBlocked,
+    kPluginSettingsReadDenied,
+    kPluginSettingsNormalized,
+  };
+
+  std::string_view DiscoverySubjectKindToString(DiscoverySubjectKind kind);
+  bool TryParseDiscoverySubjectKind(std::string_view raw,
+                                    DiscoverySubjectKind *out);
+  std::string_view DiscoverySummaryTagToString(DiscoverySummaryTag tag);
+  std::string_view DiscoveryWarningCodeToString(DiscoveryWarningCode code);
+  std::string_view DiscoveryWarningDefaultMessage(DiscoveryWarningCode code);
+
   enum class DiscoveryWarningSeverity
   {
     kInfo,
@@ -33,7 +61,7 @@ namespace aw::engine::contracts
 
   struct DiscoveryReport
   {
-    std::string subject_kind;
+    DiscoverySubjectKind subject_kind = DiscoverySubjectKind::kCapability;
     int total_count = 0;
     int returned_count = 0;
     int visible_count = 0;
@@ -50,6 +78,14 @@ namespace aw::engine::contracts
     std::vector<std::string> summary_tags;
     nlohmann::json subject_specific = nlohmann::json::object();
   };
+
+  void AddDiscoverySummaryTag(DiscoveryReport *report,
+                              DiscoverySummaryTag tag);
+  DiscoveryWarning BuildDiscoveryWarning(DiscoveryWarningCode code,
+                                         DiscoveryWarningSeverity severity,
+                                         int count,
+                                         std::vector<std::string> subject_refs = {},
+                                         std::optional<std::string> hint = std::nullopt);
 
   bool ValidateDiscoveryWarning(const DiscoveryWarning &warning, std::string *error);
   bool ValidateDiscoveryReport(const DiscoveryReport &report, std::string *error);

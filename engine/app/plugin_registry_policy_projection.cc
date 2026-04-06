@@ -5,8 +5,25 @@
 #include "contracts/discovery_report.h"
 #include "integrations/plugin_runtime.h"
 
+#include <map>
+
 namespace aw
 {
+  namespace
+  {
+
+    nlohmann::json BucketsToJson(const std::map<std::string, int> &buckets)
+    {
+      nlohmann::json out = nlohmann::json::object();
+      for (const auto &[key, value] : buckets)
+      {
+        out[key] = value;
+      }
+      return out;
+    }
+
+  } // namespace
+
   bool ApplyPluginRegistryPolicyProjection(nlohmann::json *result_payload,
                                            const nlohmann::json &params,
                                            const CapabilityHandlerDeps &deps,
@@ -47,6 +64,7 @@ namespace aw
     size_t context_action_count_total = 0;
     size_t deprecated_count = 0;
     size_t disabled_count = 0;
+    std::map<std::string, int> deprecation_status_buckets;
 
     for (auto &plugin_row : (*result_payload)["items"])
     {
@@ -83,12 +101,15 @@ namespace aw
           plugin_row.value("deprecation", nlohmann::json::object());
       if (deprecation.is_object())
       {
-        const auto status = deprecation.value("status", std::string("active"));
-        if (status == "deprecated")
+        const auto status = aw::engine::contracts::ParseDeprecationStatus(
+            deprecation.value("status", std::string("active")),
+            aw::engine::contracts::DeprecationStatus::kActive);
+        deprecation_status_buckets[std::string(aw::engine::contracts::DeprecationStatusToString(status))] += 1;
+        if (status == aw::engine::contracts::DeprecationStatus::kDeprecated)
         {
           ++deprecated_count;
         }
-        else if (status == "disabled")
+        else if (status == aw::engine::contracts::DeprecationStatus::kDisabled)
         {
           ++disabled_count;
         }
@@ -234,7 +255,7 @@ namespace aw
     }
 
     aw::engine::contracts::DiscoveryReport report;
-    report.subject_kind = "plugin";
+    report.subject_kind = aw::engine::contracts::DiscoverySubjectKind::kPlugin;
     report.total_count = static_cast<int>(result_payload->at("items").size());
     report.returned_count = static_cast<int>(result_payload->at("items").size());
     report.visible_count = static_cast<int>(result_payload->at("items").size());
@@ -252,27 +273,28 @@ namespace aw
         {"dependency_missing_count", 0},
         {"shell_incompatible_count", 0},
         {"kernel_incompatible_count", 0},
+        {"deprecation_status_buckets", BucketsToJson(deprecation_status_buckets)},
     };
     if (permission_blocked_count > 0)
     {
-      report.summary_tags.push_back("policy_filtered");
-      report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
-          .code = "plugin.permission_blocked",
-          .severity = aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
-          .message = "Some plugin surfaces were filtered by policy.",
-          .count = static_cast<int>(permission_blocked_count),
-      });
+      aw::engine::contracts::AddDiscoverySummaryTag(
+          &report,
+          aw::engine::contracts::DiscoverySummaryTag::kPolicyFiltered);
+      report.warnings.push_back(aw::engine::contracts::BuildDiscoveryWarning(
+          aw::engine::contracts::DiscoveryWarningCode::kPluginPermissionBlocked,
+          aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
+          static_cast<int>(permission_blocked_count)));
     }
     if (!settings_denied_plugin_ids.empty())
     {
-      report.summary_tags.push_back("settings_read_denied");
-      report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
-          .code = "plugin.settings_read_denied",
-          .severity = aw::engine::contracts::DiscoveryWarningSeverity::kWarning,
-          .message = "Some plugin settings schemas were hidden because settings read was denied.",
-          .count = static_cast<int>(settings_denied_plugin_ids.size()),
-          .subject_refs = settings_denied_plugin_ids,
-      });
+      aw::engine::contracts::AddDiscoverySummaryTag(
+          &report,
+          aw::engine::contracts::DiscoverySummaryTag::kSettingsReadDenied);
+      report.warnings.push_back(aw::engine::contracts::BuildDiscoveryWarning(
+          aw::engine::contracts::DiscoveryWarningCode::kPluginSettingsReadDenied,
+          aw::engine::contracts::DiscoveryWarningSeverity::kWarning,
+          static_cast<int>(settings_denied_plugin_ids.size()),
+          settings_denied_plugin_ids));
     }
     if (normalized_plugin_ids.is_array() && !normalized_plugin_ids.empty())
     {
@@ -284,14 +306,14 @@ namespace aw
           normalized_refs.push_back(entry.get<std::string>());
         }
       }
-      report.summary_tags.push_back("settings_normalized");
-      report.warnings.push_back(aw::engine::contracts::DiscoveryWarning{
-          .code = "plugin.settings_normalized",
-          .severity = aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
-          .message = "Some plugin settings were normalized to manifest defaults.",
-          .count = static_cast<int>(normalized_refs.size()),
-          .subject_refs = normalized_refs,
-      });
+      aw::engine::contracts::AddDiscoverySummaryTag(
+          &report,
+          aw::engine::contracts::DiscoverySummaryTag::kSettingsNormalized);
+      report.warnings.push_back(aw::engine::contracts::BuildDiscoveryWarning(
+          aw::engine::contracts::DiscoveryWarningCode::kPluginSettingsNormalized,
+          aw::engine::contracts::DiscoveryWarningSeverity::kInfo,
+          static_cast<int>(normalized_refs.size()),
+          normalized_refs));
     }
     std::string report_err;
     if (!aw::engine::contracts::ValidateDiscoveryReport(report, &report_err))

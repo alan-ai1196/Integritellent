@@ -7,6 +7,84 @@
 namespace aw::engine::contracts
 {
 
+  std::string_view DiscoverySubjectKindToString(DiscoverySubjectKind kind)
+  {
+    switch (kind)
+    {
+    case DiscoverySubjectKind::kPlugin:
+      return "plugin";
+    case DiscoverySubjectKind::kCapability:
+    default:
+      return "capability";
+    }
+  }
+
+  bool TryParseDiscoverySubjectKind(std::string_view raw,
+                                    DiscoverySubjectKind *out)
+  {
+    if (!out)
+    {
+      return false;
+    }
+    if (raw == "capability")
+    {
+      *out = DiscoverySubjectKind::kCapability;
+      return true;
+    }
+    if (raw == "plugin")
+    {
+      *out = DiscoverySubjectKind::kPlugin;
+      return true;
+    }
+    return false;
+  }
+
+  std::string_view DiscoverySummaryTagToString(DiscoverySummaryTag tag)
+  {
+    switch (tag)
+    {
+    case DiscoverySummaryTag::kSettingsReadDenied:
+      return "settings_read_denied";
+    case DiscoverySummaryTag::kSettingsNormalized:
+      return "settings_normalized";
+    case DiscoverySummaryTag::kPolicyFiltered:
+    default:
+      return "policy_filtered";
+    }
+  }
+
+  std::string_view DiscoveryWarningCodeToString(DiscoveryWarningCode code)
+  {
+    switch (code)
+    {
+    case DiscoveryWarningCode::kPluginPermissionBlocked:
+      return "plugin.permission_blocked";
+    case DiscoveryWarningCode::kPluginSettingsReadDenied:
+      return "plugin.settings_read_denied";
+    case DiscoveryWarningCode::kPluginSettingsNormalized:
+      return "plugin.settings_normalized";
+    case DiscoveryWarningCode::kCapabilityPolicyFiltered:
+    default:
+      return "capability.policy_filtered";
+    }
+  }
+
+  std::string_view DiscoveryWarningDefaultMessage(DiscoveryWarningCode code)
+  {
+    switch (code)
+    {
+    case DiscoveryWarningCode::kPluginPermissionBlocked:
+      return "Some plugin surfaces were filtered by policy.";
+    case DiscoveryWarningCode::kPluginSettingsReadDenied:
+      return "Some plugin settings schemas were hidden because settings read was denied.";
+    case DiscoveryWarningCode::kPluginSettingsNormalized:
+      return "Some plugin settings were normalized to manifest defaults.";
+    case DiscoveryWarningCode::kCapabilityPolicyFiltered:
+    default:
+      return "Some capability descriptors were filtered by policy.";
+    }
+  }
+
   std::string_view DiscoveryWarningSeverityToString(DiscoveryWarningSeverity severity)
   {
     switch (severity)
@@ -44,6 +122,36 @@ namespace aw::engine::contracts
       return true;
     }
     return false;
+  }
+
+  void AddDiscoverySummaryTag(DiscoveryReport *report,
+                              DiscoverySummaryTag tag)
+  {
+    if (!report)
+    {
+      return;
+    }
+    const auto value = std::string(DiscoverySummaryTagToString(tag));
+    if (std::find(report->summary_tags.begin(), report->summary_tags.end(), value) == report->summary_tags.end())
+    {
+      report->summary_tags.push_back(value);
+    }
+  }
+
+  DiscoveryWarning BuildDiscoveryWarning(DiscoveryWarningCode code,
+                                         DiscoveryWarningSeverity severity,
+                                         int count,
+                                         std::vector<std::string> subject_refs,
+                                         std::optional<std::string> hint)
+  {
+    DiscoveryWarning warning;
+    warning.code = std::string(DiscoveryWarningCodeToString(code));
+    warning.severity = severity;
+    warning.message = std::string(DiscoveryWarningDefaultMessage(code));
+    warning.count = count;
+    warning.subject_refs = std::move(subject_refs);
+    warning.hint = std::move(hint);
+    return warning;
   }
 
   bool ValidateDiscoveryWarning(const DiscoveryWarning &warning, std::string *error)
@@ -124,14 +232,6 @@ namespace aw::engine::contracts
 
   bool ValidateDiscoveryReport(const DiscoveryReport &report, std::string *error)
   {
-    if (report.subject_kind.empty())
-    {
-      if (error)
-      {
-        *error = "discovery report subject_kind is required";
-      }
-      return false;
-    }
     const auto counts = std::vector<int>{
         report.total_count,
         report.returned_count,
@@ -202,7 +302,15 @@ namespace aw::engine::contracts
       return false;
     }
     DiscoveryReport report;
-    report.subject_kind = input.value("subject_kind", std::string());
+    const auto subject_kind_raw = input.value("subject_kind", std::string());
+    if (!TryParseDiscoverySubjectKind(subject_kind_raw, &report.subject_kind))
+    {
+      if (error)
+      {
+        *error = "discovery report subject_kind invalid";
+      }
+      return false;
+    }
     report.total_count = input.value("total_count", 0);
     report.returned_count = input.value("returned_count", 0);
     report.visible_count = input.value("visible_count", 0);
@@ -269,7 +377,7 @@ namespace aw::engine::contracts
       warnings.push_back(DiscoveryWarningToJson(warning));
     }
     return nlohmann::json{
-        {"subject_kind", report.subject_kind},
+        {"subject_kind", std::string(DiscoverySubjectKindToString(report.subject_kind))},
         {"total_count", report.total_count},
         {"returned_count", report.returned_count},
         {"visible_count", report.visible_count},
