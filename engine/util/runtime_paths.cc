@@ -1,6 +1,7 @@
 #include "util/runtime_paths.h"
 
 #if defined(_WIN32)
+#include <windows.h>
 #include <process.h>
 #include <stdlib.h>
 #elif defined(__APPLE__)
@@ -32,12 +33,26 @@ namespace aw::util
     std::filesystem::path GetExePathPath()
     {
 #if defined(_WIN32)
-      wchar_t *buffer = nullptr;
-      if (_get_wpgmptr(&buffer) != 0 || buffer == nullptr || *buffer == L'\0')
+      std::wstring buffer(static_cast<size_t>(MAX_PATH), L'\0');
+      while (true)
       {
-        throw std::runtime_error("_get_wpgmptr failed");
+        const DWORD copied =
+            ::GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (copied == 0)
+        {
+          throw std::runtime_error("GetModuleFileNameW failed");
+        }
+        if (copied < buffer.size() - 1)
+        {
+          buffer.resize(static_cast<size_t>(copied));
+          return std::filesystem::path(buffer);
+        }
+        if (buffer.size() >= 32768)
+        {
+          throw std::runtime_error("GetModuleFileNameW path too long");
+        }
+        buffer.resize(buffer.size() * 2);
       }
-      return std::filesystem::path(buffer);
 #elif defined(__APPLE__)
       uint32_t size = 0;
       _NSGetExecutablePath(nullptr, &size);

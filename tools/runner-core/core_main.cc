@@ -321,57 +321,68 @@ namespace aw::runner::core
       return false;
     };
 
-    std::vector<aw::integrations::PluginManifest> manifests;
-    std::string err;
-    if (!aw::integrations::LoadPluginManifests(&manifests, &err))
+    try
     {
-      return fail(err.empty() ? "LoadPluginManifests failed" : err);
-    }
-    if (manifests.empty())
-    {
-      return fail("no plugin manifests loaded");
-    }
+      std::vector<aw::integrations::PluginManifest> manifests;
+      std::string err;
+      if (!aw::integrations::LoadPluginManifests(&manifests, &err))
+      {
+        return fail(err.empty() ? "LoadPluginManifests failed" : err);
+      }
+      if (manifests.empty())
+      {
+        return fail("no plugin manifests loaded");
+      }
 
-    aw::engine::runtime::CommandRegistry command_registry;
-    aw::engine::runtime::ContextActionRegistry context_registry;
-    aw::engine::runtime::SettingsRegistry settings_registry;
-    if (!aw::integrations::LoadCommandRegistry(&command_registry, &err) ||
-        !aw::integrations::LoadContextActionRegistry(&context_registry, &err) ||
-        !aw::integrations::LoadSettingsRegistry(&settings_registry, &err))
-    {
-      return fail(err.empty() ? "plugin registry build failed" : err);
-    }
+      aw::engine::runtime::CommandRegistry command_registry;
+      aw::engine::runtime::ContextActionRegistry context_registry;
+      aw::engine::runtime::SettingsRegistry settings_registry;
+      if (!aw::integrations::LoadCommandRegistry(&command_registry, &err) ||
+          !aw::integrations::LoadContextActionRegistry(&context_registry, &err) ||
+          !aw::integrations::LoadSettingsRegistry(&settings_registry, &err))
+      {
+        return fail(err.empty() ? "plugin registry build failed" : err);
+      }
 
-    const auto sample_it = std::find_if(
-        manifests.begin(),
-        manifests.end(),
-        [](const aw::integrations::PluginManifest &manifest)
-        { return manifest.plugin_id == "com.integritellent.sample"; });
-    if (sample_it == manifests.end())
-    {
-      return fail("sample plugin manifest missing");
-    }
-    if (sample_it->capabilities.empty() ||
-        !sample_it->capabilities.front().source_manifest_ref ||
-        sample_it->capabilities.front().source_manifest_ref->empty())
-    {
-      return fail("sample plugin capability source_manifest_ref missing");
-    }
+      const auto sample_it = std::find_if(
+          manifests.begin(),
+          manifests.end(),
+          [](const aw::integrations::PluginManifest &manifest)
+          { return manifest.plugin_id == "com.integritellent.sample"; });
+      if (sample_it == manifests.end())
+      {
+        return fail("sample plugin manifest missing");
+      }
+      if (sample_it->capabilities.empty() ||
+          !sample_it->capabilities.front().source_manifest_ref ||
+          sample_it->capabilities.front().source_manifest_ref->empty())
+      {
+        return fail("sample plugin capability source_manifest_ref missing");
+      }
 
-    std::string report_text;
-    report_text += "plugin_selfcheck=PASS\n";
-    report_text += "plugin_count=" + std::to_string(manifests.size()) + "\n";
-    report_text += "sample_manifest_path=" + sample_it->manifest_path.string() + "\n";
-    report_text += "sample_capability_count=" + std::to_string(sample_it->capabilities.size()) + "\n";
-    report_text += "command_registry_size=" + std::to_string(command_registry.List().size()) + "\n";
-    report_text += "context_action_registry_size=" + std::to_string(context_registry.List().size()) + "\n";
-    report_text += "settings_registry_size=" + std::to_string(settings_registry.Find(sample_it->plugin_id).has_value() ? 1 : 0) + "\n";
-    if (report)
-    {
-      *report = report_text;
+      std::string report_text;
+      report_text += "plugin_selfcheck=PASS\n";
+      report_text += "plugin_count=" + std::to_string(manifests.size()) + "\n";
+      report_text += "sample_manifest_path=" + sample_it->manifest_path.string() + "\n";
+      report_text += "sample_capability_count=" + std::to_string(sample_it->capabilities.size()) + "\n";
+      report_text += "command_registry_size=" + std::to_string(command_registry.List().size()) + "\n";
+      report_text += "context_action_registry_size=" + std::to_string(context_registry.List().size()) + "\n";
+      report_text += "settings_registry_size=" + std::to_string(settings_registry.Find(sample_it->plugin_id).has_value() ? 1 : 0) + "\n";
+      if (report)
+      {
+        *report = report_text;
+      }
+      WriteReport(out_dir, "plugin_selfcheck.txt", report_text);
+      return true;
     }
-    WriteReport(out_dir, "plugin_selfcheck.txt", report_text);
-    return true;
+    catch (const std::exception &e)
+    {
+      return fail(std::string("plugin selfcheck exception: ") + e.what());
+    }
+    catch (...)
+    {
+      return fail("plugin selfcheck unknown exception");
+    }
   }
 
   bool RunCapabilityRegistrySelfcheck(const std::optional<std::filesystem::path> &out_dir,

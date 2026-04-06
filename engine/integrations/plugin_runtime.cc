@@ -1,6 +1,7 @@
 #include "integrations/plugin_runtime.h"
 
 #include <algorithm>
+#include <deque>
 #include <fstream>
 #include <unordered_set>
 
@@ -1119,6 +1120,64 @@ namespace aw::integrations
       return unique;
     }
 
+    void CollectManifestCandidates(const std::filesystem::path &root,
+                                   std::vector<std::filesystem::path> *out)
+    {
+      if (!out)
+      {
+        return;
+      }
+
+      std::error_code ec;
+      if (!std::filesystem::is_directory(root, ec) || ec)
+      {
+        return;
+      }
+
+      std::deque<std::filesystem::path> pending;
+      pending.push_back(root);
+      while (!pending.empty())
+      {
+        const auto dir = pending.front();
+        pending.pop_front();
+
+        std::error_code iter_ec;
+        std::filesystem::directory_iterator it(
+            dir,
+            std::filesystem::directory_options::skip_permission_denied,
+            iter_ec);
+        const std::filesystem::directory_iterator end;
+        if (iter_ec)
+        {
+          continue;
+        }
+
+        while (it != end)
+        {
+          const auto &entry = *it;
+          std::error_code type_ec;
+          const bool is_dir = entry.is_directory(type_ec);
+          if (!type_ec && is_dir)
+          {
+            pending.push_back(entry.path());
+          }
+
+          type_ec.clear();
+          const bool is_file = entry.is_regular_file(type_ec);
+          if (!type_ec && is_file && entry.path().filename() == "manifest.json")
+          {
+            out->push_back(entry.path());
+          }
+
+          it.increment(iter_ec);
+          if (iter_ec)
+          {
+            iter_ec.clear();
+          }
+        }
+      }
+    }
+
   } // namespace
 
   bool LoadPluginManifestFile(const std::filesystem::path &manifest_path,
@@ -1302,42 +1361,30 @@ namespace aw::integrations
 
     std::vector<std::string> warnings;
     std::unordered_set<std::string> seen_ids;
+    std::vector<std::filesystem::path> manifest_paths;
     for (const auto &root : BuildPluginSearchRoots())
     {
-      std::error_code root_ec;
-      if (!std::filesystem::exists(root, root_ec) || root_ec)
+      CollectManifestCandidates(root, &manifest_paths);
+    }
+
+    std::sort(manifest_paths.begin(), manifest_paths.end());
+    manifest_paths.erase(std::unique(manifest_paths.begin(), manifest_paths.end()),
+                         manifest_paths.end());
+
+    for (const auto &manifest_path : manifest_paths)
+    {
+      PluginManifest manifest;
+      std::string parse_err;
+      if (LoadPluginManifestFile(manifest_path, &manifest, &parse_err))
       {
-        continue;
+        if (seen_ids.insert(manifest.plugin_id).second)
+        {
+          out->push_back(std::move(manifest));
+        }
       }
-      std::error_code walk_ec;
-      for (const auto &entry :
-           std::filesystem::recursive_directory_iterator(root, walk_ec))
+      else if (!parse_err.empty())
       {
-        if (walk_ec)
-        {
-          break;
-        }
-        if (!entry.is_regular_file())
-        {
-          continue;
-        }
-        if (entry.path().filename() != "manifest.json")
-        {
-          continue;
-        }
-        PluginManifest manifest;
-        std::string parse_err;
-        if (LoadPluginManifestFile(entry.path(), &manifest, &parse_err))
-        {
-          if (seen_ids.insert(manifest.plugin_id).second)
-          {
-            out->push_back(std::move(manifest));
-          }
-        }
-        else if (!parse_err.empty())
-        {
-          warnings.push_back(entry.path().string() + ": " + parse_err);
-        }
+        warnings.push_back(manifest_path.string() + ": " + parse_err);
       }
     }
 

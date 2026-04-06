@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.26)
+cmake_minimum_required(VERSION 3.29)
 
 project(Integritellent LANGUAGES C CXX)
 
@@ -336,21 +336,8 @@ if (AW_BUILD_HEADLESS_SHELL)
     $<$<CXX_COMPILER_ID:MSVC>:/W4 /permissive->
   )
   target_link_libraries(IntegritellentRunnerCore PRIVATE
-    integri_contracts
-    integri_policy
-    integri_runtime
-    integri_util
-    integri_audit
-    integri_storage
-    integri_core_integrations
-    integri_live_shell
     integri_app_support
     integri_headless_shell
-    spdlog::spdlog
-    fmt::fmt
-    nlohmann_json::nlohmann_json
-    unofficial::sqlite3::sqlite3
-    ${AW_SODIUM_TARGET}
   )
 endif()
 
@@ -568,11 +555,6 @@ target_link_libraries(Integritellent PRIVATE
   libcef_dll_wrapper
   libcef_lib
   ${CEF_STANDARD_LIBS}
-  spdlog::spdlog
-  fmt::fmt
-  nlohmann_json::nlohmann_json
-  unofficial::sqlite3::sqlite3
-  ${AW_SODIUM_TARGET}
   Comdlg32
   Shell32
 )
@@ -584,11 +566,6 @@ target_link_libraries(IntegritellentRunner PRIVATE
   ${CEF_STANDARD_LIBS}
   ws2_32
   Version
-  spdlog::spdlog
-  fmt::fmt
-  nlohmann_json::nlohmann_json
-  unofficial::sqlite3::sqlite3
-  ${AW_SODIUM_TARGET}
 )
 
 # =========================
