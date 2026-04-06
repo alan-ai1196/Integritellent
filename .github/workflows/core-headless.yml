@@ -135,37 +135,9 @@ jobs:
         run: |
           ./scripts/check_no_legacy_api.ps1 -EnforceCrossPlatformDeleteSemantics
 
-      - name: Run headless shell selfcheck
+      - name: Run core selfcheck suite
         shell: pwsh
-        run: ${{ matrix.runner_bin }} --headless-shell-selfcheck --out-dir=out/core-selfchecks/headless
-
-      - name: Run plugin selfcheck
-        shell: pwsh
-        run: ${{ matrix.runner_bin }} --plugin-selfcheck --out-dir=out/core-selfchecks/plugin
-
-      - name: Run capability registry selfcheck
-        shell: pwsh
-        run: ${{ matrix.runner_bin }} --capability-registry-selfcheck --out-dir=out/core-selfchecks/capability
-
-      - name: Run policy decision selfcheck
-        shell: pwsh
-        run: ${{ matrix.runner_bin }} --policy-decision-selfcheck --out-dir=out/core-selfchecks/policy
-
-      - name: Run storage GC selfcheck
-        shell: pwsh
-        run: ${{ matrix.runner_bin }} --storage-gc-selfcheck --out-dir=out/core-selfchecks/storage_gc
-
-      - name: Run env isolation selfcheck
-        shell: pwsh
-        run: ${{ matrix.runner_bin }} --env-isolation-selfcheck --out-dir=out/core-selfchecks/env_isolation
-
-      - name: Run world state selfcheck
-        shell: pwsh
-        run: ${{ matrix.runner_bin }} --world-state-selfcheck --out-dir=out/core-selfchecks/world_state
-
-      - name: Run world events selfcheck
-        shell: pwsh
-        run: ${{ matrix.runner_bin }} --world-events-selfcheck --out-dir=out/core-selfchecks/world_events
+        run: ./scripts/run_core_selfchecks.ps1 -RunnerBin "${{ matrix.runner_bin }}" -OutRoot out/core-selfchecks
 
       - name: Upload engine CEF leak inventory
         if: always()

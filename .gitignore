@@ -27,7 +27,8 @@ apps/demo-site/dist/
 # OS / IDE
 .DS_Store
 Thumbs.db
-.vscode/
+.vscode/*
+!.vscode/tasks.json
 .vs/
 
 # local execution state (never commit)
