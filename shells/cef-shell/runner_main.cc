@@ -74,6 +74,7 @@
 #include "spdlog/spdlog.h"
 #include "sqlite3.h"
 #include "runner-common/runner_support.h"
+#include "runner-common/world_state_selfcheck.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
 #include "store/store_seed.h"
@@ -4545,7 +4546,7 @@ namespace aw::runner
         fail("sample plugin capabilities missing");
       }
       const auto &sample_capability = sample->capabilities.front();
-      if (sample_capability.provider_kind != "plugin" ||
+      if (sample_capability.provider_kind != aw::engine::contracts::ProviderKind::kPlugin ||
           sample_capability.provider_id != sample->plugin_id)
       {
         fail("sample capability provider normalization mismatch");
@@ -4554,7 +4555,7 @@ namespace aw::runner
       {
         fail("sample capability display_name missing");
       }
-      if (sample_capability.audit_level.empty())
+      if (sample_capability.audit_level == aw::engine::contracts::AuditLevel::kNone)
       {
         fail("sample capability audit_level missing");
       }
@@ -4571,26 +4572,35 @@ namespace aw::runner
       lines.push_back("sample_context_actions=" + std::to_string(sample->context_actions.size()));
       lines.push_back("sample_toolbar_actions=" + std::to_string(toolbar_actions));
       lines.push_back("sample_capabilities=" + std::to_string(sample->capabilities.size()));
-      lines.push_back("sample_capability_provider_kind=" + sample_capability.provider_kind);
-      lines.push_back("sample_capability_audit_level=" + sample_capability.audit_level);
-      lines.push_back("sample_capability_storage_persistence=" + sample_capability.storage_profile.persistence_mode);
+      lines.push_back("sample_capability_provider_kind=" +
+              std::string(aw::engine::contracts::ProviderKindToString(sample_capability.provider_kind)));
+      lines.push_back("sample_capability_audit_level=" +
+              std::string(aw::engine::contracts::AuditLevelToString(sample_capability.audit_level)));
+      lines.push_back("sample_capability_storage_persistence=" +
+              std::string(aw::engine::contracts::PersistenceModeToString(sample_capability.storage_profile.persistence_mode)));
 
       const auto &sample_command = sample->commands.front();
-      if (sample_command.plugin_id != sample->plugin_id ||
-          sample_command.command_kind.empty() ||
-          sample_command.target_ref.empty())
+        const bool sample_command_uses_open_pane =
+          sample_command.command_kind == aw::engine::contracts::CommandKind::kOpenPane &&
+          sample_command.action == "open_plugin_pane" &&
+          !sample_command.target_url.empty();
+        const bool sample_command_uses_capability =
+          sample_command.command_kind == aw::engine::contracts::CommandKind::kInvokeCapability &&
+          !sample_command.target_ref.empty();
+        if (sample_command.plugin_id != sample->plugin_id ||
+          (!sample_command_uses_open_pane && !sample_command_uses_capability))
       {
         fail("sample command normalization mismatch");
       }
       const auto &sample_action = sample->context_actions.front();
       if (sample_action.plugin_id != sample->plugin_id ||
-          sample_action.audit_level.empty())
+          sample_action.audit_level == aw::engine::contracts::AuditLevel::kNone)
       {
         fail("sample context action normalization mismatch");
       }
       if (sample->settings.plugin_id != sample->plugin_id ||
           sample->settings.settings_id.empty() ||
-          sample->settings.audit_level_write.empty())
+          sample->settings.audit_level_write == aw::engine::contracts::AuditLevel::kNone)
       {
         fail("sample settings normalization mismatch");
       }
@@ -4609,9 +4619,11 @@ namespace aw::runner
       {
         fail("sample settings registry lookup mismatch");
       }
-      lines.push_back("sample_command_kind=" + sample_command.command_kind);
+      lines.push_back("sample_command_kind=" +
+              std::string(aw::engine::contracts::CommandKindToString(sample_command.command_kind)));
       lines.push_back("sample_context_action_surface=" + sample_action.surface);
-      lines.push_back("sample_settings_audit_write=" + sample->settings.audit_level_write);
+      lines.push_back("sample_settings_audit_write=" +
+              std::string(aw::engine::contracts::AuditLevelToString(sample->settings.audit_level_write)));
       lines.push_back("command_registry_lookup=ok");
       lines.push_back("context_action_registry_lookup=ok");
       lines.push_back("settings_registry_lookup=ok");
@@ -5133,7 +5145,7 @@ namespace aw::runner
       }
       for (const auto &descriptor : aw::engine::runtime::BuiltinCapabilityDescriptors())
       {
-        if (descriptor.provider_kind != "builtin")
+        if (descriptor.provider_kind != aw::engine::contracts::ProviderKind::kBuiltin)
         {
           fail(descriptor.capability_id + " provider_kind must be builtin");
         }
@@ -5141,7 +5153,7 @@ namespace aw::runner
         {
           fail(descriptor.capability_id + " missing display_name");
         }
-        if (descriptor.audit_level.empty())
+        if (descriptor.audit_level == aw::engine::contracts::AuditLevel::kNone)
         {
           fail(descriptor.capability_id + " missing audit_level");
         }
@@ -5458,14 +5470,14 @@ namespace aw::runner
     {
       auto make_descriptor = [](const std::string &capability_id,
                                 const std::vector<std::string> &required_permissions,
-                                const std::string &audit_level,
+                                aw::engine::contracts::AuditLevel audit_level,
                                 const aw::engine::contracts::CapabilityStorageProfile &storage_profile,
                                 const std::vector<std::string> &side_effects,
                                 const std::vector<std::string> &capability_refs = std::vector<std::string>{})
       {
         aw::engine::contracts::CapabilityDescriptor descriptor;
         descriptor.capability_id = capability_id;
-        descriptor.provider_kind = "plugin";
+        descriptor.provider_kind = aw::engine::contracts::ProviderKind::kPlugin;
         descriptor.provider_id = "plugin.selfcheck";
         descriptor.display_name = capability_id;
         descriptor.description = capability_id;
@@ -5485,7 +5497,7 @@ namespace aw::runner
       auto no_permission_decision = aw::engine::policy::EvaluatePolicyDecision(
           make_descriptor("selfcheck.missing_permission",
                           {"modify_workspace"},
-                          "basic",
+                  aw::engine::contracts::AuditLevel::kBasic,
                           no_storage,
                           {"workspace_write"}),
           aw::engine::policy::PolicyRuntimeContext{
@@ -5502,7 +5514,7 @@ namespace aw::runner
       auto plugin_permission_decision = aw::engine::policy::EvaluatePolicyDecision(
           make_descriptor("selfcheck.plugin_permission",
                           {"modify_workspace"},
-                          "basic",
+                  aw::engine::contracts::AuditLevel::kBasic,
                           no_storage,
                           {"workspace_write"}),
           aw::engine::policy::PolicyRuntimeContext{
@@ -5519,7 +5531,7 @@ namespace aw::runner
       auto audit_required_decision = aw::engine::policy::EvaluatePolicyDecision(
           make_descriptor("selfcheck.audit_required",
                           {"modify_workspace"},
-                          "required",
+                  aw::engine::contracts::AuditLevel::kRequired,
                           no_storage,
                           {"workspace_write"}),
           aw::engine::policy::PolicyRuntimeContext{
@@ -5535,7 +5547,7 @@ namespace aw::runner
       auto storage_missing_decision = aw::engine::policy::EvaluatePolicyDecision(
           make_descriptor("selfcheck.storage_missing",
                           {"write_artifacts"},
-                          "basic",
+                  aw::engine::contracts::AuditLevel::kBasic,
                           no_storage,
                           {"artifact_generation"}),
           aw::engine::policy::PolicyRuntimeContext{
@@ -5553,7 +5565,7 @@ namespace aw::runner
       auto parent_decision = aw::engine::policy::EvaluatePolicyDecision(
           make_descriptor("selfcheck.parent",
                           {"read_workspace_state"},
-                          "basic",
+                  aw::engine::contracts::AuditLevel::kBasic,
                           no_storage,
                           {"read_only"},
                           {"selfcheck.child"}),
@@ -5564,7 +5576,7 @@ namespace aw::runner
       auto child_decision = aw::engine::policy::EvaluatePolicyDecision(
           make_descriptor("selfcheck.child",
                           {"governance_sensitive"},
-                          "required",
+                  aw::engine::contracts::AuditLevel::kRequired,
                           child_storage,
                           {"workspace_write"}),
           aw::engine::policy::PolicyRuntimeContext{
@@ -5584,8 +5596,8 @@ namespace aw::runner
       command_descriptor.plugin_id = "plugin.selfcheck";
       command_descriptor.title = "Selfcheck Command";
       command_descriptor.required_permissions = {"read_workspace_state"};
-      command_descriptor.audit_level = "basic";
-      command_descriptor.command_kind = "invoke_capability";
+      command_descriptor.audit_level = aw::engine::contracts::AuditLevel::kBasic;
+      command_descriptor.command_kind = aw::engine::contracts::CommandKind::kInvokeCapability;
       command_descriptor.target_ref = "selfcheck.child";
       command_descriptor.source_manifest_ref = "plugins/official/sample-plugin/manifest.json";
       auto command_subject = aw::engine::policy::MakePolicySubjectDescriptor(command_descriptor);
@@ -5602,7 +5614,7 @@ namespace aw::runner
       auto command_child_decision = aw::engine::policy::EvaluatePolicyDecision(
           make_descriptor("selfcheck.child",
                           {"governance_sensitive"},
-                          "required",
+                  aw::engine::contracts::AuditLevel::kRequired,
                           child_storage,
                           {"workspace_write"}),
           aw::engine::policy::PolicyRuntimeContext{
@@ -5620,13 +5632,13 @@ namespace aw::runner
       settings_descriptor.plugin_id = "plugin.selfcheck";
       settings_descriptor.required_permissions_read = {"read_workspace_state"};
       settings_descriptor.required_permissions_write = {"modify_workspace"};
-      settings_descriptor.audit_level_read = "basic";
-      settings_descriptor.audit_level_write = "required";
+      settings_descriptor.audit_level_read = aw::engine::contracts::AuditLevel::kBasic;
+      settings_descriptor.audit_level_write = aw::engine::contracts::AuditLevel::kRequired;
       settings_descriptor.storage_profile.allowed_classes = {"plugin_storage"};
-      settings_descriptor.storage_profile.persistence_mode = "persistent";
+      settings_descriptor.storage_profile.persistence_mode = aw::engine::contracts::PersistenceMode::kPersistent;
       settings_descriptor.storage_profile.expected_side_effects = {"local_state_write"};
-      settings_descriptor.storage_profile.quota_scope_hint = "plugin";
-      settings_descriptor.storage_profile.gc_behavior = "protected";
+      settings_descriptor.storage_profile.quota_scope_hint = aw::engine::contracts::QuotaScopeHint::kPlugin;
+      settings_descriptor.storage_profile.gc_behavior = aw::engine::contracts::GcBehavior::kProtected;
       auto settings_subject = aw::engine::policy::MakePolicySubjectDescriptor(
           settings_descriptor,
           "settings_write",
@@ -6674,6 +6686,13 @@ namespace aw::runner
                               std::string *report,
                               std::string *error)
   {
+    // Reuse the shared selfcheck implementation to keep core/CEF behavior aligned.
+    const auto *run_shared = &aw::runner::shared::RunWorldStateSelfcheck;
+    if (run_shared != nullptr)
+    {
+      return run_shared(out_dir, report, error);
+    }
+
     std::vector<std::string> lines;
     auto fail = [&](const std::string &message)
     {
@@ -11858,9 +11877,8 @@ namespace aw::runner
               "default_newtab_url");
       require(app_tsx.find("createTabFromPopup(DEFAULT_NEW_TAB_URL)") != std::string::npos,
               "new_pane_uses_default_newtab");
-      require(contains_ordered({"async function createWorkbenchTab(",
-                                "createNodeBackedPaneForTab({",
-                                "url: DEFAULT_NEW_TAB_URL,"}),
+      require(contains_ordered({"useWorkbenchTabCreationActions({",
+                "defaultNewTabUrl: DEFAULT_NEW_TAB_URL,"}),
               "bootstrap_uses_default_newtab");
       require(app_tsx.find("runNewtabQuery(") != std::string::npos,
               "newtab_query_handler_present");
@@ -11910,6 +11928,7 @@ namespace aw::runner
 
     const auto repo_root = ResolveRepoRootForUiSelfcheck();
     std::string app_tsx;
+    std::string bootstrap_ts;
     if (!repo_root)
     {
       ok = false;
@@ -11919,7 +11938,8 @@ namespace aw::runner
     else
     {
       std::string io_err;
-      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err))
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err) ||
+          !ReadFileToString(*repo_root / "apps" / "ui" / "src" / "lib" / "workbenchBootstrap.ts", &bootstrap_ts, &io_err))
       {
         ok = false;
         lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
@@ -11941,12 +11961,13 @@ namespace aw::runner
       }
     };
 
-    auto contains_ordered = [&](std::initializer_list<std::string_view> tokens)
+    auto contains_ordered = [&](const std::string &haystack,
+                                std::initializer_list<std::string_view> tokens)
     {
       std::size_t cursor = 0;
       for (const auto token : tokens)
       {
-        const auto pos = app_tsx.find(token.data(), cursor, token.size());
+        const auto pos = haystack.find(token.data(), cursor, token.size());
         if (pos == std::string::npos)
         {
           return false;
@@ -11960,20 +11981,21 @@ namespace aw::runner
     {
       require(app_tsx.find("ensureWorkspaceEntryPoint(") != std::string::npos,
               "ensure_workspace_entry_point_present");
-      require(app_tsx.find("await ensureWorkspaceEntryPoint(") != std::string::npos,
+          require(bootstrap_ts.find("await options.ensureWorkspaceEntryPoint(nextWorkspaceId, projection.panes, nextNodes);") != std::string::npos,
               "entry_point_called_on_load");
-      require(app_tsx.find("emptyWorkspaceBootstrapInFlightRef") != std::string::npos,
+          require(bootstrap_ts.find("emptyWorkspaceBootstrapInFlightRef") != std::string::npos,
               "bootstrap_reentrancy_guard_present");
-      require(app_tsx.find("hasInteractivePanes || hasInteractiveNodes") != std::string::npos,
+          require(bootstrap_ts.find("hasInteractivePanes || hasInteractiveNodes") != std::string::npos,
               "empty_workspace_detection_present");
-      require(app_tsx.find("emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId)") != std::string::npos &&
-                  app_tsx.find("emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId)") != std::string::npos,
+          require(bootstrap_ts.find("emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId)") != std::string::npos &&
+          bootstrap_ts.find("emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId)") != std::string::npos,
               "bootstrap_guard_lifecycle_present");
-      require(app_tsx.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
+          require(bootstrap_ts.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
               "empty_workspace_notice_present");
-      require(contains_ordered({"async function ensureWorkspaceEntryPoint(",
-                                "createNodeBackedPaneForTab({",
-                                "url: DEFAULT_NEW_TAB_URL,"}),
+          require(contains_ordered(bootstrap_ts,
+                 {"export async function ensureWorkspaceEntryPointWithProjection(options:",
+            "createNodeBackedPaneForTab({",
+            "url: defaultNewTabUrl,"}),
               "empty_workspace_bootstrap_url");
     }
 
@@ -12019,8 +12041,8 @@ namespace aw::runner
       auto cursor = seed;
       for (int i = 0; i < 8; ++i)
       {
-        if (std::filesystem::exists(cursor / "src" / "app" / "win" / "main_window.cc") &&
-            std::filesystem::exists(cursor / "src" / "app" / "live_browser_manager.cc"))
+        if (std::filesystem::exists(cursor / "shells" / "cef-shell" / "win" / "main_window.cc") &&
+          std::filesystem::exists(cursor / "engine" / "app" / "live_browser_manager.cc"))
         {
           return cursor;
         }
@@ -12057,9 +12079,9 @@ namespace aw::runner
     else
     {
       std::string io_err;
-      if (!ReadFileToString(*repo_root / "src" / "app" / "win" / "main_window.cc",
+        if (!ReadFileToString(*repo_root / "shells" / "cef-shell" / "win" / "main_window.cc",
                             &main_window_cc, &io_err) ||
-          !ReadFileToString(*repo_root / "src" / "app" / "live_browser_manager.cc",
+          !ReadFileToString(*repo_root / "engine" / "app" / "live_browser_manager.cc",
                             &manager_cc, &io_err))
       {
         ok = false;

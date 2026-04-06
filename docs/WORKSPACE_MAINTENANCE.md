@@ -8,6 +8,8 @@
 ./scripts/build.ps1 -BuildDir out/build-core -Config Release
 
 # Boundary checks
+./scripts/check_boundaries.ps1 -EnforcePathOwnershipRules
+./scripts/check_boundaries.ps1 -EnforceCrossPlatformDeleteSemantics
 bash ./scripts/check_boundaries.sh --enforce-path-ownership
 bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
 

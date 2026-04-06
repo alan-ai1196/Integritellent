@@ -452,7 +452,12 @@ namespace aw::engine::contracts
 
     if (input.contains("hint"))
     {
-      if (!input.at("hint").is_string())
+      const auto &hint_value = input.at("hint");
+      if (hint_value.is_null())
+      {
+        warning.hint.reset();
+      }
+      else if (!hint_value.is_string())
       {
         if (error)
         {
@@ -460,7 +465,10 @@ namespace aw::engine::contracts
         }
         return false;
       }
-      warning.hint = input.at("hint").get<std::string>();
+      else
+      {
+        warning.hint = hint_value.get<std::string>();
+      }
     }
     if (!ValidateDiscoveryWarning(warning, error))
     {

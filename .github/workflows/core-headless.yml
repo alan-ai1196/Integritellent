@@ -30,7 +30,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
-      - name: Install pnpm
+      - name: Install pnpm (Windows)
+        if: matrix.os == 'windows-latest'
+        run: npm install -g pnpm@10.27.0
+        shell: pwsh
+
+      - name: Install pnpm (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         run: npm install -g pnpm@10.27.0
         shell: bash
 
@@ -42,13 +48,28 @@ jobs:
           cache-dependency-path: |
             apps/ui/pnpm-lock.yaml
 
-      - name: Build UI
+      - name: Build UI (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          pnpm -C apps/ui install --frozen-lockfile
+          pnpm -C apps/ui build
+
+      - name: Build UI (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
 
-      - name: Run UI native bridge tests
+      - name: Run UI native bridge tests (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          pnpm -C apps/ui test:native-bridge
+
+      - name: Run UI native bridge tests (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           pnpm -C apps/ui test:native-bridge
@@ -97,53 +118,123 @@ jobs:
           vcpkgDirectory: ${{ github.workspace }}/vcpkg
           doNotCache: false
 
-      - name: Configure core/headless
+      - name: Configure core/headless (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          $env:VCPKG_ROOT = "${{ github.workspace }}\\vcpkg"
+          $env:VCPKG_OVERLAY_PORTS = "${{ github.workspace }}\\vcpkg-overlay-ports"
+          ./scripts/configure.ps1 -BuildDir out/build-core -Config Release
+
+      - name: Configure core/headless (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           export VCPKG_ROOT="$PWD/vcpkg"
           export VCPKG_OVERLAY_PORTS="$PWD/vcpkg-overlay-ports"
           bash ./scripts/configure.sh --build-dir out/build-core --config Release
 
-      - name: Build core/headless
+      - name: Build core/headless (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ./scripts/build.ps1 -BuildDir out/build-core -Config Release
+
+      - name: Build core/headless (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: bash ./scripts/build.sh --build-dir out/build-core --config Release
 
-      - name: Inventory engine CEF leak paths
+      - name: Inventory engine CEF leak paths (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          ./scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
+
+      - name: Inventory engine CEF leak paths (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           bash ./scripts/check_boundaries.sh --inventory-engine-cef-leak --report-path out/engine_cef_leak_inventory.txt
 
-      - name: Enforce engine CEF leak paths
+      - name: Enforce engine CEF leak paths (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          ./scripts/check_boundaries.ps1 -EnforceEngineCefLeakPaths
+
+      - name: Enforce engine CEF leak paths (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           bash ./scripts/check_boundaries.sh --enforce-engine-cef-leak
 
-      - name: Enforce path ownership rules
+      - name: Enforce path ownership rules (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          ./scripts/check_boundaries.ps1 -EnforcePathOwnershipRules
+
+      - name: Enforce path ownership rules (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           bash ./scripts/check_boundaries.sh --enforce-path-ownership
 
-      - name: Enforce core archive independence
+      - name: Enforce core archive independence (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          ./scripts/check_boundaries.ps1 -EnforceCoreArchiveIndependence
+
+      - name: Enforce core archive independence (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           bash ./scripts/check_boundaries.sh --enforce-core-archive-independence
 
-      - name: Enforce core runner cross-platform paths
+      - name: Enforce core runner cross-platform paths (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          ./scripts/check_boundaries.ps1 -EnforceCoreRunnerCrossPlatformPaths
+
+      - name: Enforce core runner cross-platform paths (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           bash ./scripts/check_boundaries.sh --enforce-core-runner-cross-platform-paths
 
-      - name: Enforce build graph consistency
+      - name: Enforce build graph consistency (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          ./scripts/check_boundaries.ps1 -EnforceBuildGraphConsistency
+
+      - name: Enforce build graph consistency (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           bash ./scripts/check_boundaries.sh --enforce-build-graph-consistency
 
-      - name: Enforce cross-platform delete semantics
+      - name: Enforce cross-platform delete semantics (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          ./scripts/check_boundaries.ps1 -EnforceCrossPlatformDeleteSemantics
+
+      - name: Enforce cross-platform delete semantics (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: |
           bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
 
-      - name: Run core selfcheck suite
+      - name: Run core selfcheck suite (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: ./scripts/run_core_selfchecks.ps1 -RunnerBin "${{ matrix.runner_bin }}" -OutRoot out/core-selfchecks
+
+      - name: Run core selfcheck suite (Linux/macOS)
+        if: matrix.os != 'windows-latest'
         shell: bash
         run: bash ./scripts/run_core_selfchecks.sh --runner-bin "${{ matrix.runner_bin }}" --out-root out/core-selfchecks
 

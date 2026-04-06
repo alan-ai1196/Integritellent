@@ -74,7 +74,7 @@ namespace aw
       return output;
     }
 
-    if (descriptor.provider_kind == "plugin")
+    if (descriptor.provider_kind == aw::engine::contracts::ProviderKind::kPlugin)
     {
       output.handled = true;
       std::string invoke_cap_err;

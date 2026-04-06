@@ -117,7 +117,7 @@ namespace aw
         output.should_return = true;
         return output;
       }
-      if (command_descriptor.command_kind == "invoke_capability" &&
+        if (command_descriptor.command_kind == aw::engine::contracts::CommandKind::kInvokeCapability &&
           !command_descriptor.target_ref.empty())
       {
         aw::engine::runtime::CapabilityRegistry nested_registry;
@@ -209,7 +209,7 @@ namespace aw
           output.should_return = true;
           return output;
         }
-        if (command_descriptor.command_kind == "invoke_capability" &&
+        if (command_descriptor.command_kind == aw::engine::contracts::CommandKind::kInvokeCapability &&
             !command_descriptor.target_ref.empty())
         {
           aw::engine::runtime::CapabilityRegistry nested_registry;

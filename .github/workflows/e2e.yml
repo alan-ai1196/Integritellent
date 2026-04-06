@@ -98,39 +98,39 @@ jobs:
           ./scripts/build.ps1 -BuildDir out/build-cef -Config Release
 
       - name: Inventory engine CEF leak paths
-        shell: bash
+        shell: pwsh
         run: |
-          bash ./scripts/check_boundaries.sh --inventory-engine-cef-leak --report-path out/engine_cef_leak_inventory.txt
+          ./scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
 
       - name: Enforce engine CEF leak paths
-        shell: bash
+        shell: pwsh
         run: |
-          bash ./scripts/check_boundaries.sh --enforce-engine-cef-leak
+          ./scripts/check_boundaries.ps1 -EnforceEngineCefLeakPaths
 
       - name: Enforce path ownership rules
-        shell: bash
+        shell: pwsh
         run: |
-          bash ./scripts/check_boundaries.sh --enforce-path-ownership
+          ./scripts/check_boundaries.ps1 -EnforcePathOwnershipRules
 
       - name: Enforce core archive independence
-        shell: bash
+        shell: pwsh
         run: |
-          bash ./scripts/check_boundaries.sh --enforce-core-archive-independence
+          ./scripts/check_boundaries.ps1 -EnforceCoreArchiveIndependence
 
       - name: Enforce core runner cross-platform paths
-        shell: bash
+        shell: pwsh
         run: |
-          bash ./scripts/check_boundaries.sh --enforce-core-runner-cross-platform-paths
+          ./scripts/check_boundaries.ps1 -EnforceCoreRunnerCrossPlatformPaths
 
       - name: Enforce build graph consistency
-        shell: bash
+        shell: pwsh
         run: |
-          bash ./scripts/check_boundaries.sh --enforce-build-graph-consistency
+          ./scripts/check_boundaries.ps1 -EnforceBuildGraphConsistency
 
       - name: Enforce cross-platform delete semantics
-        shell: bash
+        shell: pwsh
         run: |
-          bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
+          ./scripts/check_boundaries.ps1 -EnforceCrossPlatformDeleteSemantics
 
       - name: Bootstrap runner selfcheck root
         shell: pwsh

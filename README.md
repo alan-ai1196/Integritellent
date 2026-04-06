@@ -79,4 +79,4 @@ Output:
 ## Notes
 
 - `state.md` is local execution state and must never be committed.
-- The workflow enforces boundary gates (`scripts/check_boundaries.sh`) for architecture ownership and cross-platform constraints.
+- The workflow enforces boundary gates (`scripts/check_boundaries.ps1` on Windows, `scripts/check_boundaries.sh` on Linux/macOS) for architecture ownership and cross-platform constraints.

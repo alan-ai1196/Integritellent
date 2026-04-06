@@ -1105,6 +1105,21 @@ namespace aw::runner::core
     {
       return fail("warning message was not canonicalized from warning code");
     }
+    parse_error.clear();
+    if (!aw::engine::contracts::ParseDiscoveryWarning(
+            nlohmann::json{{"code", "plugin.permission_blocked"},
+                           {"severity", "info"},
+                           {"count", 1},
+                           {"hint", nullptr}},
+            &warning,
+            &parse_error))
+    {
+      return fail("warning.hint null should parse as missing optional hint");
+    }
+    if (warning.hint.has_value())
+    {
+      return fail("warning.hint null should normalize to empty optional hint");
+    }
 
     if (!expect_warning_parse_failure(
             nlohmann::json{{"code", "plugin.permission_blocked"}, {"message", "custom"}, {"severity", "info"}, {"count", 1}},

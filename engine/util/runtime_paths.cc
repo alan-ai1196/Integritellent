@@ -1,9 +1,13 @@
 #include "util/runtime_paths.h"
 
 #if defined(_WIN32)
-#include <windows.h>
 #include <process.h>
 #include <stdlib.h>
+
+extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(
+  void *hModule,
+  wchar_t *lpFilename,
+  unsigned long nSize);
 #elif defined(__APPLE__)
 #include <mach-o/dyld.h>
 #include <unistd.h>
@@ -33,11 +37,11 @@ namespace aw::util
     std::filesystem::path GetExePathPath()
     {
 #if defined(_WIN32)
-      std::wstring buffer(static_cast<size_t>(MAX_PATH), L'\0');
+      std::wstring buffer(260, L'\0');
       while (true)
       {
-        const DWORD copied =
-            ::GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        const unsigned long copied =
+            ::GetModuleFileNameW(nullptr, buffer.data(), static_cast<unsigned long>(buffer.size()));
         if (copied == 0)
         {
           throw std::runtime_error("GetModuleFileNameW failed");
