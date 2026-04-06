@@ -13,6 +13,7 @@
 #include "util/fs.h"
 #include "util/hash.h"
 #include "util/json_canon.h"
+#include "util/time_utils.h"
 
 namespace aw::integrations
 {
@@ -98,8 +99,8 @@ namespace aw::integrations
       tm.tm_hour = hour;
       tm.tm_min = min;
       tm.tm_sec = sec;
-      const time_t t = _mkgmtime(&tm);
-      if (t == static_cast<time_t>(-1))
+      time_t t = 0;
+      if (!aw::util::UtcTimeToEpoch(tm, &t))
         return false;
       *out_ms = static_cast<int64_t>(t) * 1000 + ms;
       return true;
