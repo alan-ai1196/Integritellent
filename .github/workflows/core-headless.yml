@@ -8,6 +8,12 @@ concurrency:
   group: core-headless-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
 jobs:
   matrix-core-headless:
     runs-on: ${{ matrix.os }}
@@ -18,27 +24,22 @@ jobs:
         include:
           - os: windows-latest
             runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore.exe
-            configure_cmd: "$env:VCPKG_ROOT='${{ github.workspace }}\\vcpkg'; ./scripts/configure.ps1 -BuildDir out/build-core -Config Release"
-            build_cmd: "./scripts/build.ps1 -BuildDir out/build-core -Config Release"
           - os: ubuntu-latest
             runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore
-            configure_cmd: "export VCPKG_ROOT='${{ github.workspace }}/vcpkg'; bash ./scripts/configure.sh --build-dir out/build-core --config Release"
-            build_cmd: "bash ./scripts/build.sh --build-dir out/build-core --config Release"
           - os: macos-latest
             runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore
-            configure_cmd: "export VCPKG_ROOT='${{ github.workspace }}/vcpkg'; bash ./scripts/configure.sh --build-dir out/build-core --config Release"
-            build_cmd: "bash ./scripts/build.sh --build-dir out/build-core --config Release"
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
-      - name: Install pnpm
-        run: npm install -g pnpm@10.27.0
-        shell: pwsh
+      - name: Setup pnpm
+        uses: pnpm/action-setup@0609f0983b7a228f052f81ef4c3d6510cae254ad
+        with:
+          version: 10.27.0
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "24"
           cache: "pnpm"
@@ -56,8 +57,16 @@ jobs:
         run: |
           pnpm -C apps/ui test:native-bridge
 
+      - name: Install macOS build prerequisites
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        run: |
+          if ! command -v autoconf >/dev/null 2>&1; then
+            brew install autoconf automake
+          fi
+
       - name: Setup vcpkg
-        uses: lukka/run-vcpkg@v11
+        uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
         with:
           vcpkgJsonGlob: "vcpkg.json"
           runVcpkgInstall: true
@@ -66,22 +75,26 @@ jobs:
       - name: Configure core/headless
         if: matrix.os == 'windows-latest'
         shell: pwsh
-        run: ${{ matrix.configure_cmd }}
+        env:
+          VCPKG_ROOT: '${{ github.workspace }}\vcpkg'
+        run: ./scripts/configure.ps1 -BuildDir out/build-core -Config Release
 
       - name: Configure core/headless (posix)
         if: matrix.os != 'windows-latest'
         shell: bash
-        run: ${{ matrix.configure_cmd }}
+        env:
+          VCPKG_ROOT: '${{ github.workspace }}/vcpkg'
+        run: bash ./scripts/configure.sh --build-dir out/build-core --config Release
 
       - name: Build core/headless
         if: matrix.os == 'windows-latest'
         shell: pwsh
-        run: ${{ matrix.build_cmd }}
+        run: ./scripts/build.ps1 -BuildDir out/build-core -Config Release
 
       - name: Build core/headless (posix)
         if: matrix.os != 'windows-latest'
         shell: bash
-        run: ${{ matrix.build_cmd }}
+        run: bash ./scripts/build.sh --build-dir out/build-core --config Release
 
       - name: Enforce no legacy IPC symbols
         shell: pwsh
@@ -157,7 +170,7 @@ jobs:
 
       - name: Upload engine CEF leak inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: integritellent-engine-cef-leak-inventory-${{ matrix.os }}
           if-no-files-found: warn
@@ -166,7 +179,7 @@ jobs:
 
       - name: Upload core/headless selfcheck artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: integritellent-core-headless-selfchecks-${{ matrix.os }}
           if-no-files-found: warn
