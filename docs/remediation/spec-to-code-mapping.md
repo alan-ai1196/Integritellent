@@ -53,6 +53,7 @@ Recent portability wins on the same lane:
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`
 - `engine/app/*` now owns most of the shell-free query/command/service support layer that used to live under `src/app/*`
+- `engine/bridge/*` now owns the shell-neutral action/snapshot/risk/interactable support layer that no longer belongs in `src/bridge/*`
 - `engine/app/ipc_response.*` now holds the response carrier used by pure query/command services, instead of forcing them through `shells/cef-shell/ipc_handler_support.*`
 - `integri_app_support` now builds part of the CEF-free service layer that used to be compiled only through `integri_cef_shared`
 - `IntegritellentRunnerCore` now also runs `--world-state-selfcheck`
@@ -124,8 +125,6 @@ Yellow ownership problems discovered in the current tree:
   - now mostly `workspace_layout.*`, while the shell-free support/query/service cluster has moved to `engine/app/*`
 - the remaining shell-free subset of `src/integrations/*`
   - still lives in a transitional `src/integrations/*` bucket
-- `src/bridge/*`
-  - mixed helper layer for interactions/risk/snapshot data, not yet assigned to final engine/app ownership
 
 Green transition area that still needs relocation but is no longer a shell-boundary violation:
 

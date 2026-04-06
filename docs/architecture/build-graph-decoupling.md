@@ -72,6 +72,7 @@ Additional portability wins already landed on the same line:
 - `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now hold shell-free integration logic that no longer belongs in `src/integrations/*`
 - `engine/app/*` now holds most of the shell-free query/command/service support layer that used to live under `src/app/*`
+- `engine/bridge/*` now holds the shell-neutral action/snapshot/risk/interactable support layer that no longer belongs in `src/bridge/*`
 - `engine/app/ipc_response.*` now carries the core `IpcResponse`/`OkResponse`/`ErrorResponse` contract so pure query/command services no longer need to include CEF callback glue just to express a response type
 - `integri_app_support` now owns part of the pure query/command support layer (`event_stream_query`, `agent_state_query`, `ui_settings_query`, `storage_governance_query`, `storage_gc_command`) instead of leaving those sources inside `integri_cef_shared`
 - `engine/app/world_state_service.*` now owns the `world.state.query` / `world.action.apply` implementation that used to live inline inside `ipc_router.cc`

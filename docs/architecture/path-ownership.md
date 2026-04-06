@@ -110,7 +110,6 @@ The repository still contains transitional ownership under:
 - `src/store/*`
 - the remaining shell-aware subset of `src/app/*`
 - the remaining shell-free subset of `src/integrations/*`
-- `src/bridge/*`
 
 This is temporary.
 It does not weaken the ownership contract above.

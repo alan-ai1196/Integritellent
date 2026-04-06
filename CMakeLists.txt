@@ -286,14 +286,14 @@ target_link_libraries(integri_app_support
 )
 
 set(INTEGRI_BRIDGE_CORE_SOURCES
-  "${AW_ROOT_DIR}/src/bridge/actions.cc"
-  "${AW_ROOT_DIR}/src/bridge/actions.h"
-  "${AW_ROOT_DIR}/src/bridge/interactables.cc"
-  "${AW_ROOT_DIR}/src/bridge/interactables.h"
-  "${AW_ROOT_DIR}/src/bridge/risk_policy.cc"
-  "${AW_ROOT_DIR}/src/bridge/risk_policy.h"
-  "${AW_ROOT_DIR}/src/bridge/snapshot.cc"
-  "${AW_ROOT_DIR}/src/bridge/snapshot.h"
+  "${AW_ROOT_DIR}/engine/bridge/actions.cc"
+  "${AW_ROOT_DIR}/engine/bridge/actions.h"
+  "${AW_ROOT_DIR}/engine/bridge/interactables.cc"
+  "${AW_ROOT_DIR}/engine/bridge/interactables.h"
+  "${AW_ROOT_DIR}/engine/bridge/risk_policy.cc"
+  "${AW_ROOT_DIR}/engine/bridge/risk_policy.h"
+  "${AW_ROOT_DIR}/engine/bridge/snapshot.cc"
+  "${AW_ROOT_DIR}/engine/bridge/snapshot.h"
 )
 add_library(integri_bridge_core STATIC ${INTEGRI_BRIDGE_CORE_SOURCES})
 aw_apply_common_includes(integri_bridge_core)
