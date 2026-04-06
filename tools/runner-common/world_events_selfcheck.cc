@@ -25,6 +25,7 @@
 #include "store/store_db.h"
 #include "util/fs.h"
 #include "util/json.h"
+#include "util/time_utils.h"
 
 namespace aw::runner::shared
 {
@@ -42,11 +43,7 @@ namespace aw::runner::shared
       const auto now = system_clock::now();
       const auto now_t = system_clock::to_time_t(now);
       std::tm tm{};
-    #if defined(_WIN32)
-      gmtime_s(&tm, &now_t);
-    #else
-      gmtime_r(&now_t, &tm);
-    #endif
+      aw::util::UtcTime(now_t, &tm);
       char buf[32];
       strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
       const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;

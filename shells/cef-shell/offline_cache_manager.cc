@@ -23,6 +23,7 @@
 #include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
+#include "util/time_utils.h"
 
 namespace aw::app
 {
@@ -40,7 +41,7 @@ namespace aw::app
       const auto now = system_clock::now();
       const auto now_t = system_clock::to_time_t(now);
       std::tm tm{};
-      gmtime_s(&tm, &now_t);
+      aw::util::UtcTime(now_t, &tm);
       char buf[32];
       strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
       const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;

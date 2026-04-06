@@ -2,7 +2,6 @@
 
 #include <chrono>
 #include <cstdio>
-#include <ctime>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -10,6 +9,7 @@
 #include "spdlog/spdlog.h"
 #include "sqlite3.h"
 #include "util/fs.h"
+#include "util/time_utils.h"
 
 namespace aw::store
 {
@@ -493,11 +493,7 @@ DROP TABLE IF EXISTS tabs;
       const auto now = std::chrono::system_clock::now();
       const auto now_t = std::chrono::system_clock::to_time_t(now);
       std::tm tm{};
-    #if defined(_WIN32)
-      gmtime_s(&tm, &now_t);
-    #else
-      gmtime_r(&now_t, &tm);
-    #endif
+      aw::util::UtcTime(now_t, &tm);
       char buf[32];
       std::snprintf(buf, sizeof(buf), "%04d%02d%02dT%02d%02d%02dZ",
                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,

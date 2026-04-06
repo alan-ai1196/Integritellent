@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cctype>
-#include <ctime>
 #include <deque>
 #include <fstream>
 #include <map>
@@ -18,6 +17,7 @@
 #include "util/build_info.h"
 #include "util/fs.h"
 #include "util/json_canon.h"
+#include "util/time_utils.h"
 
 namespace aw::integrations {
 namespace {
@@ -35,11 +35,7 @@ std::string NowIsoUtc() {
   const auto now = system_clock::now();
   const auto now_t = system_clock::to_time_t(now);
   std::tm tm{};
-#if defined(_WIN32)
-  gmtime_s(&tm, &now_t);
-#else
-  gmtime_r(&now_t, &tm);
-#endif
+  aw::util::UtcTime(now_t, &tm);
   char buf[32];
   strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
   const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
@@ -52,11 +48,7 @@ std::string NowIsoUtcForPath() {
   const auto now = system_clock::now();
   const auto now_t = system_clock::to_time_t(now);
   std::tm tm{};
-#if defined(_WIN32)
-  gmtime_s(&tm, &now_t);
-#else
-  gmtime_r(&now_t, &tm);
-#endif
+  aw::util::UtcTime(now_t, &tm);
   char buf[32];
   strftime(buf, sizeof(buf), "%Y-%m-%dT%H-%M-%S", &tm);
   return std::string(buf) + "Z";

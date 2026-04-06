@@ -25,6 +25,7 @@
 #include "util/fs.h"
 #include "util/json.h"
 #include "util/runtime_paths.h"
+#include "util/time_utils.h"
 
 namespace aw
 {
@@ -38,7 +39,7 @@ namespace aw
       const auto now_t = system_clock::to_time_t(now);
 
       std::tm tm{};
-      gmtime_s(&tm, &now_t);
+      aw::util::UtcTime(now_t, &tm);
 
       char buf[32];
       strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
