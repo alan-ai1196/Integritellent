@@ -43,7 +43,7 @@
 #include "policy/policy_decision.h"
 #include "../../shells/cef-shell/cef_browser_surface.h"
 #include "app/live_browser_manager.h"
-#include "app/workspace_layout.h"
+#include "cef-shell/workspace_layout.h"
 #include "app/operation_manager.h"
 #include "audit/action_log.h"
 #include "cef-shell/devtools_client.h"

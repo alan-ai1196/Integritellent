@@ -438,8 +438,8 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/ipc_capability_handler.h
   shells/cef-shell/ipc_handler_support.cc
   shells/cef-shell/ipc_handler_support.h
-  src/app/workspace_layout.cc
-  src/app/workspace_layout.h
+  shells/cef-shell/workspace_layout.cc
+  shells/cef-shell/workspace_layout.h
 )
 
 add_library(integri_cef_shared STATIC ${INTEGRI_CEF_SHARED_SOURCES})
@@ -484,8 +484,8 @@ set(INTEGRI_CEF_APP_SOURCES
   shells/cef-shell/win/main_window.cc
   shells/cef-shell/win/main_window.h
   shells/cef-shell/win/layout.cc
-  src/app/workspace_layout.cc
-  src/app/workspace_layout.h
+  shells/cef-shell/workspace_layout.cc
+  shells/cef-shell/workspace_layout.h
   shells/cef-shell/client_app.cc
   shells/cef-shell/client_handler.cc
   shells/cef-shell/ipc_live_browser_handler.cc

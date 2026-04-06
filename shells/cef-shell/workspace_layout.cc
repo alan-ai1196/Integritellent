@@ -1,4 +1,4 @@
-#include "app/workspace_layout.h"
+#include "cef-shell/workspace_layout.h"
 
 #include "cef-shell/win/main_window.h"
 

@@ -121,8 +121,6 @@ Yellow ownership problems discovered in the current tree:
 
 - `src/store/*`
   - still owns core storage logic even though this is part of the shell-free kernel path
-- the remaining shell-aware subset of `src/app/*`
-  - now mostly `workspace_layout.*`, while the shell-free support/query/service cluster has moved to `engine/app/*`
 - the remaining shell-free subset of `src/integrations/*`
   - still lives in a transitional `src/integrations/*` bucket
 
@@ -192,6 +190,6 @@ It is workflow and target-graph cleanup.
 
 ## Immediate Next Code Moves
 
-1. Move the remaining shell-free `src/store/*`, `src/app/*`, and the remaining `src/integrations/*` subset into `engine/*`.
+1. Move the remaining shell-free `src/store/*` and the remaining `src/integrations/*` subset into `engine/*`.
 2. Keep shrinking the remaining browser shell around `shells/cef-shell/*` and the shell-on workflows/scripts that still assume Windows-specific packaging.
 3. Continue converting core runner/tooling ownership to `tools/*` instead of letting new entrypoints drift back into `src/*`.

@@ -30,7 +30,7 @@
 #include <vector>
 
 #include "cef-shell/win/main_window.h"
-#include "app/workspace_layout.h"
+#include "cef-shell/workspace_layout.h"
 #include "audit/action_log.h"
 #include "bridge/snapshot.h"
 #include "contracts/envelope.h"

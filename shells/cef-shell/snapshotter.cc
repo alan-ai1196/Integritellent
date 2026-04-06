@@ -6,7 +6,7 @@
 #include <utility>
 
 #include "cef-shell/win/main_window.h"
-#include "app/workspace_layout.h"
+#include "cef-shell/workspace_layout.h"
 #include "integrations/workspace_snapshot.h"
 #include "shell_api/browser_surface.h"
 #include "shell_api/devtools_host.h"
