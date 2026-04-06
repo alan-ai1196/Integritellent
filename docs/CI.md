@@ -25,12 +25,23 @@ Optional shell lane highlights:
 - Run E2E runner flow and targeted selfchecks
 - Upload diagnostics artifacts on failure
 
+## Toolchain Baseline
+
+- CMake >= 3.25.0
+- Ninja generator only for shared presets and CI lanes
+- vcpkg toolchain via `VCPKG_ROOT`
+
+`CMakePresets.json` now includes `workflowPresets` (`ninja-workflow-*`) so local and CI configure/build orchestration stay aligned on one command graph.
+
 ## Recommended Local Commands
 
 ```powershell
 # Default core/headless lane
 ./scripts/configure.ps1 -BuildDir out/build-core -Config Release
 ./scripts/build.ps1 -BuildDir out/build-core -Config Release
+
+# Equivalent preset workflow
+cmake --workflow --preset ninja-workflow-release
 
 # Optional CEF shell lane
 ./scripts/configure.ps1 -BuildDir out/build-cef -Config Release -BuildCefShell

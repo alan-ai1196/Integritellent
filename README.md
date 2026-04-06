@@ -22,10 +22,21 @@ Implemented and verified in CI:
 
 ## Build (Windows)
 
+Prerequisites:
+- CMake >= 3.25.0
+- Ninja
+- vcpkg toolchain (`VCPKG_ROOT`)
+
 ```powershell
 ./scripts/fetch_cef.ps1
 ./scripts/configure.ps1 -BuildDir out/build
 ./scripts/build.ps1 -BuildDir out/build -Config Release
+```
+
+Alternative (preset workflow):
+
+```powershell
+cmake --workflow --preset ninja-workflow-release
 ```
 
 ## Run
