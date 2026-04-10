@@ -1,43 +1,45 @@
 # Release Packaging
 
-## Build and Package
+## Direct Commands Without Wrappers
 
-```bash
-# Packaging is a shell-on lane. Build via Bash-first entrypoints.
-bash ./scripts/fetch_cef.sh
-bash ./scripts/configure.sh --preset ninja-release-cef
-bash ./scripts/build.sh --preset ninja-build-release-cef
+```powershell
+./scripts/fetch_cef.ps1
+cmake --workflow --preset ninja-workflow-release-cef
 pnpm -C apps/ui install --frozen-lockfile
 pnpm -C apps/ui build
 python scripts/build_templates.py
+cpack --preset ninja-package-release-cef
+./scripts/package_smoke.ps1 -ZipPath out/packages/integritellent-v<version>-windows-x64-portable.zip
 ```
 
+## Recommended PowerShell Wrappers
+
 ```powershell
-# Windows-specific packaging/smoke helper
-./scripts/package.ps1 -BuildDir out/build-cef -Config Release -OutDir out/packages
+./scripts/workflow.ps1 -Preset ninja-workflow-release-cef
+./scripts/package.ps1 -Preset ninja-package-release-cef
+./scripts/package_smoke.ps1 -ZipPath out/packages/integritellent-v<version>-windows-x64-portable.zip
 ```
 
 ## Expected Outputs
 
-- `out/packages/Integritellent-v<version>-windows-x64/`
 - `out/packages/integritellent-v<version>-windows-x64-portable.zip`
+- `out/package-smoke/`
 
-The staged package includes:
+The portable package includes:
 - `Integritellent.exe`
 - `IntegritellentRunner.exe`
-- UI assets
-- CEF runtime files
-- shared runtime support DLLs staged from `out/build-cef/bin/<config>` and `out/build-cef/vcpkg_installed/x64-windows/bin`
+- UI assets from `apps/ui/dist`
+- CEF runtime files copied from the build output
 - `docs/` and `templates/`
 - `README.txt`, `QUICKSTART.txt`, `VERSION`, `build_info.txt`
 
 ## Required Gates Before Release
 
-- Release build succeeds
-- UI typecheck/build succeeds
-- Legacy API gate passes
-- Runner selfchecks pass (same set as CI workflow)
-- Packaging smoke checks pass
+- Release CEF workflow succeeds
+- UI build succeeds
+- Template archive build succeeds
+- Core and CEF runner selfchecks pass
+- Portable package smoke checks pass
 
 ## Manual Smoke Checklist
 

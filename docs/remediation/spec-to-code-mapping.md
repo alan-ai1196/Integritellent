@@ -33,8 +33,8 @@ The current repository now has a real no-CEF configure/build path and a default 
 
 The repository now has a real default no-CEF lane:
 
-- `bash ./scripts/configure.sh --preset ninja-release`
-- `bash ./scripts/build.sh --preset ninja-build-release`
+- `cmake --workflow --preset ninja-workflow-release`
+- `ctest --preset ninja-selfcheck-release`
 - `cmake --preset ninja-release`
 - `IntegritellentRunnerCore`
 
@@ -93,9 +93,9 @@ Recent portability wins on the same lane:
 
 The official shell-on lane is now explicit:
 
-- `bash ./scripts/fetch_cef.sh`
-- `bash ./scripts/configure.sh --preset ninja-release-cef`
-- `bash ./scripts/build.sh --preset ninja-build-release-cef`
+- `./scripts/fetch_cef.ps1`
+- `cmake --workflow --preset ninja-workflow-release-cef`
+- `cpack --preset ninja-package-release-cef`
 - `cmake --preset ninja-release-cef`
 
 Direct `cmake --preset ...` invocation assumes CMake, Ninja, and the host compiler environment are already available in the current shell.

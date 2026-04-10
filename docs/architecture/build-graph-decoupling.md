@@ -172,10 +172,13 @@ Current behavior:
   - `ninja-debug-cef`
   - `ninja-release-cef`
 - the official script entry points are:
-  - `scripts/configure.sh`
-  - `scripts/build.sh`
+  - `scripts/configure.ps1`
+  - `scripts/build.ps1`
+  - `scripts/test.ps1`
+  - `scripts/selfcheck.ps1`
+  - `scripts/workflow.ps1`
 - on Windows, `scripts/windows_msvc_bootstrap.ps1` provides minimal MSVC environment provisioning when `cmake` or `ninja` are not already on `PATH`
-- `scripts/configure.ps1` and `scripts/build.ps1` remain compatibility shims that delegate to the Bash entrypoints
+- PowerShell wrappers remain thin convenience entrypoints and delegate directly to preset-backed commands
 - direct `cmake --preset ...` invocation assumes CMake, Ninja, and the host compiler environment are already available in the current shell
 
 ### 3.2 Compile-Time Coupling

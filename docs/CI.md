@@ -6,58 +6,68 @@ Default workflow: `.github/workflows/core-headless.yml`
 
 Default lane highlights:
 - Windows / macOS / Linux matrix
-- Ninja-only configure/build
-- no fetched CEF
-- `out/build-core`
-- `IntegritellentRunnerCore`
-- cross-platform delete semantic gate
-- path ownership gate
-- core archive independence gate
-- core runner cross-platform path gate
+- `defaults.run.shell: pwsh` for every self-authored `run` step
+- Direct `cmake --workflow --preset ninja-workflow-release`
+- Direct `ctest` execution via `ninja-test-*` / `ninja-selfcheck-*` presets
+- Inventory report via `scripts/check_boundaries.ps1`
+- Core selfcheck artifacts emitted under `out/build-core/ctest-selfchecks`
 
 Optional shell workflow: `.github/workflows/e2e.yml`
 
 Optional shell lane highlights:
-- Build UI (`apps/ui`)
-- Fetch/cache CEF
-- Configure and build the explicit CEF lane in `out/build-cef`
-- Enforce boundary gates through `scripts/check_boundaries.sh`
-- Run E2E runner flow and targeted selfchecks
-- Upload diagnostics artifacts on failure
+- Windows CEF lane
+- UI build + native bridge tests
+- `scripts/fetch_cef.ps1`
+- Direct `cmake --workflow --preset ninja-workflow-release-cef`
+- Targeted CEF runner selfchecks
+- Direct `cpack --preset ninja-package-release-cef`
+- Portable smoke validation via `scripts/package_smoke.ps1`
 
 ## Toolchain Baseline
 
 - CMake >= 3.25.0
 - Ninja generator only for shared presets and CI lanes
+- PowerShell 7 (`pwsh`) on every runner
 - vcpkg toolchain via `VCPKG_ROOT`
 
-`CMakePresets.json` now includes `workflowPresets` (`ninja-workflow-*`) so local and CI configure/build orchestration stay aligned on one command graph.
+`CMakePresets.json` is the single source of truth for configure/build/test/package/workflow lanes. CI uses direct preset commands instead of wrapper-owned orchestration.
 
-## Recommended Local Commands
+## Direct Commands Without Wrappers
 
-```bash
+```powershell
 # Default core/headless lane
-bash ./scripts/configure.sh --preset ninja-release
-bash ./scripts/build.sh --preset ninja-build-release
-
-# Equivalent preset workflow
+cmake --preset ninja-release
+cmake --build --preset ninja-build-release
+ctest --preset ninja-test-release
+ctest --preset ninja-selfcheck-release
 cmake --workflow --preset ninja-workflow-release
 
 # Optional CEF shell lane
-bash ./scripts/fetch_cef.sh
-bash ./scripts/configure.sh --preset ninja-release-cef
-bash ./scripts/build.sh --preset ninja-build-release-cef
+./scripts/fetch_cef.ps1
+cmake --workflow --preset ninja-workflow-release-cef
+cpack --preset ninja-package-release-cef
 
-bash ./scripts/check_boundaries.sh --enforce-path-ownership
+# Boundary inventory or ad hoc enforcement
+./scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
+./scripts/check_boundaries.ps1 -EnforcePathOwnershipRules
 ```
 
-Windows note:
-- If `cl.exe` is not preconfigured, run `scripts/windows_msvc_bootstrap.ps1` before Bash configure/build.
-- `scripts/configure.ps1` and `scripts/build.ps1` remain compatibility shims and are not the primary entrypoints.
+## Recommended PowerShell Wrappers
+
+```powershell
+./scripts/configure.ps1 -Preset ninja-release
+./scripts/build.ps1 -Preset ninja-build-release
+./scripts/test.ps1 -Preset ninja-test-release
+./scripts/selfcheck.ps1 -Preset ninja-selfcheck-release
+./scripts/workflow.ps1 -Preset ninja-workflow-release
+./scripts/package.ps1 -Preset ninja-package-release-cef
+```
+
+These wrappers are thin convenience entrypoints only. They do not define matrix names, output roots, or CI orchestration.
 
 ## Selfchecks Covered in CI
 
-Core/headless default lane:
+Core/headless preset lane:
 - `--headless-shell-selfcheck`
 - `--plugin-selfcheck`
 - `--capability-registry-selfcheck`
@@ -68,6 +78,7 @@ Core/headless default lane:
 - `--world-events-selfcheck`
 - `--share-selfcheck`
 - `--snapshot-selfcheck`
+- `--contract-semantics-selfcheck`
 
 CEF shell lane:
 - `--workspace-selfcheck`
@@ -75,24 +86,21 @@ CEF shell lane:
 - `--desktop-camera-selfcheck`
 - `--desktop-perf-selfcheck`
 - `--native-lifecycle-selfcheck`
-
-UX and routing:
+- `--icon-state-selfcheck`
 - `--dock-selfcheck`
 - `--sidebar-absent-selfcheck`
 - `--newtab-default-selfcheck`
 - `--empty-workspace-auto-newtab-selfcheck`
 - `--graph-link-spawn-selfcheck`
-
-Data and platform:
+- `--livepane-selfcheck`
 - `--quick-resume-selfcheck`
-
-Extension/runtime:
 - `--plugin-selfcheck`
+- `--capability-registry-selfcheck`
+- `--policy-decision-selfcheck`
 - `--agent-audit-selfcheck`
 - `--collab-selfcheck`
 - `--single-instance-selfcheck`
 
 ## Artifact Policy
 
-On any failure, the workflow uploads the failing selfcheck output directory and diagnostics bundles.
-This is required for rollback, audit, and resume workflows.
+On failure, CI uploads the failing preset test outputs, targeted selfcheck directories, package smoke workspace, and the engine CEF leak inventory report.

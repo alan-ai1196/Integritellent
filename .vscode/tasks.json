@@ -26,13 +26,14 @@
 		{
 			"label": "R2.11 selfcheck regression",
 			"type": "shell",
-			"command": "bash",
+			"command": "pwsh",
 			"args": [
-				"./scripts/run_core_selfchecks.sh",
-				"--runner-bin",
-				"./out/ninja-debug/bin/Debug/IntegritellentRunnerCore.exe",
-				"--out-root",
-				"out/core-selfchecks/local"
+				"-NoLogo",
+				"-NoProfile",
+				"-File",
+				"./scripts/selfcheck.ps1",
+				"-Preset",
+				"ninja-selfcheck-debug"
 			],
 			"isBackground": false,
 			"group": "test"

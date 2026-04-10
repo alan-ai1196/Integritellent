@@ -16,7 +16,7 @@ Audit scope includes:
 - `engine/app/capability_registry_query.cc`
 - `engine/app/plugin_registry_policy_projection.cc`
 - `tools/runner-core/core_main.cc`
-- `scripts/run_core_selfchecks.sh`
+- `scripts/selfcheck.ps1`
 
 ## Findings
 
@@ -72,7 +72,7 @@ Resolution:
 
 ## Runtime Verification
 
-`run_core_selfchecks.sh` now includes `--contract-semantics-selfcheck` as part of the core regression suite.
+`ctest --preset ninja-selfcheck-release` now includes `--contract-semantics-selfcheck` as part of the core regression suite.
 
 Expected selfcheck report fields:
 
@@ -86,4 +86,3 @@ Expected selfcheck report fields:
 
 - The lightweight scan is intentionally token-based and scoped to app/policy/runtime directories.
 - If new diagnostics channels are introduced outside these areas, scan roots should be expanded in the same change.
-

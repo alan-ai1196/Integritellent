@@ -133,7 +133,7 @@ The priority order is now:
 
 ### AUTO-DECOUPLE-X3
 
-- make `scripts/configure.ps1`, `scripts/build.ps1`, `scripts/configure.sh`, and `scripts/build.sh` share the same semantics
+- keep `scripts/configure.ps1`, `scripts/build.ps1`, `scripts/test.ps1`, `scripts/selfcheck.ps1`, and `scripts/workflow.ps1` as thin wrappers over preset commands only
 - default to `out/build-core`
 - require explicit opt-in for shell builds such as `out/build-cef`
 

@@ -1,30 +1,31 @@
 # Workspace Maintenance
 
-## Recommended Maintenance Commands
+## Direct Commands Without Wrappers
 
-```bash
+```powershell
 # Default core/headless build gate
-bash ./scripts/configure.sh --preset ninja-release
-bash ./scripts/build.sh --preset ninja-build-release
+cmake --workflow --preset ninja-workflow-release
 
 # Boundary checks
-bash ./scripts/check_boundaries.sh --enforce-path-ownership
-bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
+./scripts/check_boundaries.ps1 -EnforcePathOwnershipRules
+./scripts/check_boundaries.ps1 -EnforceCrossPlatformDeleteSemantics
 
 # Core data/layout checks
-out/build-core/bin/Release/IntegritellentRunnerCore.exe --plugin-selfcheck --out-dir=out/selfcheck/plugin
-out/build-core/bin/Release/IntegritellentRunnerCore.exe --capability-registry-selfcheck --out-dir=out/selfcheck/capability
-out/build-core/bin/Release/IntegritellentRunnerCore.exe --policy-decision-selfcheck --out-dir=out/selfcheck/policy
-out/build-core/bin/Release/IntegritellentRunnerCore.exe --storage-gc-selfcheck --out-dir=out/selfcheck/storage_gc
-out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfcheck --out-dir=out/selfcheck/env
+ctest --preset ninja-selfcheck-release
+```
+
+## Recommended PowerShell Wrappers
+
+```powershell
+./scripts/workflow.ps1 -Preset ninja-workflow-release
+./scripts/selfcheck.ps1 -Preset ninja-selfcheck-release
 ```
 
 ## Shell-Specific Workspace Validation
 
-```bash
-bash ./scripts/fetch_cef.sh
-bash ./scripts/configure.sh --preset ninja-release-cef
-bash ./scripts/build.sh --preset ninja-build-release-cef
+```powershell
+./scripts/fetch_cef.ps1
+cmake --workflow --preset ninja-workflow-release-cef
 out/build-cef/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir=out/selfcheck/workspace
 out/build-cef/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir=out/selfcheck/node_migration
 ```

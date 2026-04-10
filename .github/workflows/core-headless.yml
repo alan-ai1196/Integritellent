@@ -11,6 +11,14 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+  VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay-ports
+
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
   matrix-core-headless:
     runs-on: ${{ matrix.os }}
@@ -18,13 +26,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore.exe
-          - os: ubuntu-latest
-            runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore
-          - os: macos-latest
-            runner_bin: ./out/build-core/bin/Release/IntegritellentRunnerCore
+        os:
+          - windows-latest
+          - ubuntu-latest
+          - macos-latest
 
     steps:
       - name: Checkout
@@ -32,7 +37,6 @@ jobs:
 
       - name: Install pnpm
         run: npm install -g pnpm@10.27.0
-        shell: bash
 
       - name: Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -43,15 +47,12 @@ jobs:
             apps/ui/pnpm-lock.yaml
 
       - name: Build UI
-        shell: bash
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
 
       - name: Run UI native bridge tests
-        shell: bash
-        run: |
-          pnpm -C apps/ui test:native-bridge
+        run: pnpm -C apps/ui test:native-bridge
 
       - name: Setup vcpkg (macOS overlay, attempt 1)
         id: setup_vcpkg_macos
@@ -59,22 +60,22 @@ jobs:
         continue-on-error: true
         uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
         env:
-          VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay-ports
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
         with:
           vcpkgJsonGlob: "vcpkg.json"
           runVcpkgInstall: true
-          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
           doNotCache: false
 
       - name: Retry setup vcpkg (macOS overlay)
         if: always() && matrix.os == 'macos-latest' && steps.setup_vcpkg_macos.outcome == 'failure'
         uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
         env:
-          VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay-ports
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
         with:
           vcpkgJsonGlob: "vcpkg.json"
           runVcpkgInstall: true
-          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
           doNotCache: false
 
       - name: Setup vcpkg (attempt 1)
@@ -82,76 +83,34 @@ jobs:
         if: matrix.os != 'macos-latest'
         continue-on-error: true
         uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
+        env:
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
         with:
           vcpkgJsonGlob: "vcpkg.json"
           runVcpkgInstall: true
-          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
           doNotCache: false
 
       - name: Retry setup vcpkg
         if: always() && matrix.os != 'macos-latest' && steps.setup_vcpkg_non_macos.outcome == 'failure'
         uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
+        env:
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
         with:
           vcpkgJsonGlob: "vcpkg.json"
           runVcpkgInstall: true
-          vcpkgDirectory: ${{ github.workspace }}/vcpkg
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
           doNotCache: false
 
       - name: Bootstrap MSVC toolchain env (Windows)
         if: matrix.os == 'windows-latest'
-        shell: pwsh
-        run: |
-          ./scripts/windows_msvc_bootstrap.ps1 -ExportGitHubEnv
+        run: ./scripts/windows_msvc_bootstrap.ps1 -ExportGitHubEnv
 
-      - name: Configure core/headless
-        shell: bash
-        run: |
-          export VCPKG_ROOT="$PWD/vcpkg"
-          export VCPKG_OVERLAY_PORTS="$PWD/vcpkg-overlay-ports"
-          bash ./scripts/configure.sh --preset ninja-release
-
-      - name: Build core/headless
-        shell: bash
-        run: bash ./scripts/build.sh --preset ninja-build-release
+      - name: Configure, build, and test core/headless
+        run: cmake --workflow --preset ninja-workflow-release
 
       - name: Inventory engine CEF leak paths
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --inventory-engine-cef-leak --report-path out/engine_cef_leak_inventory.txt
-
-      - name: Enforce engine CEF leak paths
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-engine-cef-leak
-
-      - name: Enforce path ownership rules
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-path-ownership
-
-      - name: Enforce core archive independence
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-core-archive-independence
-
-      - name: Enforce core runner cross-platform paths
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-core-runner-cross-platform-paths
-
-      - name: Enforce build graph consistency
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-build-graph-consistency
-
-      - name: Enforce cross-platform delete semantics
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
-
-      - name: Run core selfcheck suite
-        shell: bash
-        run: bash ./scripts/run_core_selfchecks.sh --runner-bin "${{ matrix.runner_bin }}" --out-root out/core-selfchecks
+        run: ./scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
 
       - name: Upload engine CEF leak inventory
         if: always()
@@ -162,11 +121,12 @@ jobs:
           path: |
             out/engine_cef_leak_inventory.txt
 
-      - name: Upload core/headless selfcheck artifacts
+      - name: Upload core/headless ctest artifacts
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: integritellent-core-headless-selfchecks-${{ matrix.os }}
+          name: integritellent-core-headless-ctest-${{ matrix.os }}
           if-no-files-found: warn
           path: |
-            out/core-selfchecks
+            out/build-core/ctest-selfchecks
+            out/build-core/Testing

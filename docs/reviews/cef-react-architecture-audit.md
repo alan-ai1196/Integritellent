@@ -671,7 +671,7 @@ CEF 官方 `CefRequestContext` 文档明确指出：
 - `.github/workflows/e2e.yml`
   - windows-latest
   - CEF cache / vcpkg / CMake build
-   - `scripts/check_boundaries.sh`
+   - `scripts/check_boundaries.ps1`
   - 大量 runner selfcheck
 - `docs/CI.md`
   - 已有 CI 策略说明

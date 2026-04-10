@@ -9,6 +9,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  VCPKG_ROOT: ${{ github.workspace }}\vcpkg
+  VCPKG_OVERLAY_PORTS: ${{ github.workspace }}\vcpkg-overlay-ports
   INTEGRITELLENT_RUN_ROOT: ''
   INTEGRITELLENT_NODE_MIGRATION_ROOT: ''
   INTEGRITELLENT_DESKTOP_CAMERA_ROOT: ''
@@ -30,7 +32,10 @@ env:
   INTEGRITELLENT_COLLAB_ROOT: ''
   INTEGRITELLENT_SINGLE_INSTANCE_ROOT: ''
   PACKAGE_ZIP: ''
-  PACKAGE_SMOKE_LOG: ''
+
+defaults:
+  run:
+    shell: pwsh
 
 jobs:
   windows-e2e:
@@ -44,7 +49,6 @@ jobs:
 
       - name: Install pnpm
         run: npm install -g pnpm@10.27.0
-        shell: bash
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -55,84 +59,40 @@ jobs:
             apps/ui/pnpm-lock.yaml
 
       - name: Build UI
-        shell: bash
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
 
       - name: Run UI native bridge and world contract tests
-        shell: bash
-        run: |
-          pnpm -C apps/ui test:native-bridge
+        run: pnpm -C apps/ui test:native-bridge
 
       - name: Cache CEF
         uses: actions/cache@v4
         with:
           path: third_party/cef
-          key: cef-${{ runner.os }}-${{ hashFiles('scripts/fetch_cef.py', 'scripts/fetch_cef.sh', 'scripts/cef_manifest.json') }}
+          key: cef-${{ runner.os }}-${{ hashFiles('scripts/fetch_cef.py', 'scripts/fetch_cef.ps1', 'scripts/cef_manifest.json') }}
 
       - name: Fetch CEF
-        shell: bash
-        run: |
-          bash ./scripts/fetch_cef.sh
+        run: ./scripts/fetch_cef.ps1
 
       - name: Setup vcpkg
         uses: lukka/run-vcpkg@v11
+        env:
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
         with:
           vcpkgJsonGlob: "vcpkg.json"
           runVcpkgInstall: true
-          vcpkgDirectory: "${{ github.workspace }}\\vcpkg"
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
 
       - name: Bootstrap MSVC toolchain env
-        shell: pwsh
-        run: |
-          ./scripts/windows_msvc_bootstrap.ps1 -ExportGitHubEnv
+        run: ./scripts/windows_msvc_bootstrap.ps1 -ExportGitHubEnv
 
-      - name: Configure (CMake + vcpkg)
-        shell: bash
-        run: |
-          export VCPKG_ROOT="$PWD/vcpkg"
-          bash ./scripts/configure.sh --preset ninja-release-cef
-
-      - name: Build (Release)
-        shell: bash
-        run: |
-          bash ./scripts/build.sh --preset ninja-build-release-cef
+      - name: Configure, build, and test (Release CEF)
+        run: cmake --workflow --preset ninja-workflow-release-cef
 
       - name: Inventory engine CEF leak paths
-        shell: bash
         run: |
-          bash ./scripts/check_boundaries.sh --inventory-engine-cef-leak --report-path out/engine_cef_leak_inventory.txt
-
-      - name: Enforce engine CEF leak paths
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-engine-cef-leak
-
-      - name: Enforce path ownership rules
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-path-ownership
-
-      - name: Enforce core archive independence
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-core-archive-independence
-
-      - name: Enforce core runner cross-platform paths
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-core-runner-cross-platform-paths
-
-      - name: Enforce build graph consistency
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-build-graph-consistency
-
-      - name: Enforce cross-platform delete semantics
-        shell: bash
-        run: |
-          bash ./scripts/check_boundaries.sh --enforce-cross-platform-delete-semantics
+          ./scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
 
       - name: Bootstrap runner selfcheck root
         shell: pwsh
@@ -482,12 +442,13 @@ jobs:
             throw "single-instance selfcheck failed"
           }
 
+      - name: Build template archives
+        run: python scripts/build_templates.py
+
       - name: Package portable
-        shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          ./scripts/package.ps1 -Config Release -OutDir out/packages
-          "PACKAGE_SMOKE_LOG=$env:APPDATA\\Integritellent\\logs\\Integritellent.log" | Out-File -FilePath $env:GITHUB_ENV -Append
+          cpack --preset ninja-package-release-cef
           $zip = Get-ChildItem -Path out/packages -Filter "integritellent-v*-windows-x64-portable.zip" -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending |
             Select-Object -First 1
@@ -495,6 +456,10 @@ jobs:
             throw "portable zip not found"
           }
           "PACKAGE_ZIP=$($zip.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Smoke portable package
+        if: env.PACKAGE_ZIP != ''
+        run: ./scripts/package_smoke.ps1 -ZipPath $env:PACKAGE_ZIP -WorkRoot out/package-smoke
 
       - name: Upload portable package
         if: always() && env.PACKAGE_ZIP != ''
@@ -514,18 +479,27 @@ jobs:
           path: |
             out/engine_cef_leak_inventory.txt
 
-      - name: Upload packaging smoke log (on failure)
-        if: failure() && env.PACKAGE_SMOKE_LOG != ''
+      - name: Upload preset test artifacts (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integritellent-cef-ctest
+          if-no-files-found: warn
+          path: |
+            out/build-cef/ctest-selfchecks
+            out/build-cef/Testing
+
+      - name: Upload packaging smoke artifacts (on failure)
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: integritellent-package-smoke
           if-no-files-found: warn
           path: |
-            ${{ env.PACKAGE_SMOKE_LOG }}
+            out/package-smoke
 
       - name: Collect snapshot selfcheck artifacts (on failure)
         if: failure()
-        shell: pwsh
         run: |
           if (-not $env:INTEGRITELLENT_RUN_ROOT) {
             exit 0

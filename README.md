@@ -20,47 +20,64 @@ Implemented and verified in CI:
 - Plugin system v1 and agent audit/replay APIs
 - Collaboration v1 baseline
 
-## Build (Bash-first)
+## Prerequisites
 
-Prerequisites:
 - CMake >= 3.25.0
 - Ninja
-- vcpkg toolchain (`VCPKG_ROOT`)
+- PowerShell 7 (`pwsh`)
+- vcpkg toolchain root exposed as `VCPKG_ROOT`
+- On Windows direct `cmake` commands assume a Developer PowerShell / MSVC environment; wrapper scripts can bootstrap MSVC automatically
 
-```bash
-# default no-shell lane
-bash ./scripts/configure.sh --preset ninja-release
-bash ./scripts/build.sh --preset ninja-build-release
+## Direct Commands Without Wrappers
+
+```powershell
+# Default core/headless lane
+cmake --preset ninja-release
+cmake --build --preset ninja-build-release
+ctest --preset ninja-test-release
+ctest --preset ninja-selfcheck-release
+cmake --workflow --preset ninja-workflow-release
 ```
 
 Optional CEF shell lane:
 
-```bash
-bash ./scripts/fetch_cef.sh
-bash ./scripts/configure.sh --preset ninja-release-cef
-bash ./scripts/build.sh --preset ninja-build-release-cef
+```powershell
+./scripts/fetch_cef.ps1
+cmake --workflow --preset ninja-workflow-release-cef
 ```
 
-Windows bootstrap note:
+Windows portable package:
 
-- On Windows, when `cl.exe` is not already available, use the tiny helper to load MSVC env before Bash commands.
-- Compatibility shims (`scripts/configure.ps1`, `scripts/build.ps1`) still exist, but Bash is the primary public entrypoint.
+```powershell
+pnpm -C apps/ui install --frozen-lockfile
+pnpm -C apps/ui build
+python scripts/build_templates.py
+cpack --preset ninja-package-release-cef
+./scripts/package_smoke.ps1 -ZipPath out/packages/integritellent-v<version>-windows-x64-portable.zip
+```
 
-Alternative direct preset workflow:
+## Recommended PowerShell Wrappers
 
-```bash
-cmake --workflow --preset ninja-workflow-release
+The wrapper layer is convenience-only. Every wrapper prints the canonical command it runs and resolves the repository root from any current working directory.
+
+```powershell
+./scripts/configure.ps1 -Preset ninja-release
+./scripts/build.ps1 -Preset ninja-build-release
+./scripts/test.ps1 -Preset ninja-test-release
+./scripts/selfcheck.ps1 -Preset ninja-selfcheck-release
+./scripts/workflow.ps1 -Preset ninja-workflow-release
+./scripts/package.ps1 -Preset ninja-package-release-cef
 ```
 
 ## Run
 
-```bash
+```powershell
 out/build-cef/bin/Release/Integritellent.exe
 ```
 
 ## Key Selfchecks
 
-```bash
+```powershell
 out/build-cef/bin/Release/IntegritellentRunner.exe --workspace-selfcheck --out-dir=out/selfcheck/workspace
 out/build-cef/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --out-dir=out/selfcheck/node_migration
 out/build-cef/bin/Release/IntegritellentRunner.exe --desktop-camera-selfcheck --out-dir=out/selfcheck/desktop_camera
@@ -70,17 +87,10 @@ out/build-cef/bin/Release/IntegritellentRunner.exe --native-lifecycle-selfcheck 
 
 Additional CI gates include dock/newtab/env/share/storage/plugin/agent/collab/single-instance selfchecks.
 
-## Packaging
+## Packaging Output
 
-```powershell
-scripts/package.ps1 -Config Release
-```
-
-`scripts/package.ps1` is a Windows-specific packaging/smoke helper and not the default build workflow entrypoint.
-
-Output:
-- `out/packages/Integritellent-v<version>-windows-x64/`
 - `out/packages/integritellent-v<version>-windows-x64-portable.zip`
+- `out/package-smoke/` after `scripts/package_smoke.ps1`
 
 ## Documentation Index
 
@@ -94,4 +104,4 @@ Output:
 ## Notes
 
 - `state.md` is local execution state and must never be committed.
-- The workflow enforces boundary gates through `scripts/check_boundaries.sh` on all platforms.
+- Boundary enforcement now runs from CTest presets and PowerShell CI steps. The inventory report still comes from `scripts/check_boundaries.ps1`.
