@@ -74,6 +74,7 @@ Additional portability wins already landed on the same line:
 - `tools/runner-common/selfcheck_projection_support.*` now owns the shared property/pane-projection helpers consumed by share, snapshot, and node-migration selfchecks instead of leaving them buried in `shells/cef-shell/runner_main.cc`
 - `tools/runner-common/share_selfcheck_support.*` now owns the shared URL/manifest/ZIP/SQLite validation helpers used by `share-selfcheck` instead of leaving them buried in `shells/cef-shell/runner_main.cc`
 - `tools/runner-common/share_selfcheck.*` now owns the shell-free `share-selfcheck` body and `IntegritellentRunnerCore` can execute it on the default core lane
+- `tools/runner-common/snapshot_selfcheck_support.*` now owns the shared payload/log/validation helpers used by `snapshot-selfcheck` instead of leaving them buried in `shells/cef-shell/runner_main.cc`
 - `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
 - `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now hold shell-free integration logic that no longer belongs in `src/integrations/*`

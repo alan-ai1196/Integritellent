@@ -185,6 +185,8 @@ set(INTEGRI_RUNNER_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/tools/runner-common/selfcheck_projection_support.h"
   "${AW_ROOT_DIR}/tools/runner-common/share_selfcheck_support.cc"
   "${AW_ROOT_DIR}/tools/runner-common/share_selfcheck_support.h"
+  "${AW_ROOT_DIR}/tools/runner-common/snapshot_selfcheck_support.cc"
+  "${AW_ROOT_DIR}/tools/runner-common/snapshot_selfcheck_support.h"
 )
 set(INTEGRI_RUNNER_SHARED_SOURCES
   ${INTEGRI_RUNNER_SUPPORT_SOURCES}

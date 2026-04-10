@@ -53,6 +53,7 @@ Recent portability wins on the same lane:
 - `tools/runner-common/selfcheck_projection_support.*` now owns the shared pane/property projection helpers used by `share`, `snapshot`, and related runner selfchecks instead of leaving them buried in the CEF runner
 - `tools/runner-common/share_selfcheck_support.*` now owns the shared URL/manifest/ZIP/SQLite validation helpers used by `share-selfcheck` instead of leaving them buried in the CEF runner
 - `tools/runner-common/share_selfcheck.*` now owns the shell-free `share-selfcheck` body and `IntegritellentRunnerCore` now runs `--share-selfcheck`
+- `tools/runner-common/snapshot_selfcheck_support.*` now owns the shared payload/log/validation helpers used by `snapshot-selfcheck` instead of leaving them buried in the CEF runner
 - `shells/cef-shell/runner_main.cc` now only forwards `--share-selfcheck` into the shared runner-common implementation instead of owning the body itself
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
