@@ -313,6 +313,9 @@ It should provide at least:
 - browser harness code
 - render-process/native bridge test harness code
 
+The file no longer owns the `share-selfcheck` body itself.
+That logic now lives under `tools/runner-common/share_selfcheck.*`, and the CEF runner only retains the shell-on entrypoint for it.
+
 The current adapter step improved the boundary, but it did not yet split the runner target.
 
 The main immediate candidate split remains:
