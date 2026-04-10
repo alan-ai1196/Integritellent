@@ -21,7 +21,6 @@ env:
   INTEGRITELLENT_EMPTY_WORKSPACE_NEWTAB_ROOT: ''
   INTEGRITELLENT_GRAPH_LINK_ROOT: ''
   INTEGRITELLENT_ENV_ISOLATION_ROOT: ''
-  INTEGRITELLENT_STORAGE_GC_ROOT: ''
   INTEGRITELLENT_LIVEPANE_ROOT: ''
   INTEGRITELLENT_QUICK_RESUME_ROOT: ''
   INTEGRITELLENT_PLUGIN_ROOT: ''
@@ -367,25 +366,6 @@ jobs:
             throw "env isolation selfcheck failed"
           }
 
-      - name: Run storage GC selfcheck
-        shell: pwsh
-        env:
-          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $storageRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "storage_gc_selfcheck"
-          New-Item -ItemType Directory -Force -Path $storageRoot | Out-Null
-          $stdoutPath = Join-Path $storageRoot "storage_gc_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --storage-gc-selfcheck --out-dir="$storageRoot" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_STORAGE_GC_ROOT=$storageRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($LASTEXITCODE -ne 0) {
-            throw "storage gc selfcheck failed"
-          }
-
       - name: Run livepane selfcheck
         shell: pwsh
         run: |
@@ -683,15 +663,6 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_ENV_ISOLATION_ROOT }}
-
-      - name: Upload storage GC selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_STORAGE_GC_ROOT != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: integritellent-storage-gc-selfcheck
-          if-no-files-found: warn
-          path: |
-            ${{ env.INTEGRITELLENT_STORAGE_GC_ROOT }}
 
       - name: Upload quick-resume selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_QUICK_RESUME_ROOT != ''

@@ -76,7 +76,7 @@ Additional portability wins already landed on the same line:
 - `tools/runner-common/share_selfcheck.*` now owns the shell-free `share-selfcheck` body and `IntegritellentRunnerCore` can execute it on the default core lane
 - `tools/runner-common/snapshot_selfcheck_support.*` now owns the shared payload/log/validation helpers used by `snapshot-selfcheck` instead of leaving them buried in `shells/cef-shell/runner_main.cc`
 - `tools/runner-common/snapshot_selfcheck.*` now owns the shell-free `snapshot-selfcheck` body and `IntegritellentRunnerCore` can execute it on the default core lane
-- `shells/cef-shell/runner_main.cc` now also forwards `world-state`, `world-events`, `share`, and `snapshot` selfchecks into shared runner-common implementations instead of owning those bodies
+- `shells/cef-shell/runner_main.cc` now also forwards `world-state`, `world-events`, `share`, `snapshot`, and `storage-gc` selfchecks into shared runner-common implementations instead of owning those bodies
 - `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
 - `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now hold shell-free integration logic that no longer belongs in `src/integrations/*`

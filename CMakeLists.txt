@@ -194,6 +194,8 @@ set(INTEGRI_RUNNER_SHARED_SOURCES
   "${AW_ROOT_DIR}/tools/runner-common/share_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/snapshot_selfcheck.cc"
   "${AW_ROOT_DIR}/tools/runner-common/snapshot_selfcheck.h"
+  "${AW_ROOT_DIR}/tools/runner-common/storage_gc_selfcheck.cc"
+  "${AW_ROOT_DIR}/tools/runner-common/storage_gc_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/world_state_selfcheck.cc"
   "${AW_ROOT_DIR}/tools/runner-common/world_state_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/world_events_selfcheck.cc"
