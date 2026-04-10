@@ -11,10 +11,12 @@
       "hidden": true,
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/out/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "environment": {
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/vcpkg-overlay-ports"
+      },
       "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "AW_BUILD_CEF_SHELL": "OFF",
-        "AW_FETCH_CEF": "OFF",
         "AW_BUILD_HEADLESS_SHELL": "ON"
       }
     },
@@ -75,6 +77,87 @@
       "configurePreset": "ninja-release-cef"
     }
   ],
+  "testPresets": [
+    {
+      "name": "ninja-test-base",
+      "hidden": true,
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "stopOnFailure": true
+      }
+    },
+    {
+      "name": "ninja-test-debug",
+      "inherits": "ninja-test-base",
+      "configurePreset": "ninja-debug"
+    },
+    {
+      "name": "ninja-test-release",
+      "inherits": "ninja-test-base",
+      "configurePreset": "ninja-release"
+    },
+    {
+      "name": "ninja-test-debug-cef",
+      "inherits": "ninja-test-base",
+      "configurePreset": "ninja-debug-cef"
+    },
+    {
+      "name": "ninja-test-release-cef",
+      "inherits": "ninja-test-base",
+      "configurePreset": "ninja-release-cef"
+    },
+    {
+      "name": "ninja-selfcheck-debug",
+      "inherits": "ninja-test-debug",
+      "filter": {
+        "include": {
+          "label": "selfcheck"
+        }
+      }
+    },
+    {
+      "name": "ninja-selfcheck-release",
+      "inherits": "ninja-test-release",
+      "filter": {
+        "include": {
+          "label": "selfcheck"
+        }
+      }
+    },
+    {
+      "name": "ninja-selfcheck-debug-cef",
+      "inherits": "ninja-test-debug-cef",
+      "filter": {
+        "include": {
+          "label": "selfcheck"
+        }
+      }
+    },
+    {
+      "name": "ninja-selfcheck-release-cef",
+      "inherits": "ninja-test-release-cef",
+      "filter": {
+        "include": {
+          "label": "selfcheck"
+        }
+      }
+    }
+  ],
+  "packagePresets": [
+    {
+      "name": "ninja-package-release-cef",
+      "configurePreset": "ninja-release-cef",
+      "generators": [
+        "ZIP"
+      ],
+      "variables": {
+        "CPACK_PACKAGE_DIRECTORY": "${sourceDir}/out/packages"
+      }
+    }
+  ],
   "workflowPresets": [
     {
       "name": "ninja-workflow-debug",
@@ -87,6 +170,10 @@
         {
           "type": "build",
           "name": "ninja-build-debug"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-debug"
         }
       ]
     },
@@ -101,6 +188,10 @@
         {
           "type": "build",
           "name": "ninja-build-release"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-release"
         }
       ]
     },
@@ -115,6 +206,10 @@
         {
           "type": "build",
           "name": "ninja-build-debug-cef"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-debug-cef"
         }
       ]
     },
@@ -129,6 +224,32 @@
         {
           "type": "build",
           "name": "ninja-build-release-cef"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-release-cef"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-release-cef-package",
+      "displayName": "Ninja Workflow Release (CEF + Package)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-release-cef"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-release-cef"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-release-cef"
+        },
+        {
+          "type": "package",
+          "name": "ninja-package-release-cef"
         }
       ]
     }

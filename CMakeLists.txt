@@ -12,8 +12,9 @@ set(AW_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 option(AW_ENABLE_SANITIZERS "Enable sanitizers (clang only)" OFF)
 option(AW_BUILD_CEF_SHELL "Build the CEF reference shell targets" OFF)
-option(AW_FETCH_CEF "Fetch CEF as part of configure/build flows" OFF)
 option(AW_BUILD_HEADLESS_SHELL "Build the headless shell and core runner targets" ON)
+
+include(CTest)
 
 # =========================
 # Version / build info
@@ -28,6 +29,24 @@ string(STRIP "${INTEGRITELLENT_VERSION_STR}" INTEGRITELLENT_VERSION_STR)
 if (INTEGRITELLENT_VERSION_STR STREQUAL "")
   set(INTEGRITELLENT_VERSION_STR "0.0.0")
 endif()
+
+set(INTEGRITELLENT_DB_SCHEMA_VERSION 0)
+file(GLOB AW_MIGRATION_FILES LIST_DIRECTORIES FALSE
+  "${AW_ROOT_DIR}/engine/store/migrations/*.sql"
+)
+foreach(migration_file IN LISTS AW_MIGRATION_FILES)
+  get_filename_component(migration_name "${migration_file}" NAME_WE)
+  if (migration_name MATCHES "^([0-9]+)")
+    set(migration_version "${CMAKE_MATCH_1}")
+    string(REGEX REPLACE "^0+" "" migration_version "${migration_version}")
+    if (migration_version STREQUAL "")
+      set(migration_version 0)
+    endif()
+    if (migration_version GREATER INTEGRITELLENT_DB_SCHEMA_VERSION)
+      set(INTEGRITELLENT_DB_SCHEMA_VERSION "${migration_version}")
+    endif()
+  endif()
+endforeach()
 
 find_package(Git QUIET)
 set(INTEGRITELLENT_GIT_SHA_SHORT "unknown")
@@ -77,10 +96,24 @@ endif()
 # Generated headers
 # =========================
 set(AW_GENERATED_SRC_DIR "${CMAKE_BINARY_DIR}/generated/src")
+set(AW_GENERATED_ASSETS_DIR "${CMAKE_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${AW_GENERATED_SRC_DIR}/util")
+file(MAKE_DIRECTORY "${AW_GENERATED_ASSETS_DIR}")
 configure_file(
   "${AW_ROOT_DIR}/engine/util/build_info_generated.h.in"
   "${AW_GENERATED_SRC_DIR}/util/build_info_generated.h"
+  @ONLY
+)
+set(AW_GENERATED_BUILD_INFO "${AW_GENERATED_ASSETS_DIR}/build_info.txt")
+configure_file(
+  "${AW_ROOT_DIR}/cmake/build_info.txt.in"
+  "${AW_GENERATED_BUILD_INFO}"
+  @ONLY
+)
+set(AW_VALIDATE_PORTABLE_ASSETS_SCRIPT "${AW_GENERATED_ASSETS_DIR}/validate_portable_assets.cmake")
+configure_file(
+  "${AW_ROOT_DIR}/cmake/validate_portable_assets.cmake.in"
+  "${AW_VALIDATE_PORTABLE_ASSETS_SCRIPT}"
   @ONLY
 )
 
@@ -136,6 +169,36 @@ function(aw_apply_common_includes target)
       "${AW_ROOT_DIR}/engine"
   )
 endfunction()
+
+if (BUILD_TESTING)
+  find_program(AW_PWSH_EXECUTABLE NAMES pwsh REQUIRED)
+  if (NOT AW_PWSH_EXECUTABLE)
+    message(FATAL_ERROR "PowerShell 7 (pwsh) is required when BUILD_TESTING=ON.")
+  endif()
+
+  function(aw_add_boundary_test test_name switch_name)
+    add_test(
+      NAME "boundary.${test_name}"
+      COMMAND "${AW_PWSH_EXECUTABLE}" -NoLogo -NoProfile -File
+              "${AW_ROOT_DIR}/scripts/check_boundaries.ps1"
+              "${switch_name}"
+    )
+    set_tests_properties("boundary.${test_name}" PROPERTIES LABELS "boundary;policy")
+  endfunction()
+
+  function(aw_add_runner_selfcheck_test test_name target_name flag_name)
+    set(output_dir "${CMAKE_BINARY_DIR}/ctest-selfchecks/${test_name}")
+    add_test(
+      NAME "selfcheck.${test_name}"
+      COMMAND "${CMAKE_COMMAND}"
+              "-DSELFCHECK_EXECUTABLE=$<TARGET_FILE:${target_name}>"
+              "-DSELFCHECK_FLAG=${flag_name}"
+              "-DSELFCHECK_OUTPUT_DIR=${output_dir}"
+              "-P" "${AW_ROOT_DIR}/cmake/RunRunnerSelfcheck.cmake"
+    )
+    set_tests_properties("selfcheck.${test_name}" PROPERTIES LABELS "selfcheck;core-selfcheck")
+  endfunction()
+endif()
 
 add_library(integri_shell_api INTERFACE)
 target_include_directories(integri_shell_api INTERFACE "${AW_ROOT_DIR}/engine")
@@ -349,6 +412,20 @@ if (AW_BUILD_HEADLESS_SHELL)
     integri_app_support
     integri_headless_shell
   )
+
+  if (BUILD_TESTING)
+    aw_add_runner_selfcheck_test(headless_shell IntegritellentRunnerCore --headless-shell-selfcheck)
+    aw_add_runner_selfcheck_test(plugin IntegritellentRunnerCore --plugin-selfcheck)
+    aw_add_runner_selfcheck_test(capability_registry IntegritellentRunnerCore --capability-registry-selfcheck)
+    aw_add_runner_selfcheck_test(policy_decision IntegritellentRunnerCore --policy-decision-selfcheck)
+    aw_add_runner_selfcheck_test(storage_gc IntegritellentRunnerCore --storage-gc-selfcheck)
+    aw_add_runner_selfcheck_test(env_isolation IntegritellentRunnerCore --env-isolation-selfcheck)
+    aw_add_runner_selfcheck_test(world_state IntegritellentRunnerCore --world-state-selfcheck)
+    aw_add_runner_selfcheck_test(world_events IntegritellentRunnerCore --world-events-selfcheck)
+    aw_add_runner_selfcheck_test(share IntegritellentRunnerCore --share-selfcheck)
+    aw_add_runner_selfcheck_test(snapshot IntegritellentRunnerCore --snapshot-selfcheck)
+    aw_add_runner_selfcheck_test(contract_semantics IntegritellentRunnerCore --contract-semantics-selfcheck)
+  endif()
 endif()
 
 # =========================
@@ -603,4 +680,71 @@ add_custom_command(TARGET Integritellent POST_BUILD
           "$<TARGET_FILE_DIR:Integritellent>/AgenticWorkspace.exe"
   VERBATIM
 )
+
+if (WIN32)
+  set(AW_PORTABLE_RUNTIME_FILES
+    libcef.dll
+    chrome_elf.dll
+    icudtl.dat
+    chrome_100_percent.pak
+    chrome_200_percent.pak
+    resources.pak
+    v8_context_snapshot.bin
+    libEGL.dll
+    libGLESv2.dll
+    d3dcompiler_47.dll
+    dxcompiler.dll
+    dxil.dll
+    vk_swiftshader_icd.json
+    vk_swiftshader.dll
+    vulkan-1.dll
+    archive.dll
+    bz2.dll
+    fmt.dll
+    libcrypto-3-x64.dll
+    liblzma.dll
+    libsodium.dll
+    libssl-3-x64.dll
+    lz4.dll
+    spdlog.dll
+    sqlite3.dll
+    zlib1.dll
+    zstd.dll
+  )
+
+  install(SCRIPT "${AW_VALIDATE_PORTABLE_ASSETS_SCRIPT}")
+  install(TARGETS Integritellent IntegritellentRunner RUNTIME DESTINATION ".")
+  foreach(runtime_file IN LISTS AW_PORTABLE_RUNTIME_FILES)
+    install(FILES "$<TARGET_FILE_DIR:Integritellent>/${runtime_file}" DESTINATION ".")
+  endforeach()
+  install(DIRECTORY "$<TARGET_FILE_DIR:Integritellent>/locales" DESTINATION ".")
+  install(DIRECTORY "${AW_ROOT_DIR}/apps/ui/dist/" DESTINATION "ui")
+  install(DIRECTORY "${AW_ROOT_DIR}/docs" DESTINATION ".")
+  install(DIRECTORY "${AW_ROOT_DIR}/templates" DESTINATION ".")
+  install(FILES
+    "${AW_ROOT_DIR}/LICENSE"
+    "${AW_ROOT_DIR}/README.txt"
+    "${AW_ROOT_DIR}/QUICKSTART.txt"
+    "${AW_ROOT_DIR}/VERSION"
+    "${AW_GENERATED_BUILD_INFO}"
+    DESTINATION "."
+  )
+  if (EXISTS "${AW_ROOT_DIR}/NOTICE")
+    install(FILES "${AW_ROOT_DIR}/NOTICE" DESTINATION ".")
+  endif()
+
+  set(CPACK_GENERATOR ZIP)
+  set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY ON)
+  set(CPACK_PACKAGE_FILE_NAME "integritellent-v${INTEGRITELLENT_VERSION_STR}-windows-x64-portable")
+  include(CPack)
+endif()
+endif()
+
+if (BUILD_TESTING)
+  aw_add_boundary_test(engine_cef_leak -EnforceEngineCefLeakPaths)
+  aw_add_boundary_test(path_ownership -EnforcePathOwnershipRules)
+  aw_add_boundary_test(core_archive_independence -EnforceCoreArchiveIndependence)
+  aw_add_boundary_test(core_runner_cross_platform_paths -EnforceCoreRunnerCrossPlatformPaths)
+  aw_add_boundary_test(build_graph_consistency -EnforceBuildGraphConsistency)
+  aw_add_boundary_test(cross_platform_delete_semantics -EnforceCrossPlatformDeleteSemantics)
 endif()

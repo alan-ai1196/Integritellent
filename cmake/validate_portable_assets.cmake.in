@@ -1,0 +1,7 @@
+if (NOT EXISTS "@AW_ROOT_DIR@/apps/ui/dist/index.html")
+  message(FATAL_ERROR "Portable packaging requires apps/ui/dist/index.html. Run 'pnpm -C apps/ui install --frozen-lockfile' and 'pnpm -C apps/ui build' before packaging.")
+endif()
+
+if (NOT EXISTS "@AW_ROOT_DIR@/templates/getting-started/getting-started.integritellent-template.zip")
+  message(FATAL_ERROR "Portable packaging requires built template archives. Run 'python scripts/build_templates.py' before packaging.")
+endif()

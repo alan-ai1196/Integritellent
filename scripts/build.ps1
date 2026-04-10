@@ -1,46 +1,27 @@
 param(
-  [string]$Preset = "",
-  [string]$BuildDir = "out/build-core",
-  [ValidateSet("Debug", "Release")]
-  [string]$Config = "Debug",
-  [switch]$NoBootstrap
+    [string]$Preset = 'ninja-build-release',
+    [string]$Configuration = '',
+    [switch]$Clean,
+    [switch]$Verbose,
+    [switch]$CI
 )
 
-$ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot 'common.ps1')
 
-function Resolve-RepoRoot {
-  $here = Split-Path -Parent $PSCommandPath
-  return (Resolve-Path (Join-Path $here "..")).Path
-}
-
-$root = Resolve-RepoRoot
-Write-Warning "DEPRECATED: scripts/build.ps1 is now a Windows bootstrap shim. Use 'bash ./scripts/build.sh --preset <name>' as the primary entrypoint."
-
-$bash = Get-Command bash -ErrorAction SilentlyContinue
-if (-not $bash) {
-  throw "bash not found. Install Git Bash (or compatible bash) and retry."
+$repoRoot = Get-RepoRoot -ScriptDirectory $PSScriptRoot
+if ($CI) {
+    $env:CI = 'true'
 }
 
-$bashArgs = @("./scripts/build.sh")
-if ($Preset) {
-  $bashArgs += @("--preset", $Preset)
+$arguments = @('--build', '--preset', $Preset)
+if ($Configuration) {
+    $arguments += @('--config', $Configuration)
 }
-else {
-  $bashArgs += @("--build-dir", $BuildDir, "--config", $Config)
+if ($Clean) {
+    $arguments += '--clean-first'
+}
+if ($Verbose) {
+    $arguments += '--verbose'
 }
 
-if ($IsWindows -and -not $NoBootstrap) {
-  & (Join-Path $root "scripts/windows_msvc_bootstrap.ps1") -Executable $bash.Source -Arguments $bashArgs -WorkingDirectory $root
-}
-else {
-  Push-Location $root
-  try {
-    & $bash.Source @bashArgs
-    if ($LASTEXITCODE -ne 0) {
-      throw "build.sh failed with exit code $LASTEXITCODE"
-    }
-  }
-  finally {
-    Pop-Location
-  }
-}
+Invoke-RepoCommand -RepoRoot $repoRoot -Executable 'cmake' -Arguments $arguments -BootstrapMsvc
