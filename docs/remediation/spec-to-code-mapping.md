@@ -55,8 +55,9 @@ Recent portability wins on the same lane:
 - `tools/runner-common/share_selfcheck.*` now owns the shell-free `share-selfcheck` body and `IntegritellentRunnerCore` now runs `--share-selfcheck`
 - `tools/runner-common/snapshot_selfcheck_support.*` now owns the shared payload/log/validation helpers used by `snapshot-selfcheck` instead of leaving them buried in the CEF runner
 - `tools/runner-common/snapshot_selfcheck.*` now owns the shell-free `snapshot-selfcheck` body and `IntegritellentRunnerCore` now runs `--snapshot-selfcheck`
-- `shells/cef-shell/runner_main.cc` now only forwards `world-state`, `world-events`, `share`, `snapshot`, and `storage-gc` selfchecks into shared runner-common implementations instead of owning those bodies
-- `shells/cef-shell/runner_main.cc` now only forwards `--share-selfcheck` into the shared runner-common implementation instead of owning the body itself
+- `tools/runner-common/storage_gc_selfcheck.*` now owns the shared `storage-gc-selfcheck` body and both runner entrypoints forward into it
+- `tools/runner-common/env_isolation_selfcheck.*` now owns the shared `env-isolation-selfcheck` body and both runner entrypoints forward into it
+- `shells/cef-shell/runner_main.cc` now only forwards `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, and `env-isolation` selfchecks into shared runner-common implementations instead of owning those bodies
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`
@@ -144,6 +145,8 @@ Migrated selfchecks on that lane:
 - `--env-isolation-selfcheck`
 - `--world-state-selfcheck`
 - `--world-events-selfcheck`
+- `--share-selfcheck`
+- `--snapshot-selfcheck`
 
 ### Remaining Compile-Time Coupling
 

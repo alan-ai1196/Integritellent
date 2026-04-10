@@ -84,8 +84,6 @@ UX and routing:
 - `--graph-link-spawn-selfcheck`
 
 Data and platform:
-- `--env-isolation-selfcheck`
-- `--storage-gc-selfcheck`
 - `--quick-resume-selfcheck`
 
 Extension/runtime:

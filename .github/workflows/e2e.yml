@@ -20,7 +20,6 @@ env:
   INTEGRITELLENT_NEWTAB_DEFAULT_ROOT: ''
   INTEGRITELLENT_EMPTY_WORKSPACE_NEWTAB_ROOT: ''
   INTEGRITELLENT_GRAPH_LINK_ROOT: ''
-  INTEGRITELLENT_ENV_ISOLATION_ROOT: ''
   INTEGRITELLENT_LIVEPANE_ROOT: ''
   INTEGRITELLENT_QUICK_RESUME_ROOT: ''
   INTEGRITELLENT_PLUGIN_ROOT: ''
@@ -347,25 +346,6 @@ jobs:
             throw "graph link spawn selfcheck failed"
           }
 
-      - name: Run env isolation selfcheck
-        shell: pwsh
-        env:
-          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $envRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "env_isolation_selfcheck"
-          New-Item -ItemType Directory -Force -Path $envRoot | Out-Null
-          $stdoutPath = Join-Path $envRoot "env_isolation_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --env-isolation-selfcheck --out-dir="$envRoot" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_ENV_ISOLATION_ROOT=$envRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($LASTEXITCODE -ne 0) {
-            throw "env isolation selfcheck failed"
-          }
-
       - name: Run livepane selfcheck
         shell: pwsh
         run: |
@@ -654,15 +634,6 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_GRAPH_LINK_ROOT }}
-
-      - name: Upload env isolation selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_ENV_ISOLATION_ROOT != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: integritellent-env-isolation-selfcheck
-          if-no-files-found: warn
-          path: |
-            ${{ env.INTEGRITELLENT_ENV_ISOLATION_ROOT }}
 
       - name: Upload quick-resume selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_QUICK_RESUME_ROOT != ''

@@ -142,6 +142,8 @@ The current migrated no-CEF selfcheck set on `IntegritellentRunnerCore` includes
 - `--env-isolation-selfcheck`
 - `--world-state-selfcheck`
 - `--world-events-selfcheck`
+- `--share-selfcheck`
+- `--snapshot-selfcheck`
 
 The shell-free runner entrypoint and shared world selfchecks now live under:
 
@@ -316,8 +318,8 @@ It should provide at least:
 - browser harness code
 - render-process/native bridge test harness code
 
-The file no longer owns the `share-selfcheck` body itself.
-That logic now lives under `tools/runner-common/share_selfcheck.*`, and the CEF runner only retains the shell-on entrypoint for it.
+The file no longer owns the `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, or `env-isolation` selfcheck bodies.
+That logic now lives under `tools/runner-common/*`, and the CEF runner only retains shell-on wrappers for those entrypoints.
 
 The current adapter step improved the boundary, but it did not yet split the runner target.
 
