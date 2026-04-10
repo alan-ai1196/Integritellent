@@ -77,7 +77,6 @@
 #include "runner-common/selfcheck_projection_support.h"
 #include "runner-common/share_selfcheck_support.h"
 #include "runner-common/snapshot_selfcheck.h"
-#include "runner-common/snapshot_selfcheck_support.h"
 #include "runner-common/share_selfcheck.h"
 #include "runner-common/world_state_selfcheck.h"
 #include "store/store_api.h"
@@ -97,13 +96,7 @@
 namespace aw::runner
 {
   using aw::runner::shared::BuildPaneSelfcheckPayload;
-  using aw::runner::shared::BuildSnapshotSelfcheckPayload;
   using aw::runner::shared::CreateSelfcheckPaneProjection;
-  using aw::runner::shared::CreateAutoSnapshotsFromEvents;
-  using aw::runner::shared::MapSnapshotEventTypeToReason;
-  using aw::runner::shared::ParsedSnapshotLogEvent;
-  using aw::runner::shared::ParseLogEventsForSnapshotSelfcheck;
-  using aw::runner::shared::QuerySnapshotIdsFromView;
   using aw::runner::shared::NewSelfcheckTabId;
   using aw::runner::shared::ReadPropBool;
   using aw::runner::shared::ReadPropInt64;
@@ -119,8 +112,6 @@ namespace aw::runner
   using aw::runner::shared::ShareWriteTextFile;
   using aw::runner::shared::ShareZipContainsEntry;
   using aw::runner::shared::ShareZipHasPrefix;
-  using aw::runner::shared::SnapshotValidationResult;
-  using aw::runner::shared::ValidateSnapshots;
   using aw::runner::shared::SelfcheckPaneProjection;
 
   constexpr UINT kRunnerFinalizeCloseMessage = WM_APP + 0x241;
