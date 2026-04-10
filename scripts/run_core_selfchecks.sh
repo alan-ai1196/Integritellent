@@ -108,6 +108,7 @@ checks=(
   "--world-state-selfcheck:world_state"
   "--world-events-selfcheck:world_events"
   "--share-selfcheck:share"
+  "--snapshot-selfcheck:snapshot"
   "--contract-semantics-selfcheck:contract_semantics"
 )
 

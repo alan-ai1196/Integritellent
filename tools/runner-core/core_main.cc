@@ -17,6 +17,7 @@
 #include "runner-common/world_state_selfcheck.h"
 #include "runner-common/world_events_selfcheck.h"
 #include "runner-common/share_selfcheck.h"
+#include "runner-common/snapshot_selfcheck.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/discovery_report.h"
 #include "integrations/plugin_runtime.h"
@@ -42,6 +43,7 @@ namespace aw::runner::core
     bool world_state_selfcheck = false;
     bool world_events_selfcheck = false;
     bool share_selfcheck = false;
+    bool snapshot_selfcheck = false;
     bool contract_semantics_selfcheck = false;
     std::optional<std::filesystem::path> out_dir;
     bool ok = true;
@@ -95,6 +97,10 @@ namespace aw::runner::core
       {
         out.share_selfcheck = true;
       }
+      else if (arg == "--snapshot-selfcheck")
+      {
+        out.snapshot_selfcheck = true;
+      }
       else if (arg == "--contract-semantics-selfcheck")
       {
         out.contract_semantics_selfcheck = true;
@@ -120,6 +126,7 @@ namespace aw::runner::core
                          static_cast<int>(out.world_state_selfcheck) +
                          static_cast<int>(out.world_events_selfcheck) +
                          static_cast<int>(out.share_selfcheck) +
+                         static_cast<int>(out.snapshot_selfcheck) +
                          static_cast<int>(out.contract_semantics_selfcheck);
     if (selected != 1)
     {
@@ -131,7 +138,7 @@ namespace aw::runner::core
 
   void PrintUsage()
   {
-    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck | --share-selfcheck | --contract-semantics-selfcheck] [--out-dir=PATH]\n");
+    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck | --share-selfcheck | --snapshot-selfcheck | --contract-semantics-selfcheck] [--out-dir=PATH]\n");
   }
 
   void WriteReport(const std::optional<std::filesystem::path> &out_dir,
@@ -1426,6 +1433,12 @@ int main(int argc, char *argv[])
     ok = aw::runner::shared::RunShareSelfcheck(args.out_dir, &report, &error);
     ok_label = "SHARE SELFCHECK OK";
     fail_label = "SHARE SELFCHECK FAIL";
+  }
+  else if (args.snapshot_selfcheck)
+  {
+    ok = aw::runner::shared::RunSnapshotSelfcheck(args.out_dir, &report, &error);
+    ok_label = "SNAPSHOT SELFCHECK OK";
+    fail_label = "SNAPSHOT SELFCHECK FAIL";
   }
   else if (args.contract_semantics_selfcheck)
   {

@@ -32,7 +32,7 @@ out/build-cef/bin/Release/IntegritellentRunner.exe --node-migration-selfcheck --
 ## Snapshot and Resume Validation
 
 ```powershell
-out/build-cef/bin/Release/IntegritellentRunner.exe --snapshot-selfcheck --out-dir=out/selfcheck/snapshot
+out/build-core/bin/Release/IntegritellentRunnerCore.exe --snapshot-selfcheck --out-dir=out/selfcheck/snapshot
 out/build-cef/bin/Release/IntegritellentRunner.exe --quick-resume-selfcheck --out-dir=out/selfcheck/quick_resume
 ```
 

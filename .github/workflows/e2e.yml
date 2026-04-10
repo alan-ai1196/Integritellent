@@ -158,26 +158,6 @@ jobs:
           }
           "INTEGRITELLENT_RUN_ROOT=$($runRoot.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Run snapshot selfcheck
-        shell: pwsh
-        env:
-          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $reportPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "snapshot_selfcheck.txt"
-          $stdoutPath = Join-Path $env:INTEGRITELLENT_RUN_ROOT "snapshot_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --snapshot-selfcheck --out-dir="$env:INTEGRITELLENT_RUN_ROOT" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          if (-not (Test-Path $reportPath)) {
-            Copy-Item -Force $stdoutPath $reportPath
-          }
-          if ($LASTEXITCODE -ne 0) {
-            throw "snapshot selfcheck failed"
-          }
-
       - name: Run node migration selfcheck
         shell: pwsh
         env:
@@ -595,18 +575,6 @@ jobs:
           if (Test-Path $actionsPath) {
             Get-Content -Path $actionsPath -Tail 2000 | Set-Content -Path $tailPath
           }
-
-      - name: Upload snapshot selfcheck artifacts (on failure)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: integritellent-snapshot-selfcheck
-          if-no-files-found: warn
-          path: |
-            ${{ env.INTEGRITELLENT_RUN_ROOT }}/snapshot_selfcheck.txt
-            ${{ env.INTEGRITELLENT_RUN_ROOT }}/Integritellent/workspace/integritellent.db
-            ${{ env.INTEGRITELLENT_RUN_ROOT }}/Integritellent/workspace/snapshots
-            ${{ env.INTEGRITELLENT_RUN_ROOT }}/actions_tail.jsonl
 
       - name: Upload node migration selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_NODE_MIGRATION_ROOT != ''
