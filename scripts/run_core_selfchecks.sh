@@ -107,6 +107,7 @@ checks=(
   "--env-isolation-selfcheck:env_isolation"
   "--world-state-selfcheck:world_state"
   "--world-events-selfcheck:world_events"
+  "--share-selfcheck:share"
   "--contract-semantics-selfcheck:contract_semantics"
 )
 

@@ -22,7 +22,6 @@ env:
   INTEGRITELLENT_GRAPH_LINK_ROOT: ''
   INTEGRITELLENT_ENV_ISOLATION_ROOT: ''
   INTEGRITELLENT_STORAGE_GC_ROOT: ''
-  INTEGRITELLENT_SHARE_ROOT: ''
   INTEGRITELLENT_LIVEPANE_ROOT: ''
   INTEGRITELLENT_QUICK_RESUME_ROOT: ''
   INTEGRITELLENT_PLUGIN_ROOT: ''
@@ -407,25 +406,6 @@ jobs:
             throw "storage gc selfcheck failed"
           }
 
-      - name: Run share selfcheck
-        shell: pwsh
-        env:
-          APPDATA: ${{ env.INTEGRITELLENT_RUN_ROOT }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $shareRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "share_selfcheck"
-          New-Item -ItemType Directory -Force -Path $shareRoot | Out-Null
-          $stdoutPath = Join-Path $shareRoot "share_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --share-selfcheck --out-dir="$shareRoot" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_SHARE_ROOT=$shareRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($LASTEXITCODE -ne 0) {
-            throw "share selfcheck failed"
-          }
-
       - name: Run livepane selfcheck
         shell: pwsh
         run: |
@@ -627,15 +607,6 @@ jobs:
             ${{ env.INTEGRITELLENT_RUN_ROOT }}/Integritellent/workspace/integritellent.db
             ${{ env.INTEGRITELLENT_RUN_ROOT }}/Integritellent/workspace/snapshots
             ${{ env.INTEGRITELLENT_RUN_ROOT }}/actions_tail.jsonl
-
-      - name: Upload share selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_SHARE_ROOT != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: integritellent-share-selfcheck
-          if-no-files-found: warn
-          path: |
-            ${{ env.INTEGRITELLENT_SHARE_ROOT }}
 
       - name: Upload node migration selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_NODE_MIGRATION_ROOT != ''

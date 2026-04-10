@@ -66,6 +66,7 @@ Core/headless default lane:
 - `--env-isolation-selfcheck`
 - `--world-state-selfcheck`
 - `--world-events-selfcheck`
+- `--share-selfcheck`
 
 CEF shell lane:
 - `--workspace-selfcheck`
@@ -85,7 +86,6 @@ Data and platform:
 - `--env-isolation-selfcheck`
 - `--storage-gc-selfcheck`
 - `--snapshot-selfcheck`
-- `--share-selfcheck`
 - `--quick-resume-selfcheck`
 
 Extension/runtime:

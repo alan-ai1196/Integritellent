@@ -40,7 +40,7 @@ out/build-cef/bin/Release/IntegritellentRunner.exe --quick-resume-selfcheck --ou
 
 ```powershell
 out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfcheck --out-dir=out/selfcheck/env
-out/build-cef/bin/Release/IntegritellentRunner.exe --share-selfcheck --out-dir=out/selfcheck/share
+out/build-core/bin/Release/IntegritellentRunnerCore.exe --share-selfcheck --out-dir=out/selfcheck/share
 ```
 
 ## Repair and Recovery Guidance
