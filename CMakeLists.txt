@@ -181,6 +181,8 @@ file(GLOB INTEGRI_HEADLESS_SHELL_SOURCES CONFIGURE_DEPENDS
 set(INTEGRI_RUNNER_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/tools/runner-common/runner_support.cc"
   "${AW_ROOT_DIR}/tools/runner-common/runner_support.h"
+  "${AW_ROOT_DIR}/tools/runner-common/selfcheck_projection_support.cc"
+  "${AW_ROOT_DIR}/tools/runner-common/selfcheck_projection_support.h"
 )
 set(INTEGRI_RUNNER_SHARED_SOURCES
   ${INTEGRI_RUNNER_SUPPORT_SOURCES}
