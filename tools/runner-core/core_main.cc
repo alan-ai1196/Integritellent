@@ -874,6 +874,24 @@ namespace aw::runner::core
       return false;
     }
 
+    auto missing_template_name = template_release_base;
+    missing_template_name.erase("name");
+    if (!expect_template_release_parse_failure(missing_template_name,
+                                               "name missing",
+                                               "template release name missing"))
+    {
+      return false;
+    }
+
+    auto invalid_template_tab_count = template_release_base;
+    invalid_template_tab_count["tab_count"] = -1;
+    if (!expect_template_release_parse_failure(invalid_template_tab_count,
+                                               "tab_count must be non-negative integer",
+                                               "template release tab_count invalid"))
+    {
+      return false;
+    }
+
     std::error_code ec;
     auto repo_root = std::filesystem::current_path(ec);
     bool found_repo_root = false;
