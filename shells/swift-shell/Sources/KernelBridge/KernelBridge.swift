@@ -97,4 +97,30 @@ public extension KernelEnvelope {
             ]
         )
     }
+
+    static func worldAction(_ action: [String: JSONValue], actorID: String = "swift-shell-bootstrap") -> KernelEnvelope {
+        let workspaceID = action["workspace_id"]?.stringValue
+        let correlationID = action["correlation_id"]?.stringValue
+
+        return KernelEnvelope(
+            kind: .command,
+            messageName: "world.action.apply",
+            source: KernelEnvelopeSource(kind: "shell", id: "swift-shell"),
+            actor: KernelEnvelopeActor(actorType: "local_user", actorID: actorID),
+            context: [
+                "workspace_id": workspaceID.map(JSONValue.string) ?? .null,
+                "surface": .string("swift-shell"),
+            ],
+            target: [
+                "entity_type": action["type"]?.stringValue?.split(separator: ".").first.map { .string(String($0)) } ?? .null,
+            ],
+            payload: [
+                "action": .object(action),
+            ],
+            meta: [
+                "bridge_mode": .string("flat-contract-world-action"),
+            ],
+            correlationID: correlationID
+        )
+    }
 }

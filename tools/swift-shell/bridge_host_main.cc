@@ -9,6 +9,8 @@
 #include "app/capability_registry_query.h"
 #include "app/event_stream_query.h"
 #include "app/world_state_service.h"
+#include "contracts/action_envelope.h"
+#include "contracts/envelope.h"
 #include "integrations/plugin_runtime.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
@@ -126,6 +128,114 @@ namespace
                                   : std::string();
     return aw::BuildWorldStateServiceResponse(api, workspace_id, {});
   }
+
+  aw::IpcResponse ApplyWorldAction(const nlohmann::json &request)
+  {
+    if (!request.contains("action") || !request.at("action").is_object())
+    {
+      return aw::ErrorResponse(400, "apply-world-action requires an action object");
+    }
+
+    const auto db_path = request.contains("db_path") && request.at("db_path").is_string()
+                             ? std::filesystem::path(request.at("db_path").get<std::string>())
+                             : aw::store::GetDefaultWorkspaceDbPath();
+    aw::store::StoreDb db(aw::store::StoreDbConfig{db_path});
+    const auto open = db.Open();
+    if (!open.ok)
+    {
+      return aw::ErrorResponse(500, open.error.empty() ? "failed to open workspace db" : open.error);
+    }
+
+    aw::store::StoreApi api(&db);
+    const auto action = request.at("action");
+    auto response = aw::ApplyWorldStateAction(
+        api,
+        action,
+        aw::WorldStateServiceDeps{
+            .load_ui_settings = []()
+            { return nlohmann::json::object(); },
+            .now_unix_ms = []()
+            { return int64_t{0}; },
+        });
+
+    nlohmann::json response_payload = nlohmann::json::object();
+    if (!response.payload.empty())
+    {
+      response_payload = aw::util::ParseJsonStrict(response.payload);
+    }
+
+    const auto correlation_id =
+        aw::engine::contracts::ResolveActionCorrelationId(action, response_payload);
+    const auto command_envelope = aw::engine::contracts::MakeActionCommandEnvelope(
+        action,
+        response_payload,
+        response.ok,
+        aw::engine::contracts::EnvelopeSource{"shell", "swift-shell-bridge-host"},
+        aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+        nlohmann::json{{"source_method", "world.action.apply"}},
+        response.ok ? std::nullopt : std::optional<int>(response.error_code),
+        response.ok ? std::nullopt : std::optional<std::string>(response.error),
+        correlation_id);
+    const auto event_envelope = aw::engine::contracts::MakeActionEventEnvelope(
+        action,
+        response_payload,
+        response.ok,
+        aw::engine::contracts::EnvelopeSource{"runtime", "world-runtime"},
+        aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+        nlohmann::json{{"source_method", "world.action.apply"}},
+        response.ok ? std::nullopt : std::optional<int>(response.error_code),
+        response.ok ? std::nullopt : std::optional<std::string>(response.error),
+        correlation_id,
+        command_envelope.message_id);
+
+    return aw::OkResponse(
+        nlohmann::json{
+            {"ok", response.ok},
+            {"command_envelope", aw::engine::contracts::EnvelopeToJson(command_envelope)},
+            {"event_envelope", aw::engine::contracts::EnvelopeToJson(event_envelope)},
+        });
+  }
+
+  aw::IpcResponse EnsureBootstrapWorkspace(const nlohmann::json &request)
+  {
+    const auto db_path = request.contains("db_path") && request.at("db_path").is_string()
+                             ? std::filesystem::path(request.at("db_path").get<std::string>())
+                             : aw::store::GetDefaultWorkspaceDbPath();
+    aw::store::StoreDb db(aw::store::StoreDbConfig{db_path});
+    const auto open = db.Open();
+    if (!open.ok)
+    {
+      return aw::ErrorResponse(500, open.error.empty() ? "failed to open workspace db" : open.error);
+    }
+
+    aw::store::StoreApi api(&db);
+    std::vector<aw::store::WorkspaceRow> workspaces;
+    std::string err;
+    if (!api.ListWorkspaces(&workspaces, &err))
+    {
+      return aw::ErrorResponse(500, err.empty() ? "ListWorkspaces failed" : err);
+    }
+
+    std::string workspace_id;
+    if (workspaces.empty())
+    {
+      aw::store::WorkspaceRow created;
+      const auto name = request.contains("name") && request.at("name").is_string()
+                            ? request.at("name").get<std::string>()
+                            : std::string("Swift Shell Workspace");
+      if (!api.CreateWorkspace(name, std::nullopt, std::nullopt, true, &created, &err))
+      {
+        return aw::ErrorResponse(500, err.empty() ? "CreateWorkspace failed" : err);
+      }
+      workspace_id = created.workspace_id;
+    }
+    else
+    {
+      workspace_id = workspaces.front().workspace_id;
+    }
+
+    return aw::BuildWorldStateServiceResponse(api, workspace_id, {});
+  }
 } // namespace
 
 int main()
@@ -168,6 +278,22 @@ int main()
                        IpcResponseToJson(
                            operation,
                            aw::BuildCapabilityRegistryListResponse(params, BuildCapabilityDeps())))
+                << std::endl;
+      return 0;
+    }
+
+    if (operation == "apply-world-action")
+    {
+      std::cout << aw::util::DumpCanonical(
+                       IpcResponseToJson(operation, ApplyWorldAction(request)))
+                << std::endl;
+      return 0;
+    }
+
+    if (operation == "ensure-bootstrap-workspace")
+    {
+      std::cout << aw::util::DumpCanonical(
+                       IpcResponseToJson(operation, EnsureBootstrapWorkspace(request)))
                 << std::endl;
       return 0;
     }

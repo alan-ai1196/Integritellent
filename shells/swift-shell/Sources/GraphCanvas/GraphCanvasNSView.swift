@@ -6,7 +6,7 @@ public final class GraphCanvasNSView: NSView {
     private var camera = GraphCameraModel()
     private var selection = GraphSelectionModel()
     private var inputState = GraphCanvasInputState()
-    private var onCommand: (@MainActor (KernelEnvelope) -> Void)?
+    private var onSelectionChanged: (@MainActor (String?) -> Void)?
     private var activeTrackingArea: NSTrackingArea?
 
     public override var isFlipped: Bool {
@@ -22,13 +22,13 @@ public final class GraphCanvasNSView: NSView {
         camera: GraphCameraModel,
         selection: GraphSelectionModel,
         inputState: GraphCanvasInputState,
-        onCommand: @escaping @MainActor (KernelEnvelope) -> Void
+        onSelectionChanged: @escaping @MainActor (String?) -> Void
     ) {
         self.workspace = workspace
         self.camera = camera
         self.selection = selection
         self.inputState = inputState
-        self.onCommand = onCommand
+        self.onSelectionChanged = onSelectionChanged
         needsDisplay = true
     }
 
@@ -68,7 +68,7 @@ public final class GraphCanvasNSView: NSView {
         inputState.hoveredTarget = hitTarget
 
         Task { @MainActor in
-            onCommand?(.graphSelectionCommand(workspaceID: workspace.workspaceID, nodeID: selection.selectedNodeID))
+            onSelectionChanged?(selection.selectedNodeID)
         }
 
         needsDisplay = true

@@ -85,6 +85,7 @@ Owns:
 
 This layer consumes bridge descriptors.
 It does not redefine the workflow graph model.
+Selection and hover remain shell-local interaction state.
 
 ### `ShellSurfaces`
 
@@ -132,6 +133,7 @@ Owns:
 - capability lookup scaffold
 - flat DTO/envelope projection scaffold
 - subprocess bridge-host transport scaffold for real shared queries
+- supported real world-action dispatch scaffold for node mutations
 
 This is the hard boundary between Apple-native shell code and shared product semantics.
 

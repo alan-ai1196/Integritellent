@@ -96,6 +96,7 @@ Current bootstrap transport modes are:
 
 - preview in-memory transport for bring-up and still-unimplemented mutation paths
 - subprocess bridge-host transport for real shared query surfaces such as world-state and capability registry
+- subprocess bridge-host transport for supported `world.action.apply` node mutations, with preview fallback only where shared transport is still missing
 
 ### WKWebView
 
@@ -122,6 +123,7 @@ It may coordinate module composition, but it must not become a new semantic auth
 
 Consumes graph descriptors projected by the bridge and emits shell interaction commands back through the bridge.
 It owns camera, selection, hit-testing, and rendering state, but not graph truth.
+Selection itself remains shell-local state and is not projected back as fake kernel truth.
 
 ### `ShellSurfaces`
 

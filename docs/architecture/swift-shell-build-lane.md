@@ -80,9 +80,10 @@ Phase 1 landing provides:
 - repo-visible opt-in target and presets
 - smoke tests for codec/request-builder/tool-definition scaffolds
 - a bridge-host executable that exposes real shared queries through a subprocess seam
+- a bridge-host executable that can bootstrap a workspace and dispatch supported `world.action.apply` node writes
 
 It does not yet provide:
 
 - CI as a default lane
-- a production kernel transport
+- a complete production kernel transport
 - app-bundle packaging or notarization flow

@@ -29,7 +29,7 @@ public struct ShellRootView: View {
                     camera: camera,
                     selection: selection,
                     inputState: inputState,
-                    onCommand: dispatch
+                    onSelectionChanged: handleSelectionChanged
                 )
                 .frame(minWidth: 520, minHeight: 420)
                 .background(Color(nsColor: .windowBackgroundColor))
@@ -79,17 +79,14 @@ public struct ShellRootView: View {
         controller.workspace.nodes.first { $0.id == selection.selectedNodeID }
     }
 
-    @MainActor
-    private func dispatch(_ envelope: KernelEnvelope) {
-        controller.dispatch(envelope, selection: selection)
-    }
-
     private func handleCommandPaletteSelection(_ command: ShellCommandItem) {
         switch controller.route(for: command) {
         case .reloadWorkspace:
             Task {
                 await controller.reloadWorkspace()
             }
+        case .createSampleNode:
+            controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
         case .focusCanvas:
             controller.acknowledgeFocusCanvas()
         case .openSettings:
@@ -97,5 +94,10 @@ public struct ShellRootView: View {
         case .inspectCapability(let capabilityID):
             controller.acknowledgeCapabilitySelection(capabilityID)
         }
+    }
+
+    @MainActor
+    private func handleSelectionChanged(_ nodeID: String?) {
+        controller.selectNode(nodeID)
     }
 }

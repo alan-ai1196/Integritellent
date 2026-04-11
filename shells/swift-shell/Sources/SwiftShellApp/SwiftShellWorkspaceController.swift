@@ -1,3 +1,4 @@
+import Foundation
 import GraphCanvas
 import KernelBridge
 import Observation
@@ -5,6 +6,7 @@ import ShellSurfaces
 
 public enum ShellCommandRoute {
     case reloadWorkspace
+    case createSampleNode
     case focusCanvas
     case openSettings
     case inspectCapability(String)
@@ -58,6 +60,9 @@ public final class SwiftShellWorkspaceController {
                         self.events.insert(contentsOf: result.emittedEvents.reversed(), at: 0)
                     }
                 }
+                if envelope.messageName == "world.action.apply" {
+                    await self.reloadWorkspace()
+                }
             } catch {
                 await MainActor.run {
                     self.statusLine = "Dispatch failed: \(error.localizedDescription)"
@@ -70,6 +75,8 @@ public final class SwiftShellWorkspaceController {
         switch command.id {
         case "workspace.refresh":
             return .reloadWorkspace
+        case "node.create.sample":
+            return .createSampleNode
         case "canvas.focus":
             return .focusCanvas
         case "settings.open":
@@ -85,6 +92,34 @@ public final class SwiftShellWorkspaceController {
 
     public func acknowledgeCapabilitySelection(_ capabilityID: String) {
         statusLine = "Selected capability scaffold: \(capabilityID)"
+    }
+
+    public func selectNode(_ nodeID: String?) {
+        if let nodeID {
+            statusLine = "Selected node \(nodeID) locally in the shell."
+        } else {
+            statusLine = "Selection cleared in the shell."
+        }
+    }
+
+    public func makeSampleNodeCreateEnvelope() -> KernelEnvelope {
+        let offset = Double(workspace.nodes.count * 36)
+        return .worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string("Swift Shell Node \(workspace.nodes.count + 1)"),
+                "note": .string("Created through the Swift shell bridge host."),
+                "x": .number(160 + offset),
+                "y": .number(160 + offset),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
     }
 
     public var providerNames: [String] {

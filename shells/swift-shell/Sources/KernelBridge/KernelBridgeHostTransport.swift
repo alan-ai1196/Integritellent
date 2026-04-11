@@ -46,12 +46,14 @@ public struct BridgeHostRequest: Sendable, Codable {
     public var workspaceID: String?
     public var dbPath: String?
     public var params: [String: JSONValue]?
+    public var action: [String: JSONValue]?
 
     enum CodingKeys: String, CodingKey {
         case operation
         case workspaceID = "workspace_id"
         case dbPath = "db_path"
         case params
+        case action
     }
 }
 
@@ -101,11 +103,57 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             throw ProcessTransportError.invalidPayload("world-state response was missing payload.")
         }
 
-        return mapWorkspaceSnapshot(from: envelope)
+        let snapshot = mapWorkspaceSnapshot(from: envelope)
+        if snapshot.workspaceID == "workspace.none",
+           (envelope["payload"]?.objectValue?["workspaces"]?.arrayValue ?? []).isEmpty {
+            let bootstrapResponse = try runHost(
+                BridgeHostRequest(
+                    operation: "ensure-bootstrap-workspace",
+                    workspaceID: nil,
+                    dbPath: nil,
+                    params: nil
+                )
+            )
+            guard let bootstrapPayload = bootstrapResponse.payload?.objectValue else {
+                throw ProcessTransportError.invalidPayload("bootstrap workspace response was missing payload.")
+            }
+            return mapWorkspaceSnapshot(from: bootstrapPayload)
+        }
+
+        return snapshot
     }
 
     public func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult {
-        try await fallback.dispatch(command: command)
+        guard command.messageName == "world.action.apply",
+              let action = command.payload["action"]?.objectValue else {
+            return try await fallback.dispatch(command: command)
+        }
+
+        let response = try runHost(
+            BridgeHostRequest(
+                operation: "apply-world-action",
+                workspaceID: action["workspace_id"]?.stringValue,
+                dbPath: nil,
+                params: nil,
+                action: action
+            )
+        )
+
+        guard let payload = response.payload?.objectValue,
+              let commandEnvelopeObject = payload["command_envelope"]?.objectValue else {
+            throw ProcessTransportError.invalidPayload("apply-world-action response was missing command_envelope.")
+        }
+
+        let commandEnvelope = try mapEnvelope(from: commandEnvelopeObject)
+        let eventEnvelope = try payload["event_envelope"]?.objectValue.map(mapEnvelope)
+        let accepted = commandEnvelope.payload["ok"]?.boolValue ?? true
+        let message = commandEnvelope.messageName
+
+        return KernelDispatchResult(
+            accepted: accepted,
+            message: accepted ? "\(message) accepted by bridge host." : "\(message) rejected by bridge host.",
+            emittedEvents: eventEnvelope.map { [$0] } ?? []
+        )
     }
 
     public func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream {
@@ -113,7 +161,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
         let fallback = self.fallback
 
         return KernelEventStream { continuation in
-            let pollTask = Task {
+            let pollTask = Task<Void, Never> {
                 var cursor: Double = 0
 
                 let bootstrap = await fallback.subscribe(to: subscription)
@@ -209,7 +257,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
         )
 
         guard let payload = response.payload?.objectValue,
-              let items = payload["payload"]?.objectValue?["items"]?.arrayValue else {
+              let items = payload["items"]?.arrayValue else {
             throw ProcessTransportError.invalidPayload("capability registry response was missing items.")
         }
 
@@ -320,6 +368,40 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             workspaceTitle: title,
             nodes: nodes,
             edges: edges
+        )
+    }
+
+    private func mapEnvelope(from object: [String: JSONValue]) throws -> KernelEnvelope {
+        let kind = KernelEnvelopeKind(rawValue: object["message_type"]?.stringValue ?? "") ?? .event
+        let sourceObject = object["source"]?.objectValue ?? [:]
+        let actorObject = object["actor"]?.objectValue ?? [:]
+
+        let timestamp: Date = {
+            if let raw = object["timestamp"]?.stringValue {
+                return ISO8601DateFormatter().date(from: raw) ?? .now
+            }
+            return .now
+        }()
+
+        return KernelEnvelope(
+            kind: kind,
+            messageID: object["message_id"]?.stringValue ?? UUID().uuidString,
+            messageName: object["name"]?.stringValue ?? "unknown",
+            timestamp: timestamp,
+            source: KernelEnvelopeSource(
+                kind: sourceObject["kind"]?.stringValue ?? "unknown",
+                id: sourceObject["id"]?.stringValue ?? "unknown"
+            ),
+            actor: KernelEnvelopeActor(
+                actorType: actorObject["actor_type"]?.stringValue ?? "system",
+                actorID: actorObject["actor_id"]?.stringValue ?? "unknown"
+            ),
+            context: object["context"]?.objectValue ?? [:],
+            target: object["target"]?.objectValue ?? [:],
+            payload: object["payload"]?.objectValue ?? [:],
+            meta: object["meta"]?.objectValue ?? [:],
+            correlationID: object["correlation_id"]?.stringValue,
+            causationID: object["causation_id"]?.stringValue
         )
     }
 }
