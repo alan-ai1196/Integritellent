@@ -224,6 +224,30 @@ namespace aw::runner::shared
       return false;
     };
 
+    auto locate_repo_root = [&]() -> std::optional<std::filesystem::path>
+    {
+      std::error_code ec;
+      auto candidate = std::filesystem::current_path(ec);
+      if (ec)
+      {
+        return std::nullopt;
+      }
+      for (int depth = 0; depth < 8; ++depth)
+      {
+        if (std::filesystem::exists(candidate / "CMakeLists.txt", ec) &&
+            std::filesystem::exists(candidate / "templates", ec))
+        {
+          return candidate;
+        }
+        if (!candidate.has_parent_path())
+        {
+          break;
+        }
+        candidate = candidate.parent_path();
+      }
+      return std::nullopt;
+    };
+
     try
     {
       export_root = out_dir.value_or(aw::runner::MakeRunRoot(aw::runner::DefaultOutDir(), "share_selfcheck"));
@@ -729,6 +753,18 @@ namespace aw::runner::shared
       record_check("import_workspace_conflict_overwrite_stable",
                    workspaces_after_overwrite.size() == workspaces_after_copy.size(),
                    "count=" + std::to_string(workspaces_after_overwrite.size()));
+
+      if (auto repo_root = locate_repo_root())
+      {
+        for (const auto &template_id : {"getting-started", "research-reading"})
+        {
+          std::string template_err;
+          const auto manifest_path = *repo_root / "templates" / template_id / "manifest.json";
+          record_check(std::string("checked_in_template_manifest_") + template_id,
+                       ShareValidateTemplateManifestFile(manifest_path, &template_err),
+                       template_err.empty() ? manifest_path.string() : template_err);
+        }
+      }
 
       result.ok = true;
     }

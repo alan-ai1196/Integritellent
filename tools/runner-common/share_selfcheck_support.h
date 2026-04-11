@@ -50,6 +50,8 @@ bool ShareValidateManifest(const nlohmann::json &manifest,
 bool ShareValidateTemplateProjectionManifest(const nlohmann::json &manifest,
                                             const ShareTemplateProjectionExpectations &expected,
                                             std::string *error);
+bool ShareValidateTemplateManifestFile(const std::filesystem::path &manifest_path,
+                                       std::string *error);
 bool ShareValidateTemplateTables(const std::filesystem::path &db_path,
                                  std::string *error);
 bool ShareValidateTemplateBlockTypes(const std::filesystem::path &db_path,

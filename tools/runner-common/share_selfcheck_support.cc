@@ -353,6 +353,33 @@ namespace aw::runner::shared
     return true;
   }
 
+  bool ShareValidateTemplateManifestFile(const std::filesystem::path &manifest_path,
+                                         std::string *error)
+  {
+    std::string text;
+    if (!ShareReadFileToString(manifest_path, &text, error))
+    {
+      return false;
+    }
+
+    nlohmann::json manifest;
+    try
+    {
+      manifest = aw::util::ParseJsonStrict(text);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
+
+    ShareTemplateProjectionExpectations expected;
+    return ShareValidateTemplateProjectionManifest(manifest, expected, error);
+  }
+
   bool ShareValidateTemplateTables(const std::filesystem::path &db_path,
                                    std::string *error)
   {
