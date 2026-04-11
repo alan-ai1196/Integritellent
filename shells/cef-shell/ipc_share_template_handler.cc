@@ -239,6 +239,12 @@ namespace aw
       bool include_scroll = false;
       bool include_screenshot = false;
       bool include_mhtml = false;
+      std::string template_kind;
+      std::string template_promotion_state;
+      std::optional<std::string> source_asset_ref;
+      std::optional<std::string> source_revision_ref;
+      std::optional<std::string> source_workspace_ref;
+      std::vector<std::string> narrative_refs;
 
       const auto manifest_path = folder / "manifest.json";
       if (auto manifest_text = ReadTextFile(manifest_path))
@@ -252,6 +258,30 @@ namespace aw
             description = manifest.value("description", "");
             tab_count = manifest.value("tab_count", 0);
             pane_count = manifest.value("pane_count", 0);
+            template_kind = manifest.value("template_kind", "");
+            template_promotion_state = manifest.value("template_promotion_state", "");
+            if (manifest.contains("source_asset_ref") && manifest.at("source_asset_ref").is_string())
+            {
+              source_asset_ref = manifest.at("source_asset_ref").get<std::string>();
+            }
+            if (manifest.contains("source_revision_ref") && manifest.at("source_revision_ref").is_string())
+            {
+              source_revision_ref = manifest.at("source_revision_ref").get<std::string>();
+            }
+            if (manifest.contains("source_workspace_ref") && manifest.at("source_workspace_ref").is_string())
+            {
+              source_workspace_ref = manifest.at("source_workspace_ref").get<std::string>();
+            }
+            if (manifest.contains("narrative_refs") && manifest.at("narrative_refs").is_array())
+            {
+              for (const auto &entry_ref : manifest.at("narrative_refs"))
+              {
+                if (entry_ref.is_string())
+                {
+                  narrative_refs.push_back(entry_ref.get<std::string>());
+                }
+              }
+            }
             if (manifest.contains("included") && manifest.at("included").is_object())
             {
               const auto &included = manifest.at("included");
@@ -276,6 +306,30 @@ namespace aw
       }
       entry["tab_count"] = tab_count;
       entry["pane_count"] = pane_count;
+      if (!template_kind.empty())
+      {
+        entry["template_kind"] = template_kind;
+      }
+      if (!template_promotion_state.empty())
+      {
+        entry["template_promotion_state"] = template_promotion_state;
+      }
+      if (source_asset_ref)
+      {
+        entry["source_asset_ref"] = *source_asset_ref;
+      }
+      if (source_revision_ref)
+      {
+        entry["source_revision_ref"] = *source_revision_ref;
+      }
+      if (source_workspace_ref)
+      {
+        entry["source_workspace_ref"] = *source_workspace_ref;
+      }
+      if (!narrative_refs.empty())
+      {
+        entry["narrative_refs"] = narrative_refs;
+      }
       entry["included"] = nlohmann::json{
           {"urls", include_urls},
           {"scroll", include_scroll},

@@ -80,6 +80,8 @@ The current export contract now allows callers to pass:
 
 without requiring a full asset runtime implementation first.
 
+The current template registry/listing path should also expose these structured fields directly so shells can consume machine metadata without parsing narrative side files.
+
 ## Safety Defaults
 
 Default export posture:
