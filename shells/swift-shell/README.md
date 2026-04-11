@@ -131,6 +131,7 @@ Owns:
 - event subscription scaffold
 - capability lookup scaffold
 - flat DTO/envelope projection scaffold
+- subprocess bridge-host transport scaffold for real shared queries
 
 This is the hard boundary between Apple-native shell code and shared product semantics.
 

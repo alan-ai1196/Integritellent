@@ -19,6 +19,9 @@ The current target graph is:
 
 - `integri_swift_shell`
   - invokes `swift build --package-path shells/swift-shell`
+- `IntegritellentSwiftShellBridgeHost`
+  - shell-owned C++ bridge host executable for flat JSON query transport
+  - built as a dependency of the Swift shell lane
 - `integri_swift_shell_tests`
   - invokes `swift test --package-path shells/swift-shell`
   - only created when `BUILD_TESTING=ON`
@@ -76,6 +79,7 @@ Phase 1 landing provides:
 - buildable SwiftPM package
 - repo-visible opt-in target and presets
 - smoke tests for codec/request-builder/tool-definition scaffolds
+- a bridge-host executable that exposes real shared queries through a subprocess seam
 
 It does not yet provide:
 

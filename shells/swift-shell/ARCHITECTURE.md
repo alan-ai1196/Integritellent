@@ -92,6 +92,11 @@ Current rule:
 - document C++ interop as a future evaluation path only
 - do not directly import broad C++ engine internals into Swift v1
 
+Current bootstrap transport modes are:
+
+- preview in-memory transport for bring-up and still-unimplemented mutation paths
+- subprocess bridge-host transport for real shared query surfaces such as world-state and capability registry
+
 ### WKWebView
 
 Used only for:

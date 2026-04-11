@@ -1,7 +1,7 @@
 Current Phase: AUTO-DECOUPLE-X5 / Swift Shell Bootstrap on top of the world-kernel-first, shell-decoupled, no-shell-default build line
-Current Step: SWIFT-SHELL-7 is complete. `swift-shell` now has a real opt-in Apple build lane, smoke tests, and repo-level doc sync. The next step is moving from preview transport and scaffolds toward a production bridge plus richer canvas/runtime behavior.
+Current Step: SWIFT-SHELL-8 is complete. `swift-shell` now has a shell-owned bridge-host subprocess that serves real world-state and capability-registry queries over a flat JSON seam while unsupported mutation paths still fall back to preview transport. The next step is replacing more preview-only bridge behavior with real shared transport.
 
-Last Commit before SWIFT-SHELL-7 commit: `a9554ce` `[SWIFT-SHELL-6] refine swift shell llm runtime`
+Last Commit before SWIFT-SHELL-8 commit: `027eb5b` `[SWIFT-SHELL-7] wire swift shell build lane`
 
 Git HEAD summary:
 - default development remains cross-platform, Ninja-only, and no-shell by default
@@ -40,9 +40,10 @@ Current shell-api/bridge status:
   - `engine/contracts/envelope.h`
   - `engine/runtime/*`
 - current bridge status for `swift-shell`:
-  - no production engine transport exists yet
   - current shell bridge is `ShellKernelBridgeClient -> FlatKernelBridgeTransport`
-  - preview transport is explicit and non-authoritative
+  - preview transport remains explicit and non-authoritative
+  - real shared query transport now exists through `IntegritellentSwiftShellBridgeHost`
+  - current Swift side prefers subprocess transport for query/list/poll surfaces when the host binary is available
   - current preferred evolution path remains a flat contract bridge / C ABI style seam rather than direct broad C++ exposure into Swift
 
 Swift shell bootstrap status:
@@ -59,6 +60,7 @@ Swift shell bootstrap status:
   - `swift build --package-path shells/swift-shell` passes
   - `swift test --package-path shells/swift-shell` passes
   - repo-level opt-in build lane wiring exists and configures/builds
+  - repo-level bridge host executable exists and runs shared queries
   - build graph consistency gate passes with the new lane
 
 Decision Notes:
@@ -152,16 +154,24 @@ Completed:
   - source-of-truth docs updated to describe `swift-shell` as an active opt-in bootstrap, not a placeholder
   - Swift smoke tests added and passing
   - repo-level configure/build for the swift-shell preset passes
+- SWIFT-SHELL-8:
+  - `IntegritellentSwiftShellBridgeHost` added as a shell-owned bridge host executable
+  - `ProcessBackedKernelTransport` added on the Swift side with host discovery and preview fallback
+  - world-state query now runs through shared `BuildWorldStateServiceResponse` when the host is available
+  - capability lookup now runs through shared `BuildCapabilityRegistryListResponse` when the host is available
+  - event polling now has a real bridge-host query path, still projected into shell envelopes on the Swift side
+  - bridge-host CLI smoke checks pass for `query-world-state` and `list-capabilities`
+  - Swift and repo-level tests/builds still pass after the bridge-host landing
 
 In Progress:
 - no further phase-1 commits are in progress
 - next implementation pressure is:
-  - replace preview transport with a real flat-contract kernel bridge
+  - replace more preview transport with real flat-contract kernel bridge behavior
   - deepen graph editing beyond selection/pan/zoom scaffolds
   - evaluate app-bundle packaging and CI policy for the Apple lane
 
 Next:
-- replace preview bridge transport with a real shared-contract transport
+- route real world actions through the bridge host instead of preview fallback
 - add first real graph edit commands over the bridge
 - add richer fetch/LLM smoke paths once a non-preview bridge exists
 - decide whether the Apple lane gets explicit CI or remains local-only until the bridge is real
@@ -182,17 +192,22 @@ Build commands:
   - `./scripts/build.ps1 -Preset ninja-build-release-swift-shell`
   - `cmake --preset ninja-release-swift-shell`
   - `cmake --build --preset ninja-build-release-swift-shell`
+  - `out/build-swift-shell/bin/Release/IntegritellentSwiftShellBridgeHost`
 
 Test commands:
 - `swift build --package-path shells/swift-shell`
 - `swift test --package-path shells/swift-shell`
 - `cmake --preset ninja-release-swift-shell`
 - `cmake --build --preset ninja-build-release-swift-shell`
+- `printf '{"operation":"list-capabilities","params":{"actor":"local_user"}}' | out/build-swift-shell/bin/Release/IntegritellentSwiftShellBridgeHost`
+- `printf '{"operation":"query-world-state"}' | out/build-swift-shell/bin/Release/IntegritellentSwiftShellBridgeHost`
+- `cmake --build out/build-swift-shell --target integri_swift_shell_tests`
 - `pwsh -NoLogo -NoProfile -File ./scripts/check_boundaries.ps1 -EnforceBuildGraphConsistency`
 - `./scripts/selfcheck.ps1 -Preset ninja-selfcheck-release`
 
 Risks:
 - the repo does not yet expose a production-ready Swift bridge into the shared kernel/runtime contracts, so the first bridge landing must stay explicit and narrow without pretending to be complete
+- subprocess transport currently covers real query surfaces earlier than real mutation surfaces, so dispatch still falls back to preview for shell-only commands
 - adding a new shell lane can accidentally contaminate default presets or CI gates if the build graph is not kept opt-in
 - the graph canvas scaffold can drift into a shell-private world model if descriptor ownership is not kept at the bridge boundary
 - streaming fetch/LLM scaffolds can drift into UI-owned networking if runtime boundaries are not enforced early

@@ -1,0 +1,342 @@
+import Foundation
+
+public struct KernelBridgeHostLocator: Sendable {
+    public init() {}
+
+    public func locate() -> URL? {
+        let environment = ProcessInfo.processInfo.environment
+        if let explicit = environment["INTEGRITELLENT_SWIFT_SHELL_BRIDGE_HOST"], !explicit.isEmpty {
+            let explicitURL = URL(fileURLWithPath: explicit)
+            if FileManager.default.isExecutableFile(atPath: explicitURL.path) {
+                return explicitURL
+            }
+        }
+
+        let currentDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        for root in candidateRoots(from: currentDirectory) {
+            let candidate = root
+                .appending(path: "out", directoryHint: .isDirectory)
+                .appending(path: "build-swift-shell", directoryHint: .isDirectory)
+                .appending(path: "bin", directoryHint: .isDirectory)
+                .appending(path: "Release", directoryHint: .isDirectory)
+                .appending(path: "IntegritellentSwiftShellBridgeHost")
+            if FileManager.default.isExecutableFile(atPath: candidate.path) {
+                return candidate
+            }
+        }
+
+        return nil
+    }
+
+    private func candidateRoots(from start: URL) -> [URL] {
+        var roots: [URL] = []
+        var current = start
+        for _ in 0..<6 {
+            roots.append(current)
+            let next = current.deletingLastPathComponent()
+            if next == current { break }
+            current = next
+        }
+        return roots
+    }
+}
+
+public struct BridgeHostRequest: Sendable, Codable {
+    public var operation: String
+    public var workspaceID: String?
+    public var dbPath: String?
+    public var params: [String: JSONValue]?
+
+    enum CodingKeys: String, CodingKey {
+        case operation
+        case workspaceID = "workspace_id"
+        case dbPath = "db_path"
+        case params
+    }
+}
+
+public struct BridgeHostResponse: Sendable, Codable {
+    public var ok: Bool
+    public var operation: String?
+    public var payload: JSONValue?
+    public var errorCode: Int?
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case ok
+        case operation
+        case payload
+        case errorCode = "error_code"
+        case error
+    }
+}
+
+public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
+    public let boundaryDescriptor = KernelBridgeBoundaryDescriptor(
+        transportKind: "subprocess-flat-transport",
+        contractVersion: "swift-shell-bridge-host-1",
+        notes: "Uses an explicit bridge-host subprocess for shared query surfaces and falls back to preview transport where mutation transport is still not real."
+    )
+
+    private let hostURL: URL
+    private let fallback: any FlatKernelBridgeTransport
+
+    public init(hostURL: URL, fallback: any FlatKernelBridgeTransport) {
+        self.hostURL = hostURL
+        self.fallback = fallback
+    }
+
+    public func queryWorkspaceGraph(workspaceID: String?) async throws -> WorkspaceGraphSnapshot {
+        let response = try runHost(
+            BridgeHostRequest(
+                operation: "query-world-state",
+                workspaceID: workspaceID,
+                dbPath: nil,
+                params: nil
+            )
+        )
+
+        guard let payload = response.payload?.objectValue,
+              let envelope = payload["payload"]?.objectValue else {
+            throw ProcessTransportError.invalidPayload("world-state response was missing payload.")
+        }
+
+        return mapWorkspaceSnapshot(from: envelope)
+    }
+
+    public func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult {
+        try await fallback.dispatch(command: command)
+    }
+
+    public func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream {
+        let hostURL = self.hostURL
+        let fallback = self.fallback
+
+        return KernelEventStream { continuation in
+            let pollTask = Task {
+                var cursor: Double = 0
+
+                let bootstrap = await fallback.subscribe(to: subscription)
+                for await event in bootstrap {
+                    continuation.yield(event)
+                    break
+                }
+
+                let encoder = JSONEncoder()
+                let decoder = JSONDecoder()
+
+                while !Task.isCancelled {
+                    do {
+                        let request = BridgeHostRequest(
+                            operation: "poll-event-stream",
+                            workspaceID: nil,
+                            dbPath: nil,
+                            params: [
+                                "cursor": .number(cursor),
+                                "limit": .number(20),
+                                "include_world_events": .bool(true),
+                                "include_agent_events": .bool(true),
+                            ]
+                        )
+                        let response = try Self.runHost(
+                            request,
+                            hostURL: hostURL,
+                            encoder: encoder,
+                            decoder: decoder
+                        )
+
+                        if let payload = response.payload?.objectValue,
+                           let envelope = payload["payload"]?.objectValue,
+                           let streamPayload = envelope["payload"]?.objectValue {
+                            cursor = streamPayload["next_cursor"]?.numberValue ?? cursor
+                            let rawEvents = streamPayload["events"]?.arrayValue ?? []
+                            for rawEvent in rawEvents {
+                                guard let entry = rawEvent.objectValue?["entry"]?.objectValue else { continue }
+                                continuation.yield(
+                                    KernelEnvelope(
+                                        kind: .event,
+                                        messageName: entry["type"]?.stringValue ?? entry["event_type"]?.stringValue ?? "event.stream.item",
+                                        source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+                                        actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+                                        context: [
+                                            "workspace_id": subscription.workspaceID.map(JSONValue.string) ?? .null,
+                                        ],
+                                        payload: entry,
+                                        meta: [
+                                            "transport": .string("subprocess-flat-transport"),
+                                        ]
+                                    )
+                                )
+                            }
+                        }
+                    } catch {
+                        continuation.yield(
+                            KernelEnvelope(
+                                kind: .event,
+                                messageName: "bridge.host.error",
+                                source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+                                actor: KernelEnvelopeActor(actorType: "system", actorID: "bridge-host"),
+                                payload: [
+                                    "message": .string(error.localizedDescription),
+                                ],
+                                meta: [
+                                    "transport": .string("subprocess-flat-transport"),
+                                ]
+                            )
+                        )
+                    }
+
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+
+            continuation.onTermination = { @Sendable _ in
+                pollTask.cancel()
+            }
+        }
+    }
+
+    public func lookupCapabilities(ids: [String]) async throws -> [CapabilityDescriptor] {
+        let response = try runHost(
+            BridgeHostRequest(
+                operation: "list-capabilities",
+                workspaceID: nil,
+                dbPath: nil,
+                params: [
+                    "actor": .string("local_user"),
+                ]
+            )
+        )
+
+        guard let payload = response.payload?.objectValue,
+              let items = payload["payload"]?.objectValue?["items"]?.arrayValue else {
+            throw ProcessTransportError.invalidPayload("capability registry response was missing items.")
+        }
+
+        return items.compactMap { item in
+            guard let object = item.objectValue else { return nil }
+            let capabilityID = object["capability_id"]?.stringValue ?? object["id"]?.stringValue ?? "unknown.capability"
+            let displayName = object["display_name"]?.stringValue ?? capabilityID
+            let kind = object["category"]?.stringValue ?? object["provider_kind"]?.stringValue ?? "builtin"
+            let summary = object["description"]?.stringValue ?? "Capability surfaced through the shared registry."
+            guard ids.isEmpty || ids.contains(capabilityID) else { return nil }
+            return CapabilityDescriptor(id: capabilityID, name: displayName, kind: kind, summary: summary)
+        }
+    }
+
+    private func runHost(_ request: BridgeHostRequest) throws -> BridgeHostResponse {
+        try Self.runHost(request, hostURL: hostURL, encoder: JSONEncoder(), decoder: JSONDecoder())
+    }
+
+    private static func runHost(
+        _ request: BridgeHostRequest,
+        hostURL: URL,
+        encoder: JSONEncoder,
+        decoder: JSONDecoder
+    ) throws -> BridgeHostResponse {
+        let process = Process()
+        process.executableURL = hostURL
+
+        let stdinPipe = Pipe()
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardInput = stdinPipe
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+
+        try process.run()
+        let requestData = try encoder.encode(request)
+        stdinPipe.fileHandleForWriting.write(requestData)
+        try stdinPipe.fileHandleForWriting.close()
+
+        process.waitUntilExit()
+
+        let stdoutData = try stdoutPipe.fileHandleForReading.readToEnd() ?? Data()
+        let stderrData = try stderrPipe.fileHandleForReading.readToEnd() ?? Data()
+
+        guard process.terminationStatus == 0 else {
+            let stderrText = String(data: stderrData, encoding: .utf8) ?? "bridge host failed"
+            throw ProcessTransportError.hostExited(process.terminationStatus, stderrText)
+        }
+
+        let response = try decoder.decode(BridgeHostResponse.self, from: stdoutData)
+        guard response.ok else {
+            throw ProcessTransportError.hostRejected(response.errorCode ?? 500, response.error ?? "bridge host error")
+        }
+        return response
+    }
+
+    private func mapWorkspaceSnapshot(from envelope: [String: JSONValue]) -> WorkspaceGraphSnapshot {
+        let payload = envelope["payload"]?.objectValue ?? [:]
+        let workspaceID = payload["workspace_id"]?.stringValue
+        let workspaces = payload["workspaces"]?.arrayValue ?? []
+        let title = workspaces
+            .compactMap(\.objectValue)
+            .first(where: { $0["workspace_id"]?.stringValue == workspaceID })?["name"]?.stringValue
+            ?? workspaces.first?.objectValue?["name"]?.stringValue
+            ?? "No Workspace"
+
+        let nodes = (payload["nodes"]?.arrayValue ?? []).compactMap { nodeValue -> NodeDescriptor? in
+            guard let node = nodeValue.objectValue,
+                  let nodeID = node["node_id"]?.stringValue else {
+                return nil
+            }
+
+            return NodeDescriptor(
+                id: nodeID,
+                title: node["title"]?.stringValue ?? node["node_type"]?.stringValue ?? nodeID,
+                kind: node["node_type"]?.stringValue ?? "node",
+                position: GraphPoint(
+                    x: node["x"]?.numberValue ?? 0,
+                    y: node["y"]?.numberValue ?? 0
+                ),
+                size: GraphPoint(
+                    x: node["w"]?.numberValue ?? 180,
+                    y: node["h"]?.numberValue ?? 88
+                ),
+                capabilityIDs: []
+            )
+        }
+
+        let edges = (payload["edges"]?.arrayValue ?? []).compactMap { edgeValue -> EdgeDescriptor? in
+            guard let edge = edgeValue.objectValue,
+                  let edgeID = edge["edge_id"]?.stringValue,
+                  let fromNodeID = edge["from_node_id"]?.stringValue,
+                  let toNodeID = edge["to_node_id"]?.stringValue else {
+                return nil
+            }
+
+            return EdgeDescriptor(
+                id: edgeID,
+                fromNodeID: fromNodeID,
+                toNodeID: toNodeID,
+                kind: edge["relation_type"]?.stringValue ?? "reference",
+                label: edge["label"]?.stringValue ?? edge["relation_type"]?.stringValue ?? "edge"
+            )
+        }
+
+        return WorkspaceGraphSnapshot(
+            workspaceID: workspaceID ?? "workspace.none",
+            workspaceTitle: title,
+            nodes: nodes,
+            edges: edges
+        )
+    }
+}
+
+public enum ProcessTransportError: LocalizedError {
+    case invalidPayload(String)
+    case hostExited(Int32, String)
+    case hostRejected(Int, String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalidPayload(let message):
+            return message
+        case .hostExited(let code, let stderr):
+            return "Bridge host exited with code \(code): \(stderr)"
+        case .hostRejected(_, let message):
+            return message
+        }
+    }
+}

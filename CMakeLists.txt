@@ -440,12 +440,27 @@ endif()
 if (AW_BUILD_SWIFT_SHELL AND APPLE)
   find_program(AW_SWIFT_EXECUTABLE NAMES swift REQUIRED)
 
+  add_executable(IntegritellentSwiftShellBridgeHost
+    tools/swift-shell/bridge_host_main.cc
+  )
+  aw_apply_common_target_defaults(IntegritellentSwiftShellBridgeHost PRIVATE)
+  target_include_directories(IntegritellentSwiftShellBridgeHost PRIVATE
+    "${AW_GENERATED_SRC_DIR}"
+    "${AW_ROOT_DIR}/tools"
+    "${AW_ROOT_DIR}/engine"
+  )
+  target_link_libraries(IntegritellentSwiftShellBridgeHost PRIVATE
+    integri_app_support
+    integri_storage
+  )
+
   add_custom_target(integri_swift_shell
     COMMAND "${AW_SWIFT_EXECUTABLE}" build --package-path "${AW_ROOT_DIR}/shells/swift-shell"
     WORKING_DIRECTORY "${AW_ROOT_DIR}"
     COMMENT "Building the Swift shell opt-in lane"
     USES_TERMINAL
   )
+  add_dependencies(integri_swift_shell IntegritellentSwiftShellBridgeHost)
 
   if (BUILD_TESTING)
     add_custom_target(integri_swift_shell_tests
@@ -454,6 +469,7 @@ if (AW_BUILD_SWIFT_SHELL AND APPLE)
       COMMENT "Testing the Swift shell opt-in lane"
       USES_TERMINAL
     )
+    add_dependencies(integri_swift_shell_tests IntegritellentSwiftShellBridgeHost)
   endif()
 endif()
 
