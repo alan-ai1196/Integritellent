@@ -68,6 +68,7 @@ Recent portability wins on the same lane:
 - `shells/cef-shell/runner_selfcheck_support.*` now owns the reusable CEF-runner selfcheck utility layer for isolated run roots, APPDATA overrides, CEF settings bootstrap, file URL conversion, and shell-owned file copy/read/write helpers instead of leaving that support inline in `runner_main.cc`
 - `shells/cef-shell/runner_tracked_browser_support.*` now owns the tracked-browser lifecycle, offline preview client, DevTools wait helper, and atomic temp-file writes instead of leaving that browser/devtools support inline in `runner_main.cc`
 - `shells/cef-shell/runner_native_bridge_runtime_selfcheck.*` now owns the browser/bootstrap/runtime-dispatch body used by the native-lifecycle selfcheck instead of leaving that browser orchestration inline in `runner_main.cc`
+- `shells/cef-shell/livepane_selfcheck.*` now owns the live-pane browser harness, client callbacks, and shell-only selfcheck body instead of leaving that browser orchestration inline in `runner_main.cc`
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`
