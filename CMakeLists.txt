@@ -501,6 +501,8 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/runner_browser_window.h
   shells/cef-shell/livepane_selfcheck.cc
   shells/cef-shell/livepane_selfcheck.h
+  shells/cef-shell/quick_resume_selfcheck.cc
+  shells/cef-shell/quick_resume_selfcheck.h
   shells/cef-shell/runner_selfcheck_support.cc
   shells/cef-shell/runner_selfcheck_support.h
   shells/cef-shell/runner_tracked_browser_support.cc
