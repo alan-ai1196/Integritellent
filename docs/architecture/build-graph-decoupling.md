@@ -138,6 +138,7 @@ The current migrated no-CEF selfcheck set on `IntegritellentRunnerCore` includes
 - `--plugin-selfcheck`
 - `--capability-registry-selfcheck`
 - `--policy-decision-selfcheck`
+- `--collab-selfcheck`
 - `--storage-gc-selfcheck`
 - `--env-isolation-selfcheck`
 - `--world-state-selfcheck`
@@ -321,7 +322,7 @@ It should provide at least:
 - browser harness code
 - render-process/native bridge test harness code
 
-The file no longer owns the `plugin`, `capability-registry`, `policy-decision`, `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, or `env-isolation` selfcheck bodies.
+The file no longer owns the `plugin`, `capability-registry`, `policy-decision`, `collab`, `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, or `env-isolation` selfcheck bodies.
 That logic now lives under `tools/runner-common/*`, and the CEF runner only retains shell-on wrappers for those entrypoints.
 
 The current adapter step improved the boundary, but it did not yet split the runner target.

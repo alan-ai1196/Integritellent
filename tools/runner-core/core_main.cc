@@ -20,6 +20,7 @@
 #include "runner-common/snapshot_selfcheck.h"
 #include "runner-common/storage_gc_selfcheck.h"
 #include "runner-common/env_isolation_selfcheck.h"
+#include "runner-common/collab_selfcheck.h"
 #include "runner-common/registry_policy_selfchecks.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/discovery_report.h"
@@ -41,6 +42,7 @@ namespace aw::runner::core
     bool plugin_selfcheck = false;
     bool capability_registry_selfcheck = false;
     bool policy_decision_selfcheck = false;
+    bool collab_selfcheck = false;
     bool storage_gc_selfcheck = false;
     bool env_isolation_selfcheck = false;
     bool world_state_selfcheck = false;
@@ -79,6 +81,10 @@ namespace aw::runner::core
       else if (arg == "--policy-decision-selfcheck")
       {
         out.policy_decision_selfcheck = true;
+      }
+      else if (arg == "--collab-selfcheck")
+      {
+        out.collab_selfcheck = true;
       }
       else if (arg == "--storage-gc-selfcheck")
       {
@@ -124,6 +130,7 @@ namespace aw::runner::core
                          static_cast<int>(out.plugin_selfcheck) +
                          static_cast<int>(out.capability_registry_selfcheck) +
                          static_cast<int>(out.policy_decision_selfcheck) +
+                         static_cast<int>(out.collab_selfcheck) +
                          static_cast<int>(out.storage_gc_selfcheck) +
                          static_cast<int>(out.env_isolation_selfcheck) +
                          static_cast<int>(out.world_state_selfcheck) +
@@ -141,7 +148,7 @@ namespace aw::runner::core
 
   void PrintUsage()
   {
-    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck | --share-selfcheck | --snapshot-selfcheck | --contract-semantics-selfcheck] [--out-dir=PATH]\n");
+    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --collab-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck | --share-selfcheck | --snapshot-selfcheck | --contract-semantics-selfcheck] [--out-dir=PATH]\n");
   }
 
   void WriteReport(const std::optional<std::filesystem::path> &out_dir,
@@ -353,6 +360,13 @@ namespace aw::runner::core
                                   std::string *error)
   {
     return aw::runner::shared::RunPolicyDecisionSelfcheck(out_dir, report, error);
+  }
+
+  bool RunCollabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                          std::string *report,
+                          std::string *error)
+  {
+    return aw::runner::shared::RunCollabSelfcheck(out_dir, report, error);
   }
 
   bool RunStorageGcSelfcheck(const std::optional<std::filesystem::path> &out_dir,
@@ -846,6 +860,12 @@ int main(int argc, char *argv[])
     ok = aw::runner::core::RunPolicyDecisionSelfcheck(args.out_dir, &report, &error);
     ok_label = "POLICY DECISION SELFCHECK OK";
     fail_label = "POLICY DECISION SELFCHECK FAIL";
+  }
+  else if (args.collab_selfcheck)
+  {
+    ok = aw::runner::core::RunCollabSelfcheck(args.out_dir, &report, &error);
+    ok_label = "COLLAB SELFCHECK OK";
+    fail_label = "COLLAB SELFCHECK FAIL";
   }
   else if (args.storage_gc_selfcheck)
   {

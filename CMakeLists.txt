@@ -253,6 +253,8 @@ set(INTEGRI_RUNNER_SUPPORT_SOURCES
 )
 set(INTEGRI_RUNNER_SHARED_SOURCES
   ${INTEGRI_RUNNER_SUPPORT_SOURCES}
+  "${AW_ROOT_DIR}/tools/runner-common/collab_selfcheck.cc"
+  "${AW_ROOT_DIR}/tools/runner-common/collab_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/env_isolation_selfcheck.cc"
   "${AW_ROOT_DIR}/tools/runner-common/env_isolation_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/registry_policy_selfchecks.cc"
@@ -420,6 +422,7 @@ if (AW_BUILD_HEADLESS_SHELL)
     aw_add_runner_selfcheck_test(plugin IntegritellentRunnerCore --plugin-selfcheck)
     aw_add_runner_selfcheck_test(capability_registry IntegritellentRunnerCore --capability-registry-selfcheck)
     aw_add_runner_selfcheck_test(policy_decision IntegritellentRunnerCore --policy-decision-selfcheck)
+    aw_add_runner_selfcheck_test(collab IntegritellentRunnerCore --collab-selfcheck)
     aw_add_runner_selfcheck_test(storage_gc IntegritellentRunnerCore --storage-gc-selfcheck)
     aw_add_runner_selfcheck_test(env_isolation IntegritellentRunnerCore --env-isolation-selfcheck)
     aw_add_runner_selfcheck_test(world_state IntegritellentRunnerCore --world-state-selfcheck)
