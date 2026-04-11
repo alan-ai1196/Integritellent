@@ -129,6 +129,13 @@ Selection itself remains shell-local state and is not projected back as fake ker
 
 Hosts shell-local surfaces over shared descriptors and results.
 Panels remain presentation surfaces, not hidden runtime owners.
+They should be able to present:
+
+- machine-canonical metadata
+- structured exchange payloads
+- narrative notes
+
+as separate layers rather than treating Markdown as canonical runtime truth.
 
 ### `FetchRuntime`
 
@@ -151,6 +158,7 @@ Owns:
 - preview transport scaffolds for shell bring-up
 
 This is the only module allowed to know both shell DTOs and shared contract-facing shapes.
+It should keep future asset metadata structured so shells do not need Markdown scraping for lifecycle, lineage, or promotion fields.
 
 ### `WebContent`
 

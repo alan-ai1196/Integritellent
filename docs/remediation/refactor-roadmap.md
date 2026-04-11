@@ -25,6 +25,13 @@ Historical audits and earlier remediation notes may remain for context, but they
 The current top priority is build-graph decoupling.
 This is not a pause in the AUTO refactor line; it is the current phase of that line.
 
+Supporting contract work may continue in parallel when it:
+
+- reinforces world-kernel-first semantics
+- reduces future shell ambiguity
+- does not interrupt the active swift-shell/bootstrap line
+- does not force a premature runtime rewrite
+
 The priority order is now:
 
 1. split core from CEF at configure/build/link/runtime boundaries

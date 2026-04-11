@@ -26,6 +26,7 @@ The current landing is intentionally narrow:
 - URLSession owns fetch and external LLM transport.
 - `KernelBridge` owns shell-to-kernel query/command/event scaffolding.
 - `WKWebView` exists only as an auxiliary content surface.
+- future asset metadata must be shown as layered machine metadata, structured exchange data, and narrative notes rather than parsed from Markdown at runtime.
 
 ## Non-negotiable boundaries
 

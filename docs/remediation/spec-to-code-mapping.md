@@ -28,7 +28,10 @@ The current repository now has a real no-CEF configure/build path and a default 
 - Ninja-only official configure/build entry points
 - explicit shell opt-in lanes
 - `swift-shell` bootstrap placement and Apple-only opt-in lane wiring
+- graph-asset / structured-data-authority clarification as supporting contract work
 - continued optional CEF lane cleanup
+
+That supporting contract work must not reset or derail the active swift-shell/bootstrap line.
 
 ## Build Graph Coupling Map
 
@@ -197,7 +200,20 @@ Current shell status:
 - `shells/swift-shell/`
   - real SwiftPM bootstrap exists
   - Apple-only opt-in build lane exists
-  - still non-default and still preview-transport-only
+  - still non-default
+  - now backed by a bridge-host subprocess for shared queries and supported node actions
+  - still incomplete for broader mutation transport
+
+## Asset Contract Mapping
+
+- `docs/architecture/graph-asset-lifecycle.md`
+  - semantic distinction between `Workspace`, `GraphAsset`, `Template`, `Run`, `Snapshot`, `Share`, and `Artifact`
+- `docs/contracts/structured-data-authority.md`
+  - machine-canonical vs structured-exchange vs narrative-layer rule
+- `docs/contracts/asset-manifest.md`
+  - field-level source of truth for asset metadata
+- `engine/contracts/asset_manifest.h/.cc`
+  - minimal shared contract scaffold for future runtime/storage/shell integration
 - `shells/web-shell/`
   - placeholder
 - `shells/unity-shell/`
