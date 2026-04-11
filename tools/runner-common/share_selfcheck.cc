@@ -760,9 +760,39 @@ namespace aw::runner::shared
         {
           std::string template_err;
           const auto manifest_path = *repo_root / "templates" / template_id / "manifest.json";
+          aw::engine::contracts::TemplateReleaseManifest release_manifest;
           record_check(std::string("checked_in_template_manifest_") + template_id,
-                       ShareValidateTemplateManifestFile(manifest_path, &template_err),
+                       aw::integrations::ReadTemplateReleaseManifestFile(manifest_path, &release_manifest, &template_err),
                        template_err.empty() ? manifest_path.string() : template_err);
+          record_check(std::string("checked_in_template_manifest_promotion_") + template_id,
+                       release_manifest.template_promotion_state == aw::engine::contracts::TemplatePromotionState::kPublished,
+                       std::string(aw::engine::contracts::TemplatePromotionStateToString(release_manifest.template_promotion_state)));
+          record_check(std::string("checked_in_template_manifest_source_workspace_") + template_id,
+                       release_manifest.source_workspace_ref.has_value() && !release_manifest.source_workspace_ref->empty(),
+                       release_manifest.source_workspace_ref.value_or(""));
+          record_check(std::string("checked_in_template_manifest_narrative_") + template_id,
+                       !release_manifest.narrative_refs.empty(),
+                       release_manifest.narrative_refs.empty() ? "" : release_manifest.narrative_refs.front());
+
+          const auto zip_path = *repo_root / "templates" / template_id /
+                                (std::string(template_id) + ".integritellent-template.zip");
+          const auto entry = aw::integrations::BuildTemplateRegistryEntryJson(
+              template_id,
+              release_manifest,
+              zip_path,
+              "built_in");
+          record_check(std::string("checked_in_template_entry_kind_") + template_id,
+                       entry.value("template_kind", "") == "template_release_projection",
+                       entry.value("template_kind", ""));
+          record_check(std::string("checked_in_template_entry_promotion_") + template_id,
+                       !entry.value("template_promotion_state", "").empty(),
+                       entry.value("template_promotion_state", ""));
+          record_check(std::string("checked_in_template_entry_source_workspace_") + template_id,
+                       !entry.value("source_workspace_ref", "").empty(),
+                       entry.value("source_workspace_ref", ""));
+          record_check(std::string("checked_in_template_entry_narrative_refs_") + template_id,
+                       entry.contains("narrative_refs") && entry.at("narrative_refs").is_array() && !entry.at("narrative_refs").empty(),
+                       entry.dump());
         }
       }
 
