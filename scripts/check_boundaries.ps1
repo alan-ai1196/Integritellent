@@ -77,12 +77,12 @@ function Get-SearchTargetPaths {
         }
 
         Get-ChildItem -LiteralPath $resolvedPath -File -Recurse -ErrorAction Stop |
-            Where-Object {
-                $_.FullName -notmatch '[\\/](node_modules|out|\.git)([\\/]|$)'
-            } |
-            ForEach-Object {
-                $resolvedTargets.Add($_.FullName)
-            }
+        Where-Object {
+            $_.FullName -notmatch '[\\/](node_modules|out|\.git)([\\/]|$)'
+        } |
+        ForEach-Object {
+            $resolvedTargets.Add($_.FullName)
+        }
     }
 
     return [string[]]$resolvedTargets
@@ -107,7 +107,7 @@ function Get-CollectMatchesResult {
     if (-not $existingTargets) {
         return @{
             Matches = $false
-            Output = @()
+            Output  = @()
         }
     }
 
@@ -132,19 +132,19 @@ function Get-CollectMatchesResult {
 
         return @{
             Matches = ($exitCode -eq 0)
-            Output = @($output | ForEach-Object { $_.ToString() })
+            Output  = @($output | ForEach-Object { $_.ToString() })
         }
     }
 
     $regex = [string]::Join('|', ($Patterns | ForEach-Object {
-        $dotNetPattern = $_.Replace('[[:space:]]', '\s')
-        "($dotNetPattern)"
-    }))
+                $dotNetPattern = $_.Replace('[[:space:]]', '\s')
+                "($dotNetPattern)"
+            }))
     $targetFiles = Get-SearchTargetPaths -Paths $Paths
     if (-not $targetFiles) {
         return @{
             Matches = $false
-            Output = @()
+            Output  = @()
         }
     }
 
@@ -152,7 +152,7 @@ function Get-CollectMatchesResult {
     if (-not $matches) {
         return @{
             Matches = $false
-            Output = @()
+            Output  = @()
         }
     }
 
@@ -163,7 +163,7 @@ function Get-CollectMatchesResult {
 
     return @{
         Matches = $true
-        Output = $outputLines
+        Output  = $outputLines
     }
 }
 
@@ -273,9 +273,9 @@ switch ($selectedModes[0]) {
         )
         $existingRetired = @(
             $retiredShellPaths |
-                Where-Object {
-                    Test-Path -LiteralPath (Resolve-RepoPath -RepoRoot $repoRoot -Path $_)
-                }
+            Where-Object {
+                Test-Path -LiteralPath (Resolve-RepoPath -RepoRoot $repoRoot -Path $_)
+            }
         )
 
         if ($existingRetired.Count -gt 0) {
@@ -289,8 +289,8 @@ switch ($selectedModes[0]) {
         $srcRoot = Resolve-RepoPath -RepoRoot $repoRoot -Path 'src'
         if (Test-Path -LiteralPath $srcRoot) {
             $retiredSrcFiles = Get-ChildItem -LiteralPath $srcRoot -File -Recurse -ErrorAction Stop |
-                Where-Object { $_.Name -ne '.gitkeep' } |
-                Select-Object -ExpandProperty FullName
+            Where-Object { $_.Name -ne '.gitkeep' } |
+            Select-Object -ExpandProperty FullName
             if ($retiredSrcFiles.Count -gt 0) {
                 Write-Host 'Retired src ownership violations found:'
                 foreach ($filePath in $retiredSrcFiles) {
@@ -308,10 +308,10 @@ switch ($selectedModes[0]) {
             -SuccessBanner 'Core archive independence check passed.' `
             -Paths @('engine', 'tools/runner-core', 'tools/runner-common') `
             -Patterns @(
-                'CefZipDirectory',
-                'CefZipReader',
-                'CefStreamReader'
-            )
+            'CefZipDirectory',
+            'CefZipReader',
+            'CefStreamReader'
+        )
     }
 
     'enforce_core_runner_cross_platform_paths' {
@@ -326,11 +326,11 @@ switch ($selectedModes[0]) {
             -SuccessBanner 'Cross-platform delete semantic check passed.' `
             -Paths @('engine', 'tools/runner-core', 'tools/runner-common') `
             -Patterns @(
-                'prefer_recycle_bin',
-                'SHFileOperationW',
-                'FOF_ALLOWUNDO',
-                'move path to recycle bin'
-            )
+            'prefer_recycle_bin',
+            'SHFileOperationW',
+            'FOF_ALLOWUNDO',
+            'move path to recycle bin'
+        )
     }
 
     'enforce_build_graph_consistency' {
@@ -352,13 +352,13 @@ switch ($selectedModes[0]) {
 
         Assert-ContainsFragments -Text $cmakeText `
             -Fragments @(
-                'option(AW_BUILD_CEF_SHELL',
-                'option(AW_BUILD_HEADLESS_SHELL',
-                'include(CTest)',
-                'include(CPack)',
-                'add_executable(IntegritellentRunnerCore',
-                'install(TARGETS Integritellent IntegritellentRunner'
-            ) `
+            'option(AW_BUILD_CEF_SHELL',
+            'option(AW_BUILD_HEADLESS_SHELL',
+            'include(CTest)',
+            'include(CPack)',
+            'add_executable(IntegritellentRunnerCore',
+            'install(TARGETS Integritellent IntegritellentRunner'
+        ) `
             -FailurePrefix 'Build graph consistency check failed. Missing CMake fragments:'
 
         if ($cmakeText.Contains('option(AW_FETCH_CEF')) {
@@ -388,17 +388,27 @@ switch ($selectedModes[0]) {
 
         Assert-ContainsFragments -Text $presetText `
             -Fragments @(
-                '"generator": "Ninja"',
-                '"toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"',
-                '"name": "ninja-test-release"',
-                '"name": "ninja-selfcheck-release"',
-                '"name": "ninja-package-release-cef"',
-                '"name": "ninja-workflow-release"',
-                '"name": "ninja-workflow-release-cef-package"',
-                '"AW_BUILD_CEF_SHELL": "OFF"',
-                '"AW_BUILD_HEADLESS_SHELL": "ON"'
-            ) `
+            '"generator": "Ninja"',
+            '"toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake"',
+            '"name": "ninja-test-release"',
+            '"name": "ninja-selfcheck-release"',
+            '"name": "ninja-package-release-cef"',
+            '"name": "ninja-workflow-release"',
+            '"name": "ninja-workflow-release-cef-package"',
+            '"AW_BUILD_CEF_SHELL": "OFF"',
+            '"AW_BUILD_HEADLESS_SHELL": "ON"'
+        ) `
             -FailurePrefix 'Build graph consistency check failed. Missing preset fragments:'
+
+        if (-not ($presetText -match '(?s)"name"\s*:\s*"ninja-debug-cef".*?"condition"\s*:\s*\{.*?"lhs"\s*:\s*"\$\{hostSystemName\}".*?"rhs"\s*:\s*"Windows"')) {
+            Write-Host 'Build graph consistency check failed: ninja-debug-cef preset must be gated by hostSystemName == Windows.'
+            exit 1
+        }
+
+        if (-not ($presetText -match '(?s)"name"\s*:\s*"ninja-release-cef".*?"condition"\s*:\s*\{.*?"lhs"\s*:\s*"\$\{hostSystemName\}".*?"rhs"\s*:\s*"Windows"')) {
+            Write-Host 'Build graph consistency check failed: ninja-release-cef preset must be gated by hostSystemName == Windows.'
+            exit 1
+        }
 
         if ($presetText.Contains('"generator": "Visual Studio')) {
             Write-Host 'Build graph consistency check failed: Visual Studio generator preset remains in CMakePresets.json'
@@ -407,23 +417,29 @@ switch ($selectedModes[0]) {
 
         Assert-ContainsFragments -Text $coreWorkflowText `
             -Fragments @(
-                'windows-latest',
-                'ubuntu-latest',
-                'macos-latest',
-                'shell: pwsh',
-                'cmake --workflow --preset ninja-workflow-release',
-                './scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths'
-            ) `
+            'windows-latest',
+            'ubuntu-latest',
+            'macos-latest',
+            'shell: pwsh',
+            'cmake --workflow --preset ninja-workflow-release',
+            './scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths'
+        ) `
             -FailurePrefix 'Build graph consistency check failed. Missing core workflow fragments:'
+
+        if ($coreWorkflowText.Contains('ninja-workflow-release-cef') -or $coreWorkflowText.Contains('ninja-debug-cef') -or $coreWorkflowText.Contains('ninja-release-cef')) {
+            Write-Host 'Build graph consistency check failed: core-headless workflow must not reference CEF presets.'
+            exit 1
+        }
 
         Assert-ContainsFragments -Text $e2eWorkflowText `
             -Fragments @(
-                "vars.AW_ENABLE_CEF_E2E == 'true'",
-                'shell: pwsh',
-                'cmake --workflow --preset ninja-workflow-release-cef',
-                'cpack --preset ninja-package-release-cef',
-                './scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths'
-            ) `
+            "vars.AW_ENABLE_CEF_E2E == 'true'",
+            'runs-on: windows-latest',
+            'shell: pwsh',
+            'cmake --workflow --preset ninja-workflow-release-cef',
+            'cpack --preset ninja-package-release-cef',
+            './scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths'
+        ) `
             -FailurePrefix 'Build graph consistency check failed. Missing optional CEF workflow fragments:'
 
         foreach ($workflowText in @($coreWorkflowText, $e2eWorkflowText)) {

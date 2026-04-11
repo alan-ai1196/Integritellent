@@ -42,6 +42,11 @@
       "name": "ninja-debug-cef",
       "displayName": "Ninja Debug (CEF)",
       "inherits": "ninja-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
       "binaryDir": "${sourceDir}/out/ninja-debug-cef",
       "cacheVariables": {
         "AW_BUILD_CEF_SHELL": "ON",
@@ -52,6 +57,11 @@
       "name": "ninja-release-cef",
       "displayName": "Ninja Release (CEF)",
       "inherits": "ninja-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
       "binaryDir": "${sourceDir}/out/build-cef",
       "cacheVariables": {
         "AW_BUILD_CEF_SHELL": "ON",

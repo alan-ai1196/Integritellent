@@ -78,6 +78,10 @@ if (AW_CEF_ROOT STREQUAL "")
   set(AW_CEF_ROOT "${AW_ROOT_DIR}/third_party/cef")
 endif()
 
+if (AW_BUILD_CEF_SHELL AND NOT WIN32)
+  message(FATAL_ERROR "AW_BUILD_CEF_SHELL=ON is only supported on Windows hosts.")
+endif()
+
 set(AW_CEF_AVAILABLE OFF)
 set(AW_CEF_VERSION "not-built")
 if (EXISTS "${AW_CEF_ROOT}/include/cef_version.h")
@@ -88,8 +92,10 @@ if (EXISTS "${AW_CEF_ROOT}/include/cef_version.h")
   else()
     set(AW_CEF_VERSION "available")
   endif()
-elseif (AW_BUILD_CEF_SHELL)
-  message(WARNING "AW_BUILD_CEF_SHELL=ON but CEF was not found at '${AW_CEF_ROOT}'. CEF shell targets will be skipped.")
+endif()
+
+if (AW_BUILD_CEF_SHELL AND NOT AW_CEF_AVAILABLE)
+  message(FATAL_ERROR "AW_BUILD_CEF_SHELL=ON but CEF was not found at '${AW_CEF_ROOT}'.")
 endif()
 
 # =========================
