@@ -505,6 +505,8 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/runner_tracked_browser_support.h
   shells/cef-shell/runner_cef_app.cc
   shells/cef-shell/runner_cef_app.h
+  shells/cef-shell/runner_native_bridge_runtime_selfcheck.cc
+  shells/cef-shell/runner_native_bridge_runtime_selfcheck.h
   shells/cef-shell/runner_platform_support.cc
   shells/cef-shell/runner_platform_support.h
   engine/app/agent_action_command.cc
