@@ -51,6 +51,24 @@ The runtime converts imported content into the unified desktop node model.
 
 That means the current template zip is a transport/release projection, not the canonical asset metadata contract.
 
+Current structured fields that should exist on template release projections:
+
+- `template_kind`
+  - currently `template_release_projection`
+- `template_promotion_state`
+  - current export default is `candidate`
+- `source_workspace_ref`
+- `source_asset_ref`
+  - may be `null` until a real asset runtime path exists
+- `source_revision_ref`
+  - may be `null` until a real asset runtime path exists
+- `narrative_refs`
+- `readme_ref`
+- `share_card_ref`
+
+These fields are machine-readable manifest fields.
+`README_share.md` and `share_card.txt` remain narrative layers, not the runtime authority for standardized fields.
+
 ## Safety Defaults
 
 Default export posture:

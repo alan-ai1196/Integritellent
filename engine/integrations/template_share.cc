@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "integrations/workspace_snapshot.h"
+#include "contracts/asset_manifest.h"
 #include "nlohmann/json.hpp"
 #include "store/store_api.h"
 #include "store/store_db.h"
@@ -351,6 +352,42 @@ namespace aw::integrations
         if (error)
           *error = "manifest included must be an object";
         return false;
+      }
+      if (manifest.contains("template_promotion_state"))
+      {
+        if (!manifest.at("template_promotion_state").is_string())
+        {
+          if (error)
+            *error = "manifest template_promotion_state must be string";
+          return false;
+        }
+        aw::engine::contracts::TemplatePromotionState promotion_state;
+        if (!aw::engine::contracts::TryParseTemplatePromotionState(
+                manifest.at("template_promotion_state").get<std::string>(),
+                &promotion_state))
+        {
+          if (error)
+            *error = "manifest template_promotion_state is invalid";
+          return false;
+        }
+      }
+      if (manifest.contains("narrative_refs"))
+      {
+        if (!manifest.at("narrative_refs").is_array())
+        {
+          if (error)
+            *error = "manifest narrative_refs must be an array";
+          return false;
+        }
+        for (const auto &entry : manifest.at("narrative_refs"))
+        {
+          if (!entry.is_string() || entry.get<std::string>().empty())
+          {
+            if (error)
+              *error = "manifest narrative_refs entries must be non-empty strings";
+            return false;
+          }
+        }
       }
       return true;
     }
@@ -897,6 +934,14 @@ namespace aw::integrations
         manifest["description"] = params.description;
       }
       manifest["workspace_name"] = workspace->name;
+      manifest["template_kind"] = "template_release_projection";
+      manifest["template_promotion_state"] = "candidate";
+      manifest["source_workspace_ref"] = workspace->workspace_id;
+      manifest["source_asset_ref"] = nullptr;
+      manifest["source_revision_ref"] = nullptr;
+      manifest["narrative_refs"] = json::array({"README_share.md", "share_card.txt"});
+      manifest["readme_ref"] = "README_share.md";
+      manifest["share_card_ref"] = "share_card.txt";
       manifest["tab_count"] = static_cast<int>(tabs.size());
       manifest["pane_count"] = static_cast<int>(panes.size());
       manifest["included"] = json{
