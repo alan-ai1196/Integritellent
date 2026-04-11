@@ -257,22 +257,11 @@ namespace aw
           std::string release_error;
           if (aw::engine::contracts::ParseTemplateReleaseManifest(manifest, &release_manifest, &release_error))
           {
-            name = release_manifest.name;
-            description = release_manifest.description.value_or("");
-            tab_count = release_manifest.tab_count;
-            pane_count = release_manifest.pane_count;
-            template_kind = release_manifest.template_kind;
-            template_promotion_state =
-                std::string(aw::engine::contracts::TemplatePromotionStateToString(
-                    release_manifest.template_promotion_state));
-            source_asset_ref = release_manifest.source_asset_ref;
-            source_revision_ref = release_manifest.source_revision_ref;
-            source_workspace_ref = release_manifest.source_workspace_ref;
-            narrative_refs = release_manifest.narrative_refs;
-            include_urls = release_manifest.included.urls;
-            include_scroll = release_manifest.included.scroll;
-            include_screenshot = release_manifest.included.screenshot;
-            include_mhtml = release_manifest.included.mhtml;
+            return integrations::BuildTemplateRegistryEntryJson(
+                TemplateIdFromZip(zip_path),
+                release_manifest,
+                zip_path,
+                source);
           }
           else if (manifest.is_object())
           {
