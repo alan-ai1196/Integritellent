@@ -5,6 +5,7 @@
 - `docs/contracts/command-query-event-envelope.md`
 - `docs/contracts/capability-plane.md`
 - `docs/contracts/asset-manifest.md`
+- `docs/contracts/template-release-manifest.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
 
 **Audience**: Core maintainers, shell authors, runtime implementers, plugin authors, LLM/runtime contributors

@@ -11,6 +11,7 @@ This file maps the active architecture and contract documents to the current cod
 - `docs/contracts/command-query-event-envelope.md`
 - `docs/contracts/structured-data-authority.md`
 - `docs/contracts/asset-manifest.md`
+- `docs/contracts/template-release-manifest.md`
 - `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
 - `docs/architecture/build-graph-decoupling.md`
