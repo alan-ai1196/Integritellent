@@ -1,0 +1,124 @@
+# Explicit source lists to avoid CMake file(GLOB) drift.
+# Regenerate this file when adding/removing files in listed modules.
+
+set(INTEGRI_CONTRACT_SOURCES
+  "${AW_ROOT_DIR}/engine/contracts/action_envelope.cc"
+  "${AW_ROOT_DIR}/engine/contracts/action_envelope.h"
+  "${AW_ROOT_DIR}/engine/contracts/capability_descriptor.cc"
+  "${AW_ROOT_DIR}/engine/contracts/capability_descriptor.h"
+  "${AW_ROOT_DIR}/engine/contracts/capability/builtin_capability_metadata.cc"
+  "${AW_ROOT_DIR}/engine/contracts/capability/builtin_capability_metadata.h"
+  "${AW_ROOT_DIR}/engine/contracts/command_descriptor.cc"
+  "${AW_ROOT_DIR}/engine/contracts/command_descriptor.h"
+  "${AW_ROOT_DIR}/engine/contracts/context_action_descriptor.cc"
+  "${AW_ROOT_DIR}/engine/contracts/context_action_descriptor.h"
+  "${AW_ROOT_DIR}/engine/contracts/discovery_report.cc"
+  "${AW_ROOT_DIR}/engine/contracts/discovery_report.h"
+  "${AW_ROOT_DIR}/engine/contracts/envelope.cc"
+  "${AW_ROOT_DIR}/engine/contracts/envelope.h"
+  "${AW_ROOT_DIR}/engine/contracts/parse_semantics.cc"
+  "${AW_ROOT_DIR}/engine/contracts/parse_semantics.h"
+  "${AW_ROOT_DIR}/engine/contracts/plugin_manifest.cc"
+  "${AW_ROOT_DIR}/engine/contracts/plugin_manifest.h"
+  "${AW_ROOT_DIR}/engine/contracts/settings_descriptor.cc"
+  "${AW_ROOT_DIR}/engine/contracts/settings_descriptor.h"
+)
+
+set(INTEGRI_POLICY_SOURCES
+  "${AW_ROOT_DIR}/engine/policy/policy_decision.cc"
+  "${AW_ROOT_DIR}/engine/policy/policy_decision.h"
+  "${AW_ROOT_DIR}/engine/policy/policy_subject_descriptor.cc"
+  "${AW_ROOT_DIR}/engine/policy/policy_subject_descriptor.h"
+)
+
+set(INTEGRI_RUNTIME_SOURCES
+  "${AW_ROOT_DIR}/engine/runtime/capability_registry.cc"
+  "${AW_ROOT_DIR}/engine/runtime/capability_registry.h"
+  "${AW_ROOT_DIR}/engine/runtime/command_registry.cc"
+  "${AW_ROOT_DIR}/engine/runtime/command_registry.h"
+  "${AW_ROOT_DIR}/engine/runtime/context_action_registry.cc"
+  "${AW_ROOT_DIR}/engine/runtime/context_action_registry.h"
+  "${AW_ROOT_DIR}/engine/runtime/log_event_sink.h"
+  "${AW_ROOT_DIR}/engine/runtime/settings_registry.cc"
+  "${AW_ROOT_DIR}/engine/runtime/settings_registry.h"
+)
+
+set(INTEGRI_UTIL_SOURCES
+  "${AW_ROOT_DIR}/engine/util/app_paths.cc"
+  "${AW_ROOT_DIR}/engine/util/app_paths.h"
+  "${AW_ROOT_DIR}/engine/util/archive_zip.cc"
+  "${AW_ROOT_DIR}/engine/util/archive_zip.h"
+  "${AW_ROOT_DIR}/engine/util/build_info.cc"
+  "${AW_ROOT_DIR}/engine/util/build_info.h"
+  "${AW_ROOT_DIR}/engine/util/fs.cc"
+  "${AW_ROOT_DIR}/engine/util/fs.h"
+  "${AW_ROOT_DIR}/engine/util/hash.cc"
+  "${AW_ROOT_DIR}/engine/util/hash.h"
+  "${AW_ROOT_DIR}/engine/util/json_canon.cc"
+  "${AW_ROOT_DIR}/engine/util/json_canon.h"
+  "${AW_ROOT_DIR}/engine/util/json.cc"
+  "${AW_ROOT_DIR}/engine/util/json.h"
+  "${AW_ROOT_DIR}/engine/util/runtime_paths.cc"
+  "${AW_ROOT_DIR}/engine/util/runtime_paths.h"
+  "${AW_ROOT_DIR}/engine/util/time_utils.h"
+)
+
+set(INTEGRI_AUDIT_SOURCES
+  "${AW_ROOT_DIR}/engine/audit/action_log.cc"
+  "${AW_ROOT_DIR}/engine/audit/action_log.h"
+)
+
+set(INTEGRI_STORAGE_SOURCES
+  "${AW_ROOT_DIR}/engine/store/dtos.h"
+  "${AW_ROOT_DIR}/engine/store/store_api.cc"
+  "${AW_ROOT_DIR}/engine/store/store_api.h"
+  "${AW_ROOT_DIR}/engine/store/store_db.cc"
+  "${AW_ROOT_DIR}/engine/store/store_db.h"
+  "${AW_ROOT_DIR}/engine/store/store_seed.cc"
+  "${AW_ROOT_DIR}/engine/store/store_seed.h"
+  "${AW_ROOT_DIR}/engine/store/store_worker.cc"
+  "${AW_ROOT_DIR}/engine/store/store_worker.h"
+)
+
+set(INTEGRI_CORE_INTEGRATION_SOURCES
+  "${AW_ROOT_DIR}/engine/integrations/agent_runtime.cc"
+  "${AW_ROOT_DIR}/engine/integrations/agent_runtime.h"
+  "${AW_ROOT_DIR}/engine/integrations/collab_command_service.cc"
+  "${AW_ROOT_DIR}/engine/integrations/collab_command_service.h"
+  "${AW_ROOT_DIR}/engine/integrations/collab_query_service.cc"
+  "${AW_ROOT_DIR}/engine/integrations/collab_query_service.h"
+  "${AW_ROOT_DIR}/engine/integrations/collab_runtime.cc"
+  "${AW_ROOT_DIR}/engine/integrations/collab_runtime.h"
+  "${AW_ROOT_DIR}/engine/integrations/collab_session_registry.cc"
+  "${AW_ROOT_DIR}/engine/integrations/collab_session_registry.h"
+  "${AW_ROOT_DIR}/engine/integrations/log_indexer_service.cc"
+  "${AW_ROOT_DIR}/engine/integrations/log_indexer_service.h"
+  "${AW_ROOT_DIR}/engine/integrations/log_indexer.cc"
+  "${AW_ROOT_DIR}/engine/integrations/log_indexer.h"
+  "${AW_ROOT_DIR}/engine/integrations/plugin_runtime.cc"
+  "${AW_ROOT_DIR}/engine/integrations/plugin_runtime.h"
+  "${AW_ROOT_DIR}/engine/integrations/snapshot_payload.cc"
+  "${AW_ROOT_DIR}/engine/integrations/snapshot_payload.h"
+  "${AW_ROOT_DIR}/engine/integrations/storage_governance.cc"
+  "${AW_ROOT_DIR}/engine/integrations/storage_governance.h"
+  "${AW_ROOT_DIR}/engine/integrations/support_bundle.cc"
+  "${AW_ROOT_DIR}/engine/integrations/support_bundle.h"
+  "${AW_ROOT_DIR}/engine/integrations/template_share.cc"
+  "${AW_ROOT_DIR}/engine/integrations/template_share.h"
+  "${AW_ROOT_DIR}/engine/integrations/ui_settings_schema.cc"
+  "${AW_ROOT_DIR}/engine/integrations/ui_settings_schema.h"
+  "${AW_ROOT_DIR}/engine/integrations/workspace_snapshot.cc"
+  "${AW_ROOT_DIR}/engine/integrations/workspace_snapshot.h"
+)
+
+set(INTEGRI_HEADLESS_SHELL_SOURCES
+  "${AW_ROOT_DIR}/shells/headless-shell/headless_browser_surface.cc"
+  "${AW_ROOT_DIR}/shells/headless-shell/headless_browser_surface.h"
+  "${AW_ROOT_DIR}/shells/headless-shell/headless_live_browser_host.cc"
+  "${AW_ROOT_DIR}/shells/headless-shell/headless_live_browser_host.h"
+  "${AW_ROOT_DIR}/shells/headless-shell/headless_shell_services.cc"
+  "${AW_ROOT_DIR}/shells/headless-shell/headless_shell_services.h"
+  "${AW_ROOT_DIR}/shells/headless-shell/headless_task_runner.cc"
+  "${AW_ROOT_DIR}/shells/headless-shell/headless_task_runner.h"
+)
+

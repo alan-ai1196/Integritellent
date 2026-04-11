@@ -61,9 +61,55 @@ function Export-EnvironmentToGitHub {
         throw "GITHUB_ENV path is not available."
     }
 
+    $allowedNames = @(
+        'PATH',
+        'INCLUDE',
+        'LIB',
+        'LIBPATH',
+        'VCINSTALLDIR',
+        'VCToolsInstallDir',
+        'VCToolsVersion',
+        'VSINSTALLDIR',
+        'VisualStudioVersion',
+        'DevEnvDir',
+        'ExtensionSdkDir',
+        'FrameworkDir',
+        'FrameworkVersion',
+        'FrameworkDIR64',
+        'FrameworkVersion64',
+        'UniversalCRTSdkDir',
+        'UCRTVersion',
+        'WindowsSdkDir',
+        'WindowsSDKVersion',
+        'WindowsSDKLibVersion',
+        'WindowsSDKBinPath',
+        'WindowsLibPath',
+        'Platform',
+        'PlatformToolset'
+    )
+
+    $allowedPrefixes = @(
+        'VSCMD_'
+    )
+
     foreach ($entry in Get-ChildItem Env: | Sort-Object Name) {
+        $name = $entry.Name
+        $isAllowed = $allowedNames -contains $name
+        if (-not $isAllowed) {
+            foreach ($prefix in $allowedPrefixes) {
+                if ($name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $isAllowed = $true
+                    break
+                }
+            }
+        }
+
+        if (-not $isAllowed) {
+            continue
+        }
+
         $delimiter = "EOF_" + [System.Guid]::NewGuid().ToString("N")
-        Add-Content -Path $Destination -Value ("{0}<<{1}" -f $entry.Name, $delimiter)
+        Add-Content -Path $Destination -Value ("{0}<<{1}" -f $name, $delimiter)
         Add-Content -Path $Destination -Value $entry.Value
         Add-Content -Path $Destination -Value $delimiter
     }

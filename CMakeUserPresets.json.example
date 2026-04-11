@@ -6,7 +6,7 @@
       "displayName": "Ninja Debug (Local VCPKG_ROOT)",
       "inherits": "ninja-debug",
       "environment": {
-        "VCPKG_ROOT": "C:/Program Files/Microsoft Visual Studio/18/Community/VC/vcpkg"
+        "VCPKG_ROOT": "${sourceDir}/vcpkg"
       }
     }
   ]

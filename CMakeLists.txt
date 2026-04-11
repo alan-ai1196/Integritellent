@@ -203,43 +203,15 @@ endif()
 add_library(integri_shell_api INTERFACE)
 target_include_directories(integri_shell_api INTERFACE "${AW_ROOT_DIR}/engine")
 
-file(GLOB INTEGRI_CONTRACT_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/engine/contracts/*.cc"
-  "${AW_ROOT_DIR}/engine/contracts/*.h"
-  "${AW_ROOT_DIR}/engine/contracts/capability/*.cc"
-  "${AW_ROOT_DIR}/engine/contracts/capability/*.h"
-)
-file(GLOB INTEGRI_POLICY_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/engine/policy/*.cc"
-  "${AW_ROOT_DIR}/engine/policy/*.h"
-)
-file(GLOB INTEGRI_RUNTIME_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/engine/runtime/*.cc"
-  "${AW_ROOT_DIR}/engine/runtime/*.h"
-)
-file(GLOB INTEGRI_UTIL_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/engine/util/*.cc"
-  "${AW_ROOT_DIR}/engine/util/*.h"
-)
-file(GLOB INTEGRI_AUDIT_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/engine/audit/*.cc"
-  "${AW_ROOT_DIR}/engine/audit/*.h"
-)
-file(GLOB INTEGRI_STORAGE_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/engine/store/*.cc"
-  "${AW_ROOT_DIR}/engine/store/*.h"
-)
-file(GLOB INTEGRI_CORE_INTEGRATION_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/engine/integrations/*.cc"
-  "${AW_ROOT_DIR}/engine/integrations/*.h"
-)
+set(AW_SOURCE_LISTS_FILE "${AW_ROOT_DIR}/cmake/source_lists.cmake")
+if (NOT EXISTS "${AW_SOURCE_LISTS_FILE}")
+  message(FATAL_ERROR "Missing source list file: ${AW_SOURCE_LISTS_FILE}")
+endif()
+include("${AW_SOURCE_LISTS_FILE}")
+
 set(INTEGRI_LIVE_SHELL_SOURCES
   "${AW_ROOT_DIR}/engine/app/live_browser_manager.cc"
   "${AW_ROOT_DIR}/engine/app/live_browser_manager.h"
-)
-file(GLOB INTEGRI_HEADLESS_SHELL_SOURCES CONFIGURE_DEPENDS
-  "${AW_ROOT_DIR}/shells/headless-shell/*.cc"
-  "${AW_ROOT_DIR}/shells/headless-shell/*.h"
 )
 set(INTEGRI_RUNNER_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/tools/runner-common/runner_support.cc"
