@@ -76,6 +76,7 @@ Additional portability wins already landed on the same line:
 - `tools/runner-common/share_selfcheck.*` now owns the shell-free `share-selfcheck` body and `IntegritellentRunnerCore` can execute it on the default core lane
 - `tools/runner-common/snapshot_selfcheck_support.*` now owns the shared payload/log/validation helpers used by `snapshot-selfcheck` instead of leaving them buried in `shells/cef-shell/runner_main.cc`
 - `tools/runner-common/snapshot_selfcheck.*` now owns the shell-free `snapshot-selfcheck` body and `IntegritellentRunnerCore` can execute it on the default core lane
+- `shells/cef-shell/runner_selfcheck_support.*` now owns the reusable CEF-runner selfcheck utility layer for isolated run roots, APPDATA overrides, CEF settings bootstrap, file URL conversion, and shell-owned file copy/read/write helpers instead of leaving that support inline in `shells/cef-shell/runner_main.cc`
 - `shells/cef-shell/runner_tracked_browser_support.*` now owns the tracked-browser lifecycle, offline preview client, DevTools wait helper, and atomic temp-file writes instead of leaving that browser/devtools support inline in `shells/cef-shell/runner_main.cc`
 - `shells/cef-shell/runner_main.cc` now also forwards `world-state`, `world-events`, `share`, `snapshot`, and `storage-gc` selfchecks into shared runner-common implementations instead of owning those bodies
 - `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
@@ -333,10 +334,12 @@ The Windows single-instance check is now also shell-owned outside the runner bod
 - `shells/cef-shell/runner_platform_support.*`
 - `shells/cef-shell/runner_cef_app.*`
 - `shells/cef-shell/runner_browser_window.*`
+- `shells/cef-shell/runner_selfcheck_support.*`
+- `shells/cef-shell/runner_tracked_browser_support.*`
 
 `runner_main.cc` now delegates that process/window check instead of embedding it inline.
 The CEF runner app object is also shell-owned outside the runner body instead of being declared inline.
-The hidden window lifecycle and runner browser harness are now shell-owned support files as well, so `runner_main.cc` no longer embeds those Win32/CEF host primitives inline.
+The hidden window lifecycle, tracked-browser/devtools helpers, and CEF selfcheck utility layer are now shell-owned support files as well, so `runner_main.cc` no longer embeds those Win32/CEF host primitives inline.
 
 The current adapter step improved the boundary, but it did not yet split the runner target.
 

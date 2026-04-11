@@ -499,6 +499,8 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/scheme_handler.h
   shells/cef-shell/runner_browser_window.cc
   shells/cef-shell/runner_browser_window.h
+  shells/cef-shell/runner_selfcheck_support.cc
+  shells/cef-shell/runner_selfcheck_support.h
   shells/cef-shell/runner_tracked_browser_support.cc
   shells/cef-shell/runner_tracked_browser_support.h
   shells/cef-shell/runner_cef_app.cc
@@ -532,7 +534,7 @@ set(INTEGRI_CEF_SHARED_SOURCES
 
 add_library(integri_cef_shared STATIC ${INTEGRI_CEF_SHARED_SOURCES})
 aw_apply_common_includes(integri_cef_shared)
-target_include_directories(integri_cef_shared PRIVATE "${AW_GENERATED_SRC_DIR}" "${AW_ROOT_DIR}/shells")
+target_include_directories(integri_cef_shared PRIVATE "${AW_GENERATED_SRC_DIR}" "${AW_ROOT_DIR}/shells" "${AW_ROOT_DIR}/tools")
 target_include_directories(integri_cef_shared SYSTEM PRIVATE "${AW_CEF_ROOT}")
 target_link_libraries(integri_cef_shared
   PUBLIC
