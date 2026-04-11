@@ -1,5 +1,5 @@
 Current Phase: AUTO-DECOUPLE-X5 / Swift Shell Bootstrap on top of the world-kernel-first, shell-decoupled, no-shell-default build line
-Current Step: SWIFT-SHELL-1 is complete. `shells/swift-shell/` now has a buildable SwiftPM package and compile-ready module skeletons. The active implementation step is SWIFT-SHELL-2: tighten the app bootstrap and shell-surface composition without moving shell semantics back into the kernel.
+Current Step: SWIFT-SHELL-2 is complete. `SwiftShellApp` is now a cleaner composition root with bootstrap and event orchestration pushed into a dedicated workspace controller. The active implementation step is SWIFT-SHELL-3: deepen the AppKit graph canvas scaffold.
 
 Last Commit: `c9c4013` `[AUTO-DECOUPLE.X87] document swift-shell placeholder and track state snapshot`
 
@@ -106,13 +106,17 @@ Completed:
     - `Sources/WebContent`
   - minimal compile-ready skeletons for all required modules added
   - first SwiftPM build passes
+- SWIFT-SHELL-2:
+  - `SwiftShellWorkspaceController` now owns workspace bootstrap, capability lookup, event subscription, and command dispatch status
+  - `ShellRootView` is reduced toward composition and routing
+  - shell surface scaffolds remain formal module code rather than TODO placeholders
+  - SwiftPM build still passes after the app/bootstrap refactor
 
 In Progress:
-- SWIFT-SHELL-2:
-  - keep `SwiftShellApp` as composition root only
-  - keep `ShellSurfaces` thin and formal rather than TODO text
+- SWIFT-SHELL-3:
+  - deepen AppKit canvas input/hit-testing scaffolds
+  - keep graph rendering as a shell projection over bridge descriptors
 - queued follow-up steps:
-  - SWIFT-SHELL-3 AppKit-backed `GraphCanvas`
   - SWIFT-SHELL-4 `KernelBridge`
   - SWIFT-SHELL-5 `FetchRuntime`
   - SWIFT-SHELL-6 `LLMRuntime`
