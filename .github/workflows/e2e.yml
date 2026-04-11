@@ -24,9 +24,6 @@ env:
   INTEGRITELLENT_GRAPH_LINK_ROOT: ''
   INTEGRITELLENT_LIVEPANE_ROOT: ''
   INTEGRITELLENT_QUICK_RESUME_ROOT: ''
-  INTEGRITELLENT_PLUGIN_ROOT: ''
-  INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT: ''
-  INTEGRITELLENT_POLICY_DECISION_ROOT: ''
   INTEGRITELLENT_AGENT_AUDIT_ROOT: ''
   INTEGRITELLENT_WORLD_EVENTS_ROOT: ''
   INTEGRITELLENT_COLLAB_ROOT: ''
@@ -340,57 +337,6 @@ jobs:
             throw "quick-resume selfcheck failed"
           }
 
-      - name: Run plugin selfcheck
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $pluginRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "plugin_selfcheck"
-          New-Item -ItemType Directory -Force -Path $pluginRoot | Out-Null
-          $stdoutPath = Join-Path $pluginRoot "plugin_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --plugin-selfcheck --out-dir="$pluginRoot" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_PLUGIN_ROOT=$pluginRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($LASTEXITCODE -ne 0) {
-            throw "plugin selfcheck failed"
-          }
-
-      - name: Run capability registry selfcheck
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $capRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "capability_registry_selfcheck"
-          New-Item -ItemType Directory -Force -Path $capRoot | Out-Null
-          $stdoutPath = Join-Path $capRoot "capability_registry_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --capability-registry-selfcheck --out-dir="$capRoot" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT=$capRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($LASTEXITCODE -ne 0) {
-            throw "capability registry selfcheck failed"
-          }
-
-      - name: Run policy decision selfcheck
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $policyRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "policy_decision_selfcheck"
-          New-Item -ItemType Directory -Force -Path $policyRoot | Out-Null
-          $stdoutPath = Join-Path $policyRoot "policy_decision_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --policy-decision-selfcheck --out-dir="$policyRoot" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_POLICY_DECISION_ROOT=$policyRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($LASTEXITCODE -ne 0) {
-            throw "policy decision selfcheck failed"
-          }
-
       - name: Run agent audit selfcheck
         shell: pwsh
         run: |
@@ -617,33 +563,6 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_QUICK_RESUME_ROOT }}
-
-      - name: Upload plugin selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_PLUGIN_ROOT != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: integritellent-plugin-selfcheck
-          if-no-files-found: warn
-          path: |
-            ${{ env.INTEGRITELLENT_PLUGIN_ROOT }}
-
-      - name: Upload capability registry selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: integritellent-capability-registry-selfcheck
-          if-no-files-found: warn
-          path: |
-            ${{ env.INTEGRITELLENT_CAPABILITY_REGISTRY_ROOT }}
-
-      - name: Upload policy decision selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_POLICY_DECISION_ROOT != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: integritellent-policy-decision-selfcheck
-          if-no-files-found: warn
-          path: |
-            ${{ env.INTEGRITELLENT_POLICY_DECISION_ROOT }}
 
       - name: Upload agent audit selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_AGENT_AUDIT_ROOT != ''

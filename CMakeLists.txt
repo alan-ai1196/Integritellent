@@ -255,6 +255,8 @@ set(INTEGRI_RUNNER_SHARED_SOURCES
   ${INTEGRI_RUNNER_SUPPORT_SOURCES}
   "${AW_ROOT_DIR}/tools/runner-common/env_isolation_selfcheck.cc"
   "${AW_ROOT_DIR}/tools/runner-common/env_isolation_selfcheck.h"
+  "${AW_ROOT_DIR}/tools/runner-common/registry_policy_selfchecks.cc"
+  "${AW_ROOT_DIR}/tools/runner-common/registry_policy_selfchecks.h"
   "${AW_ROOT_DIR}/tools/runner-common/share_selfcheck.cc"
   "${AW_ROOT_DIR}/tools/runner-common/share_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/snapshot_selfcheck.cc"

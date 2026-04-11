@@ -321,7 +321,7 @@ It should provide at least:
 - browser harness code
 - render-process/native bridge test harness code
 
-The file no longer owns the `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, or `env-isolation` selfcheck bodies.
+The file no longer owns the `plugin`, `capability-registry`, `policy-decision`, `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, or `env-isolation` selfcheck bodies.
 That logic now lives under `tools/runner-common/*`, and the CEF runner only retains shell-on wrappers for those entrypoints.
 
 The current adapter step improved the boundary, but it did not yet split the runner target.
