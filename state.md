@@ -1,5 +1,5 @@
 Current Phase: AUTO-DECOUPLE-X5 / Swift Shell Bootstrap on top of the world-kernel-first, shell-decoupled, no-shell-default build line
-Current Step: SWIFT-SHELL-2 is complete. `SwiftShellApp` is now a cleaner composition root with bootstrap and event orchestration pushed into a dedicated workspace controller. The active implementation step is SWIFT-SHELL-3: deepen the AppKit graph canvas scaffold.
+Current Step: SWIFT-SHELL-3 is complete. The AppKit graph canvas now has explicit hover/hit-testing/input state scaffolds on top of bridge descriptors. The active implementation step is SWIFT-SHELL-4: deepen the kernel bridge boundary and DTO/codec seams.
 
 Last Commit: `c9c4013` `[AUTO-DECOUPLE.X87] document swift-shell placeholder and track state snapshot`
 
@@ -111,13 +111,19 @@ Completed:
   - `ShellRootView` is reduced toward composition and routing
   - shell surface scaffolds remain formal module code rather than TODO placeholders
   - SwiftPM build still passes after the app/bootstrap refactor
+- SWIFT-SHELL-3:
+  - `GraphCanvasInputState` added as explicit canvas input/hit-testing state
+  - AppKit canvas now tracks hovered node/edge/canvas targets
+  - keyboard pan/reset scaffolds added without moving graph truth into the shell
+  - edge hit-testing scaffold added over bridge-projected descriptors
+  - SwiftPM build still passes after the canvas deepen step
 
 In Progress:
-- SWIFT-SHELL-3:
-  - deepen AppKit canvas input/hit-testing scaffolds
-  - keep graph rendering as a shell projection over bridge descriptors
+- SWIFT-SHELL-4:
+  - deepen the flat bridge seam
+  - make envelope/DTO codec scaffolds explicit
+  - keep future C ABI evolution visible without making direct C++ interop the default
 - queued follow-up steps:
-  - SWIFT-SHELL-4 `KernelBridge`
   - SWIFT-SHELL-5 `FetchRuntime`
   - SWIFT-SHELL-6 `LLMRuntime`
   - SWIFT-SHELL-7 build lane and roadmap/doc sync

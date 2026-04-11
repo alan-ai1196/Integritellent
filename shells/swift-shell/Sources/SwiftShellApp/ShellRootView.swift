@@ -8,6 +8,7 @@ public struct ShellRootView: View {
     @State private var surfaceState = ShellSurfaceState()
     @State private var camera = GraphCameraModel()
     @State private var selection = GraphSelectionModel(selectedNodeID: WorkspaceGraphSnapshot.bootstrap.nodes.first?.id)
+    @State private var inputState = GraphCanvasInputState()
 
     public init(environment: SwiftShellEnvironment) {
         _controller = State(initialValue: SwiftShellWorkspaceController(environment: environment))
@@ -27,6 +28,7 @@ public struct ShellRootView: View {
                     workspace: controller.workspace,
                     camera: camera,
                     selection: selection,
+                    inputState: inputState,
                     onCommand: dispatch
                 )
                 .frame(minWidth: 520, minHeight: 420)

@@ -33,4 +33,22 @@ enum GraphCanvasRendering {
         )
         return path
     }
+
+    static func distanceFromPoint(_ point: CGPoint, toSegmentFrom start: CGPoint, to end: CGPoint) -> CGFloat {
+        let deltaX = end.x - start.x
+        let deltaY = end.y - start.y
+        let squaredLength = (deltaX * deltaX) + (deltaY * deltaY)
+
+        guard squaredLength > .leastNonzeroMagnitude else {
+            return hypot(point.x - start.x, point.y - start.y)
+        }
+
+        let projection = ((point.x - start.x) * deltaX + (point.y - start.y) * deltaY) / squaredLength
+        let clamped = max(0, min(1, projection))
+        let nearest = CGPoint(
+            x: start.x + (clamped * deltaX),
+            y: start.y + (clamped * deltaY)
+        )
+        return hypot(point.x - nearest.x, point.y - nearest.y)
+    }
 }

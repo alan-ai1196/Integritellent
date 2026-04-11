@@ -5,7 +5,9 @@ public final class GraphCanvasNSView: NSView {
     private var workspace: WorkspaceGraphSnapshot = .bootstrap
     private var camera = GraphCameraModel()
     private var selection = GraphSelectionModel()
+    private var inputState = GraphCanvasInputState()
     private var onCommand: (@MainActor (KernelEnvelope) -> Void)?
+    private var activeTrackingArea: NSTrackingArea?
 
     public override var isFlipped: Bool {
         true
@@ -19,13 +21,32 @@ public final class GraphCanvasNSView: NSView {
         workspace: WorkspaceGraphSnapshot,
         camera: GraphCameraModel,
         selection: GraphSelectionModel,
+        inputState: GraphCanvasInputState,
         onCommand: @escaping @MainActor (KernelEnvelope) -> Void
     ) {
         self.workspace = workspace
         self.camera = camera
         self.selection = selection
+        self.inputState = inputState
         self.onCommand = onCommand
         needsDisplay = true
+    }
+
+    public override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+
+        if let activeTrackingArea {
+            removeTrackingArea(activeTrackingArea)
+        }
+
+        let trackingArea = NSTrackingArea(
+            rect: bounds,
+            options: [.activeInKeyWindow, .mouseMoved, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(trackingArea)
+        activeTrackingArea = trackingArea
     }
 
     public override func draw(_ dirtyRect: NSRect) {
@@ -39,11 +60,15 @@ public final class GraphCanvasNSView: NSView {
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
-        let hitNode = hitTestNode(at: point)
-        selection.selectedNodeID = hitNode?.id
+        let hitTarget = hitTarget(at: point)
+        selection.selectedNodeID = {
+            if case .node(let nodeID) = hitTarget { return nodeID }
+            return nil
+        }()
+        inputState.hoveredTarget = hitTarget
 
         Task { @MainActor in
-            onCommand?(.graphSelectionCommand(workspaceID: workspace.workspaceID, nodeID: hitNode?.id))
+            onCommand?(.graphSelectionCommand(workspaceID: workspace.workspaceID, nodeID: selection.selectedNodeID))
         }
 
         needsDisplay = true
@@ -57,6 +82,42 @@ public final class GraphCanvasNSView: NSView {
 
     public override func magnify(with event: NSEvent) {
         camera.zoom = max(0.4, min(2.5, camera.zoom + event.magnification))
+        needsDisplay = true
+    }
+
+    public override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let target = hitTarget(at: point)
+        inputState.hoveredTarget = target
+        selection.hoveredNodeID = {
+            if case .node(let nodeID) = target { return nodeID }
+            return nil
+        }()
+        needsDisplay = true
+    }
+
+    public override func keyDown(with event: NSEvent) {
+        inputState.isKeyboardNavigating = true
+
+        switch event.keyCode {
+        case 123:
+            camera.offset.x += 24
+        case 124:
+            camera.offset.x -= 24
+        case 125:
+            camera.offset.y -= 24
+        case 126:
+            camera.offset.y += 24
+        default:
+            if event.charactersIgnoringModifiers == "0" {
+                camera.zoom = 1.0
+                camera.offset = CGPoint(x: 48, y: 48)
+            } else {
+                super.keyDown(with: event)
+                return
+            }
+        }
+
         needsDisplay = true
     }
 
@@ -87,8 +148,9 @@ public final class GraphCanvasNSView: NSView {
             }
 
             let path = GraphCanvasRendering.edgePath(from: source, to: target, camera: camera)
-            NSColor.controlAccentColor.withAlphaComponent(0.65).setStroke()
-            path.lineWidth = 2
+            let isHoveredEdge = inputState.hoveredTarget == .edge(edge.id)
+            NSColor.controlAccentColor.withAlphaComponent(isHoveredEdge ? 0.9 : 0.65).setStroke()
+            path.lineWidth = isHoveredEdge ? 3 : 2
             path.stroke()
 
             let labelPoint = midpoint(
@@ -107,8 +169,11 @@ public final class GraphCanvasNSView: NSView {
         for node in workspace.nodes {
             let rect = GraphCanvasRendering.nodeRect(for: node, camera: camera)
             let selected = selection.selectedNodeID == node.id
-            let background = selected ? NSColor.controlAccentColor.withAlphaComponent(0.2) : NSColor.controlBackgroundColor
-            let border = selected ? NSColor.controlAccentColor : NSColor.separatorColor
+            let hovered = selection.hoveredNodeID == node.id
+            let background = selected
+                ? NSColor.controlAccentColor.withAlphaComponent(0.2)
+                : hovered ? NSColor.selectedControlColor.withAlphaComponent(0.12) : NSColor.controlBackgroundColor
+            let border = selected ? NSColor.controlAccentColor : hovered ? NSColor.selectedControlColor : NSColor.separatorColor
 
             let path = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
             background.setFill()
@@ -137,9 +202,34 @@ public final class GraphCanvasNSView: NSView {
         }
     }
 
+    private func hitTarget(at point: CGPoint) -> GraphHitTarget {
+        if let node = hitTestNode(at: point) {
+            return .node(node.id)
+        }
+
+        if let edge = hitTestEdge(at: point) {
+            return .edge(edge.id)
+        }
+
+        return .canvas
+    }
+
     private func hitTestNode(at point: CGPoint) -> NodeDescriptor? {
         workspace.nodes.reversed().first { node in
             GraphCanvasRendering.nodeRect(for: node, camera: camera).contains(point)
+        }
+    }
+
+    private func hitTestEdge(at point: CGPoint) -> EdgeDescriptor? {
+        workspace.edges.first { edge in
+            guard let source = workspace.nodes.first(where: { $0.id == edge.fromNodeID }),
+                  let target = workspace.nodes.first(where: { $0.id == edge.toNodeID }) else {
+                return false
+            }
+
+            let start = GraphCanvasRendering.nodeCenter(for: source, camera: camera)
+            let end = GraphCanvasRendering.nodeCenter(for: target, camera: camera)
+            return GraphCanvasRendering.distanceFromPoint(point, toSegmentFrom: start, to: end) <= 12
         }
     }
 
