@@ -94,6 +94,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] `PaneRow` in `src/store/dtos.h`
 - [ ] legacy mapping exposure as a runtime-facing concept instead of migration-only plumbing
 - [ ] workspace-copy logic that still clones tab/pane rows instead of world graph objects
+- [ ] lack of first-class graph asset identity/lineage in canonical runtime storage
 
 ## Plugin and capability residue
 
@@ -108,6 +109,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [x] direct UI bypasses of `world.state.query` / `world.action.apply` outside `apps/ui/src/lib/worldContracts.ts`
 - [ ] shell-local duplication of derived graph state that should be computed from canonical state inputs
 - [ ] old tab/pane naming used as if it were domain truth rather than shell projection
+- [ ] shell surfaces that would need Markdown parsing for standardized asset/template fields
 
 ## Docs to rewrite, cut off, or retire
 
@@ -116,6 +118,7 @@ This checklist tracks all architecture residue that conflicts with the current a
 - [ ] `docs/VIEW_MODEL.md`
 - [ ] `docs/SNAPSHOT_MODEL.md`
 - [x] `docs/architecture/ipc_vnext.md`
+- [ ] old docs that still imply template == any graph or Markdown == runtime authority
 - [ ] old remediation text that assumes the R-series midpoint is the target architecture
 
 ## CI and selfcheck residue

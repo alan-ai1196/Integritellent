@@ -3,7 +3,9 @@
 **Status**: Active draft
 **Source of Truth Inputs**:
 - `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/architecture/graph-asset-lifecycle.md`
 - `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/structured-data-authority.md`
 - `docs/contracts/capability-plane.md`
 - `docs/contracts/policy-decision.md`
 - `docs/contracts/discovery-report.md`
@@ -58,6 +60,7 @@ The following concerns already benefit from shared contracts and can later be ba
 - policy decision inputs/results
 - audit and replay metadata
 - plugin capability and surface registries
+- graph asset metadata, lineage, and template promotion metadata
 - collaboration discovery/session state
 - discovery reporting
 - world-state queries and world-action mutation contracts
@@ -143,8 +146,9 @@ The correct evolution path is:
 1. normalize descriptors and runtime subjects
 2. unify transport
 3. unify policy and discovery contracts
-4. extract local runtime services behind those contracts
-5. only then decide which services may later be remote
+4. keep machine-canonical fields structured rather than hiding them in Markdown or shell-local notes
+5. extract local runtime services behind those contracts
+6. only then decide which services may later be remote
 
 ## 6. Candidate Future World-Service Responsibilities
 
@@ -156,6 +160,7 @@ Good candidates:
 - shared audit aggregation
 - organization policy distribution
 - capability/plugin/template global indexing
+- asset lineage and template promotion indexing
 - shared world-state replication
 - run coordination where the run is not inherently machine-local
 - cross-organization interface handoff
