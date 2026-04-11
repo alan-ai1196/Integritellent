@@ -12,6 +12,7 @@
 #include "audit/action_log.h"
 #include "contracts/asset_manifest.h"
 #include "contracts/envelope.h"
+#include "contracts/template_release_manifest.h"
 #include "integrations/template_share.h"
 #include "spdlog/spdlog.h"
 #include "util/fs.h"
@@ -252,36 +253,33 @@ namespace aw
         try
         {
           auto manifest = util::ParseJsonStrict(*manifest_text);
-          if (manifest.is_object())
+          aw::engine::contracts::TemplateReleaseManifest release_manifest;
+          std::string release_error;
+          if (aw::engine::contracts::ParseTemplateReleaseManifest(manifest, &release_manifest, &release_error))
+          {
+            name = release_manifest.name;
+            description = release_manifest.description.value_or("");
+            tab_count = release_manifest.tab_count;
+            pane_count = release_manifest.pane_count;
+            template_kind = release_manifest.template_kind;
+            template_promotion_state =
+                std::string(aw::engine::contracts::TemplatePromotionStateToString(
+                    release_manifest.template_promotion_state));
+            source_asset_ref = release_manifest.source_asset_ref;
+            source_revision_ref = release_manifest.source_revision_ref;
+            source_workspace_ref = release_manifest.source_workspace_ref;
+            narrative_refs = release_manifest.narrative_refs;
+            include_urls = release_manifest.included.urls;
+            include_scroll = release_manifest.included.scroll;
+            include_screenshot = release_manifest.included.screenshot;
+            include_mhtml = release_manifest.included.mhtml;
+          }
+          else if (manifest.is_object())
           {
             name = manifest.value("name", name);
             description = manifest.value("description", "");
             tab_count = manifest.value("tab_count", 0);
             pane_count = manifest.value("pane_count", 0);
-            template_kind = manifest.value("template_kind", "");
-            template_promotion_state = manifest.value("template_promotion_state", "");
-            if (manifest.contains("source_asset_ref") && manifest.at("source_asset_ref").is_string())
-            {
-              source_asset_ref = manifest.at("source_asset_ref").get<std::string>();
-            }
-            if (manifest.contains("source_revision_ref") && manifest.at("source_revision_ref").is_string())
-            {
-              source_revision_ref = manifest.at("source_revision_ref").get<std::string>();
-            }
-            if (manifest.contains("source_workspace_ref") && manifest.at("source_workspace_ref").is_string())
-            {
-              source_workspace_ref = manifest.at("source_workspace_ref").get<std::string>();
-            }
-            if (manifest.contains("narrative_refs") && manifest.at("narrative_refs").is_array())
-            {
-              for (const auto &entry_ref : manifest.at("narrative_refs"))
-              {
-                if (entry_ref.is_string())
-                {
-                  narrative_refs.push_back(entry_ref.get<std::string>());
-                }
-              }
-            }
             if (manifest.contains("included") && manifest.at("included").is_object())
             {
               const auto &included = manifest.at("included");

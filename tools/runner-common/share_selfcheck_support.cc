@@ -6,6 +6,7 @@
 #include <unordered_set>
 
 #include "runner-common/runner_support.h"
+#include "contracts/template_release_manifest.h"
 #include "util/archive_zip.h"
 #include "util/fs.h"
 #include "util/json_canon.h"
@@ -286,16 +287,13 @@ namespace aw::runner::shared
                                                const ShareTemplateProjectionExpectations &expected,
                                                std::string *error)
   {
-    if (!manifest.is_object())
+    aw::engine::contracts::TemplateReleaseManifest parsed;
+    if (!aw::engine::contracts::ParseTemplateReleaseManifest(manifest, &parsed, error))
     {
-      if (error)
-      {
-        *error = "manifest is not an object";
-      }
       return false;
     }
 
-    if (manifest.value("template_kind", "") != expected.template_kind)
+    if (parsed.template_kind != expected.template_kind)
     {
       if (error)
       {
@@ -304,7 +302,8 @@ namespace aw::runner::shared
       return false;
     }
 
-    if (manifest.value("template_promotion_state", "") != expected.template_promotion_state)
+    if (std::string(aw::engine::contracts::TemplatePromotionStateToString(parsed.template_promotion_state)) !=
+        expected.template_promotion_state)
     {
       if (error)
       {
@@ -313,24 +312,19 @@ namespace aw::runner::shared
       return false;
     }
 
-    if (expected.require_source_workspace_ref)
+    if (expected.require_source_workspace_ref &&
+        (!parsed.source_workspace_ref || parsed.source_workspace_ref->empty()))
     {
-      if (!manifest.contains("source_workspace_ref") ||
-          !manifest.at("source_workspace_ref").is_string() ||
-          manifest.at("source_workspace_ref").get<std::string>().empty())
+      if (error)
       {
-        if (error)
-        {
-          *error = "manifest source_workspace_ref missing";
-        }
-        return false;
+        *error = "manifest source_workspace_ref missing";
       }
+      return false;
     }
 
     if (expected.require_narrative_refs)
     {
-      if (!manifest.contains("narrative_refs") || !manifest.at("narrative_refs").is_array() ||
-          manifest.at("narrative_refs").empty())
+      if (parsed.narrative_refs.empty())
       {
         if (error)
         {
@@ -338,7 +332,7 @@ namespace aw::runner::shared
         }
         return false;
       }
-      if (manifest.value("readme_ref", "") != "README_share.md")
+      if (parsed.readme_ref.value_or("") != "README_share.md")
       {
         if (error)
         {
@@ -346,7 +340,7 @@ namespace aw::runner::shared
         }
         return false;
       }
-      if (manifest.value("share_card_ref", "") != "share_card.txt")
+      if (parsed.share_card_ref.value_or("") != "share_card.txt")
       {
         if (error)
         {
