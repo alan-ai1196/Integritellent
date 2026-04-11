@@ -30,6 +30,3 @@ Thumbs.db
 .vscode/*
 !.vscode/tasks.json
 .vs/
-
-# local execution state (never commit)
-state.md
