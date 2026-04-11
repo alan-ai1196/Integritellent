@@ -330,8 +330,10 @@ The Windows single-instance check is now also shell-owned outside the runner bod
 
 - `shells/cef-shell/win/single_instance_selfcheck.*`
 - `shells/cef-shell/runner_platform_support.*`
+- `shells/cef-shell/runner_cef_app.*`
 
 `runner_main.cc` now delegates that process/window check instead of embedding it inline.
+The CEF runner app object is also shell-owned outside the runner body instead of being declared inline.
 
 The current adapter step improved the boundary, but it did not yet split the runner target.
 

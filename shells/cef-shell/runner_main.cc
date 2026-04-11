@@ -35,6 +35,7 @@
 #include "app/capability_registry_query.h"
 #include "cef-shell/ipc_capability_handler.h"
 #include "cef-shell/message_names.h"
+#include "cef-shell/runner_cef_app.h"
 #include "cef-shell/runner_platform_support.h"
 #include "app/plugin_registry_query.h"
 #include "cef-shell/scheme_handler.h"
@@ -4727,89 +4728,6 @@ namespace aw::runner
   {
     return aw::runner::shared::RunStorageGcSelfcheck(out_dir, report, error);
   }
-  class RunnerCefApp final : public CefApp,
-                             public CefRenderProcessHandler
-  {
-  public:
-    void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> registrar) override
-    {
-      // FETCH_ENABLED is required for navigation to work in modern CEF (M89+).
-      const int flags = CEF_SCHEME_OPTION_STANDARD |
-                        CEF_SCHEME_OPTION_SECURE |
-                        CEF_SCHEME_OPTION_CORS_ENABLED |
-                        CEF_SCHEME_OPTION_FETCH_ENABLED;
-      registrar->AddCustomScheme("app", flags);
-    }
-
-    void OnBeforeCommandLineProcessing(const CefString &process_type,
-                                       CefRefPtr<CefCommandLine> command_line) override
-    {
-      if (process_type.empty())
-      {
-        command_line->AppendSwitch("disable-gpu");
-        command_line->AppendSwitch("disable-gpu-compositing");
-      }
-    }
-
-    CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
-
-    void OnContextCreated(CefRefPtr<CefBrowser> /*browser*/,
-                          CefRefPtr<CefFrame> frame,
-                          CefRefPtr<CefV8Context> context) override
-    {
-      if (!frame || !frame->IsMain() || !ShouldInjectNativeBridge(frame->GetURL()))
-      {
-        return;
-      }
-      InjectRunnerNativeBridge(context);
-    }
-
-    bool OnProcessMessageReceived(CefRefPtr<CefBrowser> /*browser*/,
-                                  CefRefPtr<CefFrame> frame,
-                                  CefProcessId /*source_process*/,
-                                  CefRefPtr<CefProcessMessage> message) override
-    {
-      if (!message || message->GetName() != aw::cefipc::kUiEventMessageName ||
-          !frame || !ShouldInjectNativeBridge(frame->GetURL()))
-      {
-        return false;
-      }
-      return cefipc::DispatchProcessMessageToNativeBridge(frame, message);
-    }
-
-  private:
-    static bool ShouldInjectNativeBridge(const CefString &url)
-    {
-      CefURLParts parts;
-      if (!CefParseURL(url, parts))
-      {
-        return false;
-      }
-      if (CefString(&parts.scheme) == "app" && CefString(&parts.host) == "ui")
-      {
-        return true;
-      }
-      if (CefString(&parts.scheme) != "file")
-      {
-        return false;
-      }
-      const auto lower = aw::util::ToLowerAscii(url.ToString());
-      return lower.find("native_bridge_dispatch_selfcheck.html") != std::string::npos;
-    }
-
-    static void InjectRunnerNativeBridge(CefRefPtr<CefV8Context> context)
-    {
-      static const std::string kBridgeJs =
-          cefipc::BuildNativeBridgeScript(cefipc::kRunnerNativeBridgeCallBody);
-
-      CefRefPtr<CefV8Value> retval;
-      CefRefPtr<CefV8Exception> exception;
-      context->Eval(kBridgeJs, cefipc::kRunnerNativeBridgeSourceUrl, 1, retval, exception);
-    }
-
-    IMPLEMENT_REFCOUNTING(RunnerCefApp);
-  };
-
   std::string GetExeVersionString()
   {
     return aw::util::GetAppVersion();
