@@ -24,7 +24,7 @@ The current repository now has a real no-CEF configure/build path and a default 
 - cross-platform default no-shell development
 - Ninja-only official configure/build entry points
 - explicit shell opt-in lanes
-- `swift-shell` placeholder placement
+- `swift-shell` bootstrap placement and Apple-only opt-in lane wiring
 - continued optional CEF lane cleanup
 
 ## Build Graph Coupling Map
@@ -192,8 +192,9 @@ Current shell status:
   - real shell implementation exists
   - backed by `IntegritellentRunnerCore`
 - `shells/swift-shell/`
-  - formal placeholder for a future Apple-native shell
-  - documentation only, no production target yet
+  - real SwiftPM bootstrap exists
+  - Apple-only opt-in build lane exists
+  - still non-default and still preview-transport-only
 - `shells/web-shell/`
   - placeholder
 - `shells/unity-shell/`

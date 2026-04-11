@@ -393,10 +393,14 @@ switch ($selectedModes[0]) {
             '"name": "ninja-test-release"',
             '"name": "ninja-selfcheck-release"',
             '"name": "ninja-package-release-cef"',
+            '"name": "ninja-release-swift-shell"',
+            '"name": "ninja-build-release-swift-shell"',
+            '"name": "ninja-workflow-release-swift-shell"',
             '"name": "ninja-workflow-release"',
             '"name": "ninja-workflow-release-cef-package"',
             '"AW_BUILD_CEF_SHELL": "OFF"',
-            '"AW_BUILD_HEADLESS_SHELL": "ON"'
+            '"AW_BUILD_HEADLESS_SHELL": "ON"',
+            '"AW_BUILD_SWIFT_SHELL": "OFF"'
         ) `
             -FailurePrefix 'Build graph consistency check failed. Missing preset fragments:'
 
@@ -407,6 +411,16 @@ switch ($selectedModes[0]) {
 
         if (-not ($presetText -match '(?s)"name"\s*:\s*"ninja-release-cef".*?"condition"\s*:\s*\{.*?"lhs"\s*:\s*"\$\{hostSystemName\}".*?"rhs"\s*:\s*"Windows"')) {
             Write-Host 'Build graph consistency check failed: ninja-release-cef preset must be gated by hostSystemName == Windows.'
+            exit 1
+        }
+
+        if (-not ($presetText -match '(?s)"name"\s*:\s*"ninja-debug-swift-shell".*?"condition"\s*:\s*\{.*?"lhs"\s*:\s*"\$\{hostSystemName\}".*?"rhs"\s*:\s*"Darwin"')) {
+            Write-Host 'Build graph consistency check failed: ninja-debug-swift-shell preset must be gated by hostSystemName == Darwin.'
+            exit 1
+        }
+
+        if (-not ($presetText -match '(?s)"name"\s*:\s*"ninja-release-swift-shell".*?"condition"\s*:\s*\{.*?"lhs"\s*:\s*"\$\{hostSystemName\}".*?"rhs"\s*:\s*"Darwin"')) {
+            Write-Host 'Build graph consistency check failed: ninja-release-swift-shell preset must be gated by hostSystemName == Darwin.'
             exit 1
         }
 

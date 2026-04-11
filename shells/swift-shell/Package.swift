@@ -49,5 +49,13 @@ let package = Package(
         ),
         .target(name: "KernelBridge"),
         .target(name: "WebContent"),
+        .testTarget(
+            name: "SwiftShellSmokeTests",
+            dependencies: [
+                "KernelBridge",
+                "FetchRuntime",
+                "LLMRuntime",
+            ]
+        ),
     ]
 )

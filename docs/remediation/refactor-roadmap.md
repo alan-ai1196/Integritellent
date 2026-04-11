@@ -145,8 +145,9 @@ The priority order is now:
 
 ### AUTO-DECOUPLE-X5
 
-- reserve `shells/swift-shell/` as the Apple-native shell placeholder
-- document the future shell boundary without pretending the implementation already exists
+- land `shells/swift-shell/` as the Apple-native shell bootstrap
+- keep it opt-in, Apple-only, and subordinate to the world-kernel-first line
+- provide a real SwiftPM package, module skeleton, and build-lane entry point without making it default
 
 ### AUTO-DECOUPLE-X6
 

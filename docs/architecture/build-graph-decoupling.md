@@ -136,7 +136,7 @@ The official default developer path is now:
 - Ninja-only
 - no-shell by default
 - shell lanes opt-in
-- `swift-shell` reserved as an Apple-native placeholder shell
+- `swift-shell` now exists as an Apple-only opt-in SwiftPM shell lane
 
 The current migrated no-CEF selfcheck set on `IntegritellentRunnerCore` includes:
 
@@ -177,6 +177,8 @@ Current behavior:
 - the official presets are:
   - `ninja-debug`
   - `ninja-release`
+  - `ninja-debug-swift-shell`
+  - `ninja-release-swift-shell`
   - `ninja-debug-cef`
   - `ninja-release-cef`
 - the official script entry points are:
@@ -266,7 +268,7 @@ CEF may appear only in:
 Current repository status against this rule:
 
 - `shells/cef-shell/*` is now real and no longer only a placeholder
-- `shells/swift-shell/*` now exists as an Apple-native shell placeholder
+- `shells/swift-shell/*` now exists as an Apple-native SwiftPM bootstrap on an opt-in Apple lane
 - `shells/cef-shell/devtools_client.h` now owns the CEF-only DevTools protocol client instead of leaving that implementation under `src/bridge/*`
 - `shells/cef-shell/win/main_window.h` now owns the Win32/CEF host responsibilities that used to sit under `src/app/win/*`
 

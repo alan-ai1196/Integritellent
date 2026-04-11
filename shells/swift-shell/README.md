@@ -52,6 +52,13 @@ swift test --package-path shells/swift-shell
 The repository build graph also treats `swift-shell` as an explicit opt-in lane.
 That lane must never affect the default `out/build-core` headless/core path.
 
+Repository preset lane:
+
+```bash
+cmake --preset ninja-release-swift-shell
+cmake --build --preset ninja-build-release-swift-shell
+```
+
 ## Module map
 
 ### `SwiftShellApp`

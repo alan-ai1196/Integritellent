@@ -13,6 +13,7 @@ set(AW_ROOT_DIR "${CMAKE_CURRENT_LIST_DIR}")
 option(AW_ENABLE_SANITIZERS "Enable sanitizers (clang only)" OFF)
 option(AW_BUILD_CEF_SHELL "Build the CEF reference shell targets" OFF)
 option(AW_BUILD_HEADLESS_SHELL "Build the headless shell and core runner targets" ON)
+option(AW_BUILD_SWIFT_SHELL "Build the Swift shell opt-in target" OFF)
 
 if (AW_ENABLE_SANITIZERS)
   if (WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -86,6 +87,10 @@ endif()
 
 if (AW_BUILD_CEF_SHELL AND NOT WIN32)
   message(FATAL_ERROR "AW_BUILD_CEF_SHELL=ON is only supported on Windows hosts.")
+endif()
+
+if (AW_BUILD_SWIFT_SHELL AND NOT APPLE)
+  message(FATAL_ERROR "AW_BUILD_SWIFT_SHELL=ON is only supported on Apple hosts.")
 endif()
 
 set(AW_CEF_AVAILABLE OFF)
@@ -429,6 +434,26 @@ if (AW_BUILD_HEADLESS_SHELL)
     aw_add_runner_selfcheck_test(share IntegritellentRunnerCore --share-selfcheck)
     aw_add_runner_selfcheck_test(snapshot IntegritellentRunnerCore --snapshot-selfcheck)
     aw_add_runner_selfcheck_test(contract_semantics IntegritellentRunnerCore --contract-semantics-selfcheck)
+  endif()
+endif()
+
+if (AW_BUILD_SWIFT_SHELL AND APPLE)
+  find_program(AW_SWIFT_EXECUTABLE NAMES swift REQUIRED)
+
+  add_custom_target(integri_swift_shell
+    COMMAND "${AW_SWIFT_EXECUTABLE}" build --package-path "${AW_ROOT_DIR}/shells/swift-shell"
+    WORKING_DIRECTORY "${AW_ROOT_DIR}"
+    COMMENT "Building the Swift shell opt-in lane"
+    USES_TERMINAL
+  )
+
+  if (BUILD_TESTING)
+    add_custom_target(integri_swift_shell_tests
+      COMMAND "${AW_SWIFT_EXECUTABLE}" test --package-path "${AW_ROOT_DIR}/shells/swift-shell"
+      WORKING_DIRECTORY "${AW_ROOT_DIR}"
+      COMMENT "Testing the Swift shell opt-in lane"
+      USES_TERMINAL
+    )
   endif()
 endif()
 

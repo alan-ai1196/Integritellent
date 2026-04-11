@@ -1,13 +1,14 @@
 Current Phase: AUTO-DECOUPLE-X5 / Swift Shell Bootstrap on top of the world-kernel-first, shell-decoupled, no-shell-default build line
-Current Step: SWIFT-SHELL-6 is complete. LLM runtime now has an explicit provider catalog and capability-plane tool bridge helpers. The active implementation step is SWIFT-SHELL-7: wire the opt-in build lane and finish repo-level doc sync.
+Current Step: SWIFT-SHELL-7 is complete. `swift-shell` now has a real opt-in Apple build lane, smoke tests, and repo-level doc sync. The next step is moving from preview transport and scaffolds toward a production bridge plus richer canvas/runtime behavior.
 
-Last Commit: `c9c4013` `[AUTO-DECOUPLE.X87] document swift-shell placeholder and track state snapshot`
+Last Commit before SWIFT-SHELL-7 commit: `a9554ce` `[SWIFT-SHELL-6] refine swift shell llm runtime`
 
 Git HEAD summary:
 - default development remains cross-platform, Ninja-only, and no-shell by default
 - `IntegritellentRunnerCore` plus `shells/headless-shell/*` remain the default validation path
 - optional CEF shell remains opt-in via `out/build-cef`
-- `shells/swift-shell/*` exists only as documentation placeholder at restore time; no buildable package or source modules exist yet
+- `swift-shell` is now a real SwiftPM shell bootstrap with explicit module boundaries
+- repo build graph now exposes an Apple-only opt-in `swift-shell` lane
 - active `engine/*` and `shells/*` split remains the authority; `src/*` stays retired as an ownership root
 
 Current build graph status:
@@ -22,11 +23,15 @@ Current build graph status:
   - `integri_cef_shared`
   - `integri_cef_adapters`
   - `out/build-cef`
-- swift-shell path at restore time:
-  - documentation placeholder only
-  - no `Package.swift`
-  - no SwiftPM targets
-  - no opt-in build preset or target
+- swift-shell opt-in path:
+  - `Package.swift`
+  - SwiftPM executable + library targets
+  - smoke tests via Swift Testing
+  - `integri_swift_shell`
+  - `integri_swift_shell_tests`
+  - `out/build-swift-shell`
+  - `ninja-release-swift-shell`
+  - `ninja-build-release-swift-shell`
 
 Current shell-api/bridge status:
 - current shared shell seams are still C++-side and shell-neutral:
@@ -35,9 +40,10 @@ Current shell-api/bridge status:
   - `engine/contracts/envelope.h`
   - `engine/runtime/*`
 - current bridge status for `swift-shell`:
-  - no production bridge exists yet
-  - first implementation must stay a narrow shell-owned bridge that consumes shared contracts and DTO projections
-  - current preferred evolution path is a flat contract bridge / C ABI style seam rather than direct broad C++ exposure into Swift
+  - no production engine transport exists yet
+  - current shell bridge is `ShellKernelBridgeClient -> FlatKernelBridgeTransport`
+  - preview transport is explicit and non-authoritative
+  - current preferred evolution path remains a flat contract bridge / C ABI style seam rather than direct broad C++ exposure into Swift
 
 Swift shell bootstrap status:
 - architecture stance is confirmed:
@@ -51,7 +57,9 @@ Swift shell bootstrap status:
   - `Package.swift` exists
   - all required `Sources/*` module roots exist with compile-ready code
   - `swift build --package-path shells/swift-shell` passes
-  - repo-level opt-in build lane wiring is still pending
+  - `swift test --package-path shells/swift-shell` passes
+  - repo-level opt-in build lane wiring exists and configures/builds
+  - build graph consistency gate passes with the new lane
 
 Decision Notes:
 - Apple SwiftUI/AppKit integration:
@@ -135,19 +143,28 @@ Completed:
   - capability descriptors can now project into `LLMToolDefinition` scaffolds through one helper
   - LLM runtime remains provider/runtime infrastructure, not a second workflow engine
   - SwiftPM build still passes after the LLM runtime refinement
+- SWIFT-SHELL-7:
+  - `AW_BUILD_SWIFT_SHELL` added as an Apple-only opt-in CMake switch
+  - `integri_swift_shell` and `integri_swift_shell_tests` custom targets added
+  - `ninja-debug-swift-shell` / `ninja-release-swift-shell` plus build/workflow presets added
+  - `scripts/check_boundaries.ps1 -EnforceBuildGraphConsistency` updated and passes
+  - `docs/architecture/swift-shell-build-lane.md` added
+  - source-of-truth docs updated to describe `swift-shell` as an active opt-in bootstrap, not a placeholder
+  - Swift smoke tests added and passing
+  - repo-level configure/build for the swift-shell preset passes
 
 In Progress:
-- SWIFT-SHELL-7:
-  - wire `swift-shell` into the repo build graph as an explicit opt-in lane
-  - update architecture and roadmap docs to describe the new lane accurately
-  - finish the final state snapshot and verification commands
+- no further phase-1 commits are in progress
+- next implementation pressure is:
+  - replace preview transport with a real flat-contract kernel bridge
+  - deepen graph editing beyond selection/pan/zoom scaffolds
+  - evaluate app-bundle packaging and CI policy for the Apple lane
 
 Next:
-- land `Package.swift` and compile-ready source targets
-- wire a native app composition root that keeps shell semantics out of the kernel
-- land an AppKit-backed graph canvas scaffold that consumes bridge DTOs rather than inventing a second world model
-- add an opt-in `swift-shell` build lane that coexists with the default `out/build-core` path
-- keep `state.md` updated after every phase and commit each step
+- replace preview bridge transport with a real shared-contract transport
+- add first real graph edit commands over the bridge
+- add richer fetch/LLM smoke paths once a non-preview bridge exists
+- decide whether the Apple lane gets explicit CI or remains local-only until the bridge is real
 
 Build commands:
 - default core/headless path:
@@ -158,13 +175,20 @@ Build commands:
 - optional CEF path:
   - `./scripts/configure.ps1 -Preset ninja-release-cef`
   - `./scripts/build.ps1 -Preset ninja-build-release-cef`
-- planned swift-shell path for this round:
+- swift-shell opt-in path:
   - `swift build --package-path shells/swift-shell`
-  - add an explicit opt-in CMake/preset lane after the package skeleton exists
+  - `swift test --package-path shells/swift-shell`
+  - `./scripts/configure.ps1 -Preset ninja-release-swift-shell`
+  - `./scripts/build.ps1 -Preset ninja-build-release-swift-shell`
+  - `cmake --preset ninja-release-swift-shell`
+  - `cmake --build --preset ninja-build-release-swift-shell`
 
 Test commands:
 - `swift build --package-path shells/swift-shell`
 - `swift test --package-path shells/swift-shell`
+- `cmake --preset ninja-release-swift-shell`
+- `cmake --build --preset ninja-build-release-swift-shell`
+- `pwsh -NoLogo -NoProfile -File ./scripts/check_boundaries.ps1 -EnforceBuildGraphConsistency`
 - `./scripts/selfcheck.ps1 -Preset ninja-selfcheck-release`
 
 Risks:

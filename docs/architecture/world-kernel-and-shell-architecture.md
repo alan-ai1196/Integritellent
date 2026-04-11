@@ -100,7 +100,8 @@ Current planned shell set is:
 - `headless-shell`
   - default validation shell
 - `swift-shell`
-  - planned Apple-native shell placeholder
+  - active Apple-native opt-in shell bootstrap
+  - built through SwiftPM plus an Apple-only opt-in build lane
 - `web-shell` / `unity-shell`
   - future shells, still placeholder-only
 

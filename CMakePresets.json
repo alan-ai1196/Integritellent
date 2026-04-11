@@ -17,7 +17,8 @@
       },
       "cacheVariables": {
         "AW_BUILD_CEF_SHELL": "OFF",
-        "AW_BUILD_HEADLESS_SHELL": "ON"
+        "AW_BUILD_HEADLESS_SHELL": "ON",
+        "AW_BUILD_SWIFT_SHELL": "OFF"
       }
     },
     {
@@ -36,6 +37,34 @@
       "binaryDir": "${sourceDir}/out/build-core",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "ninja-debug-swift-shell",
+      "displayName": "Ninja Debug (Swift Shell)",
+      "inherits": "ninja-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "binaryDir": "${sourceDir}/out/ninja-debug-swift-shell",
+      "cacheVariables": {
+        "AW_BUILD_SWIFT_SHELL": "ON"
+      }
+    },
+    {
+      "name": "ninja-release-swift-shell",
+      "displayName": "Ninja Release (Swift Shell)",
+      "inherits": "ninja-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "binaryDir": "${sourceDir}/out/build-swift-shell",
+      "cacheVariables": {
+        "AW_BUILD_SWIFT_SHELL": "ON"
       }
     },
     {
@@ -77,6 +106,20 @@
     {
       "name": "ninja-build-release",
       "configurePreset": "ninja-release"
+    },
+    {
+      "name": "ninja-build-debug-swift-shell",
+      "configurePreset": "ninja-debug-swift-shell",
+      "targets": [
+        "integri_swift_shell"
+      ]
+    },
+    {
+      "name": "ninja-build-release-swift-shell",
+      "configurePreset": "ninja-release-swift-shell",
+      "targets": [
+        "integri_swift_shell"
+      ]
     },
     {
       "name": "ninja-build-debug-cef",
@@ -202,6 +245,34 @@
         {
           "type": "test",
           "name": "ninja-test-release"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-debug-swift-shell",
+      "displayName": "Ninja Workflow Debug (Swift Shell)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-debug-swift-shell"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-debug-swift-shell"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-release-swift-shell",
+      "displayName": "Ninja Workflow Release (Swift Shell)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-release-swift-shell"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-release-swift-shell"
         }
       ]
     },
