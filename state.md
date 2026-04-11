@@ -1,5 +1,5 @@
 Current Phase: AUTO-DECOUPLE-X5 / Swift Shell Bootstrap on top of the world-kernel-first, shell-decoupled, no-shell-default build line
-Current Step: SWIFT-SHELL-5 is complete. Fetch runtime now has explicit request-builder, streaming-accumulator, and contract-projection scaffolds on top of URLSession transport. The active implementation step is SWIFT-SHELL-6: tighten the LLM runtime seam.
+Current Step: SWIFT-SHELL-6 is complete. LLM runtime now has an explicit provider catalog and capability-plane tool bridge helpers. The active implementation step is SWIFT-SHELL-7: wire the opt-in build lane and finish repo-level doc sync.
 
 Last Commit: `c9c4013` `[AUTO-DECOUPLE.X87] document swift-shell placeholder and track state snapshot`
 
@@ -129,13 +129,18 @@ Completed:
   - `FetchContractProjection` added so fetch runtime can project response/chunk results into shared-envelope-shaped events
   - URLSession fetch lane remains runtime-owned rather than UI-owned
   - SwiftPM build still passes after the fetch refinement
+- SWIFT-SHELL-6:
+  - `LLMProviderCatalog` added so provider registration stays runtime-level and inspectable
+  - `ToolCallBridge.capabilityPlaneBridge` added so tool invocation flows back through capability-plane dispatch instead of UI callbacks
+  - capability descriptors can now project into `LLMToolDefinition` scaffolds through one helper
+  - LLM runtime remains provider/runtime infrastructure, not a second workflow engine
+  - SwiftPM build still passes after the LLM runtime refinement
 
 In Progress:
-- SWIFT-SHELL-6:
-  - tighten tool-bridge and provider catalog seams
-  - keep LLM runtime at provider/runtime level instead of UI feature level
-- queued follow-up steps:
-  - SWIFT-SHELL-7 build lane and roadmap/doc sync
+- SWIFT-SHELL-7:
+  - wire `swift-shell` into the repo build graph as an explicit opt-in lane
+  - update architecture and roadmap docs to describe the new lane accurately
+  - finish the final state snapshot and verification commands
 
 Next:
 - land `Package.swift` and compile-ready source targets

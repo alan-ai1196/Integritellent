@@ -42,10 +42,19 @@ public struct SwiftShellEnvironment {
     }
 
     public var providerDisplayNames: [String] {
-        [openAIProvider.displayName, localProvider.displayName]
+        providerCatalog.displayNames
     }
 
     public var fetchRuntimeSummary: String {
         "URLSession-backed request/response + streaming transport scaffold."
+    }
+
+    public var providerCatalog: LLMProviderCatalog {
+        LLMProviderCatalog(
+            providers: [
+                LLMProviderDescriptor(id: openAIProvider.id, displayName: openAIProvider.displayName),
+                LLMProviderDescriptor(id: localProvider.id, displayName: localProvider.displayName),
+            ]
+        )
     }
 }
