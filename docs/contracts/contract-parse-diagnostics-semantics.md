@@ -51,4 +51,5 @@ The selfcheck enforces:
 - parser state semantics (`missing/empty/invalid/valid`)
 - canonical warning/tag acceptance
 - canonical bucket key behavior
+- asset-manifest parse/lineage/promotion-state boundary semantics
 - lightweight source scan for converged literal re-scatter

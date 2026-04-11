@@ -23,6 +23,7 @@
 #include "runner-common/agent_audit_selfcheck.h"
 #include "runner-common/collab_selfcheck.h"
 #include "runner-common/registry_policy_selfchecks.h"
+#include "contracts/asset_manifest.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/discovery_report.h"
 #include "integrations/plugin_runtime.h"
@@ -696,6 +697,105 @@ namespace aw::runner::core
     if (aw::engine::contracts::CanonicalSideEffectBucketKey("") != "unknown")
     {
       return fail("CanonicalSideEffectBucketKey did not normalize empty value to unknown");
+    }
+
+    aw::engine::contracts::AssetManifest asset_manifest;
+    auto asset_manifest_base = nlohmann::json{
+        {"manifest_version", "1.0"},
+        {"asset_id", "graph.asset.selfcheck"},
+        {"asset_kind", "graph"},
+        {"display_name", "Asset Manifest Selfcheck"},
+        {"lifecycle_state", "draft"},
+        {"lineage", nlohmann::json{
+                        {"asset_id", "graph.asset.selfcheck"},
+                        {"branch_id", "main"},
+                        {"revision_id", "rev_001"},
+                        {"parent_revision_ids", nlohmann::json::array()},
+                    }},
+        {"structure_ref", "workspace_snapshot:rev_001"},
+        {"template_promotion_state", "none"},
+        {"capability_refs", nlohmann::json::array({"builtin.workspace.query"})},
+        {"policy_refs", nlohmann::json::array({"policy.default.local-runtime"})},
+        {"run_refs", nlohmann::json::array()},
+        {"audit_refs", nlohmann::json::array()},
+        {"tags", nlohmann::json::array({"selfcheck"})},
+        {"narrative", nlohmann::json{
+                          {"narrative_refs", nlohmann::json::array({"docs/assets/selfcheck.md"})},
+                          {"notes_ref", "docs/assets/selfcheck-notes.md"},
+                      }},
+        {"metadata", nlohmann::json::object()},
+        {"deprecation_status", "active"},
+    };
+
+    auto expect_asset_manifest_parse_failure = [&](const nlohmann::json &payload,
+                                                   std::string_view expected_fragment,
+                                                   std::string_view label) -> bool
+    {
+      parse_error.clear();
+      if (aw::engine::contracts::ParseAssetManifest(payload, &asset_manifest, &parse_error))
+      {
+        return fail(std::string(label) + " should fail");
+      }
+      if (parse_error.find(expected_fragment) == std::string::npos)
+      {
+        return fail(std::string(label) + " unexpected error: " + parse_error);
+      }
+      return true;
+    };
+
+    parse_error.clear();
+    if (!aw::engine::contracts::ParseAssetManifest(asset_manifest_base, &asset_manifest, &parse_error))
+    {
+      return fail("canonical asset manifest payload should parse");
+    }
+    if (asset_manifest.template_promotion_state != aw::engine::contracts::TemplatePromotionState::kNone)
+    {
+      return fail("asset template_promotion_state parsed unexpectedly");
+    }
+
+    auto missing_asset_lifecycle = asset_manifest_base;
+    missing_asset_lifecycle.erase("lifecycle_state");
+    if (!expect_asset_manifest_parse_failure(missing_asset_lifecycle,
+                                             "lifecycle_state missing",
+                                             "asset lifecycle_state missing"))
+    {
+      return false;
+    }
+
+    auto invalid_asset_template_promotion = asset_manifest_base;
+    invalid_asset_template_promotion["template_promotion_state"] = "queued";
+    if (!expect_asset_manifest_parse_failure(invalid_asset_template_promotion,
+                                             "template_promotion_state invalid",
+                                             "asset template_promotion_state invalid"))
+    {
+      return false;
+    }
+
+    auto missing_lineage_revision = asset_manifest_base;
+    missing_lineage_revision["lineage"].erase("revision_id");
+    if (!expect_asset_manifest_parse_failure(missing_lineage_revision,
+                                             "revision_id missing",
+                                             "asset lineage.revision_id missing"))
+    {
+      return false;
+    }
+
+    auto invalid_narrative_refs = asset_manifest_base;
+    invalid_narrative_refs["narrative"]["narrative_refs"] = nlohmann::json::array({"docs/assets/selfcheck.md", ""});
+    if (!expect_asset_manifest_parse_failure(invalid_narrative_refs,
+                                             "narrative_refs entries must be non-empty strings",
+                                             "asset narrative_refs invalid"))
+    {
+      return false;
+    }
+
+    auto mismatched_asset_id = asset_manifest_base;
+    mismatched_asset_id["lineage"]["asset_id"] = "graph.asset.other";
+    if (!expect_asset_manifest_parse_failure(mismatched_asset_id,
+                                             "asset_id must match lineage.asset_id",
+                                             "asset lineage asset mismatch"))
+    {
+      return false;
     }
 
     std::error_code ec;
