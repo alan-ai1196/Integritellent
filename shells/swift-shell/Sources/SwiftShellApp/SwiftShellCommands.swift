@@ -1,0 +1,25 @@
+import Foundation
+import SwiftUI
+
+extension Notification.Name {
+    static let swiftShellReloadWorkspace = Notification.Name("swift-shell.reload-workspace")
+    static let swiftShellFocusCanvas = Notification.Name("swift-shell.focus-canvas")
+}
+
+public struct SwiftShellCommands: Commands {
+    public init() {}
+
+    public var body: some Commands {
+        CommandMenu("Shell") {
+            Button("Reload Workspace") {
+                NotificationCenter.default.post(name: .swiftShellReloadWorkspace, object: nil)
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+
+            Button("Focus Graph Canvas") {
+                NotificationCenter.default.post(name: .swiftShellFocusCanvas, object: nil)
+            }
+            .keyboardShortcut("g", modifiers: [.command, .shift])
+        }
+    }
+}

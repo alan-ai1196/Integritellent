@@ -1,0 +1,36 @@
+import AppKit
+import KernelBridge
+
+enum GraphCanvasRendering {
+    static func nodeRect(for node: NodeDescriptor, camera: GraphCameraModel) -> CGRect {
+        CGRect(
+            x: (node.position.x * camera.zoom) + camera.offset.x,
+            y: (node.position.y * camera.zoom) + camera.offset.y,
+            width: node.size.x * camera.zoom,
+            height: node.size.y * camera.zoom
+        )
+    }
+
+    static func nodeCenter(for node: NodeDescriptor, camera: GraphCameraModel) -> CGPoint {
+        let rect = nodeRect(for: node, camera: camera)
+        return CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    static func edgePath(
+        from source: NodeDescriptor,
+        to target: NodeDescriptor,
+        camera: GraphCameraModel
+    ) -> NSBezierPath {
+        let path = NSBezierPath()
+        let sourceCenter = nodeCenter(for: source, camera: camera)
+        let targetCenter = nodeCenter(for: target, camera: camera)
+        let controlOffset = max(60, abs(targetCenter.x - sourceCenter.x) * 0.35)
+        path.move(to: sourceCenter)
+        path.curve(
+            to: targetCenter,
+            controlPoint1: CGPoint(x: sourceCenter.x + controlOffset, y: sourceCenter.y),
+            controlPoint2: CGPoint(x: targetCenter.x - controlOffset, y: targetCenter.y)
+        )
+        return path
+    }
+}

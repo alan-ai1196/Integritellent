@@ -1,0 +1,115 @@
+import Foundation
+
+public actor PreviewKernelBridge: ShellKernelBridge {
+    private let workspace: WorkspaceGraphSnapshot
+    private let capabilities: [CapabilityDescriptor]
+    private var continuations: [UUID: AsyncStream<KernelEnvelope>.Continuation] = [:]
+
+    public init(
+        workspace: WorkspaceGraphSnapshot = .bootstrap,
+        capabilities: [CapabilityDescriptor] = [
+            CapabilityDescriptor(
+                id: "cap.fetch",
+                name: "builtin.fetch",
+                kind: "network.fetch",
+                summary: "URLSession-backed fetch capability surface."
+            ),
+            CapabilityDescriptor(
+                id: "cap.graph.render",
+                name: "builtin.graph.render",
+                kind: "graph.render",
+                summary: "Graph canvas projection surface."
+            ),
+            CapabilityDescriptor(
+                id: "cap.llm.invoke",
+                name: "builtin.llm.invoke",
+                kind: "llm.invoke",
+                summary: "External LLM provider invocation surface."
+            ),
+        ]
+    ) {
+        self.workspace = workspace
+        self.capabilities = capabilities
+    }
+
+    public func queryWorkspaceGraph(workspaceID: String?) async throws -> WorkspaceGraphSnapshot {
+        workspace
+    }
+
+    public func lookupCapabilities(ids: [String]) async throws -> [CapabilityDescriptor] {
+        guard !ids.isEmpty else { return capabilities }
+        return capabilities.filter { ids.contains($0.id) }
+    }
+
+    public func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult {
+        let event = KernelEnvelope(
+            kind: .event,
+            messageName: "shell.bridge.command.accepted",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-preview"),
+            actor: command.actor,
+            context: command.context,
+            target: command.target,
+            payload: [
+                "command_name": .string(command.messageName),
+                "accepted": .bool(true),
+            ],
+            meta: [
+                "preview_transport": .bool(true),
+            ],
+            correlationID: command.correlationID ?? command.messageID,
+            causationID: command.messageID
+        )
+
+        publish(event)
+
+        return KernelDispatchResult(
+            accepted: true,
+            message: "Preview bridge accepted \(command.messageName).",
+            emittedEvents: [event]
+        )
+    }
+
+    public func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream {
+        let streamID = UUID()
+        return KernelEventStream { continuation in
+            Task {
+                await self.attachContinuation(continuation, id: streamID)
+                continuation.yield(
+                    KernelEnvelope(
+                        kind: .event,
+                        messageName: "world.events.bootstrap",
+                        source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-preview"),
+                        actor: KernelEnvelopeActor(actorType: "system", actorID: "preview"),
+                        context: [
+                            "workspace_id": subscription.workspaceID.map(JSONValue.string) ?? .string(self.workspace.workspaceID),
+                        ],
+                        payload: [
+                            "workspace_title": .string(self.workspace.workspaceTitle),
+                            "event_stream": .string(subscription.streamName),
+                        ],
+                        meta: [
+                            "preview_transport": .bool(true),
+                        ]
+                    )
+                )
+            }
+        }
+    }
+
+    private func attachContinuation(_ continuation: AsyncStream<KernelEnvelope>.Continuation, id: UUID) {
+        continuation.onTermination = { @Sendable _ in
+            Task { await self.detachContinuation(id: id) }
+        }
+        continuations[id] = continuation
+    }
+
+    private func detachContinuation(id: UUID) {
+        continuations.removeValue(forKey: id)
+    }
+
+    private func publish(_ event: KernelEnvelope) {
+        for continuation in continuations.values {
+            continuation.yield(event)
+        }
+    }
+}

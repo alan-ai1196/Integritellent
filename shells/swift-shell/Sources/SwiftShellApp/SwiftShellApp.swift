@@ -1,0 +1,28 @@
+import ShellSurfaces
+import SwiftUI
+
+@main
+public struct IntegritellentSwiftShellApp: App {
+    private let environment = SwiftShellEnvironment.bootstrapPreview()
+
+    public init() {}
+
+    public var body: some Scene {
+        // Composition root only. The shell coordinates native surfaces here,
+        // but shared world semantics remain below the bridge.
+        WindowGroup("Integritellent Swift Shell", id: "main-shell") {
+            ShellRootView(environment: environment)
+                .frame(minWidth: 1180, minHeight: 760)
+        }
+        .commands {
+            SwiftShellCommands()
+        }
+
+        Settings {
+            SettingsPanelSurface(
+                providerNames: environment.providerDisplayNames,
+                fetchRuntimeSummary: environment.fetchRuntimeSummary
+            )
+        }
+    }
+}

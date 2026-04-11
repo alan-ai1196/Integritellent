@@ -1,0 +1,149 @@
+import AppKit
+import KernelBridge
+
+public final class GraphCanvasNSView: NSView {
+    private var workspace: WorkspaceGraphSnapshot = .bootstrap
+    private var camera = GraphCameraModel()
+    private var selection = GraphSelectionModel()
+    private var onCommand: (@MainActor (KernelEnvelope) -> Void)?
+
+    public override var isFlipped: Bool {
+        true
+    }
+
+    public override var acceptsFirstResponder: Bool {
+        true
+    }
+
+    public func updateScene(
+        workspace: WorkspaceGraphSnapshot,
+        camera: GraphCameraModel,
+        selection: GraphSelectionModel,
+        onCommand: @escaping @MainActor (KernelEnvelope) -> Void
+    ) {
+        self.workspace = workspace
+        self.camera = camera
+        self.selection = selection
+        self.onCommand = onCommand
+        needsDisplay = true
+    }
+
+    public override func draw(_ dirtyRect: NSRect) {
+        NSColor.windowBackgroundColor.setFill()
+        dirtyRect.fill()
+        drawGrid(in: dirtyRect)
+        drawEdges()
+        drawNodes()
+    }
+
+    public override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        let point = convert(event.locationInWindow, from: nil)
+        let hitNode = hitTestNode(at: point)
+        selection.selectedNodeID = hitNode?.id
+
+        Task { @MainActor in
+            onCommand?(.graphSelectionCommand(workspaceID: workspace.workspaceID, nodeID: hitNode?.id))
+        }
+
+        needsDisplay = true
+    }
+
+    public override func scrollWheel(with event: NSEvent) {
+        camera.offset.x -= event.scrollingDeltaX
+        camera.offset.y -= event.scrollingDeltaY
+        needsDisplay = true
+    }
+
+    public override func magnify(with event: NSEvent) {
+        camera.zoom = max(0.4, min(2.5, camera.zoom + event.magnification))
+        needsDisplay = true
+    }
+
+    private func drawGrid(in rect: CGRect) {
+        let step = max(24, 72 * camera.zoom)
+        let path = NSBezierPath()
+
+        for x in stride(from: rect.minX.truncatingRemainder(dividingBy: step), through: rect.maxX, by: step) {
+            path.move(to: CGPoint(x: x, y: rect.minY))
+            path.line(to: CGPoint(x: x, y: rect.maxY))
+        }
+
+        for y in stride(from: rect.minY.truncatingRemainder(dividingBy: step), through: rect.maxY, by: step) {
+            path.move(to: CGPoint(x: rect.minX, y: y))
+            path.line(to: CGPoint(x: rect.maxX, y: y))
+        }
+
+        NSColor.gridColor.withAlphaComponent(0.18).setStroke()
+        path.lineWidth = 1
+        path.stroke()
+    }
+
+    private func drawEdges() {
+        for edge in workspace.edges {
+            guard let source = workspace.nodes.first(where: { $0.id == edge.fromNodeID }),
+                  let target = workspace.nodes.first(where: { $0.id == edge.toNodeID }) else {
+                continue
+            }
+
+            let path = GraphCanvasRendering.edgePath(from: source, to: target, camera: camera)
+            NSColor.controlAccentColor.withAlphaComponent(0.65).setStroke()
+            path.lineWidth = 2
+            path.stroke()
+
+            let labelPoint = midpoint(
+                GraphCanvasRendering.nodeCenter(for: source, camera: camera),
+                GraphCanvasRendering.nodeCenter(for: target, camera: camera)
+            )
+            let attributes: [NSAttributedString.Key: Any] = [
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            ]
+            NSString(string: edge.label).draw(at: labelPoint, withAttributes: attributes)
+        }
+    }
+
+    private func drawNodes() {
+        for node in workspace.nodes {
+            let rect = GraphCanvasRendering.nodeRect(for: node, camera: camera)
+            let selected = selection.selectedNodeID == node.id
+            let background = selected ? NSColor.controlAccentColor.withAlphaComponent(0.2) : NSColor.controlBackgroundColor
+            let border = selected ? NSColor.controlAccentColor : NSColor.separatorColor
+
+            let path = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
+            background.setFill()
+            path.fill()
+            border.setStroke()
+            path.lineWidth = selected ? 2.5 : 1
+            path.stroke()
+
+            let titleAttributes: [NSAttributedString.Key: Any] = [
+                .foregroundColor: NSColor.labelColor,
+                .font: NSFont.systemFont(ofSize: 14, weight: .semibold),
+            ]
+            let kindAttributes: [NSAttributedString.Key: Any] = [
+                .foregroundColor: NSColor.secondaryLabelColor,
+                .font: NSFont.systemFont(ofSize: 11, weight: .regular),
+            ]
+
+            NSString(string: node.title).draw(
+                at: CGPoint(x: rect.minX + 16, y: rect.minY + 18),
+                withAttributes: titleAttributes
+            )
+            NSString(string: node.kind).draw(
+                at: CGPoint(x: rect.minX + 16, y: rect.minY + 42),
+                withAttributes: kindAttributes
+            )
+        }
+    }
+
+    private func hitTestNode(at point: CGPoint) -> NodeDescriptor? {
+        workspace.nodes.reversed().first { node in
+            GraphCanvasRendering.nodeRect(for: node, camera: camera).contains(point)
+        }
+    }
+
+    private func midpoint(_ lhs: CGPoint, _ rhs: CGPoint) -> CGPoint {
+        CGPoint(x: (lhs.x + rhs.x) * 0.5, y: (lhs.y + rhs.y) * 0.5)
+    }
+}
