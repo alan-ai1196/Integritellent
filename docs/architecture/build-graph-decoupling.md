@@ -326,6 +326,13 @@ It should provide at least:
 The file no longer owns the `plugin`, `capability-registry`, `policy-decision`, `agent-audit`, `collab`, `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, or `env-isolation` selfcheck bodies.
 That logic now lives under `tools/runner-common/*`, and the CEF runner only retains shell-on wrappers for those entrypoints.
 
+The Windows single-instance check is now also shell-owned outside the runner body:
+
+- `shells/cef-shell/win/single_instance_selfcheck.*`
+- `shells/cef-shell/runner_platform_support.*`
+
+`runner_main.cc` now delegates that process/window check instead of embedding it inline.
+
 The current adapter step improved the boundary, but it did not yet split the runner target.
 
 The main immediate candidate split remains:

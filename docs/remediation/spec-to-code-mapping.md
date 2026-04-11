@@ -61,6 +61,8 @@ Recent portability wins on the same lane:
 - `tools/runner-common/agent_audit_selfcheck.*` now owns the shared `agent-audit-selfcheck` body and both runner entrypoints forward into it
 - `tools/runner-common/collab_selfcheck.*` now owns the shared `collab-selfcheck` body and both runner entrypoints forward into it
 - `shells/cef-shell/runner_main.cc` now only forwards `plugin`, `capability-registry`, `policy-decision`, `agent-audit`, `collab`, `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, and `env-isolation` selfchecks into shared runner-common implementations instead of owning those bodies
+- `shells/cef-shell/win/single_instance_selfcheck.*` now owns the Windows single-instance selfcheck body instead of leaving it inline in `runner_main.cc`
+- `shells/cef-shell/runner_platform_support.*` now owns the shell-only logging, process command-line quoting, executable resolution, log polling, and window-count helpers used by the single-instance shell check
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`

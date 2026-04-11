@@ -497,6 +497,8 @@ target_link_libraries(integri_cef_adapters
 set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/scheme_handler.cc
   shells/cef-shell/scheme_handler.h
+  shells/cef-shell/runner_platform_support.cc
+  shells/cef-shell/runner_platform_support.h
   engine/app/agent_action_command.cc
   engine/app/agent_action_command.h
   shells/cef-shell/agent_action_invoke_capability.cc
@@ -518,6 +520,8 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/ipc_handler_support.h
   shells/cef-shell/workspace_layout.cc
   shells/cef-shell/workspace_layout.h
+  shells/cef-shell/win/single_instance_selfcheck.cc
+  shells/cef-shell/win/single_instance_selfcheck.h
 )
 
 add_library(integri_cef_shared STATIC ${INTEGRI_CEF_SHARED_SOURCES})
