@@ -213,8 +213,14 @@ Current shell status:
   - machine-canonical vs structured-exchange vs narrative-layer rule
 - `docs/contracts/asset-manifest.md`
   - field-level source of truth for asset metadata
+- `docs/contracts/template-release-manifest.md`
+  - field-level source of truth for current template release projection manifests
 - `engine/contracts/asset_manifest.h/.cc`
   - minimal shared contract scaffold for future runtime/storage/shell integration
+- `engine/contracts/template_release_manifest.h/.cc`
+  - shared parse/validate/to-json contract for current template release projection manifests
+- `engine/integrations/template_share.cc`
+  - current export/import path now consumes the shared template release manifest contract rather than duplicating its shape indefinitely
 - `shells/web-shell/`
   - placeholder
 - `shells/unity-shell/`
