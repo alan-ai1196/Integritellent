@@ -1376,6 +1376,24 @@ namespace aw::integrations
       {
         result.template_promotion_state = manifest.at("template_promotion_state").get<std::string>();
       }
+      if (manifest.contains("narrative_refs") && manifest.at("narrative_refs").is_array())
+      {
+        for (const auto &entry : manifest.at("narrative_refs"))
+        {
+          if (entry.is_string())
+          {
+            result.narrative_refs.push_back(entry.get<std::string>());
+          }
+        }
+      }
+      if (manifest.contains("readme_ref") && manifest.at("readme_ref").is_string())
+      {
+        result.readme_ref = manifest.at("readme_ref").get<std::string>();
+      }
+      if (manifest.contains("share_card_ref") && manifest.at("share_card_ref").is_string())
+      {
+        result.share_card_ref = manifest.at("share_card_ref").get<std::string>();
+      }
 
       std::filesystem::path layout_path;
       if (std::filesystem::exists(layout_v2_path, ec))

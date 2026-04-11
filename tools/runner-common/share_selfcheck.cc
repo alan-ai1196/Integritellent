@@ -539,6 +539,17 @@ namespace aw::runner::shared
                    import_result.template_promotion_state.has_value() &&
                        *import_result.template_promotion_state == "published",
                    import_result.template_promotion_state.value_or(""));
+      record_check("import_result_narrative_refs",
+                   !import_result.narrative_refs.empty(),
+                   import_result.narrative_refs.empty() ? "" : import_result.narrative_refs.front());
+      record_check("import_result_readme_ref",
+                   import_result.readme_ref.has_value() &&
+                       *import_result.readme_ref == "README_share.md",
+                   import_result.readme_ref.value_or(""));
+      record_check("import_result_share_card_ref",
+                   import_result.share_card_ref.has_value() &&
+                       *import_result.share_card_ref == "share_card.txt",
+                   import_result.share_card_ref.value_or(""));
       imported_workspace_id = import_result.workspace_id;
       auto has_imported_type = [&](const std::vector<std::string> &types, const std::string &target) -> bool
       {
