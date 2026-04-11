@@ -4,6 +4,8 @@
 set(INTEGRI_CONTRACT_SOURCES
   "${AW_ROOT_DIR}/engine/contracts/action_envelope.cc"
   "${AW_ROOT_DIR}/engine/contracts/action_envelope.h"
+  "${AW_ROOT_DIR}/engine/contracts/asset_manifest.cc"
+  "${AW_ROOT_DIR}/engine/contracts/asset_manifest.h"
   "${AW_ROOT_DIR}/engine/contracts/capability_descriptor.cc"
   "${AW_ROOT_DIR}/engine/contracts/capability_descriptor.h"
   "${AW_ROOT_DIR}/engine/contracts/capability/builtin_capability_metadata.cc"
@@ -121,4 +123,3 @@ set(INTEGRI_HEADLESS_SHELL_SOURCES
   "${AW_ROOT_DIR}/shells/headless-shell/headless_task_runner.cc"
   "${AW_ROOT_DIR}/shells/headless-shell/headless_task_runner.h"
 )
-
