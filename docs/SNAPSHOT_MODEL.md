@@ -1,9 +1,17 @@
 # Snapshot Model
 
+**Status**: Supplemental model note  
+**Source of Truth Inputs**:
+- `docs/architecture/graph-asset-lifecycle.md`
+- `docs/contracts/structured-data-authority.md`
+
 Integritellent snapshot flows include:
 - workspace snapshots
 - pane snapshots
 - quick resume assets (per pane)
+
+Snapshot semantics remain distinct from graph-asset lineage and template promotion.
+This document covers snapshot-specific concerns only.
 
 Snapshot records should include:
 - snapshot identity and timestamps
