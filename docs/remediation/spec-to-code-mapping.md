@@ -64,6 +64,7 @@ Recent portability wins on the same lane:
 - `shells/cef-shell/win/single_instance_selfcheck.*` now owns the Windows single-instance selfcheck body instead of leaving it inline in `runner_main.cc`
 - `shells/cef-shell/runner_platform_support.*` now owns the shell-only logging, process command-line quoting, executable resolution, log polling, and window-count helpers used by the single-instance shell check
 - `shells/cef-shell/runner_cef_app.*` now owns the shell-specific `RunnerCefApp` type instead of leaving the CEF app object inline in `runner_main.cc`
+- `shells/cef-shell/runner_browser_window.*` now owns the hidden-window lifecycle, delayed UI task helper, and runner browser harness instead of leaving those shell primitives inline in `runner_main.cc`
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`

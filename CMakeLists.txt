@@ -497,6 +497,8 @@ target_link_libraries(integri_cef_adapters
 set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/scheme_handler.cc
   shells/cef-shell/scheme_handler.h
+  shells/cef-shell/runner_browser_window.cc
+  shells/cef-shell/runner_browser_window.h
   shells/cef-shell/runner_cef_app.cc
   shells/cef-shell/runner_cef_app.h
   shells/cef-shell/runner_platform_support.cc
