@@ -22,7 +22,7 @@ public struct SwiftShellEnvironment {
     }
 
     public static func bootstrapPreview() -> SwiftShellEnvironment {
-        let bridge = PreviewKernelBridge()
+        let bridge = ShellKernelBridgeClient(transport: PreviewKernelTransport())
         let fetchClient = URLSessionFetchClient()
         let openAIProvider = OpenAICompatibleProvider(
             fetchClient: fetchClient,

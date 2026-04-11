@@ -36,17 +36,21 @@ public protocol KernelEventSubscribing: Sendable {
 public typealias ShellKernelBridge = KernelQueryHandling & KernelCommandDispatching & KernelEventSubscribing
 
 public protocol FlatKernelBridgeTransport: Sendable {
+    var boundaryDescriptor: KernelBridgeBoundaryDescriptor { get }
+
     func queryWorkspaceGraph(workspaceID: String?) async throws -> WorkspaceGraphSnapshot
     func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult
-    func subscribe(to subscription: KernelEventSubscription) -> KernelEventStream
+    func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream
     func lookupCapabilities(ids: [String]) async throws -> [CapabilityDescriptor]
 }
 
 public actor ShellKernelBridgeClient: ShellKernelBridge {
     private let transport: any FlatKernelBridgeTransport
+    private let codec: KernelBridgeCodec
 
-    public init(transport: any FlatKernelBridgeTransport) {
+    public init(transport: any FlatKernelBridgeTransport, codec: KernelBridgeCodec = KernelBridgeCodec()) {
         self.transport = transport
+        self.codec = codec
     }
 
     public func queryWorkspaceGraph(workspaceID: String?) async throws -> WorkspaceGraphSnapshot {
@@ -58,11 +62,16 @@ public actor ShellKernelBridgeClient: ShellKernelBridge {
     }
 
     public func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult {
-        try await transport.dispatch(command: command)
+        _ = try codec.encodeEnvelope(command)
+        return try await transport.dispatch(command: command)
     }
 
     public func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream {
-        transport.subscribe(to: subscription)
+        await transport.subscribe(to: subscription)
+    }
+
+    public func boundaryDescriptor() -> KernelBridgeBoundaryDescriptor {
+        transport.boundaryDescriptor
     }
 }
 

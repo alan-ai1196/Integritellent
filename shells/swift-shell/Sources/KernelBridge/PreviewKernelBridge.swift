@@ -1,6 +1,12 @@
 import Foundation
 
-public actor PreviewKernelBridge: ShellKernelBridge {
+public actor PreviewKernelTransport: FlatKernelBridgeTransport {
+    public nonisolated let boundaryDescriptor = KernelBridgeBoundaryDescriptor(
+        transportKind: "preview-flat-transport",
+        contractVersion: "swift-shell-bootstrap-1",
+        notes: "Preview-only transport. Replace with a flat contract / C ABI seam before any production engine binding."
+    )
+
     private let workspace: WorkspaceGraphSnapshot
     private let capabilities: [CapabilityDescriptor]
     private var continuations: [UUID: AsyncStream<KernelEnvelope>.Continuation] = [:]
