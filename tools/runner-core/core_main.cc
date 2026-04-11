@@ -26,6 +26,7 @@
 #include "contracts/asset_manifest.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/discovery_report.h"
+#include "contracts/template_release_manifest.h"
 #include "integrations/plugin_runtime.h"
 #include "integrations/storage_governance.h"
 #include "store/store_seed.h"
@@ -794,6 +795,81 @@ namespace aw::runner::core
     if (!expect_asset_manifest_parse_failure(mismatched_asset_id,
                                              "asset_id must match lineage.asset_id",
                                              "asset lineage asset mismatch"))
+    {
+      return false;
+    }
+
+    aw::engine::contracts::TemplateReleaseManifest template_release_manifest;
+    auto template_release_base = nlohmann::json{
+        {"template_version", "0.2"},
+        {"template_kind", "template_release_projection"},
+        {"name", "Selfcheck Template Release"},
+        {"tab_count", 2},
+        {"pane_count", 2},
+        {"template_promotion_state", "published"},
+        {"source_workspace_ref", "workspace.selfcheck"},
+        {"source_asset_ref", "graph.asset.selfcheck"},
+        {"source_revision_ref", "graph.asset.selfcheck.rev-001"},
+        {"narrative_refs", nlohmann::json::array({"README_share.md", "share_card.txt"})},
+        {"readme_ref", "README_share.md"},
+        {"share_card_ref", "share_card.txt"},
+        {"included", nlohmann::json{
+                         {"urls", false},
+                         {"scroll", false},
+                         {"screenshot", false},
+                         {"mhtml", false},
+                     }},
+    };
+
+    auto expect_template_release_parse_failure = [&](const nlohmann::json &payload,
+                                                     std::string_view expected_fragment,
+                                                     std::string_view label) -> bool
+    {
+      parse_error.clear();
+      if (aw::engine::contracts::ParseTemplateReleaseManifest(payload, &template_release_manifest, &parse_error))
+      {
+        return fail(std::string(label) + " should fail");
+      }
+      if (parse_error.find(expected_fragment) == std::string::npos)
+      {
+        return fail(std::string(label) + " unexpected error: " + parse_error);
+      }
+      return true;
+    };
+
+    parse_error.clear();
+    if (!aw::engine::contracts::ParseTemplateReleaseManifest(template_release_base, &template_release_manifest, &parse_error))
+    {
+      return fail("canonical template release manifest payload should parse");
+    }
+    if (template_release_manifest.template_kind != "template_release_projection")
+    {
+      return fail("template release manifest template_kind parsed unexpectedly");
+    }
+
+    auto missing_template_promotion_state = template_release_base;
+    missing_template_promotion_state.erase("template_promotion_state");
+    if (!expect_template_release_parse_failure(missing_template_promotion_state,
+                                               "template_promotion_state is required",
+                                               "template release promotion state missing"))
+    {
+      return false;
+    }
+
+    auto invalid_template_kind = template_release_base;
+    invalid_template_kind["template_kind"] = "template_bundle";
+    if (!expect_template_release_parse_failure(invalid_template_kind,
+                                               "template_kind is invalid",
+                                               "template release kind invalid"))
+    {
+      return false;
+    }
+
+    auto invalid_template_narrative_refs = template_release_base;
+    invalid_template_narrative_refs["narrative_refs"] = nlohmann::json::array({"README_share.md", ""});
+    if (!expect_template_release_parse_failure(invalid_template_narrative_refs,
+                                               "narrative_refs entries must be non-empty strings",
+                                               "template release narrative refs invalid"))
     {
       return false;
     }

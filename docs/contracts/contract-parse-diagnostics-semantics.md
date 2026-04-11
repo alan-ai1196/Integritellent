@@ -52,4 +52,5 @@ The selfcheck enforces:
 - canonical warning/tag acceptance
 - canonical bucket key behavior
 - asset-manifest parse/lineage/promotion-state boundary semantics
+- template-release-manifest parse/kind/promotion-state boundary semantics
 - lightweight source scan for converged literal re-scatter
