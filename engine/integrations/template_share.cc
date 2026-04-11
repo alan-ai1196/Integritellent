@@ -1198,6 +1198,16 @@ namespace aw::integrations
       result.readme_path = readme_path;
       result.share_card_path = share_card_path;
       result.share_card_text = share_card;
+      result.template_kind = "template_release_projection";
+      result.template_promotion_state =
+          std::string(aw::engine::contracts::TemplatePromotionStateToString(params.template_promotion_state));
+      result.source_asset_ref = params.source_asset_ref;
+      result.source_revision_ref = params.source_revision_ref;
+      result.source_workspace_ref =
+          params.source_workspace_ref ? params.source_workspace_ref : std::optional<std::string>(workspace->workspace_id);
+      result.narrative_refs = {"README_share.md", "share_card.txt"};
+      result.readme_ref = "README_share.md";
+      result.share_card_ref = "share_card.txt";
       result.manifest = std::move(manifest);
       return result;
     }

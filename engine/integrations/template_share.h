@@ -35,6 +35,14 @@ struct TemplateExportResult {
   std::filesystem::path share_card_path;
   std::string share_card_text;
   nlohmann::json manifest;
+  std::string template_kind;
+  std::optional<std::string> template_promotion_state;
+  std::optional<std::string> source_asset_ref;
+  std::optional<std::string> source_revision_ref;
+  std::optional<std::string> source_workspace_ref;
+  std::vector<std::string> narrative_refs;
+  std::optional<std::string> readme_ref;
+  std::optional<std::string> share_card_ref;
   std::string error;
 };
 

@@ -398,6 +398,16 @@ namespace aw::runner::shared
       record_check("export_zip_exists", std::filesystem::exists(export_zip, ec), export_zip.string());
       record_check("export_readme_exists", std::filesystem::exists(export_readme, ec), export_readme.string());
       record_check("export_share_card_exists", std::filesystem::exists(export_share_card, ec), export_share_card.string());
+      record_check("export_result_template_kind",
+                   export_default.template_kind == "template_release_projection",
+                   export_default.template_kind);
+      record_check("export_result_template_promotion_state",
+                   export_default.template_promotion_state.has_value() &&
+                       *export_default.template_promotion_state == "published",
+                   export_default.template_promotion_state.value_or(""));
+      record_check("export_result_narrative_refs",
+                   !export_default.narrative_refs.empty(),
+                   export_default.narrative_refs.empty() ? "" : export_default.narrative_refs.front());
 
       std::string zip_err;
       record_check("zip_contains_manifest", ShareZipContainsEntry(export_zip, "manifest.json", &zip_err), zip_err.empty() ? "manifest.json" : zip_err);
