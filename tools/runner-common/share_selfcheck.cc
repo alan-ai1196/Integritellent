@@ -385,6 +385,11 @@ namespace aw::runner::shared
       ShareManifestIncludes expected_defaults;
       std::string manifest_err;
       record_check("manifest_defaults_off", ShareValidateManifest(export_default.manifest, expected_defaults, &manifest_err), manifest_err);
+      ShareTemplateProjectionExpectations expected_projection_defaults;
+      manifest_err.clear();
+      record_check("manifest_default_projection_fields",
+                   ShareValidateTemplateProjectionManifest(export_default.manifest, expected_projection_defaults, &manifest_err),
+                   manifest_err);
 
       nlohmann::json layout_default;
       write_err.clear();
@@ -433,6 +438,11 @@ namespace aw::runner::shared
       expected_full.mhtml = true;
       manifest_err.clear();
       record_check("manifest_full_includes", ShareValidateManifest(export_full.manifest, expected_full, &manifest_err), manifest_err);
+      ShareTemplateProjectionExpectations expected_projection_full;
+      manifest_err.clear();
+      record_check("manifest_full_projection_fields",
+                   ShareValidateTemplateProjectionManifest(export_full.manifest, expected_projection_full, &manifest_err),
+                   manifest_err);
       record_check("manifest_has_workspace_snapshots", manifest_has_content_type(export_full.manifest, "snapshots_workspace"), "snapshots_workspace");
       record_check("manifest_has_pane_snapshots", manifest_has_content_type(export_full.manifest, "snapshots_pane"), "snapshots_pane");
 

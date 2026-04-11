@@ -282,6 +282,83 @@ namespace aw::runner::shared
     return true;
   }
 
+  bool ShareValidateTemplateProjectionManifest(const nlohmann::json &manifest,
+                                               const ShareTemplateProjectionExpectations &expected,
+                                               std::string *error)
+  {
+    if (!manifest.is_object())
+    {
+      if (error)
+      {
+        *error = "manifest is not an object";
+      }
+      return false;
+    }
+
+    if (manifest.value("template_kind", "") != expected.template_kind)
+    {
+      if (error)
+      {
+        *error = "manifest template_kind mismatch";
+      }
+      return false;
+    }
+
+    if (manifest.value("template_promotion_state", "") != expected.template_promotion_state)
+    {
+      if (error)
+      {
+        *error = "manifest template_promotion_state mismatch";
+      }
+      return false;
+    }
+
+    if (expected.require_source_workspace_ref)
+    {
+      if (!manifest.contains("source_workspace_ref") ||
+          !manifest.at("source_workspace_ref").is_string() ||
+          manifest.at("source_workspace_ref").get<std::string>().empty())
+      {
+        if (error)
+        {
+          *error = "manifest source_workspace_ref missing";
+        }
+        return false;
+      }
+    }
+
+    if (expected.require_narrative_refs)
+    {
+      if (!manifest.contains("narrative_refs") || !manifest.at("narrative_refs").is_array() ||
+          manifest.at("narrative_refs").empty())
+      {
+        if (error)
+        {
+          *error = "manifest narrative_refs missing";
+        }
+        return false;
+      }
+      if (manifest.value("readme_ref", "") != "README_share.md")
+      {
+        if (error)
+        {
+          *error = "manifest readme_ref mismatch";
+        }
+        return false;
+      }
+      if (manifest.value("share_card_ref", "") != "share_card.txt")
+      {
+        if (error)
+        {
+          *error = "manifest share_card_ref mismatch";
+        }
+        return false;
+      }
+    }
+
+    return true;
+  }
+
   bool ShareValidateTemplateTables(const std::filesystem::path &db_path,
                                    std::string *error)
   {

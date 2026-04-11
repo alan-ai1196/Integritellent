@@ -16,6 +16,14 @@ struct ShareManifestIncludes
   bool mhtml = false;
 };
 
+struct ShareTemplateProjectionExpectations
+{
+  std::string template_kind = "template_release_projection";
+  std::string template_promotion_state = "candidate";
+  bool require_narrative_refs = true;
+  bool require_source_workspace_ref = true;
+};
+
 bool ShareFindUrlWithQueryHash(const std::string &input, std::string *out_url);
 bool ShareScanJsonTextForUrlViolation(const std::string &text,
                                       std::string *out_url,
@@ -39,6 +47,9 @@ bool ShareZipHasPrefix(const std::filesystem::path &zip_path,
 bool ShareValidateManifest(const nlohmann::json &manifest,
                            const ShareManifestIncludes &expected,
                            std::string *error);
+bool ShareValidateTemplateProjectionManifest(const nlohmann::json &manifest,
+                                            const ShareTemplateProjectionExpectations &expected,
+                                            std::string *error);
 bool ShareValidateTemplateTables(const std::filesystem::path &db_path,
                                  std::string *error);
 bool ShareValidateTemplateBlockTypes(const std::filesystem::path &db_path,
