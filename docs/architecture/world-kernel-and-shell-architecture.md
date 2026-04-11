@@ -4,8 +4,10 @@
 **Source of Truth**:
 - `docs/philosophy/design-philosophy.md`
 - `docs/architecture/workflow-graph-domain-model.md`
+- `docs/architecture/graph-asset-lifecycle.md`
 - `docs/architecture/build-graph-decoupling.md`
 - `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/structured-data-authority.md`
 - `docs/contracts/ipc-contract-vnext.md`
 - `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
@@ -49,7 +51,7 @@ In concrete repository terms, that means:
 The world kernel owns product truth.
 It defines:
 
-- domain objects such as node, edge, interface, capability, run, artifact, audit record, and policy
+- domain objects such as workspace, graph asset, template, node, edge, interface, capability, run, artifact, audit record, and policy
 - authoritative state transitions
 - command, query, and event shapes
 - policy and governance rules

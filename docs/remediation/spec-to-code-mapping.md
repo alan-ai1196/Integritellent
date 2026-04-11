@@ -7,7 +7,10 @@ This file maps the active architecture and contract documents to the current cod
 - `docs/architecture/world-kernel-and-shell-architecture.md`
 - `docs/architecture/world-service-evolution.md`
 - `docs/architecture/workflow-graph-domain-model.md`
+- `docs/architecture/graph-asset-lifecycle.md`
 - `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/structured-data-authority.md`
+- `docs/contracts/asset-manifest.md`
 - `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
 - `docs/architecture/build-graph-decoupling.md`

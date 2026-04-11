@@ -34,6 +34,7 @@ The current workflow graph centers on these domain objects:
 
 - `World`
 - `Workspace`
+- `GraphAsset`
 - `Node`
 - `Interface`
 - `Edge`
@@ -80,6 +81,27 @@ The important rule is:
 - nodes and edges are the workspace truth
 
 The current repository already reflects this by removing runtime-facing legacy `TabRow` / `PaneRow` truth and by projecting Workbench shell data from desktop nodes.
+
+## 3.3 GraphAsset
+
+`GraphAsset` is the long-lived reusable identity for graph work.
+
+It is distinct from a workspace:
+
+- workspace is the current working context
+- graph asset is the reusable evolving thing
+
+A graph asset may carry or reference:
+
+- structure refs
+- lineage and ancestry
+- branch/revision identity
+- capability/policy refs
+- run/audit refs
+- narrative refs
+- template promotion state
+
+This is the missing semantic layer between “current workspace” and “published template”.
 
 ## 4. Node
 
@@ -208,12 +230,13 @@ It must remain linkable to:
 
 This is why the graph model and the envelope model are coupled at the contract level.
 
-## 10. Templates, Shares, and Snapshots
+## 10. Assets, Templates, Shares, and Snapshots
 
 These are not side features.
 They are domain-level persistence and transfer structures for the graph world.
 
-- `Template` captures reusable method structure
+- `GraphAsset` captures long-lived reusable graph identity and lineage
+- `Template` captures a promoted/published reusable form of an asset revision
 - `Share` packages transferable structure or state
 - `Snapshot` captures restorable state slices with governance and lifecycle semantics
 

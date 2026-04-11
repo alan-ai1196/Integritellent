@@ -8,7 +8,15 @@ Integritellent uses two related export/import formats:
 2. **Template share zip** (`.integritellent-template.zip`)
 
 `.integrishare` is the primary typed container for workspace-level transfer.
-Template zips are simplified starter layouts used for onboarding and demos.
+Template zips are release/distribution projections used for onboarding and demos.
+
+Source-of-truth semantic distinction:
+
+- `Workspace` = current working surface
+- `GraphAsset` = reusable evolving graph identity
+- `Template` = promoted reusable release form of an asset revision
+
+This document is about current transfer formats, not the full canonical asset model.
 
 ## `.integrishare` Container
 
@@ -40,6 +48,8 @@ Template zip contains:
 
 Current template layout keeps a legacy-compatible `tabs/panes` payload shape for compatibility with template tooling.
 The runtime converts imported content into the unified desktop node model.
+
+That means the current template zip is a transport/release projection, not the canonical asset metadata contract.
 
 ## Safety Defaults
 
