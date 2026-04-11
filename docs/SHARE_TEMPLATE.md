@@ -59,15 +59,26 @@ Current structured fields that should exist on template release projections:
   - current export default is `candidate`
 - `source_workspace_ref`
 - `source_asset_ref`
-  - may be `null` until a real asset runtime path exists
+  - may be supplied by export callers when a real asset identity exists
+  - otherwise may be `null`
 - `source_revision_ref`
-  - may be `null` until a real asset runtime path exists
+  - may be supplied by export callers when a real asset revision exists
+  - otherwise may be `null`
 - `narrative_refs`
 - `readme_ref`
 - `share_card_ref`
 
 These fields are machine-readable manifest fields.
 `README_share.md` and `share_card.txt` remain narrative layers, not the runtime authority for standardized fields.
+
+The current export contract now allows callers to pass:
+
+- `source_asset_ref`
+- `source_revision_ref`
+- `source_workspace_ref`
+- `template_promotion_state`
+
+without requiring a full asset runtime implementation first.
 
 ## Safety Defaults
 

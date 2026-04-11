@@ -1,9 +1,11 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "contracts/asset_manifest.h"
 #include "nlohmann/json.hpp"
 
 namespace aw::integrations {
@@ -13,6 +15,11 @@ struct TemplateExportParams {
   std::filesystem::path out_dir;
   std::string name;
   std::string description;
+  std::optional<std::string> source_asset_ref;
+  std::optional<std::string> source_revision_ref;
+  std::optional<std::string> source_workspace_ref;
+  aw::engine::contracts::TemplatePromotionState template_promotion_state =
+      aw::engine::contracts::TemplatePromotionState::kCandidate;
   bool include_urls = false;
   bool include_scroll = false;
   bool include_screenshot = false;
@@ -45,6 +52,10 @@ struct TemplateImportResult {
   std::string workspace_id;
   std::filesystem::path workspace_root;
   std::vector<std::string> imported_content_types;
+  std::optional<std::string> source_asset_ref;
+  std::optional<std::string> source_revision_ref;
+  std::optional<std::string> source_workspace_ref;
+  std::optional<std::string> template_promotion_state;
   std::string error;
 };
 

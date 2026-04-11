@@ -309,6 +309,25 @@ namespace aw::integrations
 
     bool ValidateManifest(const json &manifest, std::string *error)
     {
+      auto validate_optional_string = [&](const char *key) -> bool
+      {
+        if (!manifest.contains(key))
+        {
+          return true;
+        }
+        if (manifest.at(key).is_null())
+        {
+          return true;
+        }
+        if (!manifest.at(key).is_string())
+        {
+          if (error)
+            *error = std::string("manifest ") + key + " must be string or null";
+          return false;
+        }
+        return true;
+      };
+
       if (!manifest.is_object())
       {
         if (error)
@@ -353,6 +372,21 @@ namespace aw::integrations
           *error = "manifest included must be an object";
         return false;
       }
+      if (manifest.contains("template_kind"))
+      {
+        if (!manifest.at("template_kind").is_string())
+        {
+          if (error)
+            *error = "manifest template_kind must be string";
+          return false;
+        }
+        if (manifest.at("template_kind").get<std::string>() != "template_release_projection")
+        {
+          if (error)
+            *error = "manifest template_kind is invalid";
+          return false;
+        }
+      }
       if (manifest.contains("template_promotion_state"))
       {
         if (!manifest.at("template_promotion_state").is_string())
@@ -388,6 +422,14 @@ namespace aw::integrations
             return false;
           }
         }
+      }
+      if (!validate_optional_string("source_asset_ref") ||
+          !validate_optional_string("source_revision_ref") ||
+          !validate_optional_string("source_workspace_ref") ||
+          !validate_optional_string("readme_ref") ||
+          !validate_optional_string("share_card_ref"))
+      {
+        return false;
       }
       return true;
     }
@@ -935,10 +977,14 @@ namespace aw::integrations
       }
       manifest["workspace_name"] = workspace->name;
       manifest["template_kind"] = "template_release_projection";
-      manifest["template_promotion_state"] = "candidate";
-      manifest["source_workspace_ref"] = workspace->workspace_id;
-      manifest["source_asset_ref"] = nullptr;
-      manifest["source_revision_ref"] = nullptr;
+      manifest["template_promotion_state"] =
+          std::string(aw::engine::contracts::TemplatePromotionStateToString(params.template_promotion_state));
+      manifest["source_workspace_ref"] =
+          params.source_workspace_ref ? json(*params.source_workspace_ref) : json(workspace->workspace_id);
+      manifest["source_asset_ref"] =
+          params.source_asset_ref ? json(*params.source_asset_ref) : json(nullptr);
+      manifest["source_revision_ref"] =
+          params.source_revision_ref ? json(*params.source_revision_ref) : json(nullptr);
       manifest["narrative_refs"] = json::array({"README_share.md", "share_card.txt"});
       manifest["readme_ref"] = "README_share.md";
       manifest["share_card_ref"] = "share_card.txt";
@@ -1261,6 +1307,23 @@ namespace aw::integrations
       if (!ValidateManifest(manifest, &result.error))
       {
         return result;
+      }
+
+      if (manifest.contains("source_asset_ref") && manifest.at("source_asset_ref").is_string())
+      {
+        result.source_asset_ref = manifest.at("source_asset_ref").get<std::string>();
+      }
+      if (manifest.contains("source_revision_ref") && manifest.at("source_revision_ref").is_string())
+      {
+        result.source_revision_ref = manifest.at("source_revision_ref").get<std::string>();
+      }
+      if (manifest.contains("source_workspace_ref") && manifest.at("source_workspace_ref").is_string())
+      {
+        result.source_workspace_ref = manifest.at("source_workspace_ref").get<std::string>();
+      }
+      if (manifest.contains("template_promotion_state") && manifest.at("template_promotion_state").is_string())
+      {
+        result.template_promotion_state = manifest.at("template_promotion_state").get<std::string>();
       }
 
       std::filesystem::path layout_path;
