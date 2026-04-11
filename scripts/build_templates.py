@@ -152,6 +152,8 @@ def write_template(root: pathlib.Path, spec):
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(manifest_path, "manifest.json")
         zf.write(layout_path, "layout.json")
+        zf.write(tmpl_dir / "README_share.md", "README_share.md")
+        zf.write(tmpl_dir / "share_card.txt", "share_card.txt")
 
 
 def main():
