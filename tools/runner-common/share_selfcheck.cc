@@ -356,6 +356,10 @@ namespace aw::runner::shared
       export_params.out_dir = export_default_root;
       export_params.name = "Selfcheck Template";
       export_params.description = "Share selfcheck";
+      export_params.source_asset_ref = "graph.asset.share-selfcheck";
+      export_params.source_revision_ref = "graph.asset.share-selfcheck.rev-001";
+      export_params.source_workspace_ref = workspace.workspace_id;
+      export_params.template_promotion_state = aw::engine::contracts::TemplatePromotionState::kPublished;
 
       const auto export_default = aw::integrations::ExportTemplateSafe(export_params);
       if (!export_default.ok)
@@ -386,10 +390,17 @@ namespace aw::runner::shared
       std::string manifest_err;
       record_check("manifest_defaults_off", ShareValidateManifest(export_default.manifest, expected_defaults, &manifest_err), manifest_err);
       ShareTemplateProjectionExpectations expected_projection_defaults;
+      expected_projection_defaults.template_promotion_state = "published";
       manifest_err.clear();
       record_check("manifest_default_projection_fields",
                    ShareValidateTemplateProjectionManifest(export_default.manifest, expected_projection_defaults, &manifest_err),
                    manifest_err);
+      record_check("manifest_default_source_asset_ref",
+                   export_default.manifest.value("source_asset_ref", "") == "graph.asset.share-selfcheck",
+                   export_default.manifest.value("source_asset_ref", ""));
+      record_check("manifest_default_source_revision_ref",
+                   export_default.manifest.value("source_revision_ref", "") == "graph.asset.share-selfcheck.rev-001",
+                   export_default.manifest.value("source_revision_ref", ""));
 
       nlohmann::json layout_default;
       write_err.clear();
@@ -439,6 +450,7 @@ namespace aw::runner::shared
       manifest_err.clear();
       record_check("manifest_full_includes", ShareValidateManifest(export_full.manifest, expected_full, &manifest_err), manifest_err);
       ShareTemplateProjectionExpectations expected_projection_full;
+      expected_projection_full.template_promotion_state = "published";
       manifest_err.clear();
       record_check("manifest_full_projection_fields",
                    ShareValidateTemplateProjectionManifest(export_full.manifest, expected_projection_full, &manifest_err),
@@ -491,6 +503,18 @@ namespace aw::runner::shared
       {
         fail(import_result.error.empty() ? "template import failed" : import_result.error);
       }
+      record_check("import_result_source_asset_ref",
+                   import_result.source_asset_ref.has_value() &&
+                       *import_result.source_asset_ref == "graph.asset.share-selfcheck",
+                   import_result.source_asset_ref.value_or(""));
+      record_check("import_result_source_revision_ref",
+                   import_result.source_revision_ref.has_value() &&
+                       *import_result.source_revision_ref == "graph.asset.share-selfcheck.rev-001",
+                   import_result.source_revision_ref.value_or(""));
+      record_check("import_result_template_promotion_state",
+                   import_result.template_promotion_state.has_value() &&
+                       *import_result.template_promotion_state == "published",
+                   import_result.template_promotion_state.value_or(""));
       imported_workspace_id = import_result.workspace_id;
       auto has_imported_type = [&](const std::vector<std::string> &types, const std::string &target) -> bool
       {
