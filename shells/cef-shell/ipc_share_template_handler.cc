@@ -37,16 +37,6 @@ namespace aw
       return out;
     }
 
-    std::optional<std::string> ReadTextFile(const std::filesystem::path &path)
-    {
-      const auto bytes = util::ReadFileBytes(path);
-      if (!bytes)
-      {
-        return std::nullopt;
-      }
-      return std::string(reinterpret_cast<const char *>(bytes->data()), bytes->size());
-    }
-
     bool EndsWith(const std::string &value, const std::string &suffix)
     {
       if (value.size() < suffix.size())
@@ -216,156 +206,6 @@ namespace aw
 
       IMPLEMENT_REFCOUNTING(CommandEnvelopeCallback);
     };
-
-    std::string TemplateIdFromZip(const std::filesystem::path &zip_path)
-    {
-      std::string stem = zip_path.stem().string();
-      const std::string suffix = ".integritellent-template";
-      if (EndsWith(stem, suffix))
-      {
-        stem = stem.substr(0, stem.size() - suffix.size());
-      }
-      return stem.empty() ? zip_path.filename().string() : stem;
-    }
-
-    nlohmann::json BuildTemplateEntry(const std::filesystem::path &zip_path,
-                                      const std::string &source)
-    {
-      const auto folder = zip_path.parent_path();
-      std::string name = TemplateIdFromZip(zip_path);
-      std::string description;
-      int tab_count = 0;
-      int pane_count = 0;
-      bool include_urls = false;
-      bool include_scroll = false;
-      bool include_screenshot = false;
-      bool include_mhtml = false;
-      std::string template_kind;
-      std::string template_promotion_state;
-      std::optional<std::string> source_asset_ref;
-      std::optional<std::string> source_revision_ref;
-      std::optional<std::string> source_workspace_ref;
-      std::vector<std::string> narrative_refs;
-
-      const auto manifest_path = folder / "manifest.json";
-      if (auto manifest_text = ReadTextFile(manifest_path))
-      {
-        try
-        {
-          auto manifest = util::ParseJsonStrict(*manifest_text);
-          aw::engine::contracts::TemplateReleaseManifest release_manifest;
-          std::string release_error;
-          if (aw::engine::contracts::ParseTemplateReleaseManifest(manifest, &release_manifest, &release_error))
-          {
-            return integrations::BuildTemplateRegistryEntryJson(
-                TemplateIdFromZip(zip_path),
-                release_manifest,
-                zip_path,
-                source);
-          }
-          else if (manifest.is_object())
-          {
-            name = manifest.value("name", name);
-            description = manifest.value("description", "");
-            tab_count = manifest.value("tab_count", 0);
-            pane_count = manifest.value("pane_count", 0);
-            if (manifest.contains("included") && manifest.at("included").is_object())
-            {
-              const auto &included = manifest.at("included");
-              include_urls = included.value("urls", false);
-              include_scroll = included.value("scroll", false);
-              include_screenshot = included.value("screenshot", false);
-              include_mhtml = included.value("mhtml", false);
-            }
-          }
-        }
-        catch (...)
-        {
-        }
-      }
-
-      nlohmann::json entry;
-      entry["id"] = TemplateIdFromZip(zip_path);
-      entry["name"] = name;
-      if (!description.empty())
-      {
-        entry["description"] = description;
-      }
-      entry["tab_count"] = tab_count;
-      entry["pane_count"] = pane_count;
-      if (!template_kind.empty())
-      {
-        entry["template_kind"] = template_kind;
-      }
-      if (!template_promotion_state.empty())
-      {
-        entry["template_promotion_state"] = template_promotion_state;
-      }
-      if (source_asset_ref)
-      {
-        entry["source_asset_ref"] = *source_asset_ref;
-      }
-      if (source_revision_ref)
-      {
-        entry["source_revision_ref"] = *source_revision_ref;
-      }
-      if (source_workspace_ref)
-      {
-        entry["source_workspace_ref"] = *source_workspace_ref;
-      }
-      if (!narrative_refs.empty())
-      {
-        entry["narrative_refs"] = narrative_refs;
-      }
-      entry["included"] = nlohmann::json{
-          {"urls", include_urls},
-          {"scroll", include_scroll},
-          {"screenshot", include_screenshot},
-          {"mhtml", include_mhtml},
-      };
-      entry["zip_path"] = PathToUtf8(zip_path);
-      entry["folder_path"] = PathToUtf8(folder);
-      const auto readme_path = folder / "README_share.md";
-      std::error_code ec;
-      if (std::filesystem::exists(readme_path, ec) && !ec)
-      {
-        entry["readme_path"] = PathToUtf8(readme_path);
-      }
-      const auto share_card_path = folder / "share_card.txt";
-      if (std::filesystem::exists(share_card_path, ec) && !ec)
-      {
-        entry["share_card_path"] = PathToUtf8(share_card_path);
-      }
-      entry["source"] = source;
-      return entry;
-    }
-
-    std::vector<nlohmann::json> CollectTemplates(const std::filesystem::path &root,
-                                                 const std::string &source)
-    {
-      std::vector<nlohmann::json> out;
-      std::error_code ec;
-      if (root.empty() || !std::filesystem::exists(root, ec) || ec)
-      {
-        return out;
-      }
-      for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
-           it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
-      {
-        if (ec || !it->is_regular_file())
-        {
-          continue;
-        }
-        const auto path = it->path();
-        const auto filename = path.filename().string();
-        if (!EndsWith(filename, ".integritellent-template.zip"))
-        {
-          continue;
-        }
-        out.push_back(BuildTemplateEntry(path, source));
-      }
-      return out;
-    }
 
   } // namespace
 
@@ -570,11 +410,11 @@ namespace aw
         }
         const auto user_root = std::filesystem::path(util::GetAppDataRoot()) / "templates";
 
-        std::vector<nlohmann::json> built_in = CollectTemplates(built_in_root, "built_in");
+        std::vector<nlohmann::json> built_in = integrations::CollectTemplateRegistryEntries(built_in_root, "built_in");
         std::vector<nlohmann::json> user;
         std::error_code ec;
         if (!std::filesystem::equivalent(built_in_root, user_root, ec)) {
-          user = CollectTemplates(user_root, "user");
+          user = integrations::CollectTemplateRegistryEntries(user_root, "user");
         }
 
           nlohmann::json resp;

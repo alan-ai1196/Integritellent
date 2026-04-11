@@ -48,6 +48,8 @@ nlohmann::json BuildTemplateRegistryEntryJson(
     const engine::contracts::TemplateReleaseManifest &manifest,
     const std::filesystem::path &zip_path,
     const std::string &source);
+std::vector<nlohmann::json> CollectTemplateRegistryEntries(const std::filesystem::path &root,
+                                                           const std::string &source);
 
 struct TemplateImportParams {
   std::filesystem::path zip_path;

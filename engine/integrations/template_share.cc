@@ -123,6 +123,26 @@ namespace aw::integrations
       return out;
     }
 
+    bool EndsWith(const std::string &value, const std::string &suffix)
+    {
+      if (value.size() < suffix.size())
+      {
+        return false;
+      }
+      return std::equal(suffix.rbegin(), suffix.rend(), value.rbegin());
+    }
+
+    std::string TemplateIdFromZip(const std::filesystem::path &zip_path)
+    {
+      std::string stem = zip_path.stem().string();
+      const std::string suffix = ".integritellent-template";
+      if (EndsWith(stem, suffix))
+      {
+        stem = stem.substr(0, stem.size() - suffix.size());
+      }
+      return stem.empty() ? zip_path.filename().string() : stem;
+    }
+
     std::optional<json> ParseJsonMaybe(const std::optional<std::string> &value)
     {
       if (!value || value->empty())
@@ -1254,6 +1274,49 @@ namespace aw::integrations
     }
     entry["source"] = source;
     return entry;
+  }
+
+  std::vector<nlohmann::json> CollectTemplateRegistryEntries(const std::filesystem::path &root,
+                                                             const std::string &source)
+  {
+    std::vector<nlohmann::json> out;
+    std::error_code ec;
+    if (root.empty() || !std::filesystem::exists(root, ec) || ec)
+    {
+      return out;
+    }
+
+    for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
+         it != std::filesystem::recursive_directory_iterator();
+         it.increment(ec))
+    {
+      if (ec || !it->is_regular_file())
+      {
+        continue;
+      }
+
+      const auto path = it->path();
+      const auto filename = path.filename().string();
+      if (!EndsWith(filename, ".integritellent-template.zip"))
+      {
+        continue;
+      }
+
+      const auto manifest_path = path.parent_path() / "manifest.json";
+      engine::contracts::TemplateReleaseManifest manifest;
+      std::string error;
+      if (!ReadTemplateReleaseManifestFile(manifest_path, &manifest, &error))
+      {
+        continue;
+      }
+      out.push_back(BuildTemplateRegistryEntryJson(
+          TemplateIdFromZip(path),
+          manifest,
+          path,
+          source));
+    }
+
+    return out;
   }
 
   TemplateImportResult ImportTemplateSafe(const TemplateImportParams &params)
