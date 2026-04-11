@@ -106,8 +106,8 @@ function Get-CollectMatchesResult {
 
     if (-not $existingTargets) {
         return @{
-            Matches = $false
-            Output  = @()
+            HasMatches = $false
+            Output     = @()
         }
     }
 
@@ -131,8 +131,8 @@ function Get-CollectMatchesResult {
         }
 
         return @{
-            Matches = ($exitCode -eq 0)
-            Output  = @($output | ForEach-Object { $_.ToString() })
+            HasMatches = ($exitCode -eq 0)
+            Output     = @($output | ForEach-Object { $_.ToString() })
         }
     }
 
@@ -143,27 +143,27 @@ function Get-CollectMatchesResult {
     $targetFiles = Get-SearchTargetPaths -Paths $Paths
     if (-not $targetFiles) {
         return @{
-            Matches = $false
-            Output  = @()
+            HasMatches = $false
+            Output     = @()
         }
     }
 
-    $matches = Select-String -Path $targetFiles -Pattern $regex -AllMatches -ErrorAction SilentlyContinue
-    if (-not $matches) {
+    $patternHits = Select-String -Path $targetFiles -Pattern $regex -ErrorAction SilentlyContinue
+    if (-not $patternHits) {
         return @{
-            Matches = $false
-            Output  = @()
+            HasMatches = $false
+            Output     = @()
         }
     }
 
-    $outputLines = foreach ($match in $matches) {
+    $outputLines = foreach ($match in $patternHits) {
         $relativePath = Get-RepoRelativePath -RepoRoot $repoRoot -Path $match.Path
         '{0}:{1}:{2}' -f $relativePath, $match.LineNumber, $match.Line.TrimEnd()
     }
 
     return @{
-        Matches = $true
-        Output  = $outputLines
+        HasMatches = $true
+        Output     = $outputLines
     }
 }
 
@@ -180,7 +180,7 @@ function Assert-NoMatches {
     )
 
     $result = Get-CollectMatchesResult -Paths $Paths -Patterns $Patterns
-    if ($result.Matches) {
+    if ($result.HasMatches) {
         Write-Host $FailureBanner
         foreach ($line in $result.Output) {
             Write-Host $line
@@ -241,7 +241,7 @@ switch ($selectedModes[0]) {
     'inventory_engine_cef_leak' {
         $inventory = Get-CollectMatchesResult -Paths @('engine') -Patterns $engineCefPatterns
         $payload = "engine_cef_leak_inventory`n"
-        if ($inventory.Matches -and $inventory.Output.Count -gt 0) {
+        if ($inventory.HasMatches -and $inventory.Output.Count -gt 0) {
             $payload += ($inventory.Output -join [Environment]::NewLine)
         }
         else {

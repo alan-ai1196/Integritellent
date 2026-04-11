@@ -4,6 +4,7 @@ param(
     [string]$Dist = 'standard',
     [string]$Platform = '',
     [string]$BaseUrl = '',
+    [string]$ExpectedSha256 = '',
     [string]$ExpectedSha1 = '',
     [switch]$Force
 )
@@ -25,6 +26,9 @@ if ($Platform) {
 }
 if ($BaseUrl) {
     $arguments += @('--base-url', $BaseUrl)
+}
+if ($ExpectedSha256) {
+    $arguments += @('--expected-sha256', $ExpectedSha256)
 }
 if ($ExpectedSha1) {
     $arguments += @('--expected-sha1', $ExpectedSha1)

@@ -16,6 +16,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--dist", choices=["standard", "minimal", "client"], default="", help="Distribution kind override")
     parser.add_argument("--platform", default="", help="CEF platform override")
     parser.add_argument("--base-url", default="", help="CEF base URL override")
+    parser.add_argument("--expected-sha256", default="", help="SHA256 override")
     parser.add_argument("--expected-sha1", default="", help="SHA1 override")
     parser.add_argument("--force", action="store_true", help="Force re-download even when third_party/cef exists")
     return parser.parse_args()
@@ -48,12 +49,46 @@ def lookup_artifact(manifest: dict, version: str, dist: str, platform: str) -> d
     return None
 
 
-def sha1_file(path: Path) -> str:
-    digest = hashlib.sha1()
+def hash_file(path: Path, algorithm: str) -> str:
+    digest = hashlib.new(algorithm)
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def resolve_expected_hashes(args: argparse.Namespace, artifact: dict | None) -> tuple[str, str]:
+    expected_sha256 = args.expected_sha256.strip().lower()
+    expected_sha1 = args.expected_sha1.strip().lower()
+
+    if artifact:
+        if not expected_sha256 and artifact.get("sha256"):
+            expected_sha256 = str(artifact["sha256"]).strip().lower()
+        if not expected_sha1 and artifact.get("sha1"):
+            expected_sha1 = str(artifact["sha1"]).strip().lower()
+
+    if not expected_sha256 and not expected_sha1:
+        raise RuntimeError(
+            "No checksum configured for CEF artifact. Provide --expected-sha256/--expected-sha1 "
+            "or set scripts/cef_manifest.json artifacts[].sha256/sha1"
+        )
+
+    return expected_sha256, expected_sha1
+
+
+def safe_extract_tar(archive: tarfile.TarFile, destination: Path) -> None:
+    destination = destination.resolve()
+    for member in archive.getmembers():
+        if member.issym() or member.islnk():
+            raise RuntimeError(f"Refusing to extract link entry from archive: {member.name}")
+
+        target_path = (destination / member.name).resolve()
+        try:
+            target_path.relative_to(destination)
+        except ValueError as exc:
+            raise RuntimeError(f"Archive entry escapes extraction root: {member.name}") from exc
+
+    archive.extractall(destination)
 
 
 def main() -> int:
@@ -65,10 +100,7 @@ def main() -> int:
 
     version, dist, platform, base_url = resolve_defaults(manifest, args)
     artifact = lookup_artifact(manifest, version, dist, platform)
-
-    expected_sha1 = args.expected_sha1.strip().lower()
-    if not expected_sha1 and artifact and artifact.get("sha1"):
-        expected_sha1 = str(artifact["sha1"]).strip().lower()
+    expected_sha256, expected_sha1 = resolve_expected_hashes(args, artifact)
 
     cef_dir = repo_root / "third_party" / "cef"
     if not args.force and (cef_dir / "include" / "cef_version.h").exists():
@@ -91,13 +123,17 @@ def main() -> int:
     print(f"Downloading: {archive_url}")
     urllib.request.urlretrieve(archive_url, archive_path)
 
+    if expected_sha256:
+        actual_sha256 = hash_file(archive_path, "sha256").lower()
+        if actual_sha256 != expected_sha256:
+            raise RuntimeError(f"SHA256 mismatch for {archive_name}. expected={expected_sha256} actual={actual_sha256}")
+        print(f"SHA256 OK: {actual_sha256}")
+
     if expected_sha1:
-        actual = sha1_file(archive_path).lower()
-        if actual != expected_sha1:
-            raise RuntimeError(f"SHA1 mismatch for {archive_name}. expected={expected_sha1} actual={actual}")
-        print(f"SHA1 OK: {actual}")
-    else:
-        print("WARNING: expected SHA1 is not configured; skipping hash verification.")
+        actual_sha1 = hash_file(archive_path, "sha1").lower()
+        if actual_sha1 != expected_sha1:
+            raise RuntimeError(f"SHA1 mismatch for {archive_name}. expected={expected_sha1} actual={actual_sha1}")
+        print(f"SHA1 OK: {actual_sha1}")
 
     extract_root = repo_root / "third_party" / "_cef_extract"
     if extract_root.exists():
@@ -106,7 +142,7 @@ def main() -> int:
 
     print(f"Extracting to: {extract_root}")
     with tarfile.open(archive_path, "r:*") as archive:
-        archive.extractall(extract_root)
+        safe_extract_tar(archive, extract_root)
 
     extracted_dirs = [path for path in extract_root.iterdir() if path.is_dir()]
     if not extracted_dirs:

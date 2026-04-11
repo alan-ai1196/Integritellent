@@ -10,7 +10,6 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   VCPKG_ROOT: ${{ github.workspace }}\vcpkg
@@ -41,6 +40,9 @@ defaults:
 
 jobs:
   windows-e2e:
+    permissions:
+      contents: read
+      packages: write
     if: ${{ vars.AW_ENABLE_CEF_E2E == 'true' }}
     runs-on: windows-latest
     timeout-minutes: 45
@@ -81,6 +83,8 @@ jobs:
         with:
           path: third_party/cef
           key: cef-${{ runner.os }}-${{ hashFiles('scripts/fetch_cef.py', 'scripts/fetch_cef.ps1', 'scripts/cef_manifest.json') }}
+          restore-keys: |
+            cef-${{ runner.os }}-
 
       - name: Fetch CEF
         run: ./scripts/fetch_cef.ps1

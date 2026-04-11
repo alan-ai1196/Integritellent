@@ -10,7 +10,6 @@ concurrency:
 
 permissions:
   contents: read
-  packages: write
 
 env:
   VCPKG_ROOT: ${{ github.workspace }}/vcpkg
@@ -25,6 +24,9 @@ defaults:
 
 jobs:
   matrix-core-headless:
+    permissions:
+      contents: read
+      packages: write
     runs-on: ${{ matrix.os }}
     timeout-minutes: 70
     strategy:

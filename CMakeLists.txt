@@ -14,6 +14,12 @@ option(AW_ENABLE_SANITIZERS "Enable sanitizers (clang only)" OFF)
 option(AW_BUILD_CEF_SHELL "Build the CEF reference shell targets" OFF)
 option(AW_BUILD_HEADLESS_SHELL "Build the headless shell and core runner targets" ON)
 
+if (AW_ENABLE_SANITIZERS)
+  if (WIN32 OR NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "AW_ENABLE_SANITIZERS=ON requires Clang/AppleClang on non-Windows hosts.")
+  endif()
+endif()
+
 include(CTest)
 
 # =========================
@@ -157,7 +163,15 @@ target_compile_definitions(integri_project_options
 )
 target_compile_options(integri_project_options
   INTERFACE
+    $<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>
+    $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-Wall -Wextra -Wpedantic>
+    $<$<AND:$<BOOL:${AW_ENABLE_SANITIZERS}>,$<COMPILE_LANG_AND_ID:C,Clang,AppleClang>>:-fsanitize=address,undefined -fno-omit-frame-pointer>
+    $<$<AND:$<BOOL:${AW_ENABLE_SANITIZERS}>,$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>>:-fsanitize=address,undefined -fno-omit-frame-pointer>
     $<$<CXX_COMPILER_ID:MSVC>:/utf-8 /W4 /permissive- /external:W0 /external:anglebrackets>
+)
+target_link_options(integri_project_options
+  INTERFACE
+    $<$<AND:$<BOOL:${AW_ENABLE_SANITIZERS}>,$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:AppleClang>>>:-fsanitize=address,undefined>
 )
 
 function(aw_apply_common_target_defaults target visibility)
