@@ -10,6 +10,7 @@
 #include "cef-shell/ipc_handler_support.h"
 #include "cef-shell/win/main_window.h"
 #include "audit/action_log.h"
+#include "contracts/asset_manifest.h"
 #include "contracts/envelope.h"
 #include "integrations/template_share.h"
 #include "spdlog/spdlog.h"
@@ -359,6 +360,37 @@ namespace aw
       }
       opts.name = params.value("name", "");
       opts.description = params.value("description", "");
+      if (params.contains("source_asset_ref") && params.at("source_asset_ref").is_string())
+      {
+        opts.source_asset_ref = params.at("source_asset_ref").get<std::string>();
+      }
+      if (params.contains("source_revision_ref") && params.at("source_revision_ref").is_string())
+      {
+        opts.source_revision_ref = params.at("source_revision_ref").get<std::string>();
+      }
+      if (params.contains("source_workspace_ref") && params.at("source_workspace_ref").is_string())
+      {
+        opts.source_workspace_ref = params.at("source_workspace_ref").get<std::string>();
+      }
+      if (params.contains("template_promotion_state") && params.at("template_promotion_state").is_string())
+      {
+        aw::engine::contracts::TemplatePromotionState promotion_state;
+        if (!aw::engine::contracts::TryParseTemplatePromotionState(
+                params.at("template_promotion_state").get<std::string>(),
+                &promotion_state))
+        {
+          callback->Success(BuildShareCommandEnvelopeJson(
+                                "share.exportTemplateSafe",
+                                nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "share.exportTemplateSafe: invalid template_promotion_state"}},
+                                nlohmann::json{{"workspace_id", workspace_id}},
+                                nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
+                                correlation_id,
+                                trace_id)
+                                .c_str());
+          return true;
+        }
+        opts.template_promotion_state = promotion_state;
+      }
       opts.include_urls = params.value("include_urls", false);
       opts.include_scroll = params.value("include_scroll", false);
       opts.include_screenshot = params.value("include_screenshot", false);
@@ -385,6 +417,10 @@ namespace aw
                 {"readme_path", result.readme_path.string()},
                 {"share_card_path", result.share_card_path.string()},
                 {"share_card_text", result.share_card_text},
+                {"source_asset_ref", result.manifest.value("source_asset_ref", nlohmann::json(nullptr))},
+                {"source_revision_ref", result.manifest.value("source_revision_ref", nlohmann::json(nullptr))},
+                {"source_workspace_ref", result.manifest.value("source_workspace_ref", nlohmann::json(nullptr))},
+                {"template_promotion_state", result.manifest.value("template_promotion_state", nlohmann::json(nullptr))},
             },
             nlohmann::json{{"workspace_id", workspace_id}},
             nlohmann::json{{"entity_type", "workspace"}, {"entity_id", workspace_id}},
@@ -465,6 +501,10 @@ namespace aw
                                     {"workspace_id", result.workspace_id},
                                     {"workspace_root", result.workspace_root.string()},
                                     {"imported_content_types", result.imported_content_types},
+                                    {"source_asset_ref", result.source_asset_ref ? nlohmann::json(*result.source_asset_ref) : nlohmann::json(nullptr)},
+                                    {"source_revision_ref", result.source_revision_ref ? nlohmann::json(*result.source_revision_ref) : nlohmann::json(nullptr)},
+                                    {"source_workspace_ref", result.source_workspace_ref ? nlohmann::json(*result.source_workspace_ref) : nlohmann::json(nullptr)},
+                                    {"template_promotion_state", result.template_promotion_state ? nlohmann::json(*result.template_promotion_state) : nlohmann::json(nullptr)},
                                     {"env_conflict_policy_applied", "copy"},
                                 },
                                 nlohmann::json{{"zip_path", zip_path}},
