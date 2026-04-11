@@ -76,6 +76,7 @@ Additional portability wins already landed on the same line:
 - `tools/runner-common/share_selfcheck.*` now owns the shell-free `share-selfcheck` body and `IntegritellentRunnerCore` can execute it on the default core lane
 - `tools/runner-common/snapshot_selfcheck_support.*` now owns the shared payload/log/validation helpers used by `snapshot-selfcheck` instead of leaving them buried in `shells/cef-shell/runner_main.cc`
 - `tools/runner-common/snapshot_selfcheck.*` now owns the shell-free `snapshot-selfcheck` body and `IntegritellentRunnerCore` can execute it on the default core lane
+- `shells/cef-shell/runner_tracked_browser_support.*` now owns the tracked-browser lifecycle, offline preview client, DevTools wait helper, and atomic temp-file writes instead of leaving that browser/devtools support inline in `shells/cef-shell/runner_main.cc`
 - `shells/cef-shell/runner_main.cc` now also forwards `world-state`, `world-events`, `share`, `snapshot`, and `storage-gc` selfchecks into shared runner-common implementations instead of owning those bodies
 - `engine/shell_api/task_runner.h` now defines the shell-neutral post/delay scheduling seam used by shell-owned orchestration instead of embedding `CefPostTask` into transition-layer runtime code
 - `engine/runtime/log_event_sink.h` now defines the shell-neutral log-event observer seam consumed by `log_indexer` and implemented by shell-owned snapshot capture
