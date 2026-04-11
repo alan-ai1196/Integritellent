@@ -24,7 +24,6 @@ env:
   INTEGRITELLENT_GRAPH_LINK_ROOT: ''
   INTEGRITELLENT_LIVEPANE_ROOT: ''
   INTEGRITELLENT_QUICK_RESUME_ROOT: ''
-  INTEGRITELLENT_AGENT_AUDIT_ROOT: ''
   INTEGRITELLENT_WORLD_EVENTS_ROOT: ''
   INTEGRITELLENT_SINGLE_INSTANCE_ROOT: ''
   PACKAGE_ZIP: ''
@@ -336,23 +335,6 @@ jobs:
             throw "quick-resume selfcheck failed"
           }
 
-      - name: Run agent audit selfcheck
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          if (-not $env:INTEGRITELLENT_RUN_ROOT) {
-            throw "INTEGRITELLENT_RUN_ROOT not set"
-          }
-          $agentRoot = Join-Path $env:INTEGRITELLENT_RUN_ROOT "agent_audit_selfcheck"
-          New-Item -ItemType Directory -Force -Path $agentRoot | Out-Null
-          $stdoutPath = Join-Path $agentRoot "agent_audit_selfcheck_stdout.txt"
-          & out/build-cef/bin/Release/IntegritellentRunner.exe --agent-audit-selfcheck --out-dir="$agentRoot" 2>&1 |
-            Tee-Object -FilePath $stdoutPath
-          "INTEGRITELLENT_AGENT_AUDIT_ROOT=$agentRoot" | Out-File -FilePath $env:GITHUB_ENV -Append
-          if ($LASTEXITCODE -ne 0) {
-            throw "agent audit selfcheck failed"
-          }
-
       - name: Run single-instance selfcheck
         shell: pwsh
         run: |
@@ -545,15 +527,6 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ env.INTEGRITELLENT_QUICK_RESUME_ROOT }}
-
-      - name: Upload agent audit selfcheck artifacts (on failure)
-        if: failure() && env.INTEGRITELLENT_AGENT_AUDIT_ROOT != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: integritellent-agent-audit-selfcheck
-          if-no-files-found: warn
-          path: |
-            ${{ env.INTEGRITELLENT_AGENT_AUDIT_ROOT }}
 
       - name: Upload world events selfcheck artifacts (on failure)
         if: failure() && env.INTEGRITELLENT_WORLD_EVENTS_ROOT != ''

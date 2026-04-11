@@ -20,6 +20,7 @@
 #include "runner-common/snapshot_selfcheck.h"
 #include "runner-common/storage_gc_selfcheck.h"
 #include "runner-common/env_isolation_selfcheck.h"
+#include "runner-common/agent_audit_selfcheck.h"
 #include "runner-common/collab_selfcheck.h"
 #include "runner-common/registry_policy_selfchecks.h"
 #include "contracts/capability_descriptor.h"
@@ -42,6 +43,7 @@ namespace aw::runner::core
     bool plugin_selfcheck = false;
     bool capability_registry_selfcheck = false;
     bool policy_decision_selfcheck = false;
+    bool agent_audit_selfcheck = false;
     bool collab_selfcheck = false;
     bool storage_gc_selfcheck = false;
     bool env_isolation_selfcheck = false;
@@ -81,6 +83,10 @@ namespace aw::runner::core
       else if (arg == "--policy-decision-selfcheck")
       {
         out.policy_decision_selfcheck = true;
+      }
+      else if (arg == "--agent-audit-selfcheck")
+      {
+        out.agent_audit_selfcheck = true;
       }
       else if (arg == "--collab-selfcheck")
       {
@@ -130,6 +136,7 @@ namespace aw::runner::core
                          static_cast<int>(out.plugin_selfcheck) +
                          static_cast<int>(out.capability_registry_selfcheck) +
                          static_cast<int>(out.policy_decision_selfcheck) +
+                         static_cast<int>(out.agent_audit_selfcheck) +
                          static_cast<int>(out.collab_selfcheck) +
                          static_cast<int>(out.storage_gc_selfcheck) +
                          static_cast<int>(out.env_isolation_selfcheck) +
@@ -148,7 +155,7 @@ namespace aw::runner::core
 
   void PrintUsage()
   {
-    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --collab-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck | --share-selfcheck | --snapshot-selfcheck | --contract-semantics-selfcheck] [--out-dir=PATH]\n");
+    printf("Usage: IntegritellentRunner [--headless-shell-selfcheck | --plugin-selfcheck | --capability-registry-selfcheck | --policy-decision-selfcheck | --agent-audit-selfcheck | --collab-selfcheck | --storage-gc-selfcheck | --env-isolation-selfcheck | --world-state-selfcheck | --world-events-selfcheck | --share-selfcheck | --snapshot-selfcheck | --contract-semantics-selfcheck] [--out-dir=PATH]\n");
   }
 
   void WriteReport(const std::optional<std::filesystem::path> &out_dir,
@@ -360,6 +367,13 @@ namespace aw::runner::core
                                   std::string *error)
   {
     return aw::runner::shared::RunPolicyDecisionSelfcheck(out_dir, report, error);
+  }
+
+  bool RunAgentAuditSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                              std::string *report,
+                              std::string *error)
+  {
+    return aw::runner::shared::RunAgentAuditSelfcheck(out_dir, report, error);
   }
 
   bool RunCollabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
@@ -860,6 +874,12 @@ int main(int argc, char *argv[])
     ok = aw::runner::core::RunPolicyDecisionSelfcheck(args.out_dir, &report, &error);
     ok_label = "POLICY DECISION SELFCHECK OK";
     fail_label = "POLICY DECISION SELFCHECK FAIL";
+  }
+  else if (args.agent_audit_selfcheck)
+  {
+    ok = aw::runner::core::RunAgentAuditSelfcheck(args.out_dir, &report, &error);
+    ok_label = "AGENT AUDIT SELFCHECK OK";
+    fail_label = "AGENT AUDIT SELFCHECK FAIL";
   }
   else if (args.collab_selfcheck)
   {

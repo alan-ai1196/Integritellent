@@ -72,6 +72,7 @@ Core/headless preset lane:
 - `--plugin-selfcheck`
 - `--capability-registry-selfcheck`
 - `--policy-decision-selfcheck`
+- `--agent-audit-selfcheck`
 - `--collab-selfcheck`
 - `--storage-gc-selfcheck`
 - `--env-isolation-selfcheck`
@@ -95,10 +96,6 @@ CEF shell lane:
 - `--graph-link-spawn-selfcheck`
 - `--livepane-selfcheck`
 - `--quick-resume-selfcheck`
-- `--plugin-selfcheck`
-- `--capability-registry-selfcheck`
-- `--policy-decision-selfcheck`
-- `--agent-audit-selfcheck`
 - `--single-instance-selfcheck`
 
 ## Artifact Policy

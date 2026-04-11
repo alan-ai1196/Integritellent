@@ -253,6 +253,8 @@ set(INTEGRI_RUNNER_SUPPORT_SOURCES
 )
 set(INTEGRI_RUNNER_SHARED_SOURCES
   ${INTEGRI_RUNNER_SUPPORT_SOURCES}
+  "${AW_ROOT_DIR}/tools/runner-common/agent_audit_selfcheck.cc"
+  "${AW_ROOT_DIR}/tools/runner-common/agent_audit_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/collab_selfcheck.cc"
   "${AW_ROOT_DIR}/tools/runner-common/collab_selfcheck.h"
   "${AW_ROOT_DIR}/tools/runner-common/env_isolation_selfcheck.cc"
@@ -351,6 +353,10 @@ set(INTEGRI_APP_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/engine/app/world_state_service.h"
   "${AW_ROOT_DIR}/engine/app/agent_state_query.cc"
   "${AW_ROOT_DIR}/engine/app/agent_state_query.h"
+  "${AW_ROOT_DIR}/engine/app/agent_replay_command.cc"
+  "${AW_ROOT_DIR}/engine/app/agent_replay_command.h"
+  "${AW_ROOT_DIR}/engine/app/agent_audit_config_command.cc"
+  "${AW_ROOT_DIR}/engine/app/agent_audit_config_command.h"
   "${AW_ROOT_DIR}/engine/app/event_stream_query.cc"
   "${AW_ROOT_DIR}/engine/app/event_stream_query.h"
   "${AW_ROOT_DIR}/engine/app/storage_gc_command.cc"
@@ -422,6 +428,7 @@ if (AW_BUILD_HEADLESS_SHELL)
     aw_add_runner_selfcheck_test(plugin IntegritellentRunnerCore --plugin-selfcheck)
     aw_add_runner_selfcheck_test(capability_registry IntegritellentRunnerCore --capability-registry-selfcheck)
     aw_add_runner_selfcheck_test(policy_decision IntegritellentRunnerCore --policy-decision-selfcheck)
+    aw_add_runner_selfcheck_test(agent_audit IntegritellentRunnerCore --agent-audit-selfcheck)
     aw_add_runner_selfcheck_test(collab IntegritellentRunnerCore --collab-selfcheck)
     aw_add_runner_selfcheck_test(storage_gc IntegritellentRunnerCore --storage-gc-selfcheck)
     aw_add_runner_selfcheck_test(env_isolation IntegritellentRunnerCore --env-isolation-selfcheck)
@@ -494,10 +501,6 @@ set(INTEGRI_CEF_SHARED_SOURCES
   engine/app/agent_action_command.h
   shells/cef-shell/agent_action_invoke_capability.cc
   shells/cef-shell/agent_action_invoke_capability.h
-  engine/app/agent_replay_command.cc
-  engine/app/agent_replay_command.h
-  engine/app/agent_audit_config_command.cc
-  engine/app/agent_audit_config_command.h
   shells/cef-shell/async_builtin_capability_queries.cc
   shells/cef-shell/async_builtin_capability_queries.h
   shells/cef-shell/async_builtin_capability_invokes.cc

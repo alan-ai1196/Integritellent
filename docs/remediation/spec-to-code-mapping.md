@@ -58,8 +58,9 @@ Recent portability wins on the same lane:
 - `tools/runner-common/storage_gc_selfcheck.*` now owns the shared `storage-gc-selfcheck` body and both runner entrypoints forward into it
 - `tools/runner-common/env_isolation_selfcheck.*` now owns the shared `env-isolation-selfcheck` body and both runner entrypoints forward into it
 - `tools/runner-common/registry_policy_selfchecks.*` now owns the shared `plugin`, `capability-registry`, and `policy-decision` selfcheck bodies and both runner entrypoints forward into them
+- `tools/runner-common/agent_audit_selfcheck.*` now owns the shared `agent-audit-selfcheck` body and both runner entrypoints forward into it
 - `tools/runner-common/collab_selfcheck.*` now owns the shared `collab-selfcheck` body and both runner entrypoints forward into it
-- `shells/cef-shell/runner_main.cc` now only forwards `plugin`, `capability-registry`, `policy-decision`, `collab`, `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, and `env-isolation` selfchecks into shared runner-common implementations instead of owning those bodies
+- `shells/cef-shell/runner_main.cc` now only forwards `plugin`, `capability-registry`, `policy-decision`, `agent-audit`, `collab`, `world-state`, `world-events`, `share`, `snapshot`, `storage-gc`, and `env-isolation` selfchecks into shared runner-common implementations instead of owning those bodies
 - `engine/shell_api/task_runner.h` now owns the shell-neutral post/delay scheduling contract used by shell orchestration
 - `engine/runtime/log_event_sink.h` now owns the shell-neutral log-event observer contract consumed by `log_indexer`
 - `engine/integrations/log_indexer.*`, `engine/integrations/log_indexer_service.*`, `engine/integrations/template_share.*`, and `engine/integrations/support_bundle.*` now own the shell-free integration logic that used to live under `src/integrations/*`
