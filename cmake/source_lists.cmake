@@ -24,6 +24,8 @@ set(INTEGRI_CONTRACT_SOURCES
   "${AW_ROOT_DIR}/engine/contracts/plugin_manifest.h"
   "${AW_ROOT_DIR}/engine/contracts/settings_descriptor.cc"
   "${AW_ROOT_DIR}/engine/contracts/settings_descriptor.h"
+  "${AW_ROOT_DIR}/engine/contracts/template_release_manifest.cc"
+  "${AW_ROOT_DIR}/engine/contracts/template_release_manifest.h"
 )
 
 set(INTEGRI_POLICY_SOURCES

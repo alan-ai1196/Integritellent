@@ -13,6 +13,7 @@
 
 #include "integrations/workspace_snapshot.h"
 #include "contracts/asset_manifest.h"
+#include "contracts/template_release_manifest.h"
 #include "nlohmann/json.hpp"
 #include "store/store_api.h"
 #include "store/store_db.h"
@@ -309,25 +310,6 @@ namespace aw::integrations
 
     bool ValidateManifest(const json &manifest, std::string *error)
     {
-      auto validate_optional_string = [&](const char *key) -> bool
-      {
-        if (!manifest.contains(key))
-        {
-          return true;
-        }
-        if (manifest.at(key).is_null())
-        {
-          return true;
-        }
-        if (!manifest.at(key).is_string())
-        {
-          if (error)
-            *error = std::string("manifest ") + key + " must be string or null";
-          return false;
-        }
-        return true;
-      };
-
       if (!manifest.is_object())
       {
         if (error)
@@ -365,71 +347,9 @@ namespace aw::integrations
             *error = "manifest template_version mismatch";
           return false;
         }
-      }
-      if (manifest.contains("included") && !manifest.at("included").is_object())
-      {
-        if (error)
-          *error = "manifest included must be an object";
-        return false;
-      }
-      if (manifest.contains("template_kind"))
-      {
-        if (!manifest.at("template_kind").is_string())
-        {
-          if (error)
-            *error = "manifest template_kind must be string";
-          return false;
-        }
-        if (manifest.at("template_kind").get<std::string>() != "template_release_projection")
-        {
-          if (error)
-            *error = "manifest template_kind is invalid";
-          return false;
-        }
-      }
-      if (manifest.contains("template_promotion_state"))
-      {
-        if (!manifest.at("template_promotion_state").is_string())
-        {
-          if (error)
-            *error = "manifest template_promotion_state must be string";
-          return false;
-        }
-        aw::engine::contracts::TemplatePromotionState promotion_state;
-        if (!aw::engine::contracts::TryParseTemplatePromotionState(
-                manifest.at("template_promotion_state").get<std::string>(),
-                &promotion_state))
-        {
-          if (error)
-            *error = "manifest template_promotion_state is invalid";
-          return false;
-        }
-      }
-      if (manifest.contains("narrative_refs"))
-      {
-        if (!manifest.at("narrative_refs").is_array())
-        {
-          if (error)
-            *error = "manifest narrative_refs must be an array";
-          return false;
-        }
-        for (const auto &entry : manifest.at("narrative_refs"))
-        {
-          if (!entry.is_string() || entry.get<std::string>().empty())
-          {
-            if (error)
-              *error = "manifest narrative_refs entries must be non-empty strings";
-            return false;
-          }
-        }
-      }
-      if (!validate_optional_string("source_asset_ref") ||
-          !validate_optional_string("source_revision_ref") ||
-          !validate_optional_string("source_workspace_ref") ||
-          !validate_optional_string("readme_ref") ||
-          !validate_optional_string("share_card_ref"))
-      {
-        return false;
+
+        aw::engine::contracts::TemplateReleaseManifest release_manifest;
+        return aw::engine::contracts::ParseTemplateReleaseManifest(manifest, &release_manifest, error);
       }
       return true;
     }
