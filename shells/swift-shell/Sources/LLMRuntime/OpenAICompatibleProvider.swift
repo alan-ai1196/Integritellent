@@ -98,16 +98,13 @@ public final class OpenAICompatibleProvider: LLMProvider {
     private func makeFetchRequest(body: Data) -> FetchRequest {
         var headers = configuration.defaultHeaders
         headers["Content-Type"] = "application/json"
-        if let apiKey = configuration.apiKey, !apiKey.isEmpty {
-            headers["Authorization"] = "Bearer \(apiKey)"
-        }
-
-        return FetchRequest(
+        let baseRequest = FetchRequest(
             url: configuration.baseURL.appending(path: "chat/completions"),
             method: .post,
             headers: headers,
             body: body
         )
+        return FetchRequestBuilder.authorized(request: baseRequest, bearerToken: configuration.apiKey)
     }
 
     private func makeStreamingEvents(for request: LLMRequest) async throws -> AsyncThrowingStream<LLMStreamEvent, Error> {

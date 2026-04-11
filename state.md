@@ -1,5 +1,5 @@
 Current Phase: AUTO-DECOUPLE-X5 / Swift Shell Bootstrap on top of the world-kernel-first, shell-decoupled, no-shell-default build line
-Current Step: SWIFT-SHELL-4 is complete. The shell now reaches the preview world through `ShellKernelBridgeClient -> FlatKernelBridgeTransport` with explicit codec and boundary metadata. The active implementation step is SWIFT-SHELL-5: tighten the fetch runtime seam.
+Current Step: SWIFT-SHELL-5 is complete. Fetch runtime now has explicit request-builder, streaming-accumulator, and contract-projection scaffolds on top of URLSession transport. The active implementation step is SWIFT-SHELL-6: tighten the LLM runtime seam.
 
 Last Commit: `c9c4013` `[AUTO-DECOUPLE.X87] document swift-shell placeholder and track state snapshot`
 
@@ -123,13 +123,18 @@ Completed:
   - preview bridge is now consumed through `ShellKernelBridgeClient` over `FlatKernelBridgeTransport`
   - current preview transport remains clearly marked as non-production and C ABI-oriented in future evolution notes
   - SwiftPM build still passes after the bridge seam refinement
+- SWIFT-SHELL-5:
+  - `FetchRequestBuilder` added for explicit request construction
+  - `FetchStreamingAccumulator` added to materialize stream output without pushing that concern into views
+  - `FetchContractProjection` added so fetch runtime can project response/chunk results into shared-envelope-shaped events
+  - URLSession fetch lane remains runtime-owned rather than UI-owned
+  - SwiftPM build still passes after the fetch refinement
 
 In Progress:
-- SWIFT-SHELL-5:
-  - tighten fetch request construction and streaming helpers
-  - make the shell-to-contract handoff clearer for fetch results
+- SWIFT-SHELL-6:
+  - tighten tool-bridge and provider catalog seams
+  - keep LLM runtime at provider/runtime level instead of UI feature level
 - queued follow-up steps:
-  - SWIFT-SHELL-6 `LLMRuntime`
   - SWIFT-SHELL-7 build lane and roadmap/doc sync
 
 Next:
