@@ -144,6 +144,7 @@ The panel also filters templates by structured fields rather than narrative file
 It now also provides menu/panel command paths for refreshing the template registry, exporting the current workspace, and importing the selected template with structured import presets.
 The command palette and shell command menu now route real sample node and edge create/update/delete mutations through the bridge instead of stopping at shell-local placeholders.
 The current host-backed smoke path also validates streamed edge update/delete events in addition to node-created events, so the poll-based audit/event seam is exercised across the current sample graph mutations.
+The audit panel now consumes that nested event shape directly, showing action names and correlation/workspace context instead of only wrapper event labels.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

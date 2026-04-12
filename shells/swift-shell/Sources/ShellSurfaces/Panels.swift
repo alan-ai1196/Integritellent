@@ -104,11 +104,17 @@ public struct AuditPanelSurface: View {
                     .foregroundStyle(.secondary)
             } else {
                 List(events.prefix(6), id: \.messageID) { event in
+                    let presentation = KernelEventPresentation(event: event)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(event.messageName)
-                        Text(event.kind.rawValue)
+                        Text(presentation.title)
+                        Text(presentation.subtitle)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        if let detail = presentation.detail {
+                            Text(detail)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                 }
                 .listStyle(.inset)

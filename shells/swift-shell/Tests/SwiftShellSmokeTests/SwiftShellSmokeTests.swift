@@ -131,6 +131,70 @@ func processTransportConfigurationDerivesWorkspaceDatabasePathFromAppDataDirecto
 }
 
 @Test
+func kernelEventPresentationUsesNestedWorldActionEnvelope() {
+    let event = KernelEnvelope(
+        kind: .event,
+        messageName: "event.stream.item",
+        source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+        actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+        payload: [
+            "kind": .string("world.action"),
+            "ts": .string("2026-04-13T00:00:00Z"),
+            "payload": .object(
+                [
+                    "name": .string("edge.updated"),
+                    "correlation_id": .string("corr-123"),
+                    "context": .object(["workspace_id": .string("workspace.demo")]),
+                    "target": .object(
+                        [
+                            "entity_type": .string("edge"),
+                            "entity_id": .string("edge.demo"),
+                        ]
+                    ),
+                ]
+            ),
+        ]
+    )
+
+    let presentation = KernelEventPresentation(event: event)
+
+    #expect(presentation.title == "edge.updated")
+    #expect(presentation.channel == "world.action")
+    #expect(presentation.correlationID == "corr-123")
+    #expect(presentation.subtitle.contains("world.action"))
+    #expect(presentation.subtitle.contains("edge edge.demo"))
+    #expect(presentation.subtitle.contains("corr corr-123"))
+    #expect(presentation.detail == "workspace workspace.demo")
+}
+
+@Test
+func kernelEventPresentationFallsBackToEnvelopeFields() {
+    let event = KernelEnvelope(
+        kind: .event,
+        messageName: "bridge.host.error",
+        source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+        actor: KernelEnvelopeActor(actorType: "system", actorID: "bridge-host"),
+        context: [
+            "workspace_id": .string("workspace.fallback"),
+        ],
+        payload: [
+            "message": .string("example"),
+            "ts": .string("2026-04-13T00:00:00Z"),
+        ],
+        correlationID: "corr-fallback"
+    )
+
+    let presentation = KernelEventPresentation(event: event)
+
+    #expect(presentation.title == "bridge.host.error")
+    #expect(presentation.channel == nil)
+    #expect(presentation.correlationID == "corr-fallback")
+    #expect(presentation.subtitle.contains("event"))
+    #expect(presentation.subtitle.contains("corr corr-fallback"))
+    #expect(presentation.detail == "workspace workspace.fallback")
+}
+
+@Test
 func hostBackedBridgeUsesIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
     guard let hostURL = KernelBridgeHostLocator().locate() else {
         return

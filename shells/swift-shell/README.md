@@ -108,6 +108,7 @@ Owns:
 - inspector scaffold
 - run panel scaffold
 - audit panel scaffold
+- audit panel now projects nested host-backed world-action names, channels, correlations, and workspace hints instead of only raw wrapper event names
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state
