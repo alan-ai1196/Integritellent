@@ -10,6 +10,7 @@ public enum ShellCommandRoute {
     case exportCurrentWorkspaceTemplate
     case importSelectedTemplate
     case createSampleNode
+    case createSampleEdge
     case focusCanvas
     case openSettings
     case inspectCapability(String)
@@ -93,6 +94,8 @@ public final class SwiftShellWorkspaceController {
             return .importSelectedTemplate
         case "node.create.sample":
             return .createSampleNode
+        case "edge.create.sample":
+            return .createSampleEdge
         case "canvas.focus":
             return .focusCanvas
         case "settings.open":
@@ -112,6 +115,10 @@ public final class SwiftShellWorkspaceController {
 
     public func acknowledgeTemplateSelectionRequired() {
         statusLine = "Select a template entry before importing it."
+    }
+
+    public func acknowledgeEdgeCreationRequiresNodes() {
+        statusLine = "At least two nodes are required before creating a sample edge."
     }
 
     public func selectNode(_ nodeID: String?) {
@@ -137,6 +144,32 @@ public final class SwiftShellWorkspaceController {
                 "w": .number(220),
                 "h": .number(110),
                 "is_focused": .bool(false),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
+    }
+
+    public func makeSampleEdgeCreateEnvelope(selectedNodeID: String?) -> KernelEnvelope? {
+        guard workspace.nodes.count >= 2 else {
+            return nil
+        }
+
+        let fromNodeID = selectedNodeID ?? workspace.nodes.first?.id
+        guard let fromNodeID,
+              let toNodeID = workspace.nodes.first(where: { $0.id != fromNodeID })?.id else {
+            return nil
+        }
+
+        return .worldAction(
+            [
+                "type": .string("edge.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "from_node_id": .string(fromNodeID),
+                "to_node_id": .string(toNodeID),
+                "relation_type": .string("reference"),
+                "label": .string("Swift Shell Edge \(workspace.edges.count + 1)"),
+                "weakened": .bool(false),
+                "broken": .bool(false),
                 "correlation_id": .string(UUID().uuidString),
             ]
         )

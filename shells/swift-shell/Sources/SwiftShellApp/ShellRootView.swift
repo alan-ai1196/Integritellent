@@ -134,6 +134,12 @@ public struct ShellRootView: View {
             importSelectedTemplate()
         case .createSampleNode:
             controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
+        case .createSampleEdge:
+            guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
+                controller.acknowledgeEdgeCreationRequiresNodes()
+                return
+            }
+            controller.dispatch(envelope, selection: selection)
         case .focusCanvas:
             controller.acknowledgeFocusCanvas()
         case .openSettings:

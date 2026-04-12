@@ -96,7 +96,7 @@ Current bootstrap transport modes are:
 
 - preview in-memory transport for bring-up and still-unimplemented mutation paths
 - subprocess bridge-host transport for real shared query surfaces such as world-state and capability registry
-- subprocess bridge-host transport for supported `world.action.apply` node mutations, with preview fallback only where shared transport is still missing
+- subprocess bridge-host transport for supported `world.action.apply` node and edge mutations, with preview fallback only where shared transport is still missing
 - subprocess bridge-host transport for audit-backed polling of streamed world-action events emitted by those supported mutations
 - subprocess bridge-host transport for current template registry listing, current-workspace template export, and selected-template import
 - subprocess bridge-host transport can also be pointed at explicit workspace-db, templates, and appdata roots for deterministic local development and smoke validation without changing default runtime locations
@@ -142,6 +142,7 @@ as separate layers rather than treating Markdown as canonical runtime truth.
 The current bootstrap now does this for template registry entries in the Swift shell template panel.
 The panel also filters templates by structured fields rather than narrative file scraping.
 It now also provides menu/panel command paths for refreshing the template registry, exporting the current workspace, and importing the selected template with structured import presets.
+The command palette now also routes real sample node and edge mutations through the bridge instead of stopping at shell-local placeholders.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

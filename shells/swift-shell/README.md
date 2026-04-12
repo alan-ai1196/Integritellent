@@ -102,6 +102,7 @@ Selection and hover remain shell-local interaction state.
 Owns:
 
 - command palette scaffold
+- command palette now includes real sample node and edge world-action commands over the bridge
 - inspector scaffold
 - run panel scaffold
 - audit panel scaffold
@@ -146,7 +147,7 @@ Owns:
 - capability lookup scaffold
 - flat DTO/envelope projection scaffold
 - subprocess bridge-host transport scaffold for real shared queries
-- supported real world-action dispatch scaffold for node mutations
+- supported real world-action dispatch scaffold for sample node and edge mutations
 - audit-backed event subscription flow for host-backed world actions on the subprocess transport
 
 This is the hard boundary between Apple-native shell code and shared product semantics.
