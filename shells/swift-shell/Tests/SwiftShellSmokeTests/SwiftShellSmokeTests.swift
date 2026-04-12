@@ -63,3 +63,14 @@ func previewBridgeExportsTemplateProjection() async throws {
     #expect(result.templatePromotionState == "candidate")
     #expect(!result.narrativeRefs.isEmpty)
 }
+
+@Test
+func previewBridgeImportsTemplateProjection() async throws {
+    let bridge = ShellKernelBridgeClient(transport: PreviewKernelTransport())
+    let result = try await bridge.importTemplate(
+        TemplateImportRequest(zipPath: "preview://templates/getting-started.integritellent-template.zip")
+    )
+
+    #expect(result.workspaceID == "workspace.preview.imported")
+    #expect(!result.narrativeRefs.isEmpty)
+}

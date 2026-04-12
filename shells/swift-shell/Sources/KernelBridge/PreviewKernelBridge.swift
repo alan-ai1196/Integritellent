@@ -66,6 +66,21 @@ public actor PreviewKernelTransport: FlatKernelBridgeTransport {
         )
     }
 
+    public func importTemplate(_ request: TemplateImportRequest) async throws -> TemplateImportOperationResult {
+        TemplateImportOperationResult(
+            workspaceID: "workspace.preview.imported",
+            workspaceRoot: "preview://workspaces/imported",
+            importedContentTypes: request.selectedContentTypes,
+            sourceWorkspaceRef: "template.getting-started",
+            sourceAssetRef: nil,
+            sourceRevisionRef: nil,
+            templatePromotionState: "published",
+            narrativeRefs: ["README_share.md", "share_card.txt"],
+            readmeRef: "README_share.md",
+            shareCardRef: "share_card.txt"
+        )
+    }
+
     public func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult {
         let event = KernelEnvelope(
             kind: .event,

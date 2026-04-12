@@ -171,3 +171,59 @@ public struct TemplateExportOperationResult: Sendable, Hashable, Codable {
         self.narrativeRefs = narrativeRefs
     }
 }
+
+public struct TemplateImportRequest: Sendable, Hashable, Codable {
+    public var zipPath: String
+    public var selectedContentTypes: [String]
+
+    public init(
+        zipPath: String,
+        selectedContentTypes: [String] = [
+            "workspace_layout",
+            "env_metadata",
+            "offline_assets",
+            "snapshots_workspace",
+            "snapshots_pane",
+        ]
+    ) {
+        self.zipPath = zipPath
+        self.selectedContentTypes = selectedContentTypes
+    }
+}
+
+public struct TemplateImportOperationResult: Sendable, Hashable, Codable {
+    public var workspaceID: String
+    public var workspaceRoot: String
+    public var importedContentTypes: [String]
+    public var sourceWorkspaceRef: String?
+    public var sourceAssetRef: String?
+    public var sourceRevisionRef: String?
+    public var templatePromotionState: String?
+    public var narrativeRefs: [String]
+    public var readmeRef: String?
+    public var shareCardRef: String?
+
+    public init(
+        workspaceID: String,
+        workspaceRoot: String,
+        importedContentTypes: [String],
+        sourceWorkspaceRef: String?,
+        sourceAssetRef: String?,
+        sourceRevisionRef: String?,
+        templatePromotionState: String?,
+        narrativeRefs: [String],
+        readmeRef: String?,
+        shareCardRef: String?
+    ) {
+        self.workspaceID = workspaceID
+        self.workspaceRoot = workspaceRoot
+        self.importedContentTypes = importedContentTypes
+        self.sourceWorkspaceRef = sourceWorkspaceRef
+        self.sourceAssetRef = sourceAssetRef
+        self.sourceRevisionRef = sourceRevisionRef
+        self.templatePromotionState = templatePromotionState
+        self.narrativeRefs = narrativeRefs
+        self.readmeRef = readmeRef
+        self.shareCardRef = shareCardRef
+    }
+}

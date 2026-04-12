@@ -15,6 +15,7 @@
 #include "integrations/template_share.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
+#include "util/fs.h"
 #include "util/json_canon.h"
 #include "util/runtime_paths.h"
 
@@ -366,6 +367,55 @@ namespace
         {"narrative_refs", result.narrative_refs},
     };
   }
+
+  nlohmann::json ImportTemplate(const nlohmann::json &request)
+  {
+    if (!request.contains("params") || !request.at("params").is_object())
+    {
+      return ErrorJson(400, "import-template-safe requires params object");
+    }
+
+    const auto &params = request.at("params");
+    const auto zip_path = params.value("zip_path", "");
+    if (zip_path.empty())
+    {
+      return ErrorJson(400, "import-template-safe requires zip_path");
+    }
+
+    aw::integrations::TemplateImportParams import_params;
+    import_params.zip_path = std::filesystem::path(zip_path);
+    import_params.appdata_dir = aw::util::GetAppDataDir();
+    if (params.contains("selected_content_types") && params.at("selected_content_types").is_array())
+    {
+      for (const auto &entry : params.at("selected_content_types"))
+      {
+        if (entry.is_string())
+        {
+          import_params.selected_content_types.push_back(entry.get<std::string>());
+        }
+      }
+    }
+
+    const auto result = aw::integrations::ImportTemplateSafe(import_params);
+    if (!result.ok)
+    {
+      return ErrorJson(500, result.error.empty() ? "template import failed" : result.error);
+    }
+
+    return nlohmann::json{
+        {"ok", true},
+        {"workspace_id", result.workspace_id},
+        {"workspace_root", result.workspace_root.string()},
+        {"imported_content_types", result.imported_content_types},
+        {"source_workspace_ref", result.source_workspace_ref ? nlohmann::json(*result.source_workspace_ref) : nlohmann::json(nullptr)},
+        {"source_asset_ref", result.source_asset_ref ? nlohmann::json(*result.source_asset_ref) : nlohmann::json(nullptr)},
+        {"source_revision_ref", result.source_revision_ref ? nlohmann::json(*result.source_revision_ref) : nlohmann::json(nullptr)},
+        {"template_promotion_state", result.template_promotion_state ? nlohmann::json(*result.template_promotion_state) : nlohmann::json(nullptr)},
+        {"narrative_refs", result.narrative_refs},
+        {"readme_ref", result.readme_ref ? nlohmann::json(*result.readme_ref) : nlohmann::json(nullptr)},
+        {"share_card_ref", result.share_card_ref ? nlohmann::json(*result.share_card_ref) : nlohmann::json(nullptr)},
+    };
+  }
 } // namespace
 
 int main()
@@ -461,6 +511,18 @@ int main()
                            {"ok", true},
                            {"operation", operation},
                            {"payload", ExportTemplate(request)},
+                       })
+                << std::endl;
+      return 0;
+    }
+
+    if (operation == "import-template-safe")
+    {
+      std::cout << aw::util::DumpCanonical(
+                       nlohmann::json{
+                           {"ok", true},
+                           {"operation", operation},
+                           {"payload", ImportTemplate(request)},
                        })
                 << std::endl;
       return 0;

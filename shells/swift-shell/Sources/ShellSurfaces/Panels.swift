@@ -9,7 +9,9 @@ public struct ShellPanelsDeck: View {
     private var providerNames: [String]
     private var templates: TemplateRegistryCatalog
     private var lastTemplateExport: TemplateExportOperationResult?
+    private var lastTemplateImport: TemplateImportOperationResult?
     private var onExportCurrentWorkspace: () -> Void
+    private var onImportTemplate: (TemplateRegistryEntry) -> Void
 
     public init(
         state: ShellSurfaceState,
@@ -17,14 +19,18 @@ public struct ShellPanelsDeck: View {
         providerNames: [String],
         templates: TemplateRegistryCatalog,
         lastTemplateExport: TemplateExportOperationResult?,
-        onExportCurrentWorkspace: @escaping () -> Void
+        lastTemplateImport: TemplateImportOperationResult?,
+        onExportCurrentWorkspace: @escaping () -> Void,
+        onImportTemplate: @escaping (TemplateRegistryEntry) -> Void
     ) {
         self.state = state
         self.events = events
         self.providerNames = providerNames
         self.templates = templates
         self.lastTemplateExport = lastTemplateExport
+        self.lastTemplateImport = lastTemplateImport
         self.onExportCurrentWorkspace = onExportCurrentWorkspace
+        self.onImportTemplate = onImportTemplate
     }
 
     public var body: some View {
@@ -47,7 +53,9 @@ public struct ShellPanelsDeck: View {
                     state: state,
                     catalog: templates,
                     lastExport: lastTemplateExport,
-                    onExportCurrentWorkspace: onExportCurrentWorkspace
+                    lastImport: lastTemplateImport,
+                    onExportCurrentWorkspace: onExportCurrentWorkspace,
+                    onImportTemplate: onImportTemplate
                 )
             }
         }
@@ -109,18 +117,24 @@ public struct TemplatePanelSurface: View {
     @Bindable private var state: ShellSurfaceState
     public var catalog: TemplateRegistryCatalog
     public var lastExport: TemplateExportOperationResult?
+    public var lastImport: TemplateImportOperationResult?
     public var onExportCurrentWorkspace: () -> Void
+    public var onImportTemplate: (TemplateRegistryEntry) -> Void
 
     public init(
         state: ShellSurfaceState,
         catalog: TemplateRegistryCatalog,
         lastExport: TemplateExportOperationResult?,
-        onExportCurrentWorkspace: @escaping () -> Void
+        lastImport: TemplateImportOperationResult?,
+        onExportCurrentWorkspace: @escaping () -> Void,
+        onImportTemplate: @escaping (TemplateRegistryEntry) -> Void
     ) {
         self.state = state
         self.catalog = catalog
         self.lastExport = lastExport
+        self.lastImport = lastImport
         self.onExportCurrentWorkspace = onExportCurrentWorkspace
+        self.onImportTemplate = onImportTemplate
     }
 
     public var body: some View {
@@ -182,6 +196,14 @@ public struct TemplatePanelSurface: View {
             Text("Template Detail")
                 .font(.headline)
             if let selectedTemplate {
+                HStack {
+                    Button("Import Selected Template") {
+                        onImportTemplate(selectedTemplate)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Spacer()
+                }
+
                 GroupBox("Machine Metadata") {
                     VStack(alignment: .leading, spacing: 6) {
                         detailRow("Template kind", selectedTemplate.templateKind)
@@ -227,6 +249,19 @@ public struct TemplatePanelSurface: View {
                             detailRow("Zip path", lastExport.zipPath)
                             detailRow("Output dir", lastExport.outputDir)
                             detailRow("Narrative refs", lastExport.narrativeRefs.joined(separator: ", "))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
+                if let lastImport {
+                    GroupBox("Last Import") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            detailRow("Workspace ID", lastImport.workspaceID)
+                            detailRow("Workspace root", lastImport.workspaceRoot)
+                            detailRow("Promotion", lastImport.templatePromotionState ?? "n/a")
+                            detailRow("Imported types", lastImport.importedContentTypes.joined(separator: ", "))
+                            detailRow("Narrative refs", lastImport.narrativeRefs.joined(separator: ", "))
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }

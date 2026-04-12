@@ -328,6 +328,37 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
         )
     }
 
+    public func importTemplate(_ request: TemplateImportRequest) async throws -> TemplateImportOperationResult {
+        let response = try runHost(
+            BridgeHostRequest(
+                operation: "import-template-safe",
+                workspaceID: nil,
+                dbPath: nil,
+                params: [
+                    "zip_path": .string(request.zipPath),
+                    "selected_content_types": .array(request.selectedContentTypes.map(JSONValue.string)),
+                ]
+            )
+        )
+
+        guard let payload = response.payload?.objectValue else {
+            throw ProcessTransportError.invalidPayload("template import response was missing payload.")
+        }
+
+        return TemplateImportOperationResult(
+            workspaceID: payload["workspace_id"]?.stringValue ?? "",
+            workspaceRoot: payload["workspace_root"]?.stringValue ?? "",
+            importedContentTypes: payload["imported_content_types"]?.arrayValue?.compactMap(\.stringValue) ?? [],
+            sourceWorkspaceRef: payload["source_workspace_ref"]?.stringValue,
+            sourceAssetRef: payload["source_asset_ref"]?.stringValue,
+            sourceRevisionRef: payload["source_revision_ref"]?.stringValue,
+            templatePromotionState: payload["template_promotion_state"]?.stringValue,
+            narrativeRefs: payload["narrative_refs"]?.arrayValue?.compactMap(\.stringValue) ?? [],
+            readmeRef: payload["readme_ref"]?.stringValue,
+            shareCardRef: payload["share_card_ref"]?.stringValue
+        )
+    }
+
     private func runHost(_ request: BridgeHostRequest) throws -> BridgeHostResponse {
         try Self.runHost(request, hostURL: hostURL, encoder: JSONEncoder(), decoder: JSONDecoder())
     }

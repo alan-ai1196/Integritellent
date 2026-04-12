@@ -49,9 +49,15 @@ public struct ShellRootView: View {
                 providerNames: controller.providerNames,
                 templates: controller.templates,
                 lastTemplateExport: controller.lastTemplateExport,
+                lastTemplateImport: controller.lastTemplateImport,
                 onExportCurrentWorkspace: {
                     Task {
                         await controller.exportCurrentWorkspaceTemplate()
+                    }
+                },
+                onImportTemplate: { entry in
+                    Task {
+                        await controller.importTemplate(entry)
                     }
                 }
             )
