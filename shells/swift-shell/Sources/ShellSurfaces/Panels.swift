@@ -249,6 +249,7 @@ public struct TemplatePanelSurface: View {
                             detailRow("Zip path", lastExport.zipPath)
                             detailRow("Output dir", lastExport.outputDir)
                             detailRow("Narrative refs", lastExport.narrativeRefs.joined(separator: ", "))
+                            TemplateNarrativePreview(readmePath: lastExport.readmePath)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
