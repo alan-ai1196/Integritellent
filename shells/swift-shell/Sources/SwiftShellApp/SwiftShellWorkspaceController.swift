@@ -67,8 +67,13 @@ public final class SwiftShellWorkspaceController {
             do {
                 let result = try await environment.bridge.dispatch(command: envelope)
                 await MainActor.run {
-                    self.statusLine = result.message
-                    selection.selectedNodeID = envelope.target["node_id"]?.stringValue
+                    let presentation = result.emittedEvents.first.map(KernelEventPresentation.init(event:))
+                    self.statusLine = presentation?.statusSummary ?? result.message
+                    if presentation?.entityType == "node" {
+                        selection.selectedNodeID = presentation?.entityID
+                    } else {
+                        selection.selectedNodeID = envelope.target["node_id"]?.stringValue
+                    }
                     if !result.emittedEvents.isEmpty {
                         self.events.insert(contentsOf: result.emittedEvents.reversed(), at: 0)
                     }

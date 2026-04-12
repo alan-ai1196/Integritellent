@@ -6,6 +6,8 @@ public struct KernelEventPresentation: Sendable, Hashable {
     public var detail: String?
     public var correlationID: String?
     public var channel: String?
+    public var entityType: String?
+    public var entityID: String?
 
     public init(event: KernelEnvelope) {
         let auditPayload = event.payload["payload"]?.objectValue
@@ -15,12 +17,14 @@ public struct KernelEventPresentation: Sendable, Hashable {
         title = auditPayload?["name"]?.stringValue ?? event.messageName
         channel = event.payload["kind"]?.stringValue
         correlationID = auditPayload?["correlation_id"]?.stringValue ?? event.correlationID
+        entityType = nestedTarget?["entity_type"]?.stringValue
+        entityID = nestedTarget?["entity_id"]?.stringValue
 
         var subtitleParts: [String] = []
         subtitleParts.append(channel ?? event.kind.rawValue)
 
-        if let entityType = nestedTarget?["entity_type"]?.stringValue {
-            if let entityID = nestedTarget?["entity_id"]?.stringValue, !entityID.isEmpty {
+        if let entityType {
+            if let entityID, !entityID.isEmpty {
                 subtitleParts.append("\(entityType) \(entityID)")
             } else {
                 subtitleParts.append(entityType)
@@ -39,5 +43,23 @@ public struct KernelEventPresentation: Sendable, Hashable {
         } else {
             detail = event.payload["ts"]?.stringValue
         }
+    }
+
+    public var statusSummary: String {
+        var parts: [String] = [title]
+        if let entityType {
+            if let entityID, !entityID.isEmpty {
+                parts.append("\(entityType) \(entityID)")
+            } else {
+                parts.append(entityType)
+            }
+        }
+        if let correlationID, !correlationID.isEmpty {
+            parts.append("corr \(correlationID)")
+        }
+        if let detail, !detail.isEmpty {
+            parts.append(detail)
+        }
+        return parts.joined(separator: " • ")
     }
 }

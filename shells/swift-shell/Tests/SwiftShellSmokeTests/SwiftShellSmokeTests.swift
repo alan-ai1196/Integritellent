@@ -161,10 +161,13 @@ func kernelEventPresentationUsesNestedWorldActionEnvelope() {
     #expect(presentation.title == "edge.updated")
     #expect(presentation.channel == "world.action")
     #expect(presentation.correlationID == "corr-123")
+    #expect(presentation.entityType == "edge")
+    #expect(presentation.entityID == "edge.demo")
     #expect(presentation.subtitle.contains("world.action"))
     #expect(presentation.subtitle.contains("edge edge.demo"))
     #expect(presentation.subtitle.contains("corr corr-123"))
     #expect(presentation.detail == "workspace workspace.demo")
+    #expect(presentation.statusSummary == "edge.updated • edge edge.demo • corr corr-123 • workspace workspace.demo")
 }
 
 @Test
@@ -189,9 +192,12 @@ func kernelEventPresentationFallsBackToEnvelopeFields() {
     #expect(presentation.title == "bridge.host.error")
     #expect(presentation.channel == nil)
     #expect(presentation.correlationID == "corr-fallback")
+    #expect(presentation.entityType == nil)
+    #expect(presentation.entityID == nil)
     #expect(presentation.subtitle.contains("event"))
     #expect(presentation.subtitle.contains("corr corr-fallback"))
     #expect(presentation.detail == "workspace workspace.fallback")
+    #expect(presentation.statusSummary == "bridge.host.error • corr corr-fallback • workspace workspace.fallback")
 }
 
 @Test
