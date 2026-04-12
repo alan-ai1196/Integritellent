@@ -111,6 +111,7 @@ Owns:
 - audit panel now projects nested host-backed world-action names, channels, correlations, and workspace hints instead of only raw wrapper event names
 - command/status feedback now uses the same nested host-backed event projection, so successful graph mutations report action/target/correlation context instead of only generic bridge acceptance text
 - streamed world-action and bridge-error events now also refresh the shell status line through that same projection instead of leaving streamed feedback disconnected from the shell chrome
+- the Run panel now reuses the same acknowledged event projection to show recent bridge activity, instead of leaving runtime activity legible only in the audit panel
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state

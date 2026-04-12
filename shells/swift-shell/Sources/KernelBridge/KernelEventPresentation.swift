@@ -66,4 +66,15 @@ public struct KernelEventPresentation: Sendable, Hashable {
     public var shouldAcknowledgeInStatusLine: Bool {
         channel == "world.action" || title == "bridge.host.error"
     }
+
+    public static func recentAcknowledgedEvents(
+        from events: [KernelEnvelope],
+        limit: Int
+    ) -> [KernelEventPresentation] {
+        events
+            .map(KernelEventPresentation.init(event:))
+            .filter(\.shouldAcknowledgeInStatusLine)
+            .prefix(max(limit, 0))
+            .map { $0 }
+    }
 }

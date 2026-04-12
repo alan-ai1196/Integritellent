@@ -147,6 +147,7 @@ The current host-backed smoke path also validates streamed edge update/delete ev
 The audit panel now consumes that nested event shape directly, showing action names and correlation/workspace context instead of only wrapper event labels.
 Command/status feedback now uses that same projection for successful graph mutations, so the shell surfaces are not split between a rich audit model and a generic toolbar-status model.
 The streamed event subscription path now also updates shell status feedback for world-action and bridge-error events instead of confining that richer event shape to the audit panel only.
+The Run panel now also surfaces recent acknowledged bridge activity from that same projection layer, so runtime activity is readable in more than one shell surface without introducing another event model.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

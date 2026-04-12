@@ -48,7 +48,10 @@ public struct ShellPanelsDeck: View {
 
             switch state.activeBottomPanel {
             case .run:
-                RunPanelSurface(providerNames: providerNames)
+                RunPanelSurface(
+                    providerNames: providerNames,
+                    recentEvents: KernelEventPresentation.recentAcknowledgedEvents(from: events, limit: 3)
+                )
             case .audit:
                 AuditPanelSurface(events: events)
             case .templates:
@@ -70,9 +73,11 @@ public struct ShellPanelsDeck: View {
 
 public struct RunPanelSurface: View {
     public var providerNames: [String]
+    public var recentEvents: [KernelEventPresentation]
 
-    public init(providerNames: [String]) {
+    public init(providerNames: [String], recentEvents: [KernelEventPresentation]) {
         self.providerNames = providerNames
+        self.recentEvents = recentEvents
     }
 
     public var body: some View {
@@ -83,6 +88,21 @@ public struct RunPanelSurface: View {
                 .foregroundStyle(.secondary)
             Text("Registered LLM providers: \(providerNames.joined(separator: ", "))")
                 .font(.subheadline)
+
+            GroupBox("Recent Bridge Activity") {
+                if recentEvents.isEmpty {
+                    Text("No bridged runtime activity yet.")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(recentEvents.enumerated()), id: \.offset) { _, event in
+                            KernelEventPresentationRow(presentation: event)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
         }
     }
 }
@@ -104,20 +124,27 @@ public struct AuditPanelSurface: View {
                     .foregroundStyle(.secondary)
             } else {
                 List(events.prefix(6), id: \.messageID) { event in
-                    let presentation = KernelEventPresentation(event: event)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(presentation.title)
-                        Text(presentation.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        if let detail = presentation.detail {
-                            Text(detail)
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
+                    KernelEventPresentationRow(presentation: KernelEventPresentation(event: event))
                 }
                 .listStyle(.inset)
+            }
+        }
+    }
+}
+
+private struct KernelEventPresentationRow: View {
+    var presentation: KernelEventPresentation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(presentation.title)
+            Text(presentation.subtitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let detail = presentation.detail {
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             }
         }
     }

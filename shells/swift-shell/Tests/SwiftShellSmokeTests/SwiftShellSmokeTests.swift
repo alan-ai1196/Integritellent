@@ -220,6 +220,49 @@ func kernelEventPresentationDoesNotAcknowledgeNonWorldStreamItems() {
 }
 
 @Test
+func kernelEventPresentationRecentAcknowledgedEventsFiltersAndLimits() {
+    let events = [
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.bootstrap",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [:]
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("node.created"),
+                        "correlation_id": .string("corr-node"),
+                    ]
+                ),
+            ]
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "bridge.host.error",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "bridge-host"),
+            payload: [
+                "message": .string("example"),
+            ]
+        ),
+    ]
+
+    let presentations = KernelEventPresentation.recentAcknowledgedEvents(from: events, limit: 2)
+
+    #expect(presentations.count == 2)
+    #expect(presentations[0].title == "node.created")
+    #expect(presentations[1].title == "bridge.host.error")
+}
+
+@Test
 func hostBackedBridgeUsesIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
     guard let hostURL = KernelBridgeHostLocator().locate() else {
         return
