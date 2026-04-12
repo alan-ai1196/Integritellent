@@ -152,9 +152,19 @@ public struct TemplatePanelSurface: View {
                 }
             }
 
+            TextField("Filter templates", text: $state.templateQuery)
+                .textFieldStyle(.roundedBorder)
+
+            Picker("Template Source", selection: $state.templateSourceFilter) {
+                ForEach(TemplateRegistrySourceFilter.allCases) { filter in
+                    Text(filter.title)
+                        .tag(filter)
+                }
+            }
+            .pickerStyle(.segmented)
+
             HSplitView {
-            templateColumn(title: "Built-In", entries: catalog.builtIn)
-            templateColumn(title: "User", entries: catalog.user)
+            templateColumn(title: "Templates", entries: filteredTemplates)
             templateDetailPane
             }
         }
@@ -188,6 +198,10 @@ public struct TemplatePanelSurface: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private var filteredTemplates: [TemplateRegistryEntry] {
+        catalog.filteredEntries(query: state.templateQuery, source: state.templateSourceFilter)
     }
 
     @ViewBuilder
@@ -278,7 +292,7 @@ public struct TemplatePanelSurface: View {
     }
 
     private var selectedTemplate: TemplateRegistryEntry? {
-        (catalog.builtIn + catalog.user).first { $0.id == state.selectedTemplateID }
+        catalog.allEntries.first { $0.id == state.selectedTemplateID }
     }
 
     private func includedSummary(for entry: TemplateRegistryEntry) -> String {

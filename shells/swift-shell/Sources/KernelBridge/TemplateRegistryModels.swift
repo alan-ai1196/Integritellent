@@ -105,6 +105,55 @@ public struct TemplateRegistryCatalog: Sendable, Hashable, Codable {
         ],
         user: []
     )
+
+    public var allEntries: [TemplateRegistryEntry] {
+        builtIn + user
+    }
+
+    public func entries(for source: TemplateRegistrySourceFilter) -> [TemplateRegistryEntry] {
+        switch source {
+        case .all:
+            return allEntries
+        case .builtIn:
+            return builtIn
+        case .user:
+            return user
+        }
+    }
+
+    public func filteredEntries(query: String, source: TemplateRegistrySourceFilter) -> [TemplateRegistryEntry] {
+        let base = entries(for: source)
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else {
+            return base
+        }
+
+        return base.filter { entry in
+            entry.name.localizedCaseInsensitiveContains(trimmedQuery) ||
+            (entry.description?.localizedCaseInsensitiveContains(trimmedQuery) ?? false) ||
+            (entry.sourceWorkspaceRef?.localizedCaseInsensitiveContains(trimmedQuery) ?? false) ||
+            entry.templatePromotionState.localizedCaseInsensitiveContains(trimmedQuery)
+        }
+    }
+}
+
+public enum TemplateRegistrySourceFilter: String, CaseIterable, Identifiable, Codable {
+    case all
+    case builtIn = "built_in"
+    case user
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all:
+            return "All"
+        case .builtIn:
+            return "Built-In"
+        case .user:
+            return "User"
+        }
+    }
 }
 
 public struct TemplateExportRequest: Sendable, Hashable, Codable {

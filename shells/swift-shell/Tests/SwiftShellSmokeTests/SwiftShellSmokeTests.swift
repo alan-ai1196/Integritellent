@@ -74,3 +74,14 @@ func previewBridgeImportsTemplateProjection() async throws {
     #expect(result.workspaceID == "workspace.preview.imported")
     #expect(!result.narrativeRefs.isEmpty)
 }
+
+@Test
+func templateRegistryCatalogFiltersStructuredFields() {
+    let results = TemplateRegistryCatalog.preview.filteredEntries(
+        query: "getting",
+        source: .builtIn
+    )
+
+    #expect(results.count == 1)
+    #expect(results.first?.id == "getting-started")
+}
