@@ -12,6 +12,7 @@ This file maps the active architecture and contract documents to the current cod
 - `docs/contracts/structured-data-authority.md`
 - `docs/contracts/asset-manifest.md`
 - `docs/contracts/template-release-manifest.md`
+- `docs/contracts/template-registry-entry.md`
 - `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
 - `docs/architecture/build-graph-decoupling.md`
@@ -215,10 +216,14 @@ Current shell status:
   - field-level source of truth for asset metadata
 - `docs/contracts/template-release-manifest.md`
   - field-level source of truth for current template release projection manifests
+- `docs/contracts/template-registry-entry.md`
+  - field-level source of truth for shell/browser-facing template listing entries
 - `engine/contracts/asset_manifest.h/.cc`
   - minimal shared contract scaffold for future runtime/storage/shell integration
 - `engine/contracts/template_release_manifest.h/.cc`
   - shared parse/validate/to-json contract for current template release projection manifests
+- `engine/contracts/template_registry_entry.h/.cc`
+  - shared parse/validate/to-json contract for template listing entries consumed by shells
 - `engine/integrations/template_share.cc`
   - current export/import path now consumes the shared template release manifest contract rather than duplicating its shape indefinitely
 - `shells/web-shell/`
