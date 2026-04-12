@@ -88,8 +88,11 @@ The current export contract now allows callers to pass:
 - `source_workspace_ref`
 - `template_promotion_state`
 - `target_user_template_library`
+- isolated `appdata_dir` overrides on bridge-host callers that need deterministic local export/import/template-library smoke paths
 
 without requiring a full asset runtime implementation first.
+
+When `target_user_template_library` is enabled, the current runtime export path publishes into the user template library under `<appdata>/templates/...`, not the built-in template root.
 
 The current template registry/listing path should also expose these structured fields directly so shells can consume machine metadata without parsing narrative side files.
 

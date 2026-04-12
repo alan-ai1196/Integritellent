@@ -192,7 +192,7 @@ public final class SwiftShellWorkspaceController {
 
     private func loadTemplates() async {
         do {
-            templates = try await environment.bridge.queryTemplateRegistry()
+            templates = try await environment.bridge.queryTemplateRegistry(nil)
         } catch {
             statusLine = "Template registry query failed: \(error.localizedDescription)"
         }

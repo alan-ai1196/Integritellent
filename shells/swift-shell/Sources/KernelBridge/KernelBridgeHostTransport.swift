@@ -41,6 +41,44 @@ public struct KernelBridgeHostLocator: Sendable {
     }
 }
 
+public struct ProcessTransportConfiguration: Sendable, Hashable {
+    public var workspaceDatabasePath: String?
+    public var templatesDirectory: String?
+    public var appDataDirectory: String?
+
+    public init(
+        workspaceDatabasePath: String? = nil,
+        templatesDirectory: String? = nil,
+        appDataDirectory: String? = nil
+    ) {
+        self.workspaceDatabasePath = workspaceDatabasePath
+        self.templatesDirectory = templatesDirectory
+        self.appDataDirectory = appDataDirectory
+    }
+
+    public static func fromEnvironment(_ environment: [String: String]) -> ProcessTransportConfiguration {
+        ProcessTransportConfiguration(
+            workspaceDatabasePath: normalizedEnvironmentPath(environment["INTEGRITELLENT_SWIFT_SHELL_WORKSPACE_DB"]),
+            templatesDirectory: normalizedEnvironmentPath(environment["INTEGRITELLENT_SWIFT_SHELL_TEMPLATES_DIR"]),
+            appDataDirectory: normalizedEnvironmentPath(environment["INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR"])
+        )
+    }
+
+    public var templateRegistryQuery: TemplateRegistryQuery? {
+        TemplateRegistryQuery(
+            templatesDirectory: templatesDirectory,
+            appDataDirectory: appDataDirectory
+        ).merged(over: nil)
+    }
+}
+
+private func normalizedEnvironmentPath(_ value: String?) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+        return nil
+    }
+    return trimmed
+}
+
 public struct BridgeHostRequest: Sendable, Codable {
     public var operation: String
     public var workspaceID: String?
@@ -82,10 +120,16 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
 
     private let hostURL: URL
     private let fallback: any FlatKernelBridgeTransport
+    private let configuration: ProcessTransportConfiguration
 
-    public init(hostURL: URL, fallback: any FlatKernelBridgeTransport) {
+    public init(
+        hostURL: URL,
+        fallback: any FlatKernelBridgeTransport,
+        configuration: ProcessTransportConfiguration = ProcessTransportConfiguration()
+    ) {
         self.hostURL = hostURL
         self.fallback = fallback
+        self.configuration = configuration
     }
 
     public func queryWorkspaceGraph(workspaceID: String?) async throws -> WorkspaceGraphSnapshot {
@@ -93,7 +137,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             BridgeHostRequest(
                 operation: "query-world-state",
                 workspaceID: workspaceID,
-                dbPath: nil,
+                dbPath: configuration.workspaceDatabasePath,
                 params: nil
             )
         )
@@ -110,7 +154,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                 BridgeHostRequest(
                     operation: "ensure-bootstrap-workspace",
                     workspaceID: nil,
-                    dbPath: nil,
+                    dbPath: configuration.workspaceDatabasePath,
                     params: nil
                 )
             )
@@ -133,7 +177,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             BridgeHostRequest(
                 operation: "apply-world-action",
                 workspaceID: action["workspace_id"]?.stringValue,
-                dbPath: nil,
+                dbPath: configuration.workspaceDatabasePath,
                 params: nil,
                 action: action
             )
@@ -272,13 +316,17 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
         }
     }
 
-    public func queryTemplateRegistry() async throws -> TemplateRegistryCatalog {
+    public func queryTemplateRegistry(_ query: TemplateRegistryQuery?) async throws -> TemplateRegistryCatalog {
+        let effectiveQuery = query?.merged(over: configuration.templateRegistryQuery) ?? configuration.templateRegistryQuery
         let response = try runHost(
             BridgeHostRequest(
                 operation: "list-template-registry",
                 workspaceID: nil,
                 dbPath: nil,
-                params: nil
+                params: [
+                    "templates_dir": effectiveQuery?.templatesDirectory.map(JSONValue.string) ?? .null,
+                    "appdata_dir": effectiveQuery?.appDataDirectory.map(JSONValue.string) ?? .null,
+                ]
             )
         )
 
@@ -297,7 +345,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             BridgeHostRequest(
                 operation: "export-template-safe",
                 workspaceID: request.workspaceID,
-                dbPath: request.databasePath,
+                dbPath: request.databasePath ?? configuration.workspaceDatabasePath,
                 params: [
                     "workspace_id": .string(request.workspaceID),
                     "name": .string(request.name),
@@ -307,6 +355,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                     "source_workspace_ref": request.sourceWorkspaceRef.map(JSONValue.string) ?? .null,
                     "template_promotion_state": .string(request.templatePromotionState),
                     "out_dir": request.outputDirectory.map(JSONValue.string) ?? .null,
+                    "appdata_dir": configuration.appDataDirectory.map(JSONValue.string) ?? .null,
                     "target_user_template_library": .bool(request.targetUserTemplateLibrary),
                 ]
             )
@@ -339,7 +388,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                 params: [
                     "zip_path": .string(request.zipPath),
                     "selected_content_types": .array(request.selectedContentTypes.map(JSONValue.string)),
-                    "appdata_dir": request.appDataDirectory.map(JSONValue.string) ?? .null,
+                    "appdata_dir": (request.appDataDirectory ?? configuration.appDataDirectory).map(JSONValue.string) ?? .null,
                 ]
             )
         )

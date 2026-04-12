@@ -21,7 +21,8 @@ public struct IntegritellentSwiftShellApp: App {
         Settings {
             SettingsPanelSurface(
                 providerNames: environment.providerDisplayNames,
-                fetchRuntimeSummary: environment.fetchRuntimeSummary
+                fetchRuntimeSummary: environment.fetchRuntimeSummary,
+                bridgeRuntimeSummaryLines: environment.bridgeRuntimeSummaryLines
             )
         }
     }

@@ -23,7 +23,7 @@ public struct KernelEventStream: AsyncSequence, Sendable {
 public protocol KernelQueryHandling: Sendable {
     func queryWorkspaceGraph(workspaceID: String?) async throws -> WorkspaceGraphSnapshot
     func lookupCapabilities(ids: [String]) async throws -> [CapabilityDescriptor]
-    func queryTemplateRegistry() async throws -> TemplateRegistryCatalog
+    func queryTemplateRegistry(_ query: TemplateRegistryQuery?) async throws -> TemplateRegistryCatalog
     func exportTemplate(_ request: TemplateExportRequest) async throws -> TemplateExportOperationResult
     func importTemplate(_ request: TemplateImportRequest) async throws -> TemplateImportOperationResult
 }
@@ -45,7 +45,7 @@ public protocol FlatKernelBridgeTransport: Sendable {
     func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult
     func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream
     func lookupCapabilities(ids: [String]) async throws -> [CapabilityDescriptor]
-    func queryTemplateRegistry() async throws -> TemplateRegistryCatalog
+    func queryTemplateRegistry(_ query: TemplateRegistryQuery?) async throws -> TemplateRegistryCatalog
     func exportTemplate(_ request: TemplateExportRequest) async throws -> TemplateExportOperationResult
     func importTemplate(_ request: TemplateImportRequest) async throws -> TemplateImportOperationResult
 }
@@ -67,8 +67,8 @@ public actor ShellKernelBridgeClient: ShellKernelBridge {
         try await transport.lookupCapabilities(ids: ids)
     }
 
-    public func queryTemplateRegistry() async throws -> TemplateRegistryCatalog {
-        try await transport.queryTemplateRegistry()
+    public func queryTemplateRegistry(_ query: TemplateRegistryQuery? = nil) async throws -> TemplateRegistryCatalog {
+        try await transport.queryTemplateRegistry(query)
     }
 
     public func exportTemplate(_ request: TemplateExportRequest) async throws -> TemplateExportOperationResult {

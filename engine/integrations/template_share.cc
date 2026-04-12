@@ -954,16 +954,18 @@ namespace aw::integrations
       manifest["contents"] = json::array();
       manifest["hashes"] = json::object();
 
+      const auto appdata_dir = params.appdata_dir.value_or(util::GetAppDataDir());
+
       std::filesystem::path out_dir = params.out_dir;
       if (out_dir.empty())
       {
         if (params.target_user_template_library)
         {
-          out_dir = util::GetTemplatesDirResolution().path / SanitizeFileName(manifest_name);
+          out_dir = appdata_dir / "templates" / SanitizeFileName(manifest_name);
         }
         else
         {
-          out_dir = util::GetAppDataDir() / "share_exports" / NowIsoUtcForPath();
+          out_dir = appdata_dir / "share_exports" / NowIsoUtcForPath();
         }
       }
       util::EnsureDir(out_dir);
@@ -1102,7 +1104,7 @@ namespace aw::integrations
           }
           const auto payload_rel = std::filesystem::path("contents") / "snapshots" /
                                    (item.snapshot_id + ".json");
-          const auto src = util::GetAppDataDir() / "workspace" / aw::util::Utf8ToPath(item.payload_ref);
+          const auto src = appdata_dir / "workspace" / aw::util::Utf8ToPath(item.payload_ref);
           const auto dst = staging_dir / payload_rel;
           std::string copy_err;
           if (!CopyFileIfPresent(src, dst, &copy_err))

@@ -60,6 +60,14 @@ cmake --preset ninja-release-swift-shell
 cmake --build --preset ninja-build-release-swift-shell
 ```
 
+Isolated local runtime roots can be overridden for shell bring-up and smoke paths with:
+
+- `INTEGRITELLENT_SWIFT_SHELL_WORKSPACE_DB`
+- `INTEGRITELLENT_SWIFT_SHELL_TEMPLATES_DIR`
+- `INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR`
+
+Those overrides are consumed by the subprocess bridge host so Swift shell can query, export, import, and refresh template registry state against a deterministic local runtime root without changing the repository default paths.
+
 ## Module map
 
 ### `SwiftShellApp`
@@ -98,6 +106,7 @@ Owns:
 - audit panel scaffold
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
+- shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state
 - shell-driven template export now reselects the exported template entry after the registry refresh when it is visible
 - settings panel scaffold
 

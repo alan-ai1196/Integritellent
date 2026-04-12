@@ -57,6 +57,16 @@ cmake --preset ninja-release-swift-shell
 cmake --build --preset ninja-build-release-swift-shell
 ```
 
+Optional isolated runtime-root overrides for local shell bring-up:
+
+```bash
+export INTEGRITELLENT_SWIFT_SHELL_WORKSPACE_DB=/tmp/integritellent-swift-shell/integritellent.db
+export INTEGRITELLENT_SWIFT_SHELL_TEMPLATES_DIR=/tmp/integritellent-swift-shell/templates
+export INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR=/tmp/integritellent-swift-shell/appdata
+```
+
+These overrides are shell-lane only. They let the subprocess bridge host use deterministic local workspace/template/appdata roots for development and smoke validation without changing default repository runtime paths.
+
 PowerShell wrappers:
 
 ```powershell
@@ -81,6 +91,7 @@ Phase 1 landing provides:
 - smoke tests for codec/request-builder/tool-definition scaffolds
 - a bridge-host executable that exposes real shared queries through a subprocess seam
 - a bridge-host executable that can bootstrap a workspace and dispatch supported `world.action.apply` node writes
+- a bridge-host/runtime override path for isolated local template registry, export, and import validation
 
 It does not yet provide:
 

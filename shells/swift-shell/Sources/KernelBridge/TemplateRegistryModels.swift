@@ -156,6 +156,27 @@ public enum TemplateRegistrySourceFilter: String, CaseIterable, Identifiable, Co
     }
 }
 
+public struct TemplateRegistryQuery: Sendable, Hashable, Codable {
+    public var templatesDirectory: String?
+    public var appDataDirectory: String?
+
+    public init(templatesDirectory: String? = nil, appDataDirectory: String? = nil) {
+        self.templatesDirectory = templatesDirectory
+        self.appDataDirectory = appDataDirectory
+    }
+
+    public func merged(over defaults: TemplateRegistryQuery?) -> TemplateRegistryQuery? {
+        let merged = TemplateRegistryQuery(
+            templatesDirectory: templatesDirectory ?? defaults?.templatesDirectory,
+            appDataDirectory: appDataDirectory ?? defaults?.appDataDirectory
+        )
+        guard merged.templatesDirectory != nil || merged.appDataDirectory != nil else {
+            return nil
+        }
+        return merged
+    }
+}
+
 public struct TemplateExportRequest: Sendable, Hashable, Codable {
     public var workspaceID: String
     public var databasePath: String?

@@ -405,10 +405,16 @@ private struct TemplateNarrativePreview: View {
 public struct SettingsPanelSurface: View {
     public var providerNames: [String]
     public var fetchRuntimeSummary: String
+    public var bridgeRuntimeSummaryLines: [String]
 
-    public init(providerNames: [String], fetchRuntimeSummary: String) {
+    public init(
+        providerNames: [String],
+        fetchRuntimeSummary: String,
+        bridgeRuntimeSummaryLines: [String]
+    ) {
         self.providerNames = providerNames
         self.fetchRuntimeSummary = fetchRuntimeSummary
+        self.bridgeRuntimeSummaryLines = bridgeRuntimeSummaryLines
     }
 
     public var body: some View {
@@ -420,6 +426,12 @@ public struct SettingsPanelSurface: View {
 
             Section("Fetch Runtime") {
                 Text(fetchRuntimeSummary)
+            }
+
+            Section("Bridge Runtime Roots") {
+                ForEach(bridgeRuntimeSummaryLines, id: \.self) { line in
+                    Text(line)
+                }
             }
 
             Section("LLM Runtime") {

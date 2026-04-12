@@ -47,7 +47,7 @@ public actor PreviewKernelTransport: FlatKernelBridgeTransport {
         return capabilities.filter { ids.contains($0.id) }
     }
 
-    public func queryTemplateRegistry() async throws -> TemplateRegistryCatalog {
+    public func queryTemplateRegistry(_ query: TemplateRegistryQuery?) async throws -> TemplateRegistryCatalog {
         .preview
     }
 

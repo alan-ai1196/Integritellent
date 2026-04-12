@@ -85,3 +85,38 @@ func templateRegistryCatalogFiltersStructuredFields() {
     #expect(results.count == 1)
     #expect(results.first?.id == "getting-started")
 }
+
+@Test
+func templateRegistryQueryMergesWithConfiguredDefaults() {
+    let defaults = TemplateRegistryQuery(
+        templatesDirectory: "/tmp/templates",
+        appDataDirectory: "/tmp/appdata"
+    )
+
+    let merged = TemplateRegistryQuery(appDataDirectory: "/tmp/isolated-appdata").merged(over: defaults)
+
+    #expect(merged?.templatesDirectory == "/tmp/templates")
+    #expect(merged?.appDataDirectory == "/tmp/isolated-appdata")
+}
+
+@Test
+func processTransportConfigurationReadsRuntimeOverridesFromEnvironment() {
+    let configuration = ProcessTransportConfiguration.fromEnvironment(
+        [
+            "INTEGRITELLENT_SWIFT_SHELL_WORKSPACE_DB": " /tmp/swift-shell.db ",
+            "INTEGRITELLENT_SWIFT_SHELL_TEMPLATES_DIR": "/tmp/templates",
+            "INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR": "/tmp/appdata",
+        ]
+    )
+
+    #expect(configuration.workspaceDatabasePath == "/tmp/swift-shell.db")
+    #expect(configuration.templatesDirectory == "/tmp/templates")
+    #expect(configuration.appDataDirectory == "/tmp/appdata")
+    #expect(
+        configuration.templateRegistryQuery ==
+        TemplateRegistryQuery(
+            templatesDirectory: "/tmp/templates",
+            appDataDirectory: "/tmp/appdata"
+        )
+    )
+}

@@ -8,24 +8,32 @@ public struct SwiftShellEnvironment {
     public let fetchClient: any FetchClient
     public let openAIProvider: OpenAICompatibleProvider
     public let localProvider: LocalLLMProvider
+    public let bridgeRuntimeConfiguration: ProcessTransportConfiguration
 
     public init(
         bridge: any ShellKernelBridge,
         fetchClient: any FetchClient,
         openAIProvider: OpenAICompatibleProvider,
-        localProvider: LocalLLMProvider
+        localProvider: LocalLLMProvider,
+        bridgeRuntimeConfiguration: ProcessTransportConfiguration = ProcessTransportConfiguration()
     ) {
         self.bridge = bridge
         self.fetchClient = fetchClient
         self.openAIProvider = openAIProvider
         self.localProvider = localProvider
+        self.bridgeRuntimeConfiguration = bridgeRuntimeConfiguration
     }
 
     public static func bootstrapPreview() -> SwiftShellEnvironment {
         let previewTransport = PreviewKernelTransport()
+        let bridgeRuntimeConfiguration = ProcessTransportConfiguration.fromEnvironment(ProcessInfo.processInfo.environment)
         let transport: any FlatKernelBridgeTransport
         if let hostURL = KernelBridgeHostLocator().locate() {
-            transport = ProcessBackedKernelTransport(hostURL: hostURL, fallback: previewTransport)
+            transport = ProcessBackedKernelTransport(
+                hostURL: hostURL,
+                fallback: previewTransport,
+                configuration: bridgeRuntimeConfiguration
+            )
         } else {
             transport = previewTransport
         }
@@ -45,7 +53,8 @@ public struct SwiftShellEnvironment {
             bridge: bridge,
             fetchClient: fetchClient,
             openAIProvider: openAIProvider,
-            localProvider: localProvider
+            localProvider: localProvider,
+            bridgeRuntimeConfiguration: bridgeRuntimeConfiguration
         )
     }
 
@@ -55,6 +64,13 @@ public struct SwiftShellEnvironment {
 
     public var fetchRuntimeSummary: String {
         "URLSession-backed request/response + streaming transport scaffold."
+    }
+
+    public var bridgeRuntimeSummaryLines: [String] {
+        [
+            "Workspace DB: \(bridgeRuntimeConfiguration.workspaceDatabasePath ?? "default runtime path")",
+            "Template registry roots: templates=\(bridgeRuntimeConfiguration.templatesDirectory ?? "default discovery"), appdata=\(bridgeRuntimeConfiguration.appDataDirectory ?? "default appdata")",
+        ]
     }
 
     public var providerCatalog: LLMProviderCatalog {

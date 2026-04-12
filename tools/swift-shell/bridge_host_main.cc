@@ -241,8 +241,12 @@ namespace
     return aw::BuildWorldStateServiceResponse(api, workspace_id, {});
   }
 
-  nlohmann::json ListTemplateRegistry()
+  nlohmann::json ListTemplateRegistry(const nlohmann::json &request)
   {
+    const auto params = request.contains("params") && request.at("params").is_object()
+                            ? request.at("params")
+                            : nlohmann::json::object();
+
     auto find_repo_templates_from_cwd = []() -> std::filesystem::path
     {
       std::error_code ec;
@@ -270,7 +274,14 @@ namespace
 
     const auto templates_resolution = aw::util::GetTemplatesDirResolution();
     auto built_in_root = templates_resolution.path;
-    const auto user_root = std::filesystem::path(aw::util::GetAppDataRoot()) / "templates";
+    if (params.contains("templates_dir") && params.at("templates_dir").is_string())
+    {
+      built_in_root = std::filesystem::path(params.at("templates_dir").get<std::string>());
+    }
+
+    const auto user_root = (params.contains("appdata_dir") && params.at("appdata_dir").is_string())
+                               ? std::filesystem::path(params.at("appdata_dir").get<std::string>()) / "templates"
+                               : std::filesystem::path(aw::util::GetAppDataRoot()) / "templates";
     std::error_code ec;
     if ((built_in_root.empty() || !std::filesystem::exists(built_in_root, ec) || ec) &&
         !aw::util::GetRepoRootDir().empty())
@@ -325,6 +336,10 @@ namespace
     if (request.contains("db_path") && request.at("db_path").is_string())
     {
       export_params.workspace_db_path = std::filesystem::path(request.at("db_path").get<std::string>());
+    }
+    if (params.contains("appdata_dir") && params.at("appdata_dir").is_string())
+    {
+      export_params.appdata_dir = std::filesystem::path(params.at("appdata_dir").get<std::string>());
     }
     export_params.target_user_template_library =
         params.value("target_user_template_library", false);
@@ -519,7 +534,7 @@ int main()
                        nlohmann::json{
                            {"ok", true},
                            {"operation", operation},
-                           {"payload", ListTemplateRegistry()},
+                           {"payload", ListTemplateRegistry(request)},
                        })
                 << std::endl;
       return 0;
