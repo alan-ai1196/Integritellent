@@ -52,6 +52,14 @@ The runtime converts imported content into the unified desktop node model.
 That means the current template zip is a transport/release projection, not the canonical asset metadata contract.
 
 The current runtime export path now places `README_share.md` and `share_card.txt` inside the zip root as part of that release projection.
+The export directory beside the zip now also writes:
+
+- `manifest.json`
+- `layout.json`
+- `README_share.md`
+- `share_card.txt`
+
+so the release projection can be inspected without unpacking the archive.
 
 Current structured fields that should exist on template release projections:
 

@@ -395,7 +395,11 @@ namespace aw::runner::shared
       export_zip = export_default.zip_path;
       export_readme = export_default.readme_path;
       export_share_card = export_default.share_card_path;
+      const auto export_manifest = export_default.output_dir / "manifest.json";
+      const auto export_layout = export_default.output_dir / "layout.json";
       record_check("export_zip_exists", std::filesystem::exists(export_zip, ec), export_zip.string());
+      record_check("export_manifest_exists", std::filesystem::exists(export_manifest, ec), export_manifest.string());
+      record_check("export_layout_exists", std::filesystem::exists(export_layout, ec), export_layout.string());
       record_check("export_readme_exists", std::filesystem::exists(export_readme, ec), export_readme.string());
       record_check("export_share_card_exists", std::filesystem::exists(export_share_card, ec), export_share_card.string());
       record_check("export_result_template_kind",

@@ -996,6 +996,10 @@ namespace aw::integrations
       {
         return result;
       }
+      if (!WriteTextFile(out_dir / "layout.json", layout_text, &result.error))
+      {
+        return result;
+      }
       if (!WriteTextFile(staging_dir / env_rel, env_text, &result.error))
       {
         return result;
@@ -1172,6 +1176,10 @@ namespace aw::integrations
         return result;
       }
       if (!WriteTextFile(staging_dir / "manifest.json", manifest_text, &result.error))
+      {
+        return result;
+      }
+      if (!WriteTextFile(out_dir / "manifest.json", manifest_text, &result.error))
       {
         return result;
       }
