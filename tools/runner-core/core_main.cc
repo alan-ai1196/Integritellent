@@ -27,6 +27,7 @@
 #include "contracts/capability_descriptor.h"
 #include "contracts/discovery_report.h"
 #include "contracts/template_release_manifest.h"
+#include "contracts/template_registry_entry.h"
 #include "integrations/plugin_runtime.h"
 #include "integrations/storage_governance.h"
 #include "store/store_seed.h"
@@ -888,6 +889,84 @@ namespace aw::runner::core
     if (!expect_template_release_parse_failure(invalid_template_tab_count,
                                                "tab_count must be non-negative integer",
                                                "template release tab_count invalid"))
+    {
+      return false;
+    }
+
+    aw::engine::contracts::TemplateRegistryEntry template_registry_entry;
+    auto template_registry_entry_base = nlohmann::json{
+        {"id", "getting-started"},
+        {"name", "Getting Started"},
+        {"description", "Built-in template registry entry selfcheck."},
+        {"tab_count", 2},
+        {"pane_count", 2},
+        {"template_kind", "template_release_projection"},
+        {"template_promotion_state", "published"},
+        {"source_workspace_ref", "template.getting-started"},
+        {"source_asset_ref", nullptr},
+        {"source_revision_ref", nullptr},
+        {"narrative_refs", nlohmann::json::array({"README_share.md", "share_card.txt"})},
+        {"included", nlohmann::json{
+                         {"urls", false},
+                         {"scroll", false},
+                         {"screenshot", false},
+                         {"mhtml", false},
+                     }},
+        {"zip_path", "templates/getting-started/getting-started.integritellent-template.zip"},
+        {"folder_path", "templates/getting-started"},
+        {"readme_path", "templates/getting-started/README_share.md"},
+        {"share_card_path", "templates/getting-started/share_card.txt"},
+        {"source", "built_in"},
+    };
+
+    auto expect_template_registry_entry_parse_failure = [&](const nlohmann::json &payload,
+                                                            std::string_view expected_fragment,
+                                                            std::string_view label) -> bool
+    {
+      parse_error.clear();
+      if (aw::engine::contracts::ParseTemplateRegistryEntry(payload, &template_registry_entry, &parse_error))
+      {
+        return fail(std::string(label) + " should fail");
+      }
+      if (parse_error.find(expected_fragment) == std::string::npos)
+      {
+        return fail(std::string(label) + " unexpected error: " + parse_error);
+      }
+      return true;
+    };
+
+    parse_error.clear();
+    if (!aw::engine::contracts::ParseTemplateRegistryEntry(
+            template_registry_entry_base,
+            &template_registry_entry,
+            &parse_error))
+    {
+      return fail("canonical template registry entry payload should parse");
+    }
+
+    auto missing_registry_entry_source = template_registry_entry_base;
+    missing_registry_entry_source.erase("source");
+    if (!expect_template_registry_entry_parse_failure(missing_registry_entry_source,
+                                                      "source missing",
+                                                      "template registry entry source missing"))
+    {
+      return false;
+    }
+
+    auto invalid_registry_entry_kind = template_registry_entry_base;
+    invalid_registry_entry_kind["template_kind"] = "template_bundle";
+    if (!expect_template_registry_entry_parse_failure(invalid_registry_entry_kind,
+                                                      "template_kind is invalid",
+                                                      "template registry entry kind invalid"))
+    {
+      return false;
+    }
+
+    auto invalid_registry_entry_narrative_refs = template_registry_entry_base;
+    invalid_registry_entry_narrative_refs["narrative_refs"] = nlohmann::json::array({"README_share.md", ""});
+    if (!expect_template_registry_entry_parse_failure(invalid_registry_entry_narrative_refs,
+                                                      "narrative_refs entries must be non-empty strings",
+                                                      "template registry entry narrative refs invalid"))
     {
       return false;
     }
