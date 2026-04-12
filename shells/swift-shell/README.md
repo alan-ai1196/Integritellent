@@ -114,6 +114,7 @@ Owns:
 - the Run panel now reuses the same acknowledged event projection to show recent bridge activity, instead of leaving runtime activity legible only in the audit panel
 - the Run panel now uses native `GroupBox`, `LabeledContent`, and `ContentUnavailableView` patterns for recent activity and runtime summary, in line with Apple’s macOS SwiftUI guidance for utility-style surfaces
 - the Inspector now follows the same native summary pattern for selected-node detail and recent node activity, instead of a flat stack of text rows
+- the Audit panel now uses a native segmented filter plus grouped summary rows over the shared event projection, instead of a raw unfiltered event list
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state

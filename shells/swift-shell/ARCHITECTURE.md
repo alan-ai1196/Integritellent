@@ -150,6 +150,7 @@ The streamed event subscription path now also updates shell status feedback for 
 The Run panel now also surfaces recent acknowledged bridge activity from that same projection layer, so runtime activity is readable in more than one shell surface without introducing another event model.
 That surface now uses native SwiftUI summary patterns (`GroupBox`, `LabeledContent`, `ContentUnavailableView`) rather than custom shell-specific chrome for utility-state presentation.
 The Inspector now uses the same Apple-native summary pattern for selected-node detail and recent node activity, with event filtering driven by the shared bridge-event projection instead of a shell-private activity model.
+The Audit panel now also uses a native segmented filter and grouped summary rows over that same projection, rather than treating the event stream as an undifferentiated raw list.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

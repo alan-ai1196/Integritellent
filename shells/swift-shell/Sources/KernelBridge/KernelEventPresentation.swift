@@ -1,5 +1,30 @@
 import Foundation
 
+public enum KernelEventScope: String, CaseIterable, Identifiable, Sendable, Hashable, Codable {
+    case all
+    case worldActions
+    case nodeActivity
+    case edgeActivity
+    case bridgeErrors
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .all:
+            return "All"
+        case .worldActions:
+            return "World"
+        case .nodeActivity:
+            return "Nodes"
+        case .edgeActivity:
+            return "Edges"
+        case .bridgeErrors:
+            return "Errors"
+        }
+    }
+}
+
 public struct KernelEventPresentation: Sendable, Hashable {
     public var title: String
     public var subtitle: String
@@ -88,6 +113,34 @@ public struct KernelEventPresentation: Sendable, Hashable {
             .filter { $0.entityType == entityType && $0.entityID == entityID }
             .prefix(max(limit, 0))
             .map { $0 }
+    }
+
+    public static func filteredEvents(
+        from events: [KernelEnvelope],
+        scope: KernelEventScope,
+        limit: Int? = nil
+    ) -> [KernelEventPresentation] {
+        let filtered = events
+            .map(KernelEventPresentation.init(event:))
+            .filter { presentation in
+                switch scope {
+                case .all:
+                    return true
+                case .worldActions:
+                    return presentation.channel == "world.action"
+                case .nodeActivity:
+                    return presentation.entityType == "node"
+                case .edgeActivity:
+                    return presentation.entityType == "edge"
+                case .bridgeErrors:
+                    return presentation.title == "bridge.host.error"
+                }
+            }
+
+        guard let limit else {
+            return filtered
+        }
+        return Array(filtered.prefix(max(limit, 0)))
     }
 }
 

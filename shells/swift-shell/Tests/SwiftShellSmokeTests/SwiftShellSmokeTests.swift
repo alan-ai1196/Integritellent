@@ -364,6 +364,68 @@ func kernelEventPresentationRecentAcknowledgedEventsCanFilterByEntity() {
 }
 
 @Test
+func kernelEventPresentationFilteredEventsRespectScope() {
+    let events = [
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("node.updated"),
+                        "target": .object(
+                            [
+                                "entity_type": .string("node"),
+                                "entity_id": .string("node.alpha"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("edge.deleted"),
+                        "target": .object(
+                            [
+                                "entity_type": .string("edge"),
+                                "entity_id": .string("edge.alpha"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "bridge.host.error",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "bridge-host"),
+            payload: [:]
+        ),
+    ]
+
+    #expect(KernelEventPresentation.filteredEvents(from: events, scope: .all).count == 3)
+    #expect(KernelEventPresentation.filteredEvents(from: events, scope: .worldActions).count == 2)
+    #expect(KernelEventPresentation.filteredEvents(from: events, scope: .nodeActivity).count == 1)
+    #expect(KernelEventPresentation.filteredEvents(from: events, scope: .nodeActivity).first?.entityID == "node.alpha")
+    #expect(KernelEventPresentation.filteredEvents(from: events, scope: .edgeActivity).count == 1)
+    #expect(KernelEventPresentation.filteredEvents(from: events, scope: .edgeActivity).first?.entityID == "edge.alpha")
+    #expect(KernelEventPresentation.filteredEvents(from: events, scope: .bridgeErrors).count == 1)
+    #expect(KernelEventPresentation.filteredEvents(from: events, scope: .bridgeErrors).first?.title == "bridge.host.error")
+}
+
+@Test
 func hostBackedBridgeUsesIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
     guard let hostURL = KernelBridgeHostLocator().locate() else {
         return

@@ -55,7 +55,7 @@ public struct ShellPanelsDeck: View {
                     activitySummary: KernelActivitySummary(events: events)
                 )
             case .audit:
-                AuditPanelSurface(events: events)
+                AuditPanelSurface(state: state, events: events)
             case .templates:
                 TemplatePanelSurface(
                     state: state,
@@ -137,9 +137,11 @@ public struct RunPanelSurface: View {
 }
 
 public struct AuditPanelSurface: View {
+    @Bindable private var state: ShellSurfaceState
     public var events: [KernelEnvelope]
 
-    public init(events: [KernelEnvelope]) {
+    public init(state: ShellSurfaceState, events: [KernelEnvelope]) {
+        self.state = state
         self.events = events
     }
 
@@ -148,16 +150,43 @@ public struct AuditPanelSurface: View {
             Text("Audit Panel")
                 .font(.headline)
 
-            if events.isEmpty {
-                Text("No bridged events yet.")
-                    .foregroundStyle(.secondary)
+            Picker("Audit Filter", selection: $state.auditScope) {
+                ForEach(KernelEventScope.allCases) { scope in
+                    Text(scope.title)
+                        .tag(scope)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            GroupBox("Event Summary") {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Visible events", value: "\(filteredEvents.count)")
+                    LabeledContent("Latest event", value: filteredEvents.first?.title ?? "No matching events")
+                    if let latestEvent = filteredEvents.first, let detail = latestEvent.detail {
+                        LabeledContent("Latest context", value: detail)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if filteredEvents.isEmpty {
+                ContentUnavailableView(
+                    "No Matching Activity",
+                    systemImage: "line.3.horizontal.decrease.circle",
+                    description: Text("Adjust the audit filter or wait for the bridge to emit more activity.")
+                )
+                .frame(maxWidth: .infinity)
             } else {
-                List(events.prefix(6), id: \.messageID) { event in
-                    KernelEventPresentationRow(presentation: KernelEventPresentation(event: event))
+                List(Array(filteredEvents.enumerated()), id: \.offset) { _, event in
+                    KernelEventPresentationRow(presentation: event)
                 }
                 .listStyle(.inset)
             }
         }
+    }
+
+    private var filteredEvents: [KernelEventPresentation] {
+        KernelEventPresentation.filteredEvents(from: events, scope: state.auditScope, limit: 6)
     }
 }
 

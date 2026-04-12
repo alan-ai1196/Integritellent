@@ -14,6 +14,7 @@ public final class ShellSurfaceState {
     public var commandQuery: String
     public var selectedCommandID: String?
     public var activeBottomPanel: ShellBottomPanel
+    public var auditScope: KernelEventScope
     public var selectedTemplateID: String?
     public var templateQuery: String
     public var templateSourceFilter: TemplateRegistrySourceFilter
@@ -23,6 +24,7 @@ public final class ShellSurfaceState {
         commandQuery: String = "",
         selectedCommandID: String? = nil,
         activeBottomPanel: ShellBottomPanel = .run,
+        auditScope: KernelEventScope = .all,
         selectedTemplateID: String? = nil,
         templateQuery: String = "",
         templateSourceFilter: TemplateRegistrySourceFilter = .all,
@@ -31,6 +33,7 @@ public final class ShellSurfaceState {
         self.commandQuery = commandQuery
         self.selectedCommandID = selectedCommandID
         self.activeBottomPanel = activeBottomPanel
+        self.auditScope = auditScope
         self.selectedTemplateID = selectedTemplateID
         self.templateQuery = templateQuery
         self.templateSourceFilter = templateSourceFilter
