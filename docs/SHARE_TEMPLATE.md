@@ -51,7 +51,7 @@ The runtime converts imported content into the unified desktop node model.
 
 That means the current template zip is a transport/release projection, not the canonical asset metadata contract.
 
-The current runtime export path now places `README_share.md` and `share_card.txt` inside the zip root as part of that release projection.
+The current runtime export path writes a `.integritellent-template.zip` and places `README_share.md` and `share_card.txt` inside the zip root as part of that release projection.
 The export directory beside the zip now also writes:
 
 - `manifest.json`
@@ -87,6 +87,7 @@ The current export contract now allows callers to pass:
 - `source_revision_ref`
 - `source_workspace_ref`
 - `template_promotion_state`
+- `target_user_template_library`
 
 without requiring a full asset runtime implementation first.
 

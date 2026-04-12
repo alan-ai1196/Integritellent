@@ -326,6 +326,8 @@ namespace
     {
       export_params.workspace_db_path = std::filesystem::path(request.at("db_path").get<std::string>());
     }
+    export_params.target_user_template_library =
+        params.value("target_user_template_library", false);
     export_params.name = params.value("name", "Swift Shell Export");
     export_params.description = params.value("description", "Exported from Swift Shell");
     if (params.contains("out_dir") && params.at("out_dir").is_string())

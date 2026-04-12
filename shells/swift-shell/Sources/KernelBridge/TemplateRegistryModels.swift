@@ -166,6 +166,7 @@ public struct TemplateExportRequest: Sendable, Hashable, Codable {
     public var sourceWorkspaceRef: String?
     public var templatePromotionState: String
     public var outputDirectory: String?
+    public var targetUserTemplateLibrary: Bool
 
     public init(
         workspaceID: String,
@@ -176,7 +177,8 @@ public struct TemplateExportRequest: Sendable, Hashable, Codable {
         sourceRevisionRef: String? = nil,
         sourceWorkspaceRef: String? = nil,
         templatePromotionState: String = "candidate",
-        outputDirectory: String? = nil
+        outputDirectory: String? = nil,
+        targetUserTemplateLibrary: Bool = false
     ) {
         self.workspaceID = workspaceID
         self.databasePath = databasePath
@@ -187,6 +189,7 @@ public struct TemplateExportRequest: Sendable, Hashable, Codable {
         self.sourceWorkspaceRef = sourceWorkspaceRef
         self.templatePromotionState = templatePromotionState
         self.outputDirectory = outputDirectory
+        self.targetUserTemplateLibrary = targetUserTemplateLibrary
     }
 }
 

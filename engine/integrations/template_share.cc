@@ -24,6 +24,7 @@
 #include "util/hash.h"
 #include "util/json.h"
 #include "util/json_canon.h"
+#include "util/runtime_paths.h"
 #include "util/time_utils.h"
 
 namespace aw::integrations
@@ -956,12 +957,19 @@ namespace aw::integrations
       std::filesystem::path out_dir = params.out_dir;
       if (out_dir.empty())
       {
-        out_dir = util::GetAppDataDir() / "share_exports" / NowIsoUtcForPath();
+        if (params.target_user_template_library)
+        {
+          out_dir = util::GetTemplatesDirResolution().path / SanitizeFileName(manifest_name);
+        }
+        else
+        {
+          out_dir = util::GetAppDataDir() / "share_exports" / NowIsoUtcForPath();
+        }
       }
       util::EnsureDir(out_dir);
 
       const std::string base = SanitizeFileName(manifest_name);
-      const auto zip_path = out_dir / (base + ".integrishare");
+      const auto zip_path = out_dir / (base + ".integritellent-template.zip");
       const auto readme_path = out_dir / "README_share.md";
       const auto share_card_path = out_dir / "share_card.txt";
 

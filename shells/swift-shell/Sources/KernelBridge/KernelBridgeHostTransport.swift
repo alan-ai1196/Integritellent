@@ -307,6 +307,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                     "source_workspace_ref": request.sourceWorkspaceRef.map(JSONValue.string) ?? .null,
                     "template_promotion_state": .string(request.templatePromotionState),
                     "out_dir": request.outputDirectory.map(JSONValue.string) ?? .null,
+                    "target_user_template_library": .bool(request.targetUserTemplateLibrary),
                 ]
             )
         )
