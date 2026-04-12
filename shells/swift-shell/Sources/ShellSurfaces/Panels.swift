@@ -48,9 +48,11 @@ public struct ShellPanelsDeck: View {
 
             switch state.activeBottomPanel {
             case .run:
+                let recentActivity = KernelEventPresentation.recentAcknowledgedEvents(from: events, limit: 3)
                 RunPanelSurface(
                     providerNames: providerNames,
-                    recentEvents: KernelEventPresentation.recentAcknowledgedEvents(from: events, limit: 3)
+                    recentEvents: recentActivity,
+                    activitySummary: KernelActivitySummary(events: events)
                 )
             case .audit:
                 AuditPanelSurface(events: events)
@@ -74,10 +76,16 @@ public struct ShellPanelsDeck: View {
 public struct RunPanelSurface: View {
     public var providerNames: [String]
     public var recentEvents: [KernelEventPresentation]
+    public var activitySummary: KernelActivitySummary
 
-    public init(providerNames: [String], recentEvents: [KernelEventPresentation]) {
+    public init(
+        providerNames: [String],
+        recentEvents: [KernelEventPresentation],
+        activitySummary: KernelActivitySummary
+    ) {
         self.providerNames = providerNames
         self.recentEvents = recentEvents
+        self.activitySummary = activitySummary
     }
 
     public var body: some View {
@@ -86,14 +94,15 @@ public struct RunPanelSurface: View {
                 .font(.headline)
             Text("This surface will project run state, fetch state, and provider execution state without becoming a second runtime authority.")
                 .foregroundStyle(.secondary)
-            Text("Registered LLM providers: \(providerNames.joined(separator: ", "))")
-                .font(.subheadline)
 
             GroupBox("Recent Bridge Activity") {
                 if recentEvents.isEmpty {
-                    Text("No bridged runtime activity yet.")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    ContentUnavailableView(
+                        "No Recent Activity",
+                        systemImage: "waveform.path.ecg",
+                        description: Text("Bridge-backed runtime actions and errors will appear here as the shell observes them.")
+                    )
+                    .frame(maxWidth: .infinity)
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(Array(recentEvents.enumerated()), id: \.offset) { _, event in
@@ -102,6 +111,26 @@ public struct RunPanelSurface: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
+
+            GroupBox("Runtime Summary") {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("Providers", value: "\(providerNames.count)")
+                    LabeledContent("Provider IDs", value: providerNames.joined(separator: ", "))
+                    LabeledContent("Acknowledged events", value: "\(activitySummary.acknowledgedEventCount)")
+                    if let latestEvent = activitySummary.latestEvent {
+                        LabeledContent("Latest action", value: latestEvent.title)
+                        if let correlationID = latestEvent.correlationID {
+                            LabeledContent("Correlation", value: correlationID)
+                        }
+                        if let detail = latestEvent.detail {
+                            LabeledContent("Context", value: detail)
+                        }
+                    } else {
+                        LabeledContent("Latest action", value: "No bridged activity yet")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

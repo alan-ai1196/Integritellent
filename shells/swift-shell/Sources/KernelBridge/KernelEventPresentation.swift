@@ -78,3 +78,17 @@ public struct KernelEventPresentation: Sendable, Hashable {
             .map { $0 }
     }
 }
+
+public struct KernelActivitySummary: Sendable, Hashable {
+    public var acknowledgedEventCount: Int
+    public var latestEvent: KernelEventPresentation?
+
+    public init(events: [KernelEnvelope]) {
+        let acknowledged = KernelEventPresentation.recentAcknowledgedEvents(
+            from: events,
+            limit: events.count
+        )
+        acknowledgedEventCount = acknowledged.count
+        latestEvent = acknowledged.first
+    }
+}

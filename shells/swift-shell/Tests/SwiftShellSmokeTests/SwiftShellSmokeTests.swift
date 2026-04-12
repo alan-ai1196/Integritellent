@@ -263,6 +263,48 @@ func kernelEventPresentationRecentAcknowledgedEventsFiltersAndLimits() {
 }
 
 @Test
+func kernelActivitySummaryTracksLatestAcknowledgedEvent() {
+    let events = [
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("edge.updated"),
+                        "correlation_id": .string("corr-edge"),
+                        "context": .object(["workspace_id": .string("workspace.summary")]),
+                        "target": .object(
+                            [
+                                "entity_type": .string("edge"),
+                                "entity_id": .string("edge.summary"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.bootstrap",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [:]
+        ),
+    ]
+
+    let summary = KernelActivitySummary(events: events)
+
+    #expect(summary.acknowledgedEventCount == 1)
+    #expect(summary.latestEvent?.title == "edge.updated")
+    #expect(summary.latestEvent?.correlationID == "corr-edge")
+    #expect(summary.latestEvent?.detail == "workspace workspace.summary")
+}
+
+@Test
 func hostBackedBridgeUsesIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
     guard let hostURL = KernelBridgeHostLocator().locate() else {
         return
