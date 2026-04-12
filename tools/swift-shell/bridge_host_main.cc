@@ -13,6 +13,7 @@
 #include "contracts/envelope.h"
 #include "integrations/plugin_runtime.h"
 #include "integrations/template_share.h"
+#include "spdlog/spdlog.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
 #include "util/fs.h"
@@ -321,8 +322,16 @@ namespace
 
     aw::integrations::TemplateExportParams export_params;
     export_params.workspace_id = workspace_id;
+    if (request.contains("db_path") && request.at("db_path").is_string())
+    {
+      export_params.workspace_db_path = std::filesystem::path(request.at("db_path").get<std::string>());
+    }
     export_params.name = params.value("name", "Swift Shell Export");
     export_params.description = params.value("description", "Exported from Swift Shell");
+    if (params.contains("out_dir") && params.at("out_dir").is_string())
+    {
+      export_params.out_dir = std::filesystem::path(params.at("out_dir").get<std::string>());
+    }
     if (params.contains("source_asset_ref") && params.at("source_asset_ref").is_string())
     {
       export_params.source_asset_ref = params.at("source_asset_ref").get<std::string>();
@@ -384,7 +393,14 @@ namespace
 
     aw::integrations::TemplateImportParams import_params;
     import_params.zip_path = std::filesystem::path(zip_path);
-    import_params.appdata_dir = aw::util::GetAppDataDir();
+    if (params.contains("appdata_dir") && params.at("appdata_dir").is_string())
+    {
+      import_params.appdata_dir = std::filesystem::path(params.at("appdata_dir").get<std::string>());
+    }
+    else
+    {
+      import_params.appdata_dir = aw::util::GetAppDataDir();
+    }
     if (params.contains("selected_content_types") && params.at("selected_content_types").is_array())
     {
       for (const auto &entry : params.at("selected_content_types"))
@@ -424,6 +440,7 @@ int main()
 {
   try
   {
+    spdlog::set_level(spdlog::level::off);
     const auto raw_input = ReadStdin();
     if (raw_input.empty())
     {

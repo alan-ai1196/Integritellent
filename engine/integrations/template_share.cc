@@ -651,7 +651,12 @@ namespace aw::integrations
         return result;
       }
 
-      store::StoreDb db(store::StoreDbConfig{});
+      store::StoreDbConfig db_config;
+      if (params.workspace_db_path)
+      {
+        db_config.db_path = *params.workspace_db_path;
+      }
+      store::StoreDb db(db_config);
       auto open = db.Open();
       if (!open.ok)
       {

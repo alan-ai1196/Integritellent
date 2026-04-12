@@ -109,29 +109,35 @@ public struct TemplateRegistryCatalog: Sendable, Hashable, Codable {
 
 public struct TemplateExportRequest: Sendable, Hashable, Codable {
     public var workspaceID: String
+    public var databasePath: String?
     public var name: String
     public var description: String
     public var sourceAssetRef: String?
     public var sourceRevisionRef: String?
     public var sourceWorkspaceRef: String?
     public var templatePromotionState: String
+    public var outputDirectory: String?
 
     public init(
         workspaceID: String,
+        databasePath: String? = nil,
         name: String,
         description: String,
         sourceAssetRef: String? = nil,
         sourceRevisionRef: String? = nil,
         sourceWorkspaceRef: String? = nil,
-        templatePromotionState: String = "candidate"
+        templatePromotionState: String = "candidate",
+        outputDirectory: String? = nil
     ) {
         self.workspaceID = workspaceID
+        self.databasePath = databasePath
         self.name = name
         self.description = description
         self.sourceAssetRef = sourceAssetRef
         self.sourceRevisionRef = sourceRevisionRef
         self.sourceWorkspaceRef = sourceWorkspaceRef
         self.templatePromotionState = templatePromotionState
+        self.outputDirectory = outputDirectory
     }
 }
 
@@ -175,6 +181,7 @@ public struct TemplateExportOperationResult: Sendable, Hashable, Codable {
 public struct TemplateImportRequest: Sendable, Hashable, Codable {
     public var zipPath: String
     public var selectedContentTypes: [String]
+    public var appDataDirectory: String?
 
     public init(
         zipPath: String,
@@ -184,10 +191,12 @@ public struct TemplateImportRequest: Sendable, Hashable, Codable {
             "offline_assets",
             "snapshots_workspace",
             "snapshots_pane",
-        ]
+        ],
+        appDataDirectory: String? = nil
     ) {
         self.zipPath = zipPath
         self.selectedContentTypes = selectedContentTypes
+        self.appDataDirectory = appDataDirectory
     }
 }
 

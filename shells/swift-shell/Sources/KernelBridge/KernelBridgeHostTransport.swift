@@ -297,7 +297,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             BridgeHostRequest(
                 operation: "export-template-safe",
                 workspaceID: request.workspaceID,
-                dbPath: nil,
+                dbPath: request.databasePath,
                 params: [
                     "workspace_id": .string(request.workspaceID),
                     "name": .string(request.name),
@@ -306,6 +306,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                     "source_revision_ref": request.sourceRevisionRef.map(JSONValue.string) ?? .null,
                     "source_workspace_ref": request.sourceWorkspaceRef.map(JSONValue.string) ?? .null,
                     "template_promotion_state": .string(request.templatePromotionState),
+                    "out_dir": request.outputDirectory.map(JSONValue.string) ?? .null,
                 ]
             )
         )
@@ -337,6 +338,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                 params: [
                     "zip_path": .string(request.zipPath),
                     "selected_content_types": .array(request.selectedContentTypes.map(JSONValue.string)),
+                    "appdata_dir": request.appDataDirectory.map(JSONValue.string) ?? .null,
                 ]
             )
         )

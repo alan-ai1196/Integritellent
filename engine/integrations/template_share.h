@@ -14,6 +14,7 @@ namespace aw::integrations {
 
 struct TemplateExportParams {
   std::string workspace_id;
+  std::optional<std::filesystem::path> workspace_db_path;
   std::filesystem::path out_dir;
   std::string name;
   std::string description;
