@@ -97,6 +97,7 @@ Current bootstrap transport modes are:
 - preview in-memory transport for bring-up and still-unimplemented mutation paths
 - subprocess bridge-host transport for real shared query surfaces such as world-state and capability registry
 - subprocess bridge-host transport for supported `world.action.apply` node mutations, with preview fallback only where shared transport is still missing
+- subprocess bridge-host transport for audit-backed polling of streamed world-action events emitted by those supported mutations
 - subprocess bridge-host transport for current template registry listing, current-workspace template export, and selected-template import
 - subprocess bridge-host transport can also be pointed at explicit workspace-db, templates, and appdata roots for deterministic local development and smoke validation without changing default runtime locations
 

@@ -1,5 +1,7 @@
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -11,14 +13,17 @@
 #include "app/world_state_service.h"
 #include "contracts/action_envelope.h"
 #include "contracts/envelope.h"
+#include "integrations/agent_runtime.h"
 #include "integrations/plugin_runtime.h"
 #include "integrations/template_share.h"
 #include "spdlog/spdlog.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
+#include "util/app_paths.h"
 #include "util/fs.h"
 #include "util/json_canon.h"
 #include "util/runtime_paths.h"
+#include "util/time_utils.h"
 
 namespace
 {
@@ -29,6 +34,17 @@ namespace
     return buffer.str();
   }
 
+  std::string NowIsoUtc()
+  {
+    const auto now = std::chrono::system_clock::now();
+    const auto now_t = std::chrono::system_clock::to_time_t(now);
+    std::tm tm{};
+    aw::util::UtcTime(now_t, &tm);
+    char buffer[32];
+    strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%SZ", &tm);
+    return buffer;
+  }
+
   nlohmann::json ErrorJson(int error_code, const std::string &message)
   {
     return nlohmann::json{
@@ -36,6 +52,63 @@ namespace
         {"error_code", error_code},
         {"error", message},
     };
+  }
+
+  std::optional<std::filesystem::path> OptionalAppDataDirFromParams(const nlohmann::json &params)
+  {
+    if (params.contains("appdata_dir") && params.at("appdata_dir").is_string())
+    {
+      return std::filesystem::path(params.at("appdata_dir").get<std::string>());
+    }
+    return std::nullopt;
+  }
+
+  aw::integrations::AgentAuditConfig BuildAuditConfig(
+      const std::optional<std::filesystem::path> &appdata_dir)
+  {
+    aw::integrations::AgentAuditConfig config;
+    if (appdata_dir)
+    {
+      config.log_path = aw::util::GetActionsLogPath(*appdata_dir);
+      config.user_managed_path = true;
+    }
+    else
+    {
+      config.log_path = aw::util::GetActionsLogPath();
+    }
+    return config;
+  }
+
+  nlohmann::json BuildAuditSettings(const std::optional<std::filesystem::path> &appdata_dir)
+  {
+    nlohmann::json settings = nlohmann::json::object();
+    aw::integrations::ApplyAgentAuditConfigToSettings(BuildAuditConfig(appdata_dir), &settings);
+    return settings;
+  }
+
+  void AppendAuditEntry(const aw::integrations::AgentAuditConfig &config,
+                        const std::string &channel,
+                        const std::string &kind,
+                        const std::string &run_id,
+                        const nlohmann::json &payload)
+  {
+    nlohmann::json entry = nlohmann::json::object();
+    entry["ts"] = NowIsoUtc();
+    entry["level"] = "audit";
+    entry["channel"] = channel;
+    entry["kind"] = kind;
+    entry["run_id"] = run_id;
+    entry["origin"] = "";
+    entry["url"] = "";
+    entry["adapter_id"] = "";
+    entry["state_id"] = "";
+    entry["payload"] = payload;
+
+    std::string ignored;
+    if (!aw::integrations::AppendAuditEntry(config, entry, &ignored) && !ignored.empty())
+    {
+      spdlog::warn("swift-shell bridge audit append failed: {}", ignored);
+    }
   }
 
   nlohmann::json IpcResponseToJson(const std::string &operation, const aw::IpcResponse &response)
@@ -140,6 +213,10 @@ namespace
       return aw::ErrorResponse(400, "apply-world-action requires an action object");
     }
 
+    const auto params = request.contains("params") && request.at("params").is_object()
+                            ? request.at("params")
+                            : nlohmann::json::object();
+    const auto audit_config = BuildAuditConfig(OptionalAppDataDirFromParams(params));
     const auto db_path = request.contains("db_path") && request.at("db_path").is_string()
                              ? std::filesystem::path(request.at("db_path").get<std::string>())
                              : aw::store::GetDefaultWorkspaceDbPath();
@@ -191,6 +268,13 @@ namespace
         response.ok ? std::nullopt : std::optional<std::string>(response.error),
         correlation_id,
         command_envelope.message_id);
+
+    AppendAuditEntry(
+        audit_config,
+        "world",
+        "world.action",
+        "swift_shell_bridge_host",
+        aw::engine::contracts::EnvelopeToJson(event_envelope));
 
     return aw::OkResponse(
         nlohmann::json{
@@ -520,8 +604,9 @@ int main()
                               ? request.at("params")
                               : nlohmann::json::object();
       aw::EventStreamQueryDeps deps;
-      deps.load_ui_settings = []()
-      { return nlohmann::json::object(); };
+      const auto settings = BuildAuditSettings(OptionalAppDataDirFromParams(params));
+      deps.load_ui_settings = [settings]()
+      { return settings; };
       std::cout << aw::util::DumpCanonical(
                        IpcResponseToJson(operation, aw::BuildEventStreamQueryResponse(params, deps)))
                 << std::endl;

@@ -147,6 +147,7 @@ Owns:
 - flat DTO/envelope projection scaffold
 - subprocess bridge-host transport scaffold for real shared queries
 - supported real world-action dispatch scaffold for node mutations
+- audit-backed event subscription flow for host-backed world actions on the subprocess transport
 
 This is the hard boundary between Apple-native shell code and shared product semantics.
 

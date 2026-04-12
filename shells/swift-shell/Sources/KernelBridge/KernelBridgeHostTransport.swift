@@ -191,7 +191,9 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                 operation: "apply-world-action",
                 workspaceID: action["workspace_id"]?.stringValue,
                 dbPath: configuration.effectiveWorkspaceDatabasePath,
-                params: nil,
+                params: [
+                    "appdata_dir": configuration.appDataDirectory.map(JSONValue.string) ?? .null,
+                ],
                 action: action
             )
         )
@@ -216,6 +218,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
     public func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream {
         let hostURL = self.hostURL
         let fallback = self.fallback
+        let configuration = self.configuration
 
         return KernelEventStream { continuation in
             let pollTask = Task<Void, Never> {
@@ -241,6 +244,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                                 "limit": .number(20),
                                 "include_world_events": .bool(true),
                                 "include_agent_events": .bool(true),
+                                "appdata_dir": configuration.appDataDirectory.map(JSONValue.string) ?? .null,
                             ]
                         )
                         let response = try Self.runHost(
@@ -250,21 +254,21 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                             decoder: decoder
                         )
 
-                        if let payload = response.payload?.objectValue,
-                           let envelope = payload["payload"]?.objectValue,
+                        if let envelope = response.payload?.objectValue,
                            let streamPayload = envelope["payload"]?.objectValue {
                             cursor = streamPayload["next_cursor"]?.numberValue ?? cursor
                             let rawEvents = streamPayload["events"]?.arrayValue ?? []
                             for rawEvent in rawEvents {
                                 guard let entry = rawEvent.objectValue?["entry"]?.objectValue else { continue }
+                                let nestedEnvelope = entry["payload"]?.objectValue
                                 continuation.yield(
                                     KernelEnvelope(
                                         kind: .event,
-                                        messageName: entry["type"]?.stringValue ?? entry["event_type"]?.stringValue ?? "event.stream.item",
+                                        messageName: nestedEnvelope?["name"]?.stringValue ?? entry["type"]?.stringValue ?? entry["event_type"]?.stringValue ?? entry["kind"]?.stringValue ?? "event.stream.item",
                                         source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
                                         actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
                                         context: [
-                                            "workspace_id": subscription.workspaceID.map(JSONValue.string) ?? .null,
+                                            "workspace_id": nestedEnvelope?["context"]?.objectValue?["workspace_id"] ?? subscription.workspaceID.map(JSONValue.string) ?? .null,
                                         ],
                                         payload: entry,
                                         meta: [

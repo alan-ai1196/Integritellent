@@ -220,3 +220,156 @@ func hostBackedBridgeImportsTemplateIntoIsolatedRuntimeRootsWhenBridgeHostIsAvai
     #expect(importResult.readmePath?.contains(appDataDirectory.path) == true)
     #expect(importResult.shareCardPath?.contains(appDataDirectory.path) == true)
 }
+
+@Test
+func hostBackedBridgeDispatchesNodeCreateIntoIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-dispatch-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
+        )
+    )
+
+    let workspace = try await bridge.queryWorkspaceGraph(workspaceID: nil)
+    let initialNodeCount = workspace.nodes.count
+    let nodeTitle = "Host Dispatch Node \(UUID().uuidString.prefix(8))"
+    let correlationID = UUID().uuidString
+    let dispatchResult = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string(nodeTitle),
+                "note": .string("Host-backed graph action smoke."),
+                "x": .number(240),
+                "y": .number(180),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+                "correlation_id": .string(correlationID),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+    let updatedWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+
+    #expect(dispatchResult.accepted)
+    #expect(dispatchResult.emittedEvents.first?.messageName == "node.created")
+    #expect(dispatchResult.emittedEvents.first?.correlationID == correlationID)
+    #expect(updatedWorkspace.workspaceID == workspace.workspaceID)
+    #expect(updatedWorkspace.nodes.count == initialNodeCount + 1)
+    #expect(updatedWorkspace.nodes.contains(where: { $0.title == nodeTitle }))
+}
+
+@Test
+func hostBackedBridgeStreamsWorldActionEventsFromIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-event-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
+        )
+    )
+
+    let workspace = try await bridge.queryWorkspaceGraph(workspaceID: nil)
+    let correlationID = UUID().uuidString
+    let stream = await bridge.subscribe(
+        to: KernelEventSubscription(streamName: "world.events", workspaceID: workspace.workspaceID)
+    )
+
+    let eventTask = Task<KernelEnvelope?, Never> {
+        var iterator = stream.makeAsyncIterator()
+        while let event = await iterator.next() {
+            if event.messageName == "event.stream.bootstrap" {
+                continue
+            }
+            if event.payload["kind"]?.stringValue == "world.action",
+               event.payload["payload"]?.objectValue?["name"]?.stringValue == "node.created",
+               event.payload["payload"]?.objectValue?["correlation_id"]?.stringValue == correlationID {
+                return event
+            }
+        }
+        return nil
+    }
+
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string("Host Event Node \(UUID().uuidString.prefix(8))"),
+                "note": .string("Host-backed event stream smoke."),
+                "x": .number(280),
+                "y": .number(220),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+                "correlation_id": .string(correlationID),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+
+    let streamedEvent = await waitForStreamedEvent(eventTask, timeout: .seconds(5))
+
+    #expect(streamedEvent?.messageName == "node.created")
+    #expect(streamedEvent?.payload["kind"]?.stringValue == "world.action")
+    #expect(streamedEvent?.payload["payload"]?.objectValue?["name"]?.stringValue == "node.created")
+    #expect(streamedEvent?.payload["payload"]?.objectValue?["correlation_id"]?.stringValue == correlationID)
+}
+
+private func waitForStreamedEvent(
+    _ task: Task<KernelEnvelope?, Never>,
+    timeout: Duration
+) async -> KernelEnvelope? {
+    await withTaskGroup(of: KernelEnvelope?.self) { group in
+        group.addTask {
+            await task.value
+        }
+        group.addTask {
+            try? await Task.sleep(for: timeout)
+            task.cancel()
+            return nil
+        }
+
+        let result = await group.next() ?? nil
+        group.cancelAll()
+        task.cancel()
+        return result
+    }
+}
