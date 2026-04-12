@@ -120,3 +120,48 @@ func processTransportConfigurationReadsRuntimeOverridesFromEnvironment() {
         )
     )
 }
+
+@Test
+func hostBackedBridgeUsesIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let configuration = ProcessTransportConfiguration(
+        workspaceDatabasePath: tempRoot.appendingPathComponent("integritellent.db").path,
+        appDataDirectory: appDataDirectory.path
+    )
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: configuration
+        )
+    )
+
+    let workspace = try await bridge.queryWorkspaceGraph(workspaceID: nil)
+    let exportResult = try await bridge.exportTemplate(
+        TemplateExportRequest(
+            workspaceID: workspace.workspaceID,
+            name: "Host Smoke Template",
+            description: "Host-backed template export smoke",
+            targetUserTemplateLibrary: true
+        )
+    )
+    let catalog = try await bridge.queryTemplateRegistry()
+
+    #expect(fileManager.fileExists(atPath: exportResult.zipPath))
+    #expect(exportResult.zipPath.contains(appDataDirectory.path))
+    #expect(catalog.user.contains(where: { $0.name == "Host Smoke Template" }))
+}
