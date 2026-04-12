@@ -7,6 +7,7 @@
 
 #include "contracts/asset_manifest.h"
 #include "contracts/template_release_manifest.h"
+#include "contracts/template_registry_entry.h"
 #include "nlohmann/json.hpp"
 
 namespace aw::integrations {
@@ -51,6 +52,11 @@ TemplateExportResult ExportTemplateSafe(const TemplateExportParams& params);
 bool ReadTemplateReleaseManifestFile(const std::filesystem::path &manifest_path,
                                      engine::contracts::TemplateReleaseManifest *out,
                                      std::string *error);
+engine::contracts::TemplateRegistryEntry BuildTemplateRegistryEntry(
+    const std::string &template_id,
+    const engine::contracts::TemplateReleaseManifest &manifest,
+    const std::filesystem::path &zip_path,
+    const std::string &source);
 nlohmann::json BuildTemplateRegistryEntryJson(
     const std::string &template_id,
     const engine::contracts::TemplateReleaseManifest &manifest,

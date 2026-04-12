@@ -1230,60 +1230,48 @@ namespace aw::integrations
     return engine::contracts::ParseTemplateReleaseManifest(manifest, out, error);
   }
 
-  nlohmann::json BuildTemplateRegistryEntryJson(
+  engine::contracts::TemplateRegistryEntry BuildTemplateRegistryEntry(
       const std::string &template_id,
       const engine::contracts::TemplateReleaseManifest &manifest,
       const std::filesystem::path &zip_path,
       const std::string &source)
   {
     const auto folder = zip_path.parent_path();
-    nlohmann::json entry;
-    entry["id"] = template_id;
-    entry["name"] = manifest.name;
-    if (manifest.description)
-    {
-      entry["description"] = *manifest.description;
-    }
-    entry["tab_count"] = manifest.tab_count;
-    entry["pane_count"] = manifest.pane_count;
-    entry["template_kind"] = manifest.template_kind;
-    entry["template_promotion_state"] =
-        std::string(engine::contracts::TemplatePromotionStateToString(
-            manifest.template_promotion_state));
-    if (manifest.source_asset_ref)
-    {
-      entry["source_asset_ref"] = *manifest.source_asset_ref;
-    }
-    if (manifest.source_revision_ref)
-    {
-      entry["source_revision_ref"] = *manifest.source_revision_ref;
-    }
-    if (manifest.source_workspace_ref)
-    {
-      entry["source_workspace_ref"] = *manifest.source_workspace_ref;
-    }
-    if (!manifest.narrative_refs.empty())
-    {
-      entry["narrative_refs"] = manifest.narrative_refs;
-    }
-    entry["included"] = nlohmann::json{
-        {"urls", manifest.included.urls},
-        {"scroll", manifest.included.scroll},
-        {"screenshot", manifest.included.screenshot},
-        {"mhtml", manifest.included.mhtml},
-    };
-    entry["zip_path"] = zip_path.string();
-    entry["folder_path"] = folder.string();
+    engine::contracts::TemplateRegistryEntry entry;
+    entry.id = template_id;
+    entry.name = manifest.name;
+    entry.description = manifest.description;
+    entry.tab_count = manifest.tab_count;
+    entry.pane_count = manifest.pane_count;
+    entry.template_kind = manifest.template_kind;
+    entry.template_promotion_state = manifest.template_promotion_state;
+    entry.source_asset_ref = manifest.source_asset_ref;
+    entry.source_revision_ref = manifest.source_revision_ref;
+    entry.source_workspace_ref = manifest.source_workspace_ref;
+    entry.narrative_refs = manifest.narrative_refs;
+    entry.included = manifest.included;
+    entry.zip_path = zip_path.string();
+    entry.folder_path = folder.string();
     if (manifest.readme_ref)
     {
-      entry["readme_path"] = (folder / aw::util::Utf8ToPath(*manifest.readme_ref)).string();
+      entry.readme_path = (folder / aw::util::Utf8ToPath(*manifest.readme_ref)).string();
     }
     if (manifest.share_card_ref)
     {
-      entry["share_card_path"] = (folder / aw::util::Utf8ToPath(*manifest.share_card_ref)).string();
+      entry.share_card_path = (folder / aw::util::Utf8ToPath(*manifest.share_card_ref)).string();
     }
-    entry["source"] = source;
+    entry.source = source;
     return entry;
+  }
+
+  nlohmann::json BuildTemplateRegistryEntryJson(
+      const std::string &template_id,
+      const engine::contracts::TemplateReleaseManifest &manifest,
+      const std::filesystem::path &zip_path,
+      const std::string &source)
+  {
+    return engine::contracts::TemplateRegistryEntryToJson(
+        BuildTemplateRegistryEntry(template_id, manifest, zip_path, source));
   }
 
   std::vector<nlohmann::json> CollectTemplateRegistryEntries(const std::filesystem::path &root,
@@ -1319,11 +1307,12 @@ namespace aw::integrations
       {
         continue;
       }
-      out.push_back(BuildTemplateRegistryEntryJson(
-          TemplateIdFromZip(path),
-          manifest,
-          path,
-          source));
+      out.push_back(engine::contracts::TemplateRegistryEntryToJson(
+          BuildTemplateRegistryEntry(
+              TemplateIdFromZip(path),
+              manifest,
+              path,
+              source)));
     }
 
     return out;
