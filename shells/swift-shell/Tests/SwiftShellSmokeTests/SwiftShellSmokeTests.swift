@@ -305,6 +305,65 @@ func kernelActivitySummaryTracksLatestAcknowledgedEvent() {
 }
 
 @Test
+func kernelEventPresentationRecentAcknowledgedEventsCanFilterByEntity() {
+    let events = [
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("node.updated"),
+                        "correlation_id": .string("corr-node-a"),
+                        "target": .object(
+                            [
+                                "entity_type": .string("node"),
+                                "entity_id": .string("node.a"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("node.updated"),
+                        "correlation_id": .string("corr-node-b"),
+                        "target": .object(
+                            [
+                                "entity_type": .string("node"),
+                                "entity_id": .string("node.b"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+    ]
+
+    let filtered = KernelEventPresentation.recentAcknowledgedEvents(
+        from: events,
+        matchingEntityType: "node",
+        entityID: "node.b",
+        limit: 3
+    )
+
+    #expect(filtered.count == 1)
+    #expect(filtered.first?.entityID == "node.b")
+    #expect(filtered.first?.correlationID == "corr-node-b")
+}
+
+@Test
 func hostBackedBridgeUsesIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
     guard let hostURL = KernelBridgeHostLocator().locate() else {
         return

@@ -77,6 +77,18 @@ public struct KernelEventPresentation: Sendable, Hashable {
             .prefix(max(limit, 0))
             .map { $0 }
     }
+
+    public static func recentAcknowledgedEvents(
+        from events: [KernelEnvelope],
+        matchingEntityType entityType: String,
+        entityID: String,
+        limit: Int
+    ) -> [KernelEventPresentation] {
+        recentAcknowledgedEvents(from: events, limit: events.count)
+            .filter { $0.entityType == entityType && $0.entityID == entityID }
+            .prefix(max(limit, 0))
+            .map { $0 }
+    }
 }
 
 public struct KernelActivitySummary: Sendable, Hashable {

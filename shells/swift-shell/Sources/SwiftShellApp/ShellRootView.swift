@@ -36,7 +36,15 @@ public struct ShellRootView: View {
 
                 InspectorSurface(
                     selectedNode: selectedNode,
-                    capabilityCount: controller.capabilities.count
+                    capabilityCount: controller.capabilities.count,
+                    recentNodeEvents: selectedNode.map {
+                        KernelEventPresentation.recentAcknowledgedEvents(
+                            from: controller.events,
+                            matchingEntityType: "node",
+                            entityID: $0.id,
+                            limit: 3
+                        )
+                    } ?? []
                 )
                 .frame(minWidth: 260, idealWidth: 280, maxWidth: 320)
             }

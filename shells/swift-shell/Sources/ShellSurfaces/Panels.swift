@@ -161,7 +161,7 @@ public struct AuditPanelSurface: View {
     }
 }
 
-private struct KernelEventPresentationRow: View {
+struct KernelEventPresentationRow: View {
     var presentation: KernelEventPresentation
 
     var body: some View {
