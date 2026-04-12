@@ -4,7 +4,7 @@ Name: Research Reading
 Description: Capture sources, claims, and follow-ups.
 
 Includes:
-- Desktop layout payload (legacy-compatible tabs/panes format)
+- Canvas layout payload (legacy tabs/panes format for compatibility)
 - URLs: no
 - Scroll: no
 - Screenshot: no
