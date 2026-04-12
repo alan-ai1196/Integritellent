@@ -412,6 +412,10 @@ namespace aw::runner::shared
       std::string zip_err;
       record_check("zip_contains_manifest", ShareZipContainsEntry(export_zip, "manifest.json", &zip_err), zip_err.empty() ? "manifest.json" : zip_err);
       zip_err.clear();
+      record_check("zip_contains_readme", ShareZipContainsEntry(export_zip, "README_share.md", &zip_err), zip_err.empty() ? "README_share.md" : zip_err);
+      zip_err.clear();
+      record_check("zip_contains_share_card", ShareZipContainsEntry(export_zip, "share_card.txt", &zip_err), zip_err.empty() ? "share_card.txt" : zip_err);
+      zip_err.clear();
       record_check("zip_contains_layout", ShareZipContainsEntry(export_zip, "contents/workspace/layout.json", &zip_err), zip_err.empty() ? "contents/workspace/layout.json" : zip_err);
       zip_err.clear();
       record_check("zip_contains_env_metadata", ShareZipContainsEntry(export_zip, "contents/env/metadata.json", &zip_err), zip_err.empty() ? "contents/env/metadata.json" : zip_err);
@@ -502,6 +506,10 @@ namespace aw::runner::shared
       bool full_zip_has_offline = false;
       zip_err.clear();
       record_check("full_zip_offline_present", ShareZipHasPrefix(export_full.zip_path, "contents/offline/", &full_zip_has_offline, &zip_err) && full_zip_has_offline, zip_err);
+      zip_err.clear();
+      record_check("full_zip_contains_readme", ShareZipContainsEntry(export_full.zip_path, "README_share.md", &zip_err), zip_err.empty() ? "README_share.md" : zip_err);
+      zip_err.clear();
+      record_check("full_zip_contains_share_card", ShareZipContainsEntry(export_full.zip_path, "share_card.txt", &zip_err), zip_err.empty() ? "share_card.txt" : zip_err);
       zip_err.clear();
       record_check("full_zip_has_snapshots_index", ShareZipContainsEntry(export_full.zip_path, "contents/snapshots/index.json", &zip_err), zip_err.empty() ? "contents/snapshots/index.json" : zip_err);
 

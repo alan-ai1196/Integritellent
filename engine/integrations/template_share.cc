@@ -1180,9 +1180,17 @@ namespace aw::integrations
       {
         return result;
       }
+      if (!WriteTextFile(staging_dir / "README_share.md", readme, &result.error))
+      {
+        return result;
+      }
 
       const std::string share_card = BuildShareCardText(manifest_name);
       if (!WriteTextFile(share_card_path, share_card, &result.error))
+      {
+        return result;
+      }
+      if (!WriteTextFile(staging_dir / "share_card.txt", share_card, &result.error))
       {
         return result;
       }
