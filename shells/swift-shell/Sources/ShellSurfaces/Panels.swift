@@ -179,6 +179,7 @@ public struct TemplatePanelSurface: View {
                                 .foregroundStyle(.secondary)
                         }
                         detailRow("Narrative refs", selectedTemplate.narrativeRefs.joined(separator: ", "))
+                        TemplateNarrativePreview(readmePath: selectedTemplate.readmePath)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -240,6 +241,46 @@ private struct TemplateListRow: View {
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct TemplateNarrativePreview: View {
+    var readmePath: String?
+
+    @State private var narrativePreview = "No narrative preview loaded."
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Narrative preview")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ScrollView {
+                Text(narrativePreview)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+            .frame(minHeight: 110, maxHeight: 150)
+        }
+        .task(id: readmePath) {
+            narrativePreview = await loadNarrativePreview()
+        }
+    }
+
+    private func loadNarrativePreview() async -> String {
+        guard let readmePath, !readmePath.isEmpty else {
+            return "No README_share.md reference."
+        }
+
+        let fileURL = URL(fileURLWithPath: readmePath)
+        do {
+            let content = try String(contentsOf: fileURL, encoding: .utf8)
+            return content
+                .split(separator: "\n")
+                .prefix(10)
+                .joined(separator: "\n")
+        } catch {
+            return "Unable to load narrative preview from \(readmePath)."
+        }
     }
 }
 
