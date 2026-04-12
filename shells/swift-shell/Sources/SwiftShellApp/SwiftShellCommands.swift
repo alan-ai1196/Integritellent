@@ -7,6 +7,10 @@ extension Notification.Name {
     static let swiftShellRefreshTemplates = Notification.Name("swift-shell.refresh-templates")
     static let swiftShellExportTemplate = Notification.Name("swift-shell.export-template")
     static let swiftShellImportSelectedTemplate = Notification.Name("swift-shell.import-selected-template")
+    static let swiftShellCreateSampleNode = Notification.Name("swift-shell.create-sample-node")
+    static let swiftShellCreateSampleEdge = Notification.Name("swift-shell.create-sample-edge")
+    static let swiftShellUpdateSampleEdge = Notification.Name("swift-shell.update-sample-edge")
+    static let swiftShellDeleteSampleEdge = Notification.Name("swift-shell.delete-sample-edge")
 }
 
 public struct SwiftShellCommands: Commands {
@@ -23,6 +27,28 @@ public struct SwiftShellCommands: Commands {
                 NotificationCenter.default.post(name: .swiftShellFocusCanvas, object: nil)
             }
             .keyboardShortcut("g", modifiers: [.command, .shift])
+
+            Divider()
+
+            Button("Create Sample Node") {
+                NotificationCenter.default.post(name: .swiftShellCreateSampleNode, object: nil)
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+
+            Button("Create Sample Edge") {
+                NotificationCenter.default.post(name: .swiftShellCreateSampleEdge, object: nil)
+            }
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+
+            Button("Update Sample Edge") {
+                NotificationCenter.default.post(name: .swiftShellUpdateSampleEdge, object: nil)
+            }
+            .keyboardShortcut("u", modifiers: [.command, .shift])
+
+            Button("Delete Sample Edge") {
+                NotificationCenter.default.post(name: .swiftShellDeleteSampleEdge, object: nil)
+            }
+            .keyboardShortcut(.delete, modifiers: [.command, .shift])
 
             Divider()
 

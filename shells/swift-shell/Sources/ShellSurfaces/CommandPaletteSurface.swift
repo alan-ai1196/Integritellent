@@ -66,6 +66,8 @@ public struct CommandPaletteSurface: View {
             ShellCommandItem(id: "template.import.selected", title: "Import Selected Template", subtitle: "Import the currently selected template entry into a workspace."),
             ShellCommandItem(id: "node.create.sample", title: "Create Sample Node", subtitle: "Dispatch a real world.action.apply node.create command."),
             ShellCommandItem(id: "edge.create.sample", title: "Create Sample Edge", subtitle: "Dispatch a real world.action.apply edge.create command between visible nodes."),
+            ShellCommandItem(id: "edge.update.sample", title: "Update Sample Edge", subtitle: "Dispatch a real world.action.apply edge.update command against the latest edge."),
+            ShellCommandItem(id: "edge.delete.sample", title: "Delete Sample Edge", subtitle: "Dispatch a real world.action.apply edge.delete command against the latest edge."),
             ShellCommandItem(id: "canvas.focus", title: "Focus Graph Canvas", subtitle: "Bring keyboard focus back to the AppKit canvas."),
             ShellCommandItem(id: "settings.open", title: "Open Settings", subtitle: "Route into the SwiftUI settings scene."),
         ] + capabilities.map {

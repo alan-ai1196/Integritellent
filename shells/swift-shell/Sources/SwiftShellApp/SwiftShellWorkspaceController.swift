@@ -11,6 +11,8 @@ public enum ShellCommandRoute {
     case importSelectedTemplate
     case createSampleNode
     case createSampleEdge
+    case updateSampleEdge
+    case deleteSampleEdge
     case focusCanvas
     case openSettings
     case inspectCapability(String)
@@ -96,6 +98,10 @@ public final class SwiftShellWorkspaceController {
             return .createSampleNode
         case "edge.create.sample":
             return .createSampleEdge
+        case "edge.update.sample":
+            return .updateSampleEdge
+        case "edge.delete.sample":
+            return .deleteSampleEdge
         case "canvas.focus":
             return .focusCanvas
         case "settings.open":
@@ -119,6 +125,10 @@ public final class SwiftShellWorkspaceController {
 
     public func acknowledgeEdgeCreationRequiresNodes() {
         statusLine = "At least two nodes are required before creating a sample edge."
+    }
+
+    public func acknowledgeEdgeMutationRequiresEdge() {
+        statusLine = "At least one edge is required before updating or deleting a sample edge."
     }
 
     public func selectNode(_ nodeID: String?) {
@@ -170,6 +180,37 @@ public final class SwiftShellWorkspaceController {
                 "label": .string("Swift Shell Edge \(workspace.edges.count + 1)"),
                 "weakened": .bool(false),
                 "broken": .bool(false),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
+    }
+
+    public func makeSampleEdgeUpdateEnvelope() -> KernelEnvelope? {
+        guard let edge = workspace.edges.last else {
+            return nil
+        }
+
+        return .worldAction(
+            [
+                "type": .string("edge.update"),
+                "edge_id": .string(edge.id),
+                "label": .string("Swift Shell Edge Updated \(workspace.edges.count)"),
+                "weakened": .bool(false),
+                "broken": .bool(false),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
+    }
+
+    public func makeSampleEdgeDeleteEnvelope() -> KernelEnvelope? {
+        guard let edge = workspace.edges.last else {
+            return nil
+        }
+
+        return .worldAction(
+            [
+                "type": .string("edge.delete"),
+                "edge_id": .string(edge.id),
                 "correlation_id": .string(UUID().uuidString),
             ]
         )

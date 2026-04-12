@@ -97,6 +97,30 @@ public struct ShellRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .swiftShellFocusCanvas)) { _ in
             controller.acknowledgeFocusCanvas()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
+            controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
+            guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
+                controller.acknowledgeEdgeCreationRequiresNodes()
+                return
+            }
+            controller.dispatch(envelope, selection: selection)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSampleEdge)) { _ in
+            guard let envelope = controller.makeSampleEdgeUpdateEnvelope() else {
+                controller.acknowledgeEdgeMutationRequiresEdge()
+                return
+            }
+            controller.dispatch(envelope, selection: selection)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSampleEdge)) { _ in
+            guard let envelope = controller.makeSampleEdgeDeleteEnvelope() else {
+                controller.acknowledgeEdgeMutationRequiresEdge()
+                return
+            }
+            controller.dispatch(envelope, selection: selection)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .swiftShellRefreshTemplates)) { _ in
             Task {
                 await controller.refreshTemplateRegistry()
@@ -137,6 +161,18 @@ public struct ShellRootView: View {
         case .createSampleEdge:
             guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
                 controller.acknowledgeEdgeCreationRequiresNodes()
+                return
+            }
+            controller.dispatch(envelope, selection: selection)
+        case .updateSampleEdge:
+            guard let envelope = controller.makeSampleEdgeUpdateEnvelope() else {
+                controller.acknowledgeEdgeMutationRequiresEdge()
+                return
+            }
+            controller.dispatch(envelope, selection: selection)
+        case .deleteSampleEdge:
+            guard let envelope = controller.makeSampleEdgeDeleteEnvelope() else {
+                controller.acknowledgeEdgeMutationRequiresEdge()
                 return
             }
             controller.dispatch(envelope, selection: selection)
