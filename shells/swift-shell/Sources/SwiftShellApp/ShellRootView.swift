@@ -62,7 +62,7 @@ public struct ShellRootView: View {
                 },
                 onImportTemplate: { entry in
                     Task {
-                        await controller.importTemplate(entry)
+                        await controller.importTemplate(entry, preset: surfaceState.templateImportPreset)
                     }
                 }
             )
@@ -148,7 +148,7 @@ public struct ShellRootView: View {
             return
         }
         Task {
-            await controller.importTemplate(selectedTemplate)
+            await controller.importTemplate(selectedTemplate, preset: surfaceState.templateImportPreset)
         }
     }
 }

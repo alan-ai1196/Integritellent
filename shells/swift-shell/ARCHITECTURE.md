@@ -139,7 +139,7 @@ They should be able to present:
 as separate layers rather than treating Markdown as canonical runtime truth.
 The current bootstrap now does this for template registry entries in the Swift shell template panel.
 The panel also filters templates by structured fields rather than narrative file scraping.
-It now also provides menu/panel command paths for refreshing the template registry, exporting the current workspace, and importing the selected template.
+It now also provides menu/panel command paths for refreshing the template registry, exporting the current workspace, and importing the selected template with structured import presets.
 
 ### `FetchRuntime`
 

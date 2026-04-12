@@ -17,6 +17,7 @@ public final class ShellSurfaceState {
     public var selectedTemplateID: String?
     public var templateQuery: String
     public var templateSourceFilter: TemplateRegistrySourceFilter
+    public var templateImportPreset: TemplateImportPreset
 
     public init(
         commandQuery: String = "",
@@ -24,7 +25,8 @@ public final class ShellSurfaceState {
         activeBottomPanel: ShellBottomPanel = .run,
         selectedTemplateID: String? = nil,
         templateQuery: String = "",
-        templateSourceFilter: TemplateRegistrySourceFilter = .all
+        templateSourceFilter: TemplateRegistrySourceFilter = .all,
+        templateImportPreset: TemplateImportPreset = .full
     ) {
         self.commandQuery = commandQuery
         self.selectedCommandID = selectedCommandID
@@ -32,5 +34,6 @@ public final class ShellSurfaceState {
         self.selectedTemplateID = selectedTemplateID
         self.templateQuery = templateQuery
         self.templateSourceFilter = templateSourceFilter
+        self.templateImportPreset = templateImportPreset
     }
 }

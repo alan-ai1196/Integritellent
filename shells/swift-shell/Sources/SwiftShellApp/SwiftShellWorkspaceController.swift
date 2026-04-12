@@ -170,13 +170,16 @@ public final class SwiftShellWorkspaceController {
         statusLine = "Template registry refreshed."
     }
 
-    public func importTemplate(_ entry: TemplateRegistryEntry) async {
+    public func importTemplate(_ entry: TemplateRegistryEntry, preset: TemplateImportPreset) async {
         do {
             let importResult = try await environment.bridge.importTemplate(
-                TemplateImportRequest(zipPath: entry.zipPath)
+                TemplateImportRequest(
+                    zipPath: entry.zipPath,
+                    selectedContentTypes: preset.selectedContentTypes
+                )
             )
             lastTemplateImport = importResult
-            statusLine = "Template imported into workspace \(importResult.workspaceID)."
+            statusLine = "Template imported with preset \(preset.title) into workspace \(importResult.workspaceID)."
             workspace = try await environment.bridge.queryWorkspaceGraph(workspaceID: importResult.workspaceID)
             await loadTemplates()
         } catch {

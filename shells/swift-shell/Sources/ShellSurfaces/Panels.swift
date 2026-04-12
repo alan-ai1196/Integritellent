@@ -163,6 +163,14 @@ public struct TemplatePanelSurface: View {
                 }
             }
 
+            Picker("Import Preset", selection: $state.templateImportPreset) {
+                ForEach(TemplateImportPreset.allCases) { preset in
+                    Text(preset.title)
+                        .tag(preset)
+                }
+            }
+            .pickerStyle(.segmented)
+
             TextField("Filter templates", text: $state.templateQuery)
                 .textFieldStyle(.roundedBorder)
 

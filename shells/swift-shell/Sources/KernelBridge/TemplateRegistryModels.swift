@@ -249,6 +249,42 @@ public struct TemplateImportRequest: Sendable, Hashable, Codable {
     }
 }
 
+public enum TemplateImportPreset: String, CaseIterable, Identifiable, Codable {
+    case full
+    case workspaceOnly = "workspace_only"
+    case envOnly = "env_only"
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .full:
+            return "Full"
+        case .workspaceOnly:
+            return "Workspace Only"
+        case .envOnly:
+            return "Env Only"
+        }
+    }
+
+    public var selectedContentTypes: [String] {
+        switch self {
+        case .full:
+            return [
+                "workspace_layout",
+                "env_metadata",
+                "offline_assets",
+                "snapshots_workspace",
+                "snapshots_pane",
+            ]
+        case .workspaceOnly:
+            return ["workspace_layout"]
+        case .envOnly:
+            return ["env_metadata"]
+        }
+    }
+}
+
 public struct TemplateImportOperationResult: Sendable, Hashable, Codable {
     public var workspaceID: String
     public var workspaceRoot: String
