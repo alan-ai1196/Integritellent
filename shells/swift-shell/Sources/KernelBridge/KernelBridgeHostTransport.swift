@@ -70,6 +70,19 @@ public struct ProcessTransportConfiguration: Sendable, Hashable {
             appDataDirectory: appDataDirectory
         ).merged(over: nil)
     }
+
+    public var effectiveWorkspaceDatabasePath: String? {
+        if let workspaceDatabasePath {
+            return workspaceDatabasePath
+        }
+        guard let appDataDirectory else {
+            return nil
+        }
+        return URL(fileURLWithPath: appDataDirectory, isDirectory: true)
+            .appending(path: "workspace", directoryHint: .isDirectory)
+            .appending(path: "integritellent.db")
+            .path
+    }
 }
 
 private func normalizedEnvironmentPath(_ value: String?) -> String? {
@@ -137,7 +150,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             BridgeHostRequest(
                 operation: "query-world-state",
                 workspaceID: workspaceID,
-                dbPath: configuration.workspaceDatabasePath,
+                dbPath: configuration.effectiveWorkspaceDatabasePath,
                 params: nil
             )
         )
@@ -154,7 +167,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                 BridgeHostRequest(
                     operation: "ensure-bootstrap-workspace",
                     workspaceID: nil,
-                    dbPath: configuration.workspaceDatabasePath,
+                    dbPath: configuration.effectiveWorkspaceDatabasePath,
                     params: nil
                 )
             )
@@ -177,7 +190,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             BridgeHostRequest(
                 operation: "apply-world-action",
                 workspaceID: action["workspace_id"]?.stringValue,
-                dbPath: configuration.workspaceDatabasePath,
+                dbPath: configuration.effectiveWorkspaceDatabasePath,
                 params: nil,
                 action: action
             )
@@ -345,7 +358,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             BridgeHostRequest(
                 operation: "export-template-safe",
                 workspaceID: request.workspaceID,
-                dbPath: request.databasePath ?? configuration.workspaceDatabasePath,
+                dbPath: request.databasePath ?? configuration.effectiveWorkspaceDatabasePath,
                 params: [
                     "workspace_id": .string(request.workspaceID),
                     "name": .string(request.name),

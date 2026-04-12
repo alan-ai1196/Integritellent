@@ -67,6 +67,7 @@ Isolated local runtime roots can be overridden for shell bring-up and smoke path
 - `INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR`
 
 Those overrides are consumed by the subprocess bridge host so Swift shell can query, export, import, and refresh template registry state against a deterministic local runtime root without changing the repository default paths.
+If only `INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR` is provided, the shell now derives its workspace DB path from `<appdata>/workspace/integritellent.db` so host-backed import/export/query flows stay aligned.
 
 ## Module map
 

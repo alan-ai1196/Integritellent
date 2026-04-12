@@ -68,7 +68,7 @@ public struct SwiftShellEnvironment {
 
     public var bridgeRuntimeSummaryLines: [String] {
         [
-            "Workspace DB: \(bridgeRuntimeConfiguration.workspaceDatabasePath ?? "default runtime path")",
+            "Workspace DB: \(bridgeRuntimeConfiguration.effectiveWorkspaceDatabasePath ?? "default runtime path")",
             "Template registry roots: templates=\(bridgeRuntimeConfiguration.templatesDirectory ?? "default discovery"), appdata=\(bridgeRuntimeConfiguration.appDataDirectory ?? "default appdata")",
         ]
     }

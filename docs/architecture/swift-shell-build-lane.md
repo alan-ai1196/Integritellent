@@ -66,6 +66,7 @@ export INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR=/tmp/integritellent-swift-shell/ap
 ```
 
 These overrides are shell-lane only. They let the subprocess bridge host use deterministic local workspace/template/appdata roots for development and smoke validation without changing default repository runtime paths.
+When only `INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR` is supplied, the Swift shell transport derives the workspace DB path from `<appdata>/workspace/integritellent.db` so host-backed query/import/export flows stay on the same isolated runtime root.
 
 PowerShell wrappers:
 
@@ -89,7 +90,7 @@ Phase 1 landing provides:
 - buildable SwiftPM package
 - repo-visible opt-in target and presets
 - smoke tests for codec/request-builder/tool-definition scaffolds
-- smoke tests that stay preview-first but can also exercise an isolated host-backed template export/registry path when `IntegritellentSwiftShellBridgeHost` is already built
+- smoke tests that stay preview-first but can also exercise an isolated host-backed template export/import/registry path when `IntegritellentSwiftShellBridgeHost` is already built
 - a bridge-host executable that exposes real shared queries through a subprocess seam
 - a bridge-host executable that can bootstrap a workspace and dispatch supported `world.action.apply` node writes
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation

@@ -112,6 +112,7 @@ func processTransportConfigurationReadsRuntimeOverridesFromEnvironment() {
     #expect(configuration.workspaceDatabasePath == "/tmp/swift-shell.db")
     #expect(configuration.templatesDirectory == "/tmp/templates")
     #expect(configuration.appDataDirectory == "/tmp/appdata")
+    #expect(configuration.effectiveWorkspaceDatabasePath == "/tmp/swift-shell.db")
     #expect(
         configuration.templateRegistryQuery ==
         TemplateRegistryQuery(
@@ -119,6 +120,14 @@ func processTransportConfigurationReadsRuntimeOverridesFromEnvironment() {
             appDataDirectory: "/tmp/appdata"
         )
     )
+}
+
+@Test
+func processTransportConfigurationDerivesWorkspaceDatabasePathFromAppDataDirectory() {
+    let configuration = ProcessTransportConfiguration(appDataDirectory: "/tmp/isolated-appdata")
+
+    #expect(configuration.workspaceDatabasePath == nil)
+    #expect(configuration.effectiveWorkspaceDatabasePath == "/tmp/isolated-appdata/workspace/integritellent.db")
 }
 
 @Test
@@ -138,10 +147,7 @@ func hostBackedBridgeUsesIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async t
     let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
     try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
 
-    let configuration = ProcessTransportConfiguration(
-        workspaceDatabasePath: tempRoot.appendingPathComponent("integritellent.db").path,
-        appDataDirectory: appDataDirectory.path
-    )
+    let configuration = ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
     let bridge = ShellKernelBridgeClient(
         transport: ProcessBackedKernelTransport(
             hostURL: hostURL,
@@ -164,4 +170,53 @@ func hostBackedBridgeUsesIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async t
     #expect(fileManager.fileExists(atPath: exportResult.zipPath))
     #expect(exportResult.zipPath.contains(appDataDirectory.path))
     #expect(catalog.user.contains(where: { $0.name == "Host Smoke Template" }))
+}
+
+@Test
+func hostBackedBridgeImportsTemplateIntoIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-import-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let configuration = ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: configuration
+        )
+    )
+
+    let workspace = try await bridge.queryWorkspaceGraph(workspaceID: nil)
+    let exportResult = try await bridge.exportTemplate(
+        TemplateExportRequest(
+            workspaceID: workspace.workspaceID,
+            name: "Host Import Smoke Template",
+            description: "Host-backed template import smoke",
+            targetUserTemplateLibrary: true
+        )
+    )
+    let importResult = try await bridge.importTemplate(
+        TemplateImportRequest(
+            zipPath: exportResult.zipPath,
+            appDataDirectory: appDataDirectory.path
+        )
+    )
+    let importedWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: importResult.workspaceID)
+
+    #expect(importResult.workspaceRoot.contains(appDataDirectory.path))
+    #expect(importedWorkspace.workspaceID == importResult.workspaceID)
+    #expect(importResult.readmePath?.contains(appDataDirectory.path) == true)
+    #expect(importResult.shareCardPath?.contains(appDataDirectory.path) == true)
 }
