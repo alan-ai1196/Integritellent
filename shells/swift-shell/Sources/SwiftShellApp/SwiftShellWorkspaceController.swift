@@ -295,6 +295,10 @@ public final class SwiftShellWorkspaceController {
             for await event in stream {
                 await MainActor.run {
                     self.events.insert(event, at: 0)
+                    let presentation = KernelEventPresentation(event: event)
+                    if presentation.shouldAcknowledgeInStatusLine {
+                        self.statusLine = "Observed \(presentation.statusSummary)"
+                    }
                 }
             }
         }

@@ -62,4 +62,8 @@ public struct KernelEventPresentation: Sendable, Hashable {
         }
         return parts.joined(separator: " • ")
     }
+
+    public var shouldAcknowledgeInStatusLine: Bool {
+        channel == "world.action" || title == "bridge.host.error"
+    }
 }

@@ -168,6 +168,7 @@ func kernelEventPresentationUsesNestedWorldActionEnvelope() {
     #expect(presentation.subtitle.contains("corr corr-123"))
     #expect(presentation.detail == "workspace workspace.demo")
     #expect(presentation.statusSummary == "edge.updated • edge edge.demo • corr corr-123 • workspace workspace.demo")
+    #expect(presentation.shouldAcknowledgeInStatusLine)
 }
 
 @Test
@@ -198,6 +199,24 @@ func kernelEventPresentationFallsBackToEnvelopeFields() {
     #expect(presentation.subtitle.contains("corr corr-fallback"))
     #expect(presentation.detail == "workspace workspace.fallback")
     #expect(presentation.statusSummary == "bridge.host.error • corr corr-fallback • workspace workspace.fallback")
+    #expect(presentation.shouldAcknowledgeInStatusLine)
+}
+
+@Test
+func kernelEventPresentationDoesNotAcknowledgeNonWorldStreamItems() {
+    let event = KernelEnvelope(
+        kind: .event,
+        messageName: "event.stream.bootstrap",
+        source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+        actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+        payload: [
+            "message": .string("bootstrap"),
+        ]
+    )
+
+    let presentation = KernelEventPresentation(event: event)
+
+    #expect(!presentation.shouldAcknowledgeInStatusLine)
 }
 
 @Test
