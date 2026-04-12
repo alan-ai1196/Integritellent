@@ -57,7 +57,13 @@ public struct ShellRootView: View {
                 },
                 onExportCurrentWorkspace: {
                     Task {
-                        await controller.exportCurrentWorkspaceTemplate()
+                        if let result = await controller.exportCurrentWorkspaceTemplate(),
+                           let exportedTemplate = controller.templates.allEntries.first(where: { $0.zipPath == result.zipPath }) {
+                            await MainActor.run {
+                                surfaceState.activeBottomPanel = .templates
+                                surfaceState.selectedTemplateID = exportedTemplate.id
+                            }
+                        }
                     }
                 },
                 onImportTemplate: { entry in

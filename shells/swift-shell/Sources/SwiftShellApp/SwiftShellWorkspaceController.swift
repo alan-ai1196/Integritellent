@@ -146,7 +146,7 @@ public final class SwiftShellWorkspaceController {
         environment.providerDisplayNames
     }
 
-    public func exportCurrentWorkspaceTemplate() async {
+    public func exportCurrentWorkspaceTemplate() async -> TemplateExportOperationResult? {
         do {
             let exportResult = try await environment.bridge.exportTemplate(
                 TemplateExportRequest(
@@ -154,14 +154,17 @@ public final class SwiftShellWorkspaceController {
                     name: workspace.workspaceTitle,
                     description: "Exported from Swift Shell",
                     sourceWorkspaceRef: workspace.workspaceID,
-                    templatePromotionState: "candidate"
+                    templatePromotionState: "candidate",
+                    targetUserTemplateLibrary: true
                 )
             )
             lastTemplateExport = exportResult
             statusLine = "Template exported to \(exportResult.zipPath)."
             await loadTemplates()
+            return exportResult
         } catch {
             statusLine = "Template export failed: \(error.localizedDescription)"
+            return nil
         }
     }
 

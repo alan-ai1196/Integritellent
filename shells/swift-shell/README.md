@@ -97,6 +97,8 @@ Owns:
 - run panel scaffold
 - audit panel scaffold
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
+- by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
+- shell-driven template export now reselects the exported template entry after the registry refresh when it is visible
 - settings panel scaffold
 
 ### `FetchRuntime`
