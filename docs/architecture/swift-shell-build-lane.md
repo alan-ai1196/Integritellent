@@ -90,7 +90,7 @@ Phase 1 landing provides:
 - buildable SwiftPM package
 - repo-visible opt-in target and presets
 - smoke tests for codec/request-builder/tool-definition scaffolds
-- smoke tests that stay preview-first but can also exercise isolated host-backed template export/import/registry plus supported node/edge create/update/delete action and event paths when `IntegritellentSwiftShellBridgeHost` is already built
+- smoke tests that stay preview-first but can also exercise isolated host-backed template export/import/registry plus supported node/edge create/update/delete action paths and streamed mutation events when `IntegritellentSwiftShellBridgeHost` is already built
 - a bridge-host executable that exposes real shared queries through a subprocess seam
 - a bridge-host executable that can bootstrap a workspace and dispatch supported `world.action.apply` node/edge create/update/delete writes
 - a bridge-host executable that now appends audit-backed world events for those supported actions so the shell event stream can observe them

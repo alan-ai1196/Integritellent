@@ -104,6 +104,7 @@ Owns:
 - command palette scaffold
 - command palette now includes real sample node and edge create/update/delete world-action commands over the bridge
 - the shell command menu now exposes the same sample node and edge create/update/delete actions, instead of leaving graph mutation paths palette-only
+- host-backed smoke now covers streamed edge update/delete events as well as node-created events, so the current audit/event path is verified across the shipped sample graph mutations
 - inspector scaffold
 - run panel scaffold
 - audit panel scaffold

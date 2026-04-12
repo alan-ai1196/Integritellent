@@ -677,6 +677,176 @@ func hostBackedBridgeStreamsWorldActionEventsFromIsolatedRuntimeRootsWhenBridgeH
     #expect(streamedEvent?.payload["payload"]?.objectValue?["correlation_id"]?.stringValue == correlationID)
 }
 
+@Test
+func hostBackedBridgeStreamsEdgeMutationEventsFromIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-edge-event-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
+        )
+    )
+
+    let workspace = try await bridge.queryWorkspaceGraph(workspaceID: nil)
+    let firstNodeTitle = "Edge Event Seed A \(UUID().uuidString.prefix(6))"
+    let secondNodeTitle = "Edge Event Seed B \(UUID().uuidString.prefix(6))"
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string(firstNodeTitle),
+                "note": .string("Seed node for edge event smoke."),
+                "x": .number(180),
+                "y": .number(180),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string(secondNodeTitle),
+                "note": .string("Seed node for edge event smoke."),
+                "x": .number(460),
+                "y": .number(180),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+    let seededWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+    guard let firstNode = seededWorkspace.nodes.first(where: { $0.title == firstNodeTitle }),
+          let secondNode = seededWorkspace.nodes.first(where: { $0.title == secondNodeTitle }) else {
+        throw NSError(domain: "SwiftShellSmokeTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "seed nodes were not created"])
+    }
+
+    let initialLabel = "Host Edge Event Seed \(UUID().uuidString.prefix(8))"
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("edge.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "from_node_id": .string(firstNode.id),
+                "to_node_id": .string(secondNode.id),
+                "relation_type": .string("reference"),
+                "label": .string(initialLabel),
+                "weakened": .bool(false),
+                "broken": .bool(false),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+    let edgeWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+    guard let edge = edgeWorkspace.edges.first(where: { $0.label == initialLabel }) else {
+        throw NSError(domain: "SwiftShellSmokeTests", code: 2, userInfo: [NSLocalizedDescriptionKey: "seed edge was not created"])
+    }
+
+    let updateCorrelationID = UUID().uuidString
+    let updateStream = await bridge.subscribe(
+        to: KernelEventSubscription(streamName: "world.events", workspaceID: workspace.workspaceID)
+    )
+    let updateEventTask = Task<KernelEnvelope?, Never> {
+        var iterator = updateStream.makeAsyncIterator()
+        while let event = await iterator.next() {
+            if event.messageName == "event.stream.bootstrap" {
+                continue
+            }
+            if event.payload["kind"]?.stringValue == "world.action",
+               event.payload["payload"]?.objectValue?["name"]?.stringValue == "edge.updated",
+               event.payload["payload"]?.objectValue?["correlation_id"]?.stringValue == updateCorrelationID {
+                return event
+            }
+        }
+        return nil
+    }
+
+    let updatedLabel = "Host Edge Event Updated \(UUID().uuidString.prefix(8))"
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("edge.update"),
+                "edge_id": .string(edge.id),
+                "label": .string(updatedLabel),
+                "weakened": .bool(false),
+                "broken": .bool(false),
+                "correlation_id": .string(updateCorrelationID),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+
+    let updateEvent = await waitForStreamedEvent(updateEventTask, timeout: .seconds(5))
+    let updatedWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+    #expect(updateEvent?.messageName == "edge.updated")
+    #expect(updateEvent?.payload["payload"]?.objectValue?["name"]?.stringValue == "edge.updated")
+    #expect(updateEvent?.payload["payload"]?.objectValue?["correlation_id"]?.stringValue == updateCorrelationID)
+    #expect(updatedWorkspace.edges.contains(where: { $0.id == edge.id && $0.label == updatedLabel }))
+
+    let deleteCorrelationID = UUID().uuidString
+    let deleteStream = await bridge.subscribe(
+        to: KernelEventSubscription(streamName: "world.events", workspaceID: workspace.workspaceID)
+    )
+    let deleteEventTask = Task<KernelEnvelope?, Never> {
+        var iterator = deleteStream.makeAsyncIterator()
+        while let event = await iterator.next() {
+            if event.messageName == "event.stream.bootstrap" {
+                continue
+            }
+            if event.payload["kind"]?.stringValue == "world.action",
+               event.payload["payload"]?.objectValue?["name"]?.stringValue == "edge.deleted",
+               event.payload["payload"]?.objectValue?["correlation_id"]?.stringValue == deleteCorrelationID {
+                return event
+            }
+        }
+        return nil
+    }
+
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("edge.delete"),
+                "edge_id": .string(edge.id),
+                "correlation_id": .string(deleteCorrelationID),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+
+    let deleteEvent = await waitForStreamedEvent(deleteEventTask, timeout: .seconds(5))
+    let finalWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+    #expect(deleteEvent?.messageName == "edge.deleted")
+    #expect(deleteEvent?.payload["payload"]?.objectValue?["name"]?.stringValue == "edge.deleted")
+    #expect(deleteEvent?.payload["payload"]?.objectValue?["correlation_id"]?.stringValue == deleteCorrelationID)
+    #expect(!finalWorkspace.edges.contains(where: { $0.id == edge.id }))
+}
+
 private func waitForStreamedEvent(
     _ task: Task<KernelEnvelope?, Never>,
     timeout: Duration
