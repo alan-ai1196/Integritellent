@@ -6,6 +6,7 @@ extension Notification.Name {
     static let swiftShellFocusCanvas = Notification.Name("swift-shell.focus-canvas")
     static let swiftShellRefreshTemplates = Notification.Name("swift-shell.refresh-templates")
     static let swiftShellExportTemplate = Notification.Name("swift-shell.export-template")
+    static let swiftShellImportSelectedTemplate = Notification.Name("swift-shell.import-selected-template")
 }
 
 public struct SwiftShellCommands: Commands {
@@ -34,6 +35,11 @@ public struct SwiftShellCommands: Commands {
                 NotificationCenter.default.post(name: .swiftShellExportTemplate, object: nil)
             }
             .keyboardShortcut("e", modifiers: [.command, .shift])
+
+            Button("Import Selected Template") {
+                NotificationCenter.default.post(name: .swiftShellImportSelectedTemplate, object: nil)
+            }
+            .keyboardShortcut("i", modifiers: [.command, .shift])
         }
     }
 }

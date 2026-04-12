@@ -8,6 +8,7 @@ public enum ShellCommandRoute {
     case reloadWorkspace
     case refreshTemplateRegistry
     case exportCurrentWorkspaceTemplate
+    case importSelectedTemplate
     case createSampleNode
     case focusCanvas
     case openSettings
@@ -88,6 +89,8 @@ public final class SwiftShellWorkspaceController {
             return .refreshTemplateRegistry
         case "template.export.current":
             return .exportCurrentWorkspaceTemplate
+        case "template.import.selected":
+            return .importSelectedTemplate
         case "node.create.sample":
             return .createSampleNode
         case "canvas.focus":
@@ -105,6 +108,10 @@ public final class SwiftShellWorkspaceController {
 
     public func acknowledgeCapabilitySelection(_ capabilityID: String) {
         statusLine = "Selected capability scaffold: \(capabilityID)"
+    }
+
+    public func acknowledgeTemplateSelectionRequired() {
+        statusLine = "Select a template entry before importing it."
     }
 
     public func selectNode(_ nodeID: String?) {

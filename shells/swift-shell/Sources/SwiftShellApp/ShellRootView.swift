@@ -101,6 +101,9 @@ public struct ShellRootView: View {
                 await controller.exportCurrentWorkspaceTemplate()
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellImportSelectedTemplate)) { _ in
+            importSelectedTemplate()
+        }
     }
 
     private var selectedNode: NodeDescriptor? {
@@ -121,6 +124,8 @@ public struct ShellRootView: View {
             Task {
                 await controller.exportCurrentWorkspaceTemplate()
             }
+        case .importSelectedTemplate:
+            importSelectedTemplate()
         case .createSampleNode:
             controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
         case .focusCanvas:
@@ -135,5 +140,15 @@ public struct ShellRootView: View {
     @MainActor
     private func handleSelectionChanged(_ nodeID: String?) {
         controller.selectNode(nodeID)
+    }
+
+    private func importSelectedTemplate() {
+        guard let selectedTemplate = controller.templates.allEntries.first(where: { $0.id == surfaceState.selectedTemplateID }) else {
+            controller.acknowledgeTemplateSelectionRequired()
+            return
+        }
+        Task {
+            await controller.importTemplate(selectedTemplate)
+        }
     }
 }
