@@ -8,17 +8,23 @@ public struct ShellPanelsDeck: View {
     private var events: [KernelEnvelope]
     private var providerNames: [String]
     private var templates: TemplateRegistryCatalog
+    private var lastTemplateExport: TemplateExportOperationResult?
+    private var onExportCurrentWorkspace: () -> Void
 
     public init(
         state: ShellSurfaceState,
         events: [KernelEnvelope],
         providerNames: [String],
-        templates: TemplateRegistryCatalog
+        templates: TemplateRegistryCatalog,
+        lastTemplateExport: TemplateExportOperationResult?,
+        onExportCurrentWorkspace: @escaping () -> Void
     ) {
         self.state = state
         self.events = events
         self.providerNames = providerNames
         self.templates = templates
+        self.lastTemplateExport = lastTemplateExport
+        self.onExportCurrentWorkspace = onExportCurrentWorkspace
     }
 
     public var body: some View {
@@ -37,7 +43,12 @@ public struct ShellPanelsDeck: View {
             case .audit:
                 AuditPanelSurface(events: events)
             case .templates:
-                TemplatePanelSurface(state: state, catalog: templates)
+                TemplatePanelSurface(
+                    state: state,
+                    catalog: templates,
+                    lastExport: lastTemplateExport,
+                    onExportCurrentWorkspace: onExportCurrentWorkspace
+                )
             }
         }
         .padding()
@@ -97,17 +108,41 @@ public struct AuditPanelSurface: View {
 public struct TemplatePanelSurface: View {
     @Bindable private var state: ShellSurfaceState
     public var catalog: TemplateRegistryCatalog
+    public var lastExport: TemplateExportOperationResult?
+    public var onExportCurrentWorkspace: () -> Void
 
-    public init(state: ShellSurfaceState, catalog: TemplateRegistryCatalog) {
+    public init(
+        state: ShellSurfaceState,
+        catalog: TemplateRegistryCatalog,
+        lastExport: TemplateExportOperationResult?,
+        onExportCurrentWorkspace: @escaping () -> Void
+    ) {
         self.state = state
         self.catalog = catalog
+        self.lastExport = lastExport
+        self.onExportCurrentWorkspace = onExportCurrentWorkspace
     }
 
     public var body: some View {
-        HSplitView {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button("Export Current Workspace") {
+                    onExportCurrentWorkspace()
+                }
+                if let lastExport {
+                    Text(lastExport.zipPath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .textSelection(.enabled)
+                }
+            }
+
+            HSplitView {
             templateColumn(title: "Built-In", entries: catalog.builtIn)
             templateColumn(title: "User", entries: catalog.user)
             templateDetailPane
+            }
         }
     }
 
@@ -182,6 +217,19 @@ public struct TemplatePanelSurface: View {
                         TemplateNarrativePreview(readmePath: selectedTemplate.readmePath)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if let lastExport {
+                    GroupBox("Last Export") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            detailRow("Template kind", lastExport.templateKind)
+                            detailRow("Promotion", lastExport.templatePromotionState ?? "n/a")
+                            detailRow("Zip path", lastExport.zipPath)
+                            detailRow("Output dir", lastExport.outputDir)
+                            detailRow("Narrative refs", lastExport.narrativeRefs.joined(separator: ", "))
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
             } else {
                 Text("Select a template entry to inspect its machine metadata, structured exchange fields, and narrative refs separately.")

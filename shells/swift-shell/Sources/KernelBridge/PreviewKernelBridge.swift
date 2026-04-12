@@ -51,6 +51,21 @@ public actor PreviewKernelTransport: FlatKernelBridgeTransport {
         .preview
     }
 
+    public func exportTemplate(_ request: TemplateExportRequest) async throws -> TemplateExportOperationResult {
+        TemplateExportOperationResult(
+            outputDir: "preview://templates",
+            zipPath: "preview://templates/\(request.name).integritellent-template.zip",
+            readmePath: "preview://templates/README_share.md",
+            shareCardPath: "preview://templates/share_card.txt",
+            templateKind: "template_release_projection",
+            templatePromotionState: request.templatePromotionState,
+            sourceWorkspaceRef: request.sourceWorkspaceRef ?? request.workspaceID,
+            sourceAssetRef: request.sourceAssetRef,
+            sourceRevisionRef: request.sourceRevisionRef,
+            narrativeRefs: ["README_share.md", "share_card.txt"]
+        )
+    }
+
     public func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult {
         let event = KernelEnvelope(
             kind: .event,

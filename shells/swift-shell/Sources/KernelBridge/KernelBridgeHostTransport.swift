@@ -292,6 +292,42 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
         )
     }
 
+    public func exportTemplate(_ request: TemplateExportRequest) async throws -> TemplateExportOperationResult {
+        let response = try runHost(
+            BridgeHostRequest(
+                operation: "export-template-safe",
+                workspaceID: request.workspaceID,
+                dbPath: nil,
+                params: [
+                    "workspace_id": .string(request.workspaceID),
+                    "name": .string(request.name),
+                    "description": .string(request.description),
+                    "source_asset_ref": request.sourceAssetRef.map(JSONValue.string) ?? .null,
+                    "source_revision_ref": request.sourceRevisionRef.map(JSONValue.string) ?? .null,
+                    "source_workspace_ref": request.sourceWorkspaceRef.map(JSONValue.string) ?? .null,
+                    "template_promotion_state": .string(request.templatePromotionState),
+                ]
+            )
+        )
+
+        guard let payload = response.payload?.objectValue else {
+            throw ProcessTransportError.invalidPayload("template export response was missing payload.")
+        }
+
+        return TemplateExportOperationResult(
+            outputDir: payload["output_dir"]?.stringValue ?? "",
+            zipPath: payload["zip_path"]?.stringValue ?? "",
+            readmePath: payload["readme_path"]?.stringValue ?? "",
+            shareCardPath: payload["share_card_path"]?.stringValue ?? "",
+            templateKind: payload["template_kind"]?.stringValue ?? "template_release_projection",
+            templatePromotionState: payload["template_promotion_state"]?.stringValue,
+            sourceWorkspaceRef: payload["source_workspace_ref"]?.stringValue,
+            sourceAssetRef: payload["source_asset_ref"]?.stringValue,
+            sourceRevisionRef: payload["source_revision_ref"]?.stringValue,
+            narrativeRefs: payload["narrative_refs"]?.arrayValue?.compactMap(\.stringValue) ?? []
+        )
+    }
+
     private func runHost(_ request: BridgeHostRequest) throws -> BridgeHostResponse {
         try Self.runHost(request, hostURL: hostURL, encoder: JSONEncoder(), decoder: JSONDecoder())
     }

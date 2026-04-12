@@ -106,3 +106,68 @@ public struct TemplateRegistryCatalog: Sendable, Hashable, Codable {
         user: []
     )
 }
+
+public struct TemplateExportRequest: Sendable, Hashable, Codable {
+    public var workspaceID: String
+    public var name: String
+    public var description: String
+    public var sourceAssetRef: String?
+    public var sourceRevisionRef: String?
+    public var sourceWorkspaceRef: String?
+    public var templatePromotionState: String
+
+    public init(
+        workspaceID: String,
+        name: String,
+        description: String,
+        sourceAssetRef: String? = nil,
+        sourceRevisionRef: String? = nil,
+        sourceWorkspaceRef: String? = nil,
+        templatePromotionState: String = "candidate"
+    ) {
+        self.workspaceID = workspaceID
+        self.name = name
+        self.description = description
+        self.sourceAssetRef = sourceAssetRef
+        self.sourceRevisionRef = sourceRevisionRef
+        self.sourceWorkspaceRef = sourceWorkspaceRef
+        self.templatePromotionState = templatePromotionState
+    }
+}
+
+public struct TemplateExportOperationResult: Sendable, Hashable, Codable {
+    public var outputDir: String
+    public var zipPath: String
+    public var readmePath: String
+    public var shareCardPath: String
+    public var templateKind: String
+    public var templatePromotionState: String?
+    public var sourceWorkspaceRef: String?
+    public var sourceAssetRef: String?
+    public var sourceRevisionRef: String?
+    public var narrativeRefs: [String]
+
+    public init(
+        outputDir: String,
+        zipPath: String,
+        readmePath: String,
+        shareCardPath: String,
+        templateKind: String,
+        templatePromotionState: String?,
+        sourceWorkspaceRef: String?,
+        sourceAssetRef: String?,
+        sourceRevisionRef: String?,
+        narrativeRefs: [String]
+    ) {
+        self.outputDir = outputDir
+        self.zipPath = zipPath
+        self.readmePath = readmePath
+        self.shareCardPath = shareCardPath
+        self.templateKind = templateKind
+        self.templatePromotionState = templatePromotionState
+        self.sourceWorkspaceRef = sourceWorkspaceRef
+        self.sourceAssetRef = sourceAssetRef
+        self.sourceRevisionRef = sourceRevisionRef
+        self.narrativeRefs = narrativeRefs
+    }
+}

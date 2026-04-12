@@ -303,6 +303,69 @@ namespace
         {"user", user},
     };
   }
+
+  nlohmann::json ExportTemplate(const nlohmann::json &request)
+  {
+    if (!request.contains("params") || !request.at("params").is_object())
+    {
+      return ErrorJson(400, "export-template-safe requires params object");
+    }
+
+    const auto &params = request.at("params");
+    const auto workspace_id = params.value("workspace_id", "");
+    if (workspace_id.empty())
+    {
+      return ErrorJson(400, "export-template-safe requires workspace_id");
+    }
+
+    aw::integrations::TemplateExportParams export_params;
+    export_params.workspace_id = workspace_id;
+    export_params.name = params.value("name", "Swift Shell Export");
+    export_params.description = params.value("description", "Exported from Swift Shell");
+    if (params.contains("source_asset_ref") && params.at("source_asset_ref").is_string())
+    {
+      export_params.source_asset_ref = params.at("source_asset_ref").get<std::string>();
+    }
+    if (params.contains("source_revision_ref") && params.at("source_revision_ref").is_string())
+    {
+      export_params.source_revision_ref = params.at("source_revision_ref").get<std::string>();
+    }
+    if (params.contains("source_workspace_ref") && params.at("source_workspace_ref").is_string())
+    {
+      export_params.source_workspace_ref = params.at("source_workspace_ref").get<std::string>();
+    }
+    if (params.contains("template_promotion_state") && params.at("template_promotion_state").is_string())
+    {
+      aw::engine::contracts::TemplatePromotionState promotion_state;
+      if (!aw::engine::contracts::TryParseTemplatePromotionState(
+              params.at("template_promotion_state").get<std::string>(),
+              &promotion_state))
+      {
+        return ErrorJson(400, "export-template-safe invalid template_promotion_state");
+      }
+      export_params.template_promotion_state = promotion_state;
+    }
+
+    const auto result = aw::integrations::ExportTemplateSafe(export_params);
+    if (!result.ok)
+    {
+      return ErrorJson(500, result.error.empty() ? "template export failed" : result.error);
+    }
+
+    return nlohmann::json{
+        {"ok", true},
+        {"output_dir", result.output_dir.string()},
+        {"zip_path", result.zip_path.string()},
+        {"readme_path", result.readme_path.string()},
+        {"share_card_path", result.share_card_path.string()},
+        {"template_kind", result.template_kind},
+        {"template_promotion_state", result.template_promotion_state ? nlohmann::json(*result.template_promotion_state) : nlohmann::json(nullptr)},
+        {"source_workspace_ref", result.source_workspace_ref ? nlohmann::json(*result.source_workspace_ref) : nlohmann::json(nullptr)},
+        {"source_asset_ref", result.source_asset_ref ? nlohmann::json(*result.source_asset_ref) : nlohmann::json(nullptr)},
+        {"source_revision_ref", result.source_revision_ref ? nlohmann::json(*result.source_revision_ref) : nlohmann::json(nullptr)},
+        {"narrative_refs", result.narrative_refs},
+    };
+  }
 } // namespace
 
 int main()
@@ -386,6 +449,18 @@ int main()
                            {"ok", true},
                            {"operation", operation},
                            {"payload", ListTemplateRegistry()},
+                       })
+                << std::endl;
+      return 0;
+    }
+
+    if (operation == "export-template-safe")
+    {
+      std::cout << aw::util::DumpCanonical(
+                       nlohmann::json{
+                           {"ok", true},
+                           {"operation", operation},
+                           {"payload", ExportTemplate(request)},
                        })
                 << std::endl;
       return 0;

@@ -38,3 +38,28 @@ func capabilityDescriptorsProjectIntoToolDefinitions() {
     #expect(definitions.count == 1)
     #expect(definitions.first?.name == "builtin.fetch")
 }
+
+@Test
+func previewBridgeExposesTemplateRegistry() async throws {
+    let bridge = ShellKernelBridgeClient(transport: PreviewKernelTransport())
+    let catalog = try await bridge.queryTemplateRegistry()
+
+    #expect(!catalog.builtIn.isEmpty)
+    #expect(catalog.builtIn.first?.templateKind == "template_release_projection")
+}
+
+@Test
+func previewBridgeExportsTemplateProjection() async throws {
+    let bridge = ShellKernelBridgeClient(transport: PreviewKernelTransport())
+    let result = try await bridge.exportTemplate(
+        TemplateExportRequest(
+            workspaceID: "workspace.preview",
+            name: "Preview Template",
+            description: "Preview export"
+        )
+    )
+
+    #expect(result.templateKind == "template_release_projection")
+    #expect(result.templatePromotionState == "candidate")
+    #expect(!result.narrativeRefs.isEmpty)
+}

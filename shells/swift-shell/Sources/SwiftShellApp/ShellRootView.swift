@@ -47,7 +47,13 @@ public struct ShellRootView: View {
                 state: surfaceState,
                 events: controller.events,
                 providerNames: controller.providerNames,
-                templates: controller.templates
+                templates: controller.templates,
+                lastTemplateExport: controller.lastTemplateExport,
+                onExportCurrentWorkspace: {
+                    Task {
+                        await controller.exportCurrentWorkspaceTemplate()
+                    }
+                }
             )
             .frame(minHeight: 220, maxHeight: 260)
         }

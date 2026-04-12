@@ -24,6 +24,7 @@ public protocol KernelQueryHandling: Sendable {
     func queryWorkspaceGraph(workspaceID: String?) async throws -> WorkspaceGraphSnapshot
     func lookupCapabilities(ids: [String]) async throws -> [CapabilityDescriptor]
     func queryTemplateRegistry() async throws -> TemplateRegistryCatalog
+    func exportTemplate(_ request: TemplateExportRequest) async throws -> TemplateExportOperationResult
 }
 
 public protocol KernelCommandDispatching: Sendable {
@@ -44,6 +45,7 @@ public protocol FlatKernelBridgeTransport: Sendable {
     func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream
     func lookupCapabilities(ids: [String]) async throws -> [CapabilityDescriptor]
     func queryTemplateRegistry() async throws -> TemplateRegistryCatalog
+    func exportTemplate(_ request: TemplateExportRequest) async throws -> TemplateExportOperationResult
 }
 
 public actor ShellKernelBridgeClient: ShellKernelBridge {
@@ -65,6 +67,10 @@ public actor ShellKernelBridgeClient: ShellKernelBridge {
 
     public func queryTemplateRegistry() async throws -> TemplateRegistryCatalog {
         try await transport.queryTemplateRegistry()
+    }
+
+    public func exportTemplate(_ request: TemplateExportRequest) async throws -> TemplateExportOperationResult {
+        try await transport.exportTemplate(request)
     }
 
     public func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult {

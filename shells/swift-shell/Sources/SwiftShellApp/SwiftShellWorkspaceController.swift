@@ -18,6 +18,7 @@ public final class SwiftShellWorkspaceController {
     public private(set) var workspace: WorkspaceGraphSnapshot
     public private(set) var capabilities: [CapabilityDescriptor]
     public private(set) var templates: TemplateRegistryCatalog
+    public private(set) var lastTemplateExport: TemplateExportOperationResult?
     public private(set) var events: [KernelEnvelope]
     public private(set) var statusLine: String
 
@@ -30,6 +31,7 @@ public final class SwiftShellWorkspaceController {
         self.workspace = .bootstrap
         self.capabilities = []
         self.templates = .preview
+        self.lastTemplateExport = nil
         self.events = []
         self.statusLine = "Bridge idle."
     }
@@ -127,6 +129,25 @@ public final class SwiftShellWorkspaceController {
 
     public var providerNames: [String] {
         environment.providerDisplayNames
+    }
+
+    public func exportCurrentWorkspaceTemplate() async {
+        do {
+            let exportResult = try await environment.bridge.exportTemplate(
+                TemplateExportRequest(
+                    workspaceID: workspace.workspaceID,
+                    name: workspace.workspaceTitle,
+                    description: "Exported from Swift Shell",
+                    sourceWorkspaceRef: workspace.workspaceID,
+                    templatePromotionState: "candidate"
+                )
+            )
+            lastTemplateExport = exportResult
+            statusLine = "Template exported to \(exportResult.zipPath)."
+            await loadTemplates()
+        } catch {
+            statusLine = "Template export failed: \(error.localizedDescription)"
+        }
     }
 
     private func loadTemplates() async {
