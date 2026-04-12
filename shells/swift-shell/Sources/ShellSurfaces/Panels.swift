@@ -37,7 +37,7 @@ public struct ShellPanelsDeck: View {
             case .audit:
                 AuditPanelSurface(events: events)
             case .templates:
-                TemplatePanelSurface(catalog: templates)
+                TemplatePanelSurface(state: state, catalog: templates)
             }
         }
         .padding()
@@ -95,16 +95,19 @@ public struct AuditPanelSurface: View {
 }
 
 public struct TemplatePanelSurface: View {
+    @Bindable private var state: ShellSurfaceState
     public var catalog: TemplateRegistryCatalog
 
-    public init(catalog: TemplateRegistryCatalog) {
+    public init(state: ShellSurfaceState, catalog: TemplateRegistryCatalog) {
+        self.state = state
         self.catalog = catalog
     }
 
     public var body: some View {
-        HStack(alignment: .top, spacing: 16) {
+        HSplitView {
             templateColumn(title: "Built-In", entries: catalog.builtIn)
             templateColumn(title: "User", entries: catalog.user)
+            templateDetailPane
         }
     }
 
@@ -123,32 +126,120 @@ public struct TemplatePanelSurface: View {
                 Text("No entries.")
                     .foregroundStyle(.secondary)
             } else {
-                List(entries) { entry in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(entry.name)
-                            Spacer()
-                            Text(entry.templatePromotionState)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        if let description = entry.description {
-                            Text(description)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text("Source workspace: \(entry.sourceWorkspaceRef ?? "n/a")")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text("Narrative refs: \(entry.narrativeRefs.joined(separator: ", "))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                List(entries, selection: $state.selectedTemplateID) { entry in
+                    Button {
+                        state.selectedTemplateID = entry.id
+                    } label: {
+                        TemplateListRow(entry: entry)
                     }
+                    .buttonStyle(.plain)
+                    .tag(entry.id)
                 }
                 .listStyle(.inset)
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private var templateDetailPane: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Template Detail")
+                .font(.headline)
+            if let selectedTemplate {
+                GroupBox("Machine Metadata") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        detailRow("Template kind", selectedTemplate.templateKind)
+                        detailRow("Promotion", selectedTemplate.templatePromotionState)
+                        detailRow("Source workspace", selectedTemplate.sourceWorkspaceRef ?? "n/a")
+                        detailRow("Source asset", selectedTemplate.sourceAssetRef ?? "n/a")
+                        detailRow("Source revision", selectedTemplate.sourceRevisionRef ?? "n/a")
+                        detailRow("Included", includedSummary(for: selectedTemplate))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GroupBox("Structured Exchange") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        detailRow("Zip path", selectedTemplate.zipPath)
+                        detailRow("Folder path", selectedTemplate.folderPath)
+                        detailRow("Readme path", selectedTemplate.readmePath ?? "n/a")
+                        detailRow("Share card path", selectedTemplate.shareCardPath ?? "n/a")
+                        detailRow("Source", selectedTemplate.source)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GroupBox("Narrative Layer") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let description = selectedTemplate.description {
+                            Text(description)
+                        } else {
+                            Text("No description.")
+                                .foregroundStyle(.secondary)
+                        }
+                        detailRow("Narrative refs", selectedTemplate.narrativeRefs.joined(separator: ", "))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text("Select a template entry to inspect its machine metadata, structured exchange fields, and narrative refs separately.")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .frame(minWidth: 320, maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    private var selectedTemplate: TemplateRegistryEntry? {
+        (catalog.builtIn + catalog.user).first { $0.id == state.selectedTemplateID }
+    }
+
+    private func includedSummary(for entry: TemplateRegistryEntry) -> String {
+        let flags = [
+            entry.included.urls ? "urls" : nil,
+            entry.included.scroll ? "scroll" : nil,
+            entry.included.screenshot ? "screenshot" : nil,
+            entry.included.mhtml ? "mhtml" : nil,
+        ].compactMap { $0 }
+        return flags.isEmpty ? "none" : flags.joined(separator: ", ")
+    }
+
+    @ViewBuilder
+    private func detailRow(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+private struct TemplateListRow: View {
+    var entry: TemplateRegistryEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(entry.name)
+                Spacer()
+                Text(entry.templatePromotionState)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if let description = entry.description {
+                Text(description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Text(entry.sourceWorkspaceRef ?? "n/a")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
