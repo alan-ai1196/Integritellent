@@ -4,6 +4,8 @@ import SwiftUI
 extension Notification.Name {
     static let swiftShellReloadWorkspace = Notification.Name("swift-shell.reload-workspace")
     static let swiftShellFocusCanvas = Notification.Name("swift-shell.focus-canvas")
+    static let swiftShellRefreshTemplates = Notification.Name("swift-shell.refresh-templates")
+    static let swiftShellExportTemplate = Notification.Name("swift-shell.export-template")
 }
 
 public struct SwiftShellCommands: Commands {
@@ -20,6 +22,18 @@ public struct SwiftShellCommands: Commands {
                 NotificationCenter.default.post(name: .swiftShellFocusCanvas, object: nil)
             }
             .keyboardShortcut("g", modifiers: [.command, .shift])
+
+            Divider()
+
+            Button("Refresh Template Registry") {
+                NotificationCenter.default.post(name: .swiftShellRefreshTemplates, object: nil)
+            }
+            .keyboardShortcut("t", modifiers: [.command, .shift])
+
+            Button("Export Current Workspace Template") {
+                NotificationCenter.default.post(name: .swiftShellExportTemplate, object: nil)
+            }
+            .keyboardShortcut("e", modifiers: [.command, .shift])
         }
     }
 }

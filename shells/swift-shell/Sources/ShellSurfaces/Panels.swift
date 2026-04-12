@@ -10,6 +10,7 @@ public struct ShellPanelsDeck: View {
     private var templates: TemplateRegistryCatalog
     private var lastTemplateExport: TemplateExportOperationResult?
     private var lastTemplateImport: TemplateImportOperationResult?
+    private var onRefreshTemplates: () -> Void
     private var onExportCurrentWorkspace: () -> Void
     private var onImportTemplate: (TemplateRegistryEntry) -> Void
 
@@ -20,6 +21,7 @@ public struct ShellPanelsDeck: View {
         templates: TemplateRegistryCatalog,
         lastTemplateExport: TemplateExportOperationResult?,
         lastTemplateImport: TemplateImportOperationResult?,
+        onRefreshTemplates: @escaping () -> Void,
         onExportCurrentWorkspace: @escaping () -> Void,
         onImportTemplate: @escaping (TemplateRegistryEntry) -> Void
     ) {
@@ -29,6 +31,7 @@ public struct ShellPanelsDeck: View {
         self.templates = templates
         self.lastTemplateExport = lastTemplateExport
         self.lastTemplateImport = lastTemplateImport
+        self.onRefreshTemplates = onRefreshTemplates
         self.onExportCurrentWorkspace = onExportCurrentWorkspace
         self.onImportTemplate = onImportTemplate
     }
@@ -54,6 +57,7 @@ public struct ShellPanelsDeck: View {
                     catalog: templates,
                     lastExport: lastTemplateExport,
                     lastImport: lastTemplateImport,
+                    onRefreshTemplates: onRefreshTemplates,
                     onExportCurrentWorkspace: onExportCurrentWorkspace,
                     onImportTemplate: onImportTemplate
                 )
@@ -118,6 +122,7 @@ public struct TemplatePanelSurface: View {
     public var catalog: TemplateRegistryCatalog
     public var lastExport: TemplateExportOperationResult?
     public var lastImport: TemplateImportOperationResult?
+    public var onRefreshTemplates: () -> Void
     public var onExportCurrentWorkspace: () -> Void
     public var onImportTemplate: (TemplateRegistryEntry) -> Void
 
@@ -126,6 +131,7 @@ public struct TemplatePanelSurface: View {
         catalog: TemplateRegistryCatalog,
         lastExport: TemplateExportOperationResult?,
         lastImport: TemplateImportOperationResult?,
+        onRefreshTemplates: @escaping () -> Void,
         onExportCurrentWorkspace: @escaping () -> Void,
         onImportTemplate: @escaping (TemplateRegistryEntry) -> Void
     ) {
@@ -133,6 +139,7 @@ public struct TemplatePanelSurface: View {
         self.catalog = catalog
         self.lastExport = lastExport
         self.lastImport = lastImport
+        self.onRefreshTemplates = onRefreshTemplates
         self.onExportCurrentWorkspace = onExportCurrentWorkspace
         self.onImportTemplate = onImportTemplate
     }
@@ -140,6 +147,10 @@ public struct TemplatePanelSurface: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
+                Button("Refresh Templates") {
+                    state.selectedTemplateID = nil
+                    onRefreshTemplates()
+                }
                 Button("Export Current Workspace") {
                     onExportCurrentWorkspace()
                 }

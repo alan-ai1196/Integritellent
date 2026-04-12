@@ -50,6 +50,11 @@ public struct ShellRootView: View {
                 templates: controller.templates,
                 lastTemplateExport: controller.lastTemplateExport,
                 lastTemplateImport: controller.lastTemplateImport,
+                onRefreshTemplates: {
+                    Task {
+                        await controller.refreshTemplateRegistry()
+                    }
+                },
                 onExportCurrentWorkspace: {
                     Task {
                         await controller.exportCurrentWorkspaceTemplate()
@@ -86,6 +91,16 @@ public struct ShellRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .swiftShellFocusCanvas)) { _ in
             controller.acknowledgeFocusCanvas()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellRefreshTemplates)) { _ in
+            Task {
+                await controller.refreshTemplateRegistry()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellExportTemplate)) { _ in
+            Task {
+                await controller.exportCurrentWorkspaceTemplate()
+            }
+        }
     }
 
     private var selectedNode: NodeDescriptor? {
@@ -97,6 +112,14 @@ public struct ShellRootView: View {
         case .reloadWorkspace:
             Task {
                 await controller.reloadWorkspace()
+            }
+        case .refreshTemplateRegistry:
+            Task {
+                await controller.refreshTemplateRegistry()
+            }
+        case .exportCurrentWorkspaceTemplate:
+            Task {
+                await controller.exportCurrentWorkspaceTemplate()
             }
         case .createSampleNode:
             controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)

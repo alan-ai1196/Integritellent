@@ -61,6 +61,8 @@ public struct CommandPaletteSurface: View {
     private var filteredCommands: [ShellCommandItem] {
         let allCommands = [
             ShellCommandItem(id: "workspace.refresh", title: "Refresh Workspace", subtitle: "Re-query the world graph projection."),
+            ShellCommandItem(id: "template.refresh.registry", title: "Refresh Template Registry", subtitle: "Reload the structured template registry through the bridge."),
+            ShellCommandItem(id: "template.export.current", title: "Export Current Workspace Template", subtitle: "Export the current workspace as a template release projection."),
             ShellCommandItem(id: "node.create.sample", title: "Create Sample Node", subtitle: "Dispatch a real world.action.apply node.create command."),
             ShellCommandItem(id: "canvas.focus", title: "Focus Graph Canvas", subtitle: "Bring keyboard focus back to the AppKit canvas."),
             ShellCommandItem(id: "settings.open", title: "Open Settings", subtitle: "Route into the SwiftUI settings scene."),

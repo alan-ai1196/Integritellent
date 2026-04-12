@@ -6,6 +6,8 @@ import ShellSurfaces
 
 public enum ShellCommandRoute {
     case reloadWorkspace
+    case refreshTemplateRegistry
+    case exportCurrentWorkspaceTemplate
     case createSampleNode
     case focusCanvas
     case openSettings
@@ -82,6 +84,10 @@ public final class SwiftShellWorkspaceController {
         switch command.id {
         case "workspace.refresh":
             return .reloadWorkspace
+        case "template.refresh.registry":
+            return .refreshTemplateRegistry
+        case "template.export.current":
+            return .exportCurrentWorkspaceTemplate
         case "node.create.sample":
             return .createSampleNode
         case "canvas.focus":
@@ -150,6 +156,11 @@ public final class SwiftShellWorkspaceController {
         } catch {
             statusLine = "Template export failed: \(error.localizedDescription)"
         }
+    }
+
+    public func refreshTemplateRegistry() async {
+        await loadTemplates()
+        statusLine = "Template registry refreshed."
     }
 
     public func importTemplate(_ entry: TemplateRegistryEntry) async {
