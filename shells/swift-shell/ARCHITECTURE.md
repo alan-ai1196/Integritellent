@@ -136,6 +136,7 @@ They should be able to present:
 - narrative notes
 
 as separate layers rather than treating Markdown as canonical runtime truth.
+The current bootstrap now does this for template registry entries in the Swift shell template panel.
 
 ### `FetchRuntime`
 

@@ -7,15 +7,18 @@ public struct ShellPanelsDeck: View {
     @Bindable private var state: ShellSurfaceState
     private var events: [KernelEnvelope]
     private var providerNames: [String]
+    private var templates: TemplateRegistryCatalog
 
     public init(
         state: ShellSurfaceState,
         events: [KernelEnvelope],
-        providerNames: [String]
+        providerNames: [String],
+        templates: TemplateRegistryCatalog
     ) {
         self.state = state
         self.events = events
         self.providerNames = providerNames
+        self.templates = templates
     }
 
     public var body: some View {
@@ -34,7 +37,7 @@ public struct ShellPanelsDeck: View {
             case .audit:
                 AuditPanelSurface(events: events)
             case .templates:
-                TemplatePanelSurface()
+                TemplatePanelSurface(catalog: templates)
             }
         }
         .padding()
@@ -92,16 +95,60 @@ public struct AuditPanelSurface: View {
 }
 
 public struct TemplatePanelSurface: View {
-    public init() {}
+    public var catalog: TemplateRegistryCatalog
+
+    public init(catalog: TemplateRegistryCatalog) {
+        self.catalog = catalog
+    }
 
     public var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            templateColumn(title: "Built-In", entries: catalog.builtIn)
+            templateColumn(title: "User", entries: catalog.user)
+        }
+    }
+
+    @ViewBuilder
+    private func templateColumn(title: String, entries: [TemplateRegistryEntry]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Template Panel")
                 .font(.headline)
-            Text("Template and preview surfaces live here as shell projections over shared template/share contracts.")
+            Text("Structured template registry entries are shown here without parsing README Markdown for machine fields.")
                 .foregroundStyle(.secondary)
-            PreviewSurfacePlaceholder()
+
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+
+            if entries.isEmpty {
+                Text("No entries.")
+                    .foregroundStyle(.secondary)
+            } else {
+                List(entries) { entry in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(entry.name)
+                            Spacer()
+                            Text(entry.templatePromotionState)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        if let description = entry.description {
+                            Text(description)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text("Source workspace: \(entry.sourceWorkspaceRef ?? "n/a")")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text("Narrative refs: \(entry.narrativeRefs.joined(separator: ", "))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .listStyle(.inset)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 }
 

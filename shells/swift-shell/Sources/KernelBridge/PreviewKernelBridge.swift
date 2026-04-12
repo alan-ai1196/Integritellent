@@ -47,6 +47,10 @@ public actor PreviewKernelTransport: FlatKernelBridgeTransport {
         return capabilities.filter { ids.contains($0.id) }
     }
 
+    public func queryTemplateRegistry() async throws -> TemplateRegistryCatalog {
+        .preview
+    }
+
     public func dispatch(command: KernelEnvelope) async throws -> KernelDispatchResult {
         let event = KernelEnvelope(
             kind: .event,

@@ -17,6 +17,7 @@ public enum ShellCommandRoute {
 public final class SwiftShellWorkspaceController {
     public private(set) var workspace: WorkspaceGraphSnapshot
     public private(set) var capabilities: [CapabilityDescriptor]
+    public private(set) var templates: TemplateRegistryCatalog
     public private(set) var events: [KernelEnvelope]
     public private(set) var statusLine: String
 
@@ -28,6 +29,7 @@ public final class SwiftShellWorkspaceController {
         self.environment = environment
         self.workspace = .bootstrap
         self.capabilities = []
+        self.templates = .preview
         self.events = []
         self.statusLine = "Bridge idle."
     }
@@ -37,6 +39,7 @@ public final class SwiftShellWorkspaceController {
         hasBootstrapped = true
         await reloadWorkspace()
         await loadCapabilities()
+        await loadTemplates()
         await subscribeToEvents()
     }
 
@@ -124,6 +127,14 @@ public final class SwiftShellWorkspaceController {
 
     public var providerNames: [String] {
         environment.providerDisplayNames
+    }
+
+    private func loadTemplates() async {
+        do {
+            templates = try await environment.bridge.queryTemplateRegistry()
+        } catch {
+            statusLine = "Template registry query failed: \(error.localizedDescription)"
+        }
     }
 
     private func loadCapabilities() async {

@@ -12,9 +12,11 @@
 #include "contracts/action_envelope.h"
 #include "contracts/envelope.h"
 #include "integrations/plugin_runtime.h"
+#include "integrations/template_share.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
 #include "util/json_canon.h"
+#include "util/runtime_paths.h"
 
 namespace
 {
@@ -236,6 +238,71 @@ namespace
 
     return aw::BuildWorldStateServiceResponse(api, workspace_id, {});
   }
+
+  nlohmann::json ListTemplateRegistry()
+  {
+    auto find_repo_templates_from_cwd = []() -> std::filesystem::path
+    {
+      std::error_code ec;
+      auto current = std::filesystem::current_path(ec);
+      if (ec)
+      {
+        return {};
+      }
+      for (int depth = 0; depth < 8; ++depth)
+      {
+        const auto templates_path = current / "templates";
+        if (std::filesystem::exists(current / "CMakeLists.txt", ec) &&
+            std::filesystem::exists(templates_path, ec) && !ec)
+        {
+          return templates_path;
+        }
+        if (!current.has_parent_path())
+        {
+          break;
+        }
+        current = current.parent_path();
+      }
+      return {};
+    };
+
+    const auto templates_resolution = aw::util::GetTemplatesDirResolution();
+    auto built_in_root = templates_resolution.path;
+    const auto user_root = std::filesystem::path(aw::util::GetAppDataRoot()) / "templates";
+    std::error_code ec;
+    if ((built_in_root.empty() || !std::filesystem::exists(built_in_root, ec) || ec) &&
+        !aw::util::GetRepoRootDir().empty())
+    {
+      const auto repo_templates = aw::util::GetRepoRootDir() / "templates";
+      ec.clear();
+      if (std::filesystem::exists(repo_templates, ec) && !ec)
+      {
+        built_in_root = repo_templates;
+      }
+    }
+    if ((built_in_root.empty() || !std::filesystem::exists(built_in_root, ec) || ec))
+    {
+      const auto cwd_templates = find_repo_templates_from_cwd();
+      if (!cwd_templates.empty())
+      {
+        built_in_root = cwd_templates;
+      }
+    }
+
+    std::vector<nlohmann::json> built_in =
+        aw::integrations::CollectTemplateRegistryEntries(built_in_root, "built_in");
+    std::vector<nlohmann::json> user;
+    if (!std::filesystem::equivalent(built_in_root, user_root, ec))
+    {
+      user = aw::integrations::CollectTemplateRegistryEntries(user_root, "user");
+    }
+
+    return nlohmann::json{
+        {"ok", true},
+        {"built_in", built_in},
+        {"user", user},
+    };
+  }
 } // namespace
 
 int main()
@@ -308,6 +375,18 @@ int main()
       { return nlohmann::json::object(); };
       std::cout << aw::util::DumpCanonical(
                        IpcResponseToJson(operation, aw::BuildEventStreamQueryResponse(params, deps)))
+                << std::endl;
+      return 0;
+    }
+
+    if (operation == "list-template-registry")
+    {
+      std::cout << aw::util::DumpCanonical(
+                       nlohmann::json{
+                           {"ok", true},
+                           {"operation", operation},
+                           {"payload", ListTemplateRegistry()},
+                       })
                 << std::endl;
       return 0;
     }

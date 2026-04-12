@@ -272,6 +272,26 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
         }
     }
 
+    public func queryTemplateRegistry() async throws -> TemplateRegistryCatalog {
+        let response = try runHost(
+            BridgeHostRequest(
+                operation: "list-template-registry",
+                workspaceID: nil,
+                dbPath: nil,
+                params: nil
+            )
+        )
+
+        guard let payload = response.payload?.objectValue else {
+            throw ProcessTransportError.invalidPayload("template registry response was missing payload.")
+        }
+
+        return TemplateRegistryCatalog(
+            builtIn: mapTemplateEntries(payload["built_in"]?.arrayValue ?? []),
+            user: mapTemplateEntries(payload["user"]?.arrayValue ?? [])
+        )
+    }
+
     private func runHost(_ request: BridgeHostRequest) throws -> BridgeHostResponse {
         try Self.runHost(request, hostURL: hostURL, encoder: JSONEncoder(), decoder: JSONDecoder())
     }
@@ -403,6 +423,36 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             correlationID: object["correlation_id"]?.stringValue,
             causationID: object["causation_id"]?.stringValue
         )
+    }
+
+    private func mapTemplateEntries(_ values: [JSONValue]) -> [TemplateRegistryEntry] {
+        values.compactMap { value in
+            guard let object = value.objectValue else { return nil }
+            return TemplateRegistryEntry(
+                id: object["id"]?.stringValue ?? UUID().uuidString,
+                name: object["name"]?.stringValue ?? "Template",
+                description: object["description"]?.stringValue,
+                tabCount: Int(object["tab_count"]?.numberValue ?? 0),
+                paneCount: Int(object["pane_count"]?.numberValue ?? 0),
+                templateKind: object["template_kind"]?.stringValue ?? "template_release_projection",
+                templatePromotionState: object["template_promotion_state"]?.stringValue ?? "candidate",
+                sourceAssetRef: object["source_asset_ref"]?.stringValue,
+                sourceRevisionRef: object["source_revision_ref"]?.stringValue,
+                sourceWorkspaceRef: object["source_workspace_ref"]?.stringValue,
+                narrativeRefs: object["narrative_refs"]?.arrayValue?.compactMap(\.stringValue) ?? [],
+                included: TemplateRegistryIncludes(
+                    urls: object["included"]?.objectValue?["urls"]?.boolValue ?? false,
+                    scroll: object["included"]?.objectValue?["scroll"]?.boolValue ?? false,
+                    screenshot: object["included"]?.objectValue?["screenshot"]?.boolValue ?? false,
+                    mhtml: object["included"]?.objectValue?["mhtml"]?.boolValue ?? false
+                ),
+                zipPath: object["zip_path"]?.stringValue ?? "",
+                folderPath: object["folder_path"]?.stringValue ?? "",
+                readmePath: object["readme_path"]?.stringValue,
+                shareCardPath: object["share_card_path"]?.stringValue,
+                source: object["source"]?.stringValue ?? "unknown"
+            )
+        }
     }
 }
 

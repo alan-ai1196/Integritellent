@@ -96,7 +96,7 @@ Owns:
 - inspector scaffold
 - run panel scaffold
 - audit panel scaffold
-- template panel scaffold
+- template panel scaffold over structured template registry entries
 - settings panel scaffold
 
 ### `FetchRuntime`

@@ -46,7 +46,8 @@ public struct ShellRootView: View {
             ShellPanelsDeck(
                 state: surfaceState,
                 events: controller.events,
-                providerNames: controller.providerNames
+                providerNames: controller.providerNames,
+                templates: controller.templates
             )
             .frame(minHeight: 220, maxHeight: 260)
         }

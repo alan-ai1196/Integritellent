@@ -1,0 +1,108 @@
+import Foundation
+
+public struct TemplateRegistryIncludes: Sendable, Hashable, Codable {
+    public var urls: Bool
+    public var scroll: Bool
+    public var screenshot: Bool
+    public var mhtml: Bool
+
+    public init(urls: Bool, scroll: Bool, screenshot: Bool, mhtml: Bool) {
+        self.urls = urls
+        self.scroll = scroll
+        self.screenshot = screenshot
+        self.mhtml = mhtml
+    }
+}
+
+public struct TemplateRegistryEntry: Sendable, Hashable, Codable, Identifiable {
+    public var id: String
+    public var name: String
+    public var description: String?
+    public var tabCount: Int
+    public var paneCount: Int
+    public var templateKind: String
+    public var templatePromotionState: String
+    public var sourceAssetRef: String?
+    public var sourceRevisionRef: String?
+    public var sourceWorkspaceRef: String?
+    public var narrativeRefs: [String]
+    public var included: TemplateRegistryIncludes
+    public var zipPath: String
+    public var folderPath: String
+    public var readmePath: String?
+    public var shareCardPath: String?
+    public var source: String
+
+    public init(
+        id: String,
+        name: String,
+        description: String?,
+        tabCount: Int,
+        paneCount: Int,
+        templateKind: String,
+        templatePromotionState: String,
+        sourceAssetRef: String?,
+        sourceRevisionRef: String?,
+        sourceWorkspaceRef: String?,
+        narrativeRefs: [String],
+        included: TemplateRegistryIncludes,
+        zipPath: String,
+        folderPath: String,
+        readmePath: String?,
+        shareCardPath: String?,
+        source: String
+    ) {
+        self.id = id
+        self.name = name
+        self.description = description
+        self.tabCount = tabCount
+        self.paneCount = paneCount
+        self.templateKind = templateKind
+        self.templatePromotionState = templatePromotionState
+        self.sourceAssetRef = sourceAssetRef
+        self.sourceRevisionRef = sourceRevisionRef
+        self.sourceWorkspaceRef = sourceWorkspaceRef
+        self.narrativeRefs = narrativeRefs
+        self.included = included
+        self.zipPath = zipPath
+        self.folderPath = folderPath
+        self.readmePath = readmePath
+        self.shareCardPath = shareCardPath
+        self.source = source
+    }
+}
+
+public struct TemplateRegistryCatalog: Sendable, Hashable, Codable {
+    public var builtIn: [TemplateRegistryEntry]
+    public var user: [TemplateRegistryEntry]
+
+    public init(builtIn: [TemplateRegistryEntry], user: [TemplateRegistryEntry]) {
+        self.builtIn = builtIn
+        self.user = user
+    }
+
+    public static let preview = TemplateRegistryCatalog(
+        builtIn: [
+            TemplateRegistryEntry(
+                id: "getting-started",
+                name: "Getting Started",
+                description: "Release projection for onboarding.",
+                tabCount: 2,
+                paneCount: 2,
+                templateKind: "template_release_projection",
+                templatePromotionState: "published",
+                sourceAssetRef: nil,
+                sourceRevisionRef: nil,
+                sourceWorkspaceRef: "template.getting-started",
+                narrativeRefs: ["README_share.md", "share_card.txt"],
+                included: TemplateRegistryIncludes(urls: false, scroll: false, screenshot: false, mhtml: false),
+                zipPath: "templates/getting-started/getting-started.integritellent-template.zip",
+                folderPath: "templates/getting-started",
+                readmePath: "templates/getting-started/README_share.md",
+                shareCardPath: "templates/getting-started/share_card.txt",
+                source: "built_in"
+            )
+        ],
+        user: []
+    )
+}
