@@ -1277,11 +1277,11 @@ namespace aw::integrations
   std::vector<nlohmann::json> CollectTemplateRegistryEntries(const std::filesystem::path &root,
                                                              const std::string &source)
   {
-    std::vector<nlohmann::json> out;
+    std::vector<engine::contracts::TemplateRegistryEntry> entries;
     std::error_code ec;
     if (root.empty() || !std::filesystem::exists(root, ec) || ec)
     {
-      return out;
+      return {};
     }
 
     for (auto it = std::filesystem::recursive_directory_iterator(root, ec);
@@ -1307,14 +1307,28 @@ namespace aw::integrations
       {
         continue;
       }
-      out.push_back(engine::contracts::TemplateRegistryEntryToJson(
-          BuildTemplateRegistryEntry(
-              TemplateIdFromZip(path),
-              manifest,
-              path,
-              source)));
+      entries.push_back(BuildTemplateRegistryEntry(
+          TemplateIdFromZip(path),
+          manifest,
+          path,
+          source));
     }
 
+    std::sort(entries.begin(), entries.end(), [](const auto &lhs, const auto &rhs)
+              {
+                if (lhs.name != rhs.name)
+                {
+                  return lhs.name < rhs.name;
+                }
+                return lhs.id < rhs.id;
+              });
+
+    std::vector<nlohmann::json> out;
+    out.reserve(entries.size());
+    for (const auto &entry : entries)
+    {
+      out.push_back(engine::contracts::TemplateRegistryEntryToJson(entry));
+    }
     return out;
   }
 
