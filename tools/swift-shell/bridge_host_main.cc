@@ -414,6 +414,8 @@ namespace
         {"narrative_refs", result.narrative_refs},
         {"readme_ref", result.readme_ref ? nlohmann::json(*result.readme_ref) : nlohmann::json(nullptr)},
         {"share_card_ref", result.share_card_ref ? nlohmann::json(*result.share_card_ref) : nlohmann::json(nullptr)},
+        {"readme_path", result.readme_path ? nlohmann::json(*result.readme_path) : nlohmann::json(nullptr)},
+        {"share_card_path", result.share_card_path ? nlohmann::json(*result.share_card_path) : nlohmann::json(nullptr)},
     };
   }
 } // namespace

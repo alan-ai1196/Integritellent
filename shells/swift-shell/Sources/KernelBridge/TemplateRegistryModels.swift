@@ -202,6 +202,8 @@ public struct TemplateImportOperationResult: Sendable, Hashable, Codable {
     public var narrativeRefs: [String]
     public var readmeRef: String?
     public var shareCardRef: String?
+    public var readmePath: String?
+    public var shareCardPath: String?
 
     public init(
         workspaceID: String,
@@ -213,7 +215,9 @@ public struct TemplateImportOperationResult: Sendable, Hashable, Codable {
         templatePromotionState: String?,
         narrativeRefs: [String],
         readmeRef: String?,
-        shareCardRef: String?
+        shareCardRef: String?,
+        readmePath: String?,
+        shareCardPath: String?
     ) {
         self.workspaceID = workspaceID
         self.workspaceRoot = workspaceRoot
@@ -225,5 +229,7 @@ public struct TemplateImportOperationResult: Sendable, Hashable, Codable {
         self.narrativeRefs = narrativeRefs
         self.readmeRef = readmeRef
         self.shareCardRef = shareCardRef
+        self.readmePath = readmePath
+        self.shareCardPath = shareCardPath
     }
 }

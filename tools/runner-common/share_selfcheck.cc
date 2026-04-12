@@ -560,6 +560,12 @@ namespace aw::runner::shared
                    import_result.share_card_ref.has_value() &&
                        *import_result.share_card_ref == "share_card.txt",
                    import_result.share_card_ref.value_or(""));
+      record_check("import_result_readme_path",
+                   import_result.readme_path.has_value() && !import_result.readme_path->empty(),
+                   import_result.readme_path.value_or(""));
+      record_check("import_result_share_card_path",
+                   import_result.share_card_path.has_value() && !import_result.share_card_path->empty(),
+                   import_result.share_card_path.value_or(""));
       imported_workspace_id = import_result.workspace_id;
       auto has_imported_type = [&](const std::vector<std::string> &types, const std::string &target) -> bool
       {
@@ -814,6 +820,14 @@ namespace aw::runner::shared
           record_check(std::string("checked_in_template_entry_narrative_refs_") + template_id,
                        entry.contains("narrative_refs") && entry.at("narrative_refs").is_array() && !entry.at("narrative_refs").empty(),
                        entry.dump());
+          std::string checked_in_zip_err;
+          record_check(std::string("checked_in_template_zip_readme_") + template_id,
+                       ShareZipContainsEntry(zip_path, "README_share.md", &checked_in_zip_err),
+                       checked_in_zip_err.empty() ? "README_share.md" : checked_in_zip_err);
+          checked_in_zip_err.clear();
+          record_check(std::string("checked_in_template_zip_share_card_") + template_id,
+                       ShareZipContainsEntry(zip_path, "share_card.txt", &checked_in_zip_err),
+                       checked_in_zip_err.empty() ? "share_card.txt" : checked_in_zip_err);
         }
       }
 

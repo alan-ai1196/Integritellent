@@ -77,7 +77,9 @@ public actor PreviewKernelTransport: FlatKernelBridgeTransport {
             templatePromotionState: "published",
             narrativeRefs: ["README_share.md", "share_card.txt"],
             readmeRef: "README_share.md",
-            shareCardRef: "share_card.txt"
+            shareCardRef: "share_card.txt",
+            readmePath: "preview://templates/README_share.md",
+            shareCardPath: "preview://templates/share_card.txt"
         )
     }
 

@@ -85,6 +85,8 @@ struct TemplateImportResult {
   std::vector<std::string> narrative_refs;
   std::optional<std::string> readme_ref;
   std::optional<std::string> share_card_ref;
+  std::optional<std::string> readme_path;
+  std::optional<std::string> share_card_path;
   std::string error;
 };
 

@@ -355,7 +355,9 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             templatePromotionState: payload["template_promotion_state"]?.stringValue,
             narrativeRefs: payload["narrative_refs"]?.arrayValue?.compactMap(\.stringValue) ?? [],
             readmeRef: payload["readme_ref"]?.stringValue,
-            shareCardRef: payload["share_card_ref"]?.stringValue
+            shareCardRef: payload["share_card_ref"]?.stringValue,
+            readmePath: payload["readme_path"]?.stringValue,
+            shareCardPath: payload["share_card_path"]?.stringValue
         )
     }
 

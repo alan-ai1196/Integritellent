@@ -1402,10 +1402,22 @@ namespace aw::integrations
       if (manifest.contains("readme_ref") && manifest.at("readme_ref").is_string())
       {
         result.readme_ref = manifest.at("readme_ref").get<std::string>();
+        const auto readme_path = temp_dir / aw::util::Utf8ToPath(*result.readme_ref);
+        std::error_code ref_ec;
+        if (std::filesystem::exists(readme_path, ref_ec) && !ref_ec)
+        {
+          result.readme_path = readme_path.string();
+        }
       }
       if (manifest.contains("share_card_ref") && manifest.at("share_card_ref").is_string())
       {
         result.share_card_ref = manifest.at("share_card_ref").get<std::string>();
+        const auto share_card_path = temp_dir / aw::util::Utf8ToPath(*result.share_card_ref);
+        std::error_code ref_ec;
+        if (std::filesystem::exists(share_card_path, ref_ec) && !ref_ec)
+        {
+          result.share_card_path = share_card_path.string();
+        }
       }
 
       std::filesystem::path layout_path;

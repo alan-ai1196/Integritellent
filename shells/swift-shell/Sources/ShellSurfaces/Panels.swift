@@ -262,6 +262,7 @@ public struct TemplatePanelSurface: View {
                             detailRow("Promotion", lastImport.templatePromotionState ?? "n/a")
                             detailRow("Imported types", lastImport.importedContentTypes.joined(separator: ", "))
                             detailRow("Narrative refs", lastImport.narrativeRefs.joined(separator: ", "))
+                            TemplateNarrativePreview(readmePath: lastImport.readmePath)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
