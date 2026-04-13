@@ -53,6 +53,8 @@ public struct ShellRootView: View {
 
             ShellPanelsDeck(
                 state: surfaceState,
+                workspace: controller.workspace,
+                capabilityCount: controller.capabilities.count,
                 events: controller.events,
                 providerNames: controller.providerNames,
                 templates: controller.templates,

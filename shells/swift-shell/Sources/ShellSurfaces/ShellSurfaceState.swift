@@ -2,6 +2,7 @@ import KernelBridge
 import Observation
 
 public enum ShellBottomPanel: String, CaseIterable, Identifiable {
+    case overview
     case run
     case audit
     case templates

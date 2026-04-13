@@ -53,6 +53,7 @@ let package = Package(
             name: "SwiftShellSmokeTests",
             dependencies: [
                 "KernelBridge",
+                "ShellSurfaces",
                 "FetchRuntime",
                 "LLMRuntime",
             ]

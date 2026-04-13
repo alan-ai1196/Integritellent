@@ -2,6 +2,7 @@ import FetchRuntime
 import Foundation
 import KernelBridge
 import LLMRuntime
+import ShellSurfaces
 import Testing
 
 @Test
@@ -394,6 +395,73 @@ func kernelActivitySummaryCanScopeToBridgeErrors() {
 
     #expect(summary.acknowledgedEventCount == 1)
     #expect(summary.latestEvent?.title == "bridge.host.error")
+}
+
+@Test
+func shellOverviewSummaryAggregatesSharedProjectionCounts() {
+    let summary = ShellOverviewSummary(
+        workspace: WorkspaceGraphSnapshot(
+            workspaceID: "workspace.summary",
+            workspaceTitle: "Summary Workspace",
+            nodes: [
+                NodeDescriptor(id: "node.1", title: "Node 1", kind: "note", position: GraphPoint(x: 1, y: 1)),
+                NodeDescriptor(id: "node.2", title: "Node 2", kind: "note", position: GraphPoint(x: 2, y: 2)),
+            ],
+            edges: [
+                EdgeDescriptor(id: "edge.1", fromNodeID: "node.1", toNodeID: "node.2", kind: "reference", label: "Edge 1"),
+            ]
+        ),
+        capabilityCount: 3,
+        templates: TemplateRegistryCatalog(
+            builtIn: TemplateRegistryCatalog.preview.builtIn,
+            user: [
+                TemplateRegistryEntry(
+                    id: "user.template",
+                    name: "User Template",
+                    description: nil,
+                    tabCount: 1,
+                    paneCount: 1,
+                    templateKind: "template_release_projection",
+                    templatePromotionState: "candidate",
+                    sourceAssetRef: nil,
+                    sourceRevisionRef: nil,
+                    sourceWorkspaceRef: "workspace.user",
+                    narrativeRefs: [],
+                    included: TemplateRegistryIncludes(urls: false, scroll: false, screenshot: false, mhtml: false),
+                    zipPath: "/tmp/user-template.zip",
+                    folderPath: "/tmp",
+                    readmePath: nil,
+                    shareCardPath: nil,
+                    source: "user"
+                ),
+            ]
+        ),
+        events: [
+            KernelEnvelope(
+                kind: .event,
+                messageName: "event.stream.item",
+                source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+                actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+                payload: [
+                    "kind": .string("world.action"),
+                    "payload": .object(
+                        [
+                            "name": .string("node.created"),
+                        ]
+                    ),
+                ]
+            ),
+        ]
+    )
+
+    #expect(summary.workspaceTitle == "Summary Workspace")
+    #expect(summary.nodeCount == 2)
+    #expect(summary.edgeCount == 1)
+    #expect(summary.capabilityCount == 3)
+    #expect(summary.builtInTemplateCount == TemplateRegistryCatalog.preview.builtIn.count)
+    #expect(summary.userTemplateCount == 1)
+    #expect(summary.activitySummary.acknowledgedEventCount == 1)
+    #expect(summary.activitySummary.latestEvent?.title == "node.created")
 }
 
 @Test

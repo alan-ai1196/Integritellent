@@ -5,6 +5,8 @@ import WebContent
 
 public struct ShellPanelsDeck: View {
     @Bindable private var state: ShellSurfaceState
+    private var workspace: WorkspaceGraphSnapshot
+    private var capabilityCount: Int
     private var events: [KernelEnvelope]
     private var providerNames: [String]
     private var templates: TemplateRegistryCatalog
@@ -16,6 +18,8 @@ public struct ShellPanelsDeck: View {
 
     public init(
         state: ShellSurfaceState,
+        workspace: WorkspaceGraphSnapshot,
+        capabilityCount: Int,
         events: [KernelEnvelope],
         providerNames: [String],
         templates: TemplateRegistryCatalog,
@@ -26,6 +30,8 @@ public struct ShellPanelsDeck: View {
         onImportTemplate: @escaping (TemplateRegistryEntry) -> Void
     ) {
         self.state = state
+        self.workspace = workspace
+        self.capabilityCount = capabilityCount
         self.events = events
         self.providerNames = providerNames
         self.templates = templates
@@ -47,6 +53,15 @@ public struct ShellPanelsDeck: View {
             .pickerStyle(.segmented)
 
             switch state.activeBottomPanel {
+            case .overview:
+                OverviewPanelSurface(
+                    summary: ShellOverviewSummary(
+                        workspace: workspace,
+                        capabilityCount: capabilityCount,
+                        templates: templates,
+                        events: events
+                    )
+                )
             case .run:
                 RunPanelSurface(
                     state: state,
