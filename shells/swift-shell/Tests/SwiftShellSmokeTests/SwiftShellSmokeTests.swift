@@ -305,6 +305,60 @@ func kernelActivitySummaryTracksLatestAcknowledgedEvent() {
 }
 
 @Test
+func kernelActivitySummaryCanScopeToEdgeActivity() {
+    let events = [
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("node.updated"),
+                        "target": .object(
+                            [
+                                "entity_type": .string("node"),
+                                "entity_id": .string("node.summary"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("edge.deleted"),
+                        "correlation_id": .string("corr-edge"),
+                        "target": .object(
+                            [
+                                "entity_type": .string("edge"),
+                                "entity_id": .string("edge.summary"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+    ]
+
+    let summary = KernelActivitySummary(events: events, scope: .edgeActivity)
+
+    #expect(summary.acknowledgedEventCount == 1)
+    #expect(summary.latestEvent?.title == "edge.deleted")
+    #expect(summary.latestEvent?.entityType == "edge")
+    #expect(summary.latestEvent?.entityID == "edge.summary")
+}
+
+@Test
 func kernelEventPresentationRecentAcknowledgedEventsCanFilterByEntity() {
     let events = [
         KernelEnvelope(

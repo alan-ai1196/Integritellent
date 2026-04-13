@@ -125,7 +125,7 @@ public struct KernelEventPresentation: Sendable, Hashable {
             .filter { presentation in
                 switch scope {
                 case .all:
-                    return true
+                    return presentation.shouldAcknowledgeInStatusLine
                 case .worldActions:
                     return presentation.channel == "world.action"
                 case .nodeActivity:
@@ -149,10 +149,11 @@ public struct KernelActivitySummary: Sendable, Hashable {
     public var latestEvent: KernelEventPresentation?
 
     public init(events: [KernelEnvelope]) {
-        let acknowledged = KernelEventPresentation.recentAcknowledgedEvents(
-            from: events,
-            limit: events.count
-        )
+        self.init(events: events, scope: .all)
+    }
+
+    public init(events: [KernelEnvelope], scope: KernelEventScope) {
+        let acknowledged = KernelEventPresentation.filteredEvents(from: events, scope: scope)
         acknowledgedEventCount = acknowledged.count
         latestEvent = acknowledged.first
     }

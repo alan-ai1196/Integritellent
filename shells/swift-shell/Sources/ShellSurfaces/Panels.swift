@@ -48,11 +48,10 @@ public struct ShellPanelsDeck: View {
 
             switch state.activeBottomPanel {
             case .run:
-                let recentActivity = KernelEventPresentation.recentAcknowledgedEvents(from: events, limit: 3)
                 RunPanelSurface(
+                    state: state,
                     providerNames: providerNames,
-                    recentEvents: recentActivity,
-                    activitySummary: KernelActivitySummary(events: events)
+                    events: events
                 )
             case .audit:
                 AuditPanelSurface(state: state, events: events)
@@ -74,18 +73,18 @@ public struct ShellPanelsDeck: View {
 }
 
 public struct RunPanelSurface: View {
+    @Bindable private var state: ShellSurfaceState
     public var providerNames: [String]
-    public var recentEvents: [KernelEventPresentation]
-    public var activitySummary: KernelActivitySummary
+    public var events: [KernelEnvelope]
 
     public init(
+        state: ShellSurfaceState,
         providerNames: [String],
-        recentEvents: [KernelEventPresentation],
-        activitySummary: KernelActivitySummary
+        events: [KernelEnvelope]
     ) {
+        self.state = state
         self.providerNames = providerNames
-        self.recentEvents = recentEvents
-        self.activitySummary = activitySummary
+        self.events = events
     }
 
     public var body: some View {
@@ -94,6 +93,14 @@ public struct RunPanelSurface: View {
                 .font(.headline)
             Text("This surface will project run state, fetch state, and provider execution state without becoming a second runtime authority.")
                 .foregroundStyle(.secondary)
+
+            Picker("Activity Scope", selection: $state.runActivityScope) {
+                ForEach(KernelEventScope.allCases) { scope in
+                    Text(scope.title)
+                        .tag(scope)
+                }
+            }
+            .pickerStyle(.segmented)
 
             GroupBox("Recent Bridge Activity") {
                 if recentEvents.isEmpty {
@@ -118,6 +125,7 @@ public struct RunPanelSurface: View {
                     LabeledContent("Providers", value: "\(providerNames.count)")
                     LabeledContent("Provider IDs", value: providerNames.joined(separator: ", "))
                     LabeledContent("Acknowledged events", value: "\(activitySummary.acknowledgedEventCount)")
+                    LabeledContent("Visible scope", value: state.runActivityScope.title)
                     if let latestEvent = activitySummary.latestEvent {
                         LabeledContent("Latest action", value: latestEvent.title)
                         if let correlationID = latestEvent.correlationID {
@@ -133,6 +141,18 @@ public struct RunPanelSurface: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+    }
+
+    private var recentEvents: [KernelEventPresentation] {
+        KernelEventPresentation.filteredEvents(
+            from: events,
+            scope: state.runActivityScope,
+            limit: 3
+        )
+    }
+
+    private var activitySummary: KernelActivitySummary {
+        KernelActivitySummary(events: events, scope: state.runActivityScope)
     }
 }
 
