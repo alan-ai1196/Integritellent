@@ -152,6 +152,7 @@ That surface now uses native SwiftUI summary patterns (`GroupBox`, `LabeledConte
 It now also uses a native segmented filter over the shared event scopes, keeping the scope count within the range Apple recommends for segmented controls.
 The Inspector now uses the same Apple-native summary pattern for selected-node detail and recent node activity, with event filtering driven by the shared bridge-event projection instead of a shell-private activity model.
 The Audit panel now also uses a native segmented filter and grouped summary rows over that same projection, rather than treating the event stream as an undifferentiated raw list.
+The top-level shell header now also uses a compact native segmented summary over the same projection, so high-level runtime overview is not split away from the shell chrome.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

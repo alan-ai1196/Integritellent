@@ -85,13 +85,12 @@ public struct ShellRootView: View {
         .navigationTitle(controller.workspace.workspaceTitle)
         .toolbar {
             ToolbarItem(placement: .principal) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(controller.workspace.workspaceTitle)
-                        .font(.headline)
-                    Text(controller.statusLine)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                ShellHeaderSummaryView(
+                    state: surfaceState,
+                    workspaceTitle: controller.workspace.workspaceTitle,
+                    statusLine: controller.statusLine,
+                    events: controller.events
+                )
             }
         }
         .task {

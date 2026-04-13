@@ -14,6 +14,7 @@ public final class ShellSurfaceState {
     public var commandQuery: String
     public var selectedCommandID: String?
     public var activeBottomPanel: ShellBottomPanel
+    public var headerActivityScope: KernelEventScope
     public var runActivityScope: KernelEventScope
     public var auditScope: KernelEventScope
     public var selectedTemplateID: String?
@@ -25,6 +26,7 @@ public final class ShellSurfaceState {
         commandQuery: String = "",
         selectedCommandID: String? = nil,
         activeBottomPanel: ShellBottomPanel = .run,
+        headerActivityScope: KernelEventScope = .all,
         runActivityScope: KernelEventScope = .all,
         auditScope: KernelEventScope = .all,
         selectedTemplateID: String? = nil,
@@ -35,6 +37,7 @@ public final class ShellSurfaceState {
         self.commandQuery = commandQuery
         self.selectedCommandID = selectedCommandID
         self.activeBottomPanel = activeBottomPanel
+        self.headerActivityScope = headerActivityScope
         self.runActivityScope = runActivityScope
         self.auditScope = auditScope
         self.selectedTemplateID = selectedTemplateID

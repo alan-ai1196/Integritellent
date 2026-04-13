@@ -116,6 +116,7 @@ Owns:
 - the Run panel now adds a native segmented activity-scope filter over those same summaries, which stays within Apple’s recommended range for segmented controls and avoids inventing custom filter chrome
 - the Inspector now follows the same native summary pattern for selected-node detail and recent node activity, instead of a flat stack of text rows
 - the Audit panel now uses a native segmented filter plus grouped summary rows over the shared event projection, instead of a raw unfiltered event list
+- the top-level shell header now uses the same event-aware summary approach, with a compact native segmented scope control and summary rows instead of a bare title/status stack
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state

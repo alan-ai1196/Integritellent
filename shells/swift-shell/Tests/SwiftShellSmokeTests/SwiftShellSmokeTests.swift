@@ -359,6 +359,44 @@ func kernelActivitySummaryCanScopeToEdgeActivity() {
 }
 
 @Test
+func kernelActivitySummaryCanScopeToBridgeErrors() {
+    let events = [
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("node.updated"),
+                        "target": .object(
+                            [
+                                "entity_type": .string("node"),
+                                "entity_id": .string("node.summary"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "bridge.host.error",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "bridge-host"),
+            payload: [:]
+        ),
+    ]
+
+    let summary = KernelActivitySummary(events: events, scope: .bridgeErrors)
+
+    #expect(summary.acknowledgedEventCount == 1)
+    #expect(summary.latestEvent?.title == "bridge.host.error")
+}
+
+@Test
 func kernelEventPresentationRecentAcknowledgedEventsCanFilterByEntity() {
     let events = [
         KernelEnvelope(
