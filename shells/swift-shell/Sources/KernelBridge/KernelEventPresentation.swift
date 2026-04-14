@@ -158,3 +158,30 @@ public struct KernelActivitySummary: Sendable, Hashable {
         latestEvent = acknowledged.first
     }
 }
+
+public struct KernelActivityBreakdown: Sendable, Hashable {
+    public var worldActionCount: Int
+    public var nodeActivityCount: Int
+    public var edgeActivityCount: Int
+    public var bridgeErrorCount: Int
+    public var latestWorldAction: KernelEventPresentation?
+    public var latestNodeActivity: KernelEventPresentation?
+    public var latestEdgeActivity: KernelEventPresentation?
+    public var latestBridgeError: KernelEventPresentation?
+
+    public init(events: [KernelEnvelope]) {
+        let worldActions = KernelEventPresentation.filteredEvents(from: events, scope: .worldActions)
+        let nodeActivity = KernelEventPresentation.filteredEvents(from: events, scope: .nodeActivity)
+        let edgeActivity = KernelEventPresentation.filteredEvents(from: events, scope: .edgeActivity)
+        let bridgeErrors = KernelEventPresentation.filteredEvents(from: events, scope: .bridgeErrors)
+
+        worldActionCount = worldActions.count
+        nodeActivityCount = nodeActivity.count
+        edgeActivityCount = edgeActivity.count
+        bridgeErrorCount = bridgeErrors.count
+        latestWorldAction = worldActions.first
+        latestNodeActivity = nodeActivity.first
+        latestEdgeActivity = edgeActivity.first
+        latestBridgeError = bridgeErrors.first
+    }
+}

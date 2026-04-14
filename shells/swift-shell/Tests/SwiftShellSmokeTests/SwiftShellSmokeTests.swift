@@ -465,6 +465,78 @@ func shellOverviewSummaryAggregatesSharedProjectionCounts() {
 }
 
 @Test
+func shellOverviewSummaryBuildsActivityBreakdown() {
+    let summary = ShellOverviewSummary(
+        workspace: WorkspaceGraphSnapshot(
+            workspaceID: "workspace.summary.breakdown",
+            workspaceTitle: "Breakdown Workspace",
+            nodes: [],
+            edges: []
+        ),
+        capabilityCount: 0,
+        templates: TemplateRegistryCatalog(builtIn: [], user: []),
+        events: [
+            KernelEnvelope(
+                kind: .event,
+                messageName: "event.stream.item",
+                source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+                actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+                payload: [
+                    "kind": .string("world.action"),
+                    "payload": .object(
+                        [
+                            "name": .string("node.updated"),
+                            "target": .object(
+                                [
+                                    "entity_type": .string("node"),
+                                    "entity_id": .string("node.breakdown"),
+                                ]
+                            ),
+                        ]
+                    ),
+                ]
+            ),
+            KernelEnvelope(
+                kind: .event,
+                messageName: "event.stream.item",
+                source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+                actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+                payload: [
+                    "kind": .string("world.action"),
+                    "payload": .object(
+                        [
+                            "name": .string("edge.deleted"),
+                            "target": .object(
+                                [
+                                    "entity_type": .string("edge"),
+                                    "entity_id": .string("edge.breakdown"),
+                                ]
+                            ),
+                        ]
+                    ),
+                ]
+            ),
+            KernelEnvelope(
+                kind: .event,
+                messageName: "bridge.host.error",
+                source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+                actor: KernelEnvelopeActor(actorType: "system", actorID: "bridge-host"),
+                payload: [:]
+            ),
+        ]
+    )
+
+    #expect(summary.activityBreakdown.worldActionCount == 2)
+    #expect(summary.activityBreakdown.nodeActivityCount == 1)
+    #expect(summary.activityBreakdown.edgeActivityCount == 1)
+    #expect(summary.activityBreakdown.bridgeErrorCount == 1)
+    #expect(summary.activityBreakdown.latestWorldAction?.title == "node.updated")
+    #expect(summary.activityBreakdown.latestNodeActivity?.entityID == "node.breakdown")
+    #expect(summary.activityBreakdown.latestEdgeActivity?.entityID == "edge.breakdown")
+    #expect(summary.activityBreakdown.latestBridgeError?.title == "bridge.host.error")
+}
+
+@Test
 func kernelEventPresentationRecentAcknowledgedEventsCanFilterByEntity() {
     let events = [
         KernelEnvelope(

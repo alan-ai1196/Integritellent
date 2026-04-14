@@ -154,6 +154,7 @@ The Inspector now uses the same Apple-native summary pattern for selected-node d
 The Audit panel now also uses a native segmented filter and grouped summary rows over that same projection, rather than treating the event stream as an undifferentiated raw list.
 The top-level shell header now also uses a compact native segmented summary over the same projection, so high-level runtime overview is not split away from the shell chrome.
 The bottom-panel deck now also includes an Overview surface built from the same shared projections, using Apple-native grouped summary patterns instead of a bespoke dashboard model.
+That overview now also exposes a higher-level activity breakdown and latest-by-scope summary over the shared bridge-event projection, still without introducing a shell-private runtime model.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

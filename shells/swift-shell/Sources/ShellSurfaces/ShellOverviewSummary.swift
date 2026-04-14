@@ -8,6 +8,7 @@ public struct ShellOverviewSummary: Sendable, Hashable {
     public var builtInTemplateCount: Int
     public var userTemplateCount: Int
     public var activitySummary: KernelActivitySummary
+    public var activityBreakdown: KernelActivityBreakdown
 
     public init(
         workspace: WorkspaceGraphSnapshot,
@@ -22,5 +23,6 @@ public struct ShellOverviewSummary: Sendable, Hashable {
         builtInTemplateCount = templates.builtIn.count
         userTemplateCount = templates.user.count
         activitySummary = KernelActivitySummary(events: events)
+        activityBreakdown = KernelActivityBreakdown(events: events)
     }
 }

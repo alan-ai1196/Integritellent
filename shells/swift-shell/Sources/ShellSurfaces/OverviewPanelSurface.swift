@@ -56,6 +56,26 @@ public struct OverviewPanelSurface: View {
                         .frame(maxWidth: .infinity)
                     }
                 }
+
+                GroupBox("Activity Breakdown") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent("World actions", value: "\(summary.activityBreakdown.worldActionCount)")
+                        LabeledContent("Node activity", value: "\(summary.activityBreakdown.nodeActivityCount)")
+                        LabeledContent("Edge activity", value: "\(summary.activityBreakdown.edgeActivityCount)")
+                        LabeledContent("Bridge errors", value: "\(summary.activityBreakdown.bridgeErrorCount)")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GroupBox("Latest By Scope") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent("World", value: summary.activityBreakdown.latestWorldAction?.title ?? "None")
+                        LabeledContent("Node", value: summary.activityBreakdown.latestNodeActivity?.title ?? "None")
+                        LabeledContent("Edge", value: summary.activityBreakdown.latestEdgeActivity?.title ?? "None")
+                        LabeledContent("Errors", value: summary.activityBreakdown.latestBridgeError?.title ?? "None")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 2)
