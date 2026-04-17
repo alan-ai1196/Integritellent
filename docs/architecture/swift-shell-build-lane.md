@@ -95,6 +95,7 @@ Phase 1 landing provides:
 - a bridge-host executable that can bootstrap a workspace and dispatch supported `world.action.apply` node/edge create/update/delete writes
 - a bridge-host executable that now appends audit-backed world events for those supported actions so the shell event stream can observe them
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
+- a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 
 It does not yet provide:
 

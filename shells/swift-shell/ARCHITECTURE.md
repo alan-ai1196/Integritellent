@@ -155,6 +155,7 @@ The Audit panel now also uses a native segmented filter and grouped summary rows
 The top-level shell header now also uses a compact native segmented summary over the same projection, so high-level runtime overview is not split away from the shell chrome.
 The bottom-panel deck now also includes an Overview surface built from the same shared projections, using Apple-native grouped summary patterns instead of a bespoke dashboard model.
 That overview now also exposes a higher-level activity breakdown and latest-by-scope summary over the shared bridge-event projection, still without introducing a shell-private runtime model.
+The shell now also exposes that overview through a dedicated auxiliary `Window` scene, which keeps summary/utility presentation aligned with Apple’s macOS scene model instead of overloading the primary workspace window.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

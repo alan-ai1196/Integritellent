@@ -10,12 +10,17 @@ public struct IntegritellentSwiftShellApp: App {
     public var body: some Scene {
         // Composition root only. The shell coordinates native surfaces here,
         // but shared world semantics remain below the bridge.
-        WindowGroup("Integritellent Swift Shell", id: "main-shell") {
+        WindowGroup("Integritellent Swift Shell", id: SwiftShellSceneID.mainShell) {
             ShellRootView(environment: environment)
                 .frame(minWidth: 1180, minHeight: 760)
         }
         .commands {
             SwiftShellCommands()
+        }
+
+        Window("Shell Overview", id: SwiftShellSceneID.overviewWindow) {
+            ShellOverviewWindowView(environment: environment)
+                .frame(minWidth: 540, minHeight: 520)
         }
 
         Settings {

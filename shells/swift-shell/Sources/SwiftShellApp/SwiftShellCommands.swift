@@ -14,6 +14,8 @@ extension Notification.Name {
 }
 
 public struct SwiftShellCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
     public init() {}
 
     public var body: some Commands {
@@ -27,6 +29,13 @@ public struct SwiftShellCommands: Commands {
                 NotificationCenter.default.post(name: .swiftShellFocusCanvas, object: nil)
             }
             .keyboardShortcut("g", modifiers: [.command, .shift])
+
+            Divider()
+
+            Button("Open Overview Window") {
+                openWindow(id: SwiftShellSceneID.overviewWindow)
+            }
+            .keyboardShortcut("o", modifiers: [.command, .shift])
 
             Divider()
 
