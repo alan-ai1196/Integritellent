@@ -23,6 +23,11 @@ public struct IntegritellentSwiftShellApp: App {
                 .frame(minWidth: 540, minHeight: 520)
         }
 
+        Window("Shell Activity", id: SwiftShellSceneID.activityWindow) {
+            ShellActivityWindowView(environment: environment)
+                .frame(minWidth: 560, minHeight: 560)
+        }
+
         Settings {
             SettingsPanelSurface(
                 providerNames: environment.providerDisplayNames,

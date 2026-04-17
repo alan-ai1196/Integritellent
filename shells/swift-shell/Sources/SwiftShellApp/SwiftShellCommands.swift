@@ -37,6 +37,11 @@ public struct SwiftShellCommands: Commands {
             }
             .keyboardShortcut("o", modifiers: [.command, .shift])
 
+            Button("Open Activity Window") {
+                openWindow(id: SwiftShellSceneID.activityWindow)
+            }
+            .keyboardShortcut("a", modifiers: [.command, .shift])
+
             Divider()
 
             Button("Create Sample Node") {

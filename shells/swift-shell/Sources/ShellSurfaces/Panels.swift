@@ -225,10 +225,14 @@ public struct AuditPanelSurface: View {
     }
 }
 
-struct KernelEventPresentationRow: View {
+public struct KernelEventPresentationRow: View {
     var presentation: KernelEventPresentation
 
-    var body: some View {
+    public init(presentation: KernelEventPresentation) {
+        self.presentation = presentation
+    }
+
+    public var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(presentation.title)
             Text(presentation.subtitle)

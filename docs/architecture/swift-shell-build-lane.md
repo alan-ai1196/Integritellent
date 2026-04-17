@@ -96,6 +96,7 @@ Phase 1 landing provides:
 - a bridge-host executable that now appends audit-backed world events for those supported actions so the shell event stream can observe them
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
+- a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection
 
 It does not yet provide:
 

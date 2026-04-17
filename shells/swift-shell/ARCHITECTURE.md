@@ -156,6 +156,7 @@ The top-level shell header now also uses a compact native segmented summary over
 The bottom-panel deck now also includes an Overview surface built from the same shared projections, using Apple-native grouped summary patterns instead of a bespoke dashboard model.
 That overview now also exposes a higher-level activity breakdown and latest-by-scope summary over the shared bridge-event projection, still without introducing a shell-private runtime model.
 The shell now also exposes that overview through a dedicated auxiliary `Window` scene, which keeps summary/utility presentation aligned with Apple’s macOS scene model instead of overloading the primary workspace window.
+The shell now also exposes a dedicated Activity window that keeps its scope selection scene-scoped via `@SceneStorage`, matching Apple’s guidance for per-window ephemeral state instead of pushing that state back into app-global shell models.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

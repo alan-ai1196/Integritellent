@@ -120,6 +120,7 @@ Owns:
 - the bottom-panel deck now includes an Overview surface that uses the same Apple-native grouped summary patterns for workspace, contracts, and bridge activity instead of introducing a custom dashboard style
 - the Overview surface now adds a higher-level bridge activity breakdown and “latest by scope” summary using the same grouped native summary pattern, rather than forcing users to infer that from raw lists
 - the shell now also exposes that overview through a dedicated auxiliary window scene, instead of forcing all shell-wide summary work into the main window layout
+- the shell now also exposes a dedicated Activity window with scene-scoped filter state, so runtime activity can be inspected in an auxiliary window without coupling that filter to the main workspace scene
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state
