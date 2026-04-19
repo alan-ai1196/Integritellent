@@ -30,7 +30,7 @@ public struct IntegritellentSwiftShellApp: App {
 
         Window("Shell Diagnostics", id: SwiftShellSceneID.diagnosticsWindow) {
             ShellDiagnosticsWindowView(environment: environment)
-                .frame(minWidth: 460, minHeight: 360)
+                .frame(minWidth: 560, minHeight: 620)
         }
 
         Settings {

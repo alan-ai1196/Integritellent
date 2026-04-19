@@ -2,18 +2,28 @@ import ShellSurfaces
 import SwiftUI
 
 public struct ShellDiagnosticsWindowView: View {
+    @State private var controller: SwiftShellWorkspaceController
     private let environment: SwiftShellEnvironment
 
     public init(environment: SwiftShellEnvironment) {
         self.environment = environment
+        _controller = State(initialValue: SwiftShellWorkspaceController(environment: environment))
     }
 
     public var body: some View {
-        SettingsPanelSurface(
-            providerNames: environment.providerDisplayNames,
-            fetchRuntimeSummary: environment.fetchRuntimeSummary,
-            bridgeRuntimeSummaryLines: environment.bridgeRuntimeSummaryLines
+        DiagnosticsPanelSurface(
+            summary: ShellDiagnosticsSummary(
+                fetchRuntimeSummary: environment.fetchRuntimeSummary,
+                providerNames: environment.providerDisplayNames,
+                bridgeRuntimeConfiguration: environment.bridgeRuntimeConfiguration,
+                capabilityCount: controller.capabilities.count,
+                templates: controller.templates,
+                events: controller.events
+            )
         )
         .navigationTitle("Shell Diagnostics")
+        .task {
+            await controller.bootstrapIfNeeded()
+        }
     }
 }
