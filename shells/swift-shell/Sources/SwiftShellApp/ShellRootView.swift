@@ -4,6 +4,7 @@ import ShellSurfaces
 import SwiftUI
 
 public struct ShellRootView: View {
+    @Environment(\.openWindow) private var openWindow
     @State private var controller: SwiftShellWorkspaceController
     @State private var surfaceState = ShellSurfaceState()
     @State private var camera = GraphCameraModel()
@@ -106,6 +107,15 @@ public struct ShellRootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .swiftShellFocusCanvas)) { _ in
             controller.acknowledgeFocusCanvas()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenOverviewWindow)) { _ in
+            openAuxiliaryWindow(.overview)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenActivityWindow)) { _ in
+            openAuxiliaryWindow(.activity)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenDiagnosticsWindow)) { _ in
+            openAuxiliaryWindow(.diagnostics)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
             controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
         }
@@ -155,6 +165,8 @@ public struct ShellRootView: View {
             Task {
                 await controller.reloadWorkspace()
             }
+        case .openAuxiliaryWindow(let route):
+            openAuxiliaryWindow(route)
         case .refreshTemplateRegistry:
             Task {
                 await controller.refreshTemplateRegistry()
@@ -207,5 +219,10 @@ public struct ShellRootView: View {
         Task {
             await controller.importTemplate(selectedTemplate, preset: surfaceState.templateImportPreset)
         }
+    }
+
+    private func openAuxiliaryWindow(_ route: SwiftShellAuxiliaryWindowRoute) {
+        openWindow(id: route.sceneID)
+        controller.acknowledgeWindowOpen(route)
     }
 }

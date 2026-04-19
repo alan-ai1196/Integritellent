@@ -4,6 +4,9 @@ import SwiftUI
 extension Notification.Name {
     static let swiftShellReloadWorkspace = Notification.Name("swift-shell.reload-workspace")
     static let swiftShellFocusCanvas = Notification.Name("swift-shell.focus-canvas")
+    static let swiftShellOpenOverviewWindow = Notification.Name("swift-shell.open-overview-window")
+    static let swiftShellOpenActivityWindow = Notification.Name("swift-shell.open-activity-window")
+    static let swiftShellOpenDiagnosticsWindow = Notification.Name("swift-shell.open-diagnostics-window")
     static let swiftShellRefreshTemplates = Notification.Name("swift-shell.refresh-templates")
     static let swiftShellExportTemplate = Notification.Name("swift-shell.export-template")
     static let swiftShellImportSelectedTemplate = Notification.Name("swift-shell.import-selected-template")
@@ -14,8 +17,6 @@ extension Notification.Name {
 }
 
 public struct SwiftShellCommands: Commands {
-    @Environment(\.openWindow) private var openWindow
-
     public init() {}
 
     public var body: some Commands {
@@ -33,17 +34,26 @@ public struct SwiftShellCommands: Commands {
             Divider()
 
             Button("Open Overview Window") {
-                openWindow(id: SwiftShellSceneID.overviewWindow)
+                NotificationCenter.default.post(
+                    name: SwiftShellAuxiliaryWindowRoute.overview.notificationName,
+                    object: nil
+                )
             }
             .keyboardShortcut("o", modifiers: [.command, .shift])
 
             Button("Open Activity Window") {
-                openWindow(id: SwiftShellSceneID.activityWindow)
+                NotificationCenter.default.post(
+                    name: SwiftShellAuxiliaryWindowRoute.activity.notificationName,
+                    object: nil
+                )
             }
             .keyboardShortcut("a", modifiers: [.command, .shift])
 
             Button("Open Diagnostics Window") {
-                openWindow(id: SwiftShellSceneID.diagnosticsWindow)
+                NotificationCenter.default.post(
+                    name: SwiftShellAuxiliaryWindowRoute.diagnostics.notificationName,
+                    object: nil
+                )
             }
             .keyboardShortcut("d", modifiers: [.command, .shift])
 

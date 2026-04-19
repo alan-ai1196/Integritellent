@@ -6,6 +6,7 @@ import ShellSurfaces
 
 public enum ShellCommandRoute {
     case reloadWorkspace
+    case openAuxiliaryWindow(SwiftShellAuxiliaryWindowRoute)
     case refreshTemplateRegistry
     case exportCurrentWorkspaceTemplate
     case importSelectedTemplate
@@ -90,6 +91,10 @@ public final class SwiftShellWorkspaceController {
     }
 
     public func route(for command: ShellCommandItem) -> ShellCommandRoute {
+        if let auxiliaryWindowRoute = SwiftShellAuxiliaryWindowRoute(commandID: command.id) {
+            return .openAuxiliaryWindow(auxiliaryWindowRoute)
+        }
+
         switch command.id {
         case "workspace.refresh":
             return .reloadWorkspace
@@ -118,6 +123,10 @@ public final class SwiftShellWorkspaceController {
 
     public func acknowledgeFocusCanvas() {
         statusLine = "Graph canvas focus requested from the shell command layer."
+    }
+
+    public func acknowledgeWindowOpen(_ route: SwiftShellAuxiliaryWindowRoute) {
+        statusLine = "Opened \(route.presentationTitle)."
     }
 
     public func acknowledgeCapabilitySelection(_ capabilityID: String) {
