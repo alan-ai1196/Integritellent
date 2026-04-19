@@ -56,6 +56,7 @@ Used for:
 
 - app lifecycle
 - window and settings scenes
+- auxiliary overview, activity, and diagnostics utility windows through dedicated `Window` scenes
 - command/menu ownership
 - high-level shell composition
 - inspectors, settings, and panel chrome
@@ -157,6 +158,7 @@ The bottom-panel deck now also includes an Overview surface built from the same 
 That overview now also exposes a higher-level activity breakdown and latest-by-scope summary over the shared bridge-event projection, still without introducing a shell-private runtime model.
 The shell now also exposes that overview through a dedicated auxiliary `Window` scene, which keeps summary/utility presentation aligned with Apple’s macOS scene model instead of overloading the primary workspace window.
 The shell now also exposes a dedicated Activity window that keeps its scope selection scene-scoped via `@SceneStorage`, matching Apple’s guidance for per-window ephemeral state instead of pushing that state back into app-global shell models.
+The same auxiliary-window pattern now also defines a dedicated Diagnostics window role: a singleton Apple-native `Window` scene built from shared runtime-root, provider, capability, template, and activity projections. That window should stay read-only and compositional, using grouped native utility layouts over those existing projections instead of inventing a shell-private diagnostics subsystem or a second control plane.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`

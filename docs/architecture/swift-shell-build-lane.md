@@ -82,6 +82,7 @@ PowerShell wrappers:
 - The lane must not alter default `ninja-release` semantics.
 - The lane must not require CEF.
 - The lane must not pull Swift shell state or semantics into `engine/*`.
+- Future diagnostics-window work must stay a shell-owned auxiliary `Window` scene over shared runtime-root, provider, capability, template, and activity projections rather than creating a second runtime lane.
 
 ## Current status
 
@@ -97,6 +98,7 @@ Phase 1 landing provides:
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 - a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection
+- a documented dedicated diagnostics window role over shared runtime-root, provider, capability, template, and activity projections, keeping diagnostics inside the Apple-native opt-in shell lane instead of inventing a shell-private diagnostics service
 
 It does not yet provide:
 
