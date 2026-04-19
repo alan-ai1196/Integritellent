@@ -15,8 +15,8 @@ public enum ShellCommandRoute {
     case updateSelectedNode
     case deleteSelectedNode
     case createSampleEdge
-    case updateSampleEdge
-    case deleteSampleEdge
+    case updateSelectedEdge
+    case deleteSelectedEdge
     case focusCanvas
     case openSettings
     case inspectCapability(String)
@@ -32,6 +32,7 @@ public final class SwiftShellWorkspaceController {
     public private(set) var lastTemplateImport: TemplateImportOperationResult?
     public private(set) var events: [KernelEnvelope]
     public private(set) var statusLine: String
+    public private(set) var selectedEdgeID: String?
 
     private let environment: SwiftShellEnvironment
     private var hasBootstrapped = false
@@ -46,6 +47,7 @@ public final class SwiftShellWorkspaceController {
         self.lastTemplateImport = nil
         self.events = []
         self.statusLine = "Bridge idle."
+        self.selectedEdgeID = nil
     }
 
     public func bootstrapIfNeeded() async {
@@ -85,6 +87,15 @@ public final class SwiftShellWorkspaceController {
                         if selection.selectedNodeID == action?["node_id"]?.stringValue ||
                             selection.selectedNodeID == presentation?.entityID {
                             selection.selectedNodeID = nil
+                        }
+                    case "edge.create":
+                        self.selectedEdgeID = presentation?.entityID
+                    case "edge.update":
+                        self.selectedEdgeID = action?["edge_id"]?.stringValue ?? presentation?.entityID
+                    case "edge.delete":
+                        if self.selectedEdgeID == action?["edge_id"]?.stringValue ||
+                            self.selectedEdgeID == presentation?.entityID {
+                            self.selectedEdgeID = nil
                         }
                     default:
                         break
@@ -131,10 +142,10 @@ public final class SwiftShellWorkspaceController {
             return .deleteSelectedNode
         case "edge.create.sample":
             return .createSampleEdge
-        case "edge.update.sample":
-            return .updateSampleEdge
-        case "edge.delete.sample":
-            return .deleteSampleEdge
+        case "edge.update.selected":
+            return .updateSelectedEdge
+        case "edge.delete.selected":
+            return .deleteSelectedEdge
         case "canvas.focus":
             return .focusCanvas
         case "settings.open":
@@ -173,7 +184,7 @@ public final class SwiftShellWorkspaceController {
     }
 
     public func acknowledgeEdgeMutationRequiresEdge() {
-        statusLine = "At least one edge is required before updating or deleting a sample edge."
+        statusLine = "Select an edge in the shell before updating or deleting it."
     }
 
     public func acknowledgeNodeMutationRequiresSelection() {
@@ -186,6 +197,25 @@ public final class SwiftShellWorkspaceController {
         } else {
             statusLine = "Selection cleared in the shell."
         }
+    }
+
+    public func selectEdge(_ edgeID: String?) {
+        selectedEdgeID = edgeID
+
+        if let edgeID {
+            statusLine = "Selected edge \(edgeID) locally in the shell."
+        } else {
+            statusLine = "Edge selection cleared in the shell."
+        }
+    }
+
+    public func reconcileSelectedEdge(in workspace: WorkspaceGraphSnapshot) {
+        guard let selectedEdgeID,
+              !workspace.edges.contains(where: { $0.id == selectedEdgeID }) else {
+            return
+        }
+
+        self.selectedEdgeID = nil
     }
 
     public func makeSampleNodeCreateEnvelope() -> KernelEnvelope {
@@ -266,8 +296,9 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
-    public func makeSampleEdgeUpdateEnvelope() -> KernelEnvelope? {
-        guard let edge = workspace.edges.last else {
+    public func makeSampleEdgeUpdateEnvelope(selectedEdgeID: String?) -> KernelEnvelope? {
+        guard let selectedEdgeID,
+              let edge = workspace.edges.first(where: { $0.id == selectedEdgeID }) else {
             return nil
         }
 
@@ -275,7 +306,7 @@ public final class SwiftShellWorkspaceController {
             [
                 "type": .string("edge.update"),
                 "edge_id": .string(edge.id),
-                "label": .string("Swift Shell Edge Updated \(workspace.edges.count)"),
+                "label": .string("\(edge.label) Updated"),
                 "weakened": .bool(false),
                 "broken": .bool(false),
                 "correlation_id": .string(UUID().uuidString),
@@ -283,15 +314,16 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
-    public func makeSampleEdgeDeleteEnvelope() -> KernelEnvelope? {
-        guard let edge = workspace.edges.last else {
+    public func makeSampleEdgeDeleteEnvelope(selectedEdgeID: String?) -> KernelEnvelope? {
+        guard let selectedEdgeID,
+              workspace.edges.contains(where: { $0.id == selectedEdgeID }) else {
             return nil
         }
 
         return .worldAction(
             [
                 "type": .string("edge.delete"),
-                "edge_id": .string(edge.id),
+                "edge_id": .string(selectedEdgeID),
                 "correlation_id": .string(UUID().uuidString),
             ]
         )

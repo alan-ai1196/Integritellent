@@ -97,7 +97,7 @@ The control state itself remains shell-local presentation state:
 
 - panel selection stays in the shell surface state
 - auxiliary window opening stays in SwiftUI scene routing
-- node selection, edge selection, hover, camera, and panel visibility do not become kernel truth
+- node selection, edge selection, hover, camera, and panel visibility stay under SwiftUI/AppKit shell ownership and do not become kernel truth
 - selected-node and selected-edge edit commands use that shell-local interaction state only to choose targets; the actual create/update/delete mutation still goes through the shared bridge host and `world.action.apply`
 
 The data shown by those destinations still comes from shared projections such as:
@@ -134,7 +134,7 @@ Owns:
 
 This layer consumes bridge descriptors.
 It does not redefine the workflow graph model.
-Node selection, edge selection, and hover remain shell-local interaction state.
+Node selection, edge selection, and hover remain shell-local interaction state under SwiftUI/AppKit ownership.
 
 ### `ShellSurfaces`
 

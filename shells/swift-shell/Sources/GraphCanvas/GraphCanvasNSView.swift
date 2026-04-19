@@ -41,7 +41,7 @@ public final class GraphCanvasNSView: NSView {
 
         let trackingArea = NSTrackingArea(
             rect: bounds,
-            options: [.activeInKeyWindow, .mouseMoved, .inVisibleRect],
+            options: [.activeInKeyWindow, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
             owner: self,
             userInfo: nil
         )
@@ -61,11 +61,9 @@ public final class GraphCanvasNSView: NSView {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
         let hitTarget = hitTarget(at: point)
-        selection.selectedNodeID = {
-            if case .node(let nodeID) = hitTarget { return nodeID }
-            return nil
-        }()
-        inputState.hoveredTarget = hitTarget
+        inputState.pressedTarget = hitTarget
+        applyHoverTarget(hitTarget)
+        applySelectionTarget(hitTarget)
 
         Task { @MainActor in
             onSelectionChanged?(selection.selectedNodeID)
@@ -87,12 +85,13 @@ public final class GraphCanvasNSView: NSView {
 
     public override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let target = hitTarget(at: point)
-        inputState.hoveredTarget = target
-        selection.hoveredNodeID = {
-            if case .node(let nodeID) = target { return nodeID }
-            return nil
-        }()
+        applyHoverTarget(hitTarget(at: point))
+        needsDisplay = true
+    }
+
+    public override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        applyHoverTarget(.canvas)
         needsDisplay = true
     }
 
@@ -148,9 +147,20 @@ public final class GraphCanvasNSView: NSView {
             }
 
             let path = GraphCanvasRendering.edgePath(from: source, to: target, camera: camera)
-            let isHoveredEdge = inputState.hoveredTarget == .edge(edge.id)
-            NSColor.controlAccentColor.withAlphaComponent(isHoveredEdge ? 0.9 : 0.65).setStroke()
-            path.lineWidth = isHoveredEdge ? 3 : 2
+            let isSelectedEdge = selection.selectedEdgeID == edge.id
+            let isHoveredEdge = selection.hoveredEdgeID == edge.id
+            let strokeColor: NSColor
+
+            if isSelectedEdge {
+                strokeColor = .controlAccentColor
+            } else if isHoveredEdge {
+                strokeColor = .selectedControlColor
+            } else {
+                strokeColor = .separatorColor
+            }
+
+            strokeColor.withAlphaComponent(isSelectedEdge ? 0.95 : isHoveredEdge ? 0.85 : 0.6).setStroke()
+            path.lineWidth = isSelectedEdge ? 4 : isHoveredEdge ? 3 : 2
             path.stroke()
 
             let labelPoint = midpoint(
@@ -158,7 +168,7 @@ public final class GraphCanvasNSView: NSView {
                 GraphCanvasRendering.nodeCenter(for: target, camera: camera)
             )
             let attributes: [NSAttributedString.Key: Any] = [
-                .foregroundColor: NSColor.secondaryLabelColor,
+                .foregroundColor: isSelectedEdge ? NSColor.controlAccentColor : isHoveredEdge ? NSColor.selectedControlColor : NSColor.secondaryLabelColor,
                 .font: NSFont.systemFont(ofSize: 11, weight: .medium),
             ]
             NSString(string: edge.label).draw(at: labelPoint, withAttributes: attributes)
@@ -227,13 +237,21 @@ public final class GraphCanvasNSView: NSView {
                 return false
             }
 
-            let start = GraphCanvasRendering.nodeCenter(for: source, camera: camera)
-            let end = GraphCanvasRendering.nodeCenter(for: target, camera: camera)
-            return GraphCanvasRendering.distanceFromPoint(point, toSegmentFrom: start, to: end) <= 12
+            let path = GraphCanvasRendering.edgePath(from: source, to: target, camera: camera)
+            return GraphCanvasRendering.distanceFromPoint(point, to: path) <= 12
         }
     }
 
     private func midpoint(_ lhs: CGPoint, _ rhs: CGPoint) -> CGPoint {
         CGPoint(x: (lhs.x + rhs.x) * 0.5, y: (lhs.y + rhs.y) * 0.5)
+    }
+
+    private func applySelectionTarget(_ target: GraphHitTarget) {
+        selection.applySelectionTarget(target)
+    }
+
+    private func applyHoverTarget(_ target: GraphHitTarget) {
+        inputState.hoveredTarget = target
+        selection.applyHoverTarget(target)
     }
 }

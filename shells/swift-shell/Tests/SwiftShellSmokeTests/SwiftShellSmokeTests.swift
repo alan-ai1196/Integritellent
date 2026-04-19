@@ -1,5 +1,6 @@
 import FetchRuntime
 import Foundation
+import GraphCanvas
 import KernelBridge
 import LLMRuntime
 import ShellSurfaces
@@ -115,6 +116,43 @@ func shellCommandRoutesIncludeSelectedNodeMutations() {
     } else {
         Issue.record("Expected selected-node delete route")
     }
+}
+
+@Test
+@MainActor
+func shellCommandRoutesIncludeSelectedEdgeMutations() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+
+    if case .updateSelectedEdge = controller.route(for: ShellCommandItem(id: "edge.update.selected", title: "", subtitle: "")) {
+    } else {
+        Issue.record("Expected selected-edge update route")
+    }
+
+    if case .deleteSelectedEdge = controller.route(for: ShellCommandItem(id: "edge.delete.selected", title: "", subtitle: "")) {
+    } else {
+        Issue.record("Expected selected-edge delete route")
+    }
+}
+
+@Test
+func graphSelectionModelKeepsNodeAndEdgeSelectionMutuallyExclusive() {
+    let selection = GraphSelectionModel()
+
+    selection.applySelectionTarget(.edge("edge.demo"))
+    #expect(selection.selectedEdgeID == "edge.demo")
+    #expect(selection.selectedNodeID == nil)
+
+    selection.applySelectionTarget(.node("node.demo"))
+    #expect(selection.selectedNodeID == "node.demo")
+    #expect(selection.selectedEdgeID == nil)
+
+    selection.applyHoverTarget(.edge("edge.hover"))
+    #expect(selection.hoveredEdgeID == "edge.hover")
+    #expect(selection.hoveredNodeID == nil)
+
+    selection.applyHoverTarget(.node("node.hover"))
+    #expect(selection.hoveredNodeID == "node.hover")
+    #expect(selection.hoveredEdgeID == nil)
 }
 
 @Test

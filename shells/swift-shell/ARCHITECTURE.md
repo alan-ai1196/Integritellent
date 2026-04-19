@@ -127,7 +127,7 @@ It may coordinate module composition, but it must not become a new semantic auth
 
 Consumes graph descriptors projected by the bridge and emits shell interaction commands back through the bridge.
 It owns camera, selection, hit-testing, and rendering state, but not graph truth.
-Node selection, edge selection, hover, and camera remain shell-local interaction state and are not projected back as fake kernel truth.
+Node selection, edge selection, hover, and camera remain shell-local interaction state under SwiftUI/AppKit ownership and are not projected back as fake kernel truth.
 When a graph edit is driven from the current shell selection, that local state is used only to choose the mutation target; the actual create/update/delete still goes through the shared bridge host and `world.action.apply`.
 
 ### `ShellSurfaces`

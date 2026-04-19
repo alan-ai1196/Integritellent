@@ -51,4 +51,43 @@ enum GraphCanvasRendering {
         )
         return hypot(point.x - nearest.x, point.y - nearest.y)
     }
+
+    static func distanceFromPoint(_ point: CGPoint, to path: NSBezierPath) -> CGFloat {
+        let flattenedPath = path.flattened
+        var nearestDistance = CGFloat.greatestFiniteMagnitude
+        var previousPoint: CGPoint?
+
+        for elementIndex in 0..<flattenedPath.elementCount {
+            var associatedPoints = [NSPoint](repeating: .zero, count: 3)
+            let element = flattenedPath.element(at: elementIndex, associatedPoints: &associatedPoints)
+
+            switch element {
+            case .moveTo:
+                previousPoint = associatedPoints[0]
+            case .lineTo:
+                guard let currentStart = previousPoint else {
+                    previousPoint = associatedPoints[0]
+                    continue
+                }
+
+                nearestDistance = min(
+                    nearestDistance,
+                    distanceFromPoint(point, toSegmentFrom: currentStart, to: associatedPoints[0])
+                )
+                previousPoint = associatedPoints[0]
+            case .closePath:
+                previousPoint = nil
+            case .curveTo:
+                continue
+            case .cubicCurveTo:
+                continue
+            case .quadraticCurveTo:
+                continue
+            @unknown default:
+                continue
+            }
+        }
+
+        return nearestDistance
+    }
 }

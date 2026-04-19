@@ -17,10 +17,31 @@ public struct ShellRootView: View {
     }
 
     public var body: some View {
+        shellCommandView
+    }
+
+    private var shellLifecycleView: some View {
         shellChromeView
             .task {
                 await controller.bootstrapIfNeeded()
             }
+            .onChange(of: selection.selectedNodeID) { _, newNodeID in
+                clearSelectedEdgeIfNeeded(for: newNodeID)
+            }
+            .onChange(of: selection.selectedEdgeID) { _, newEdgeID in
+                controller.selectEdge(newEdgeID)
+            }
+            .onChange(of: controller.workspace) { _, workspace in
+                if let selectedEdgeID = selection.selectedEdgeID,
+                   !workspace.edges.contains(where: { $0.id == selectedEdgeID }) {
+                    selection.selectedEdgeID = nil
+                }
+                controller.reconcileSelectedEdge(in: workspace)
+            }
+    }
+
+    private var shellCommandView: some View {
+        shellLifecycleView
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellReloadWorkspace)) { _ in
                 Task {
                     await controller.reloadWorkspace()
@@ -53,11 +74,11 @@ public struct ShellRootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
                 dispatchSampleEdgeCreate()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSampleEdge)) { _ in
-                dispatchSampleEdgeUpdate()
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedEdge)) { _ in
+                dispatchSelectedEdgeUpdate()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSampleEdge)) { _ in
-                dispatchSampleEdgeDelete()
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSelectedEdge)) { _ in
+                dispatchSelectedEdgeDelete()
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellRefreshTemplates)) { _ in
                 Task {
@@ -209,10 +230,10 @@ public struct ShellRootView: View {
             dispatchSelectedNodeDelete()
         case .createSampleEdge:
             dispatchSampleEdgeCreate()
-        case .updateSampleEdge:
-            dispatchSampleEdgeUpdate()
-        case .deleteSampleEdge:
-            dispatchSampleEdgeDelete()
+        case .updateSelectedEdge:
+            dispatchSelectedEdgeUpdate()
+        case .deleteSelectedEdge:
+            dispatchSelectedEdgeDelete()
         case .focusCanvas:
             controller.acknowledgeFocusCanvas()
         case .openSettings:
@@ -270,16 +291,16 @@ public struct ShellRootView: View {
         controller.dispatch(envelope, selection: selection)
     }
 
-    private func dispatchSampleEdgeUpdate() {
-        guard let envelope = controller.makeSampleEdgeUpdateEnvelope() else {
+    private func dispatchSelectedEdgeUpdate() {
+        guard let envelope = controller.makeSampleEdgeUpdateEnvelope(selectedEdgeID: controller.selectedEdgeID) else {
             controller.acknowledgeEdgeMutationRequiresEdge()
             return
         }
         controller.dispatch(envelope, selection: selection)
     }
 
-    private func dispatchSampleEdgeDelete() {
-        guard let envelope = controller.makeSampleEdgeDeleteEnvelope() else {
+    private func dispatchSelectedEdgeDelete() {
+        guard let envelope = controller.makeSampleEdgeDeleteEnvelope(selectedEdgeID: controller.selectedEdgeID) else {
             controller.acknowledgeEdgeMutationRequiresEdge()
             return
         }
@@ -294,5 +315,13 @@ public struct ShellRootView: View {
 
         surfaceState.activeBottomPanel = panel
         controller.acknowledgeBottomPanelSelection(route)
+    }
+
+    private func clearSelectedEdgeIfNeeded(for selectedNodeID: String?) {
+        guard selectedNodeID != nil, controller.selectedEdgeID != nil else {
+            return
+        }
+
+        controller.selectEdge(nil)
     }
 }

@@ -14,8 +14,8 @@ extension Notification.Name {
     static let swiftShellUpdateSelectedNode = Notification.Name("swift-shell.update-selected-node")
     static let swiftShellDeleteSelectedNode = Notification.Name("swift-shell.delete-selected-node")
     static let swiftShellCreateSampleEdge = Notification.Name("swift-shell.create-sample-edge")
-    static let swiftShellUpdateSampleEdge = Notification.Name("swift-shell.update-sample-edge")
-    static let swiftShellDeleteSampleEdge = Notification.Name("swift-shell.delete-sample-edge")
+    static let swiftShellUpdateSelectedEdge = Notification.Name("swift-shell.update-selected-edge")
+    static let swiftShellDeleteSelectedEdge = Notification.Name("swift-shell.delete-selected-edge")
 }
 
 public struct SwiftShellCommands: Commands {
@@ -86,13 +86,13 @@ public struct SwiftShellCommands: Commands {
             }
             .keyboardShortcut("l", modifiers: [.command, .shift])
 
-            Button("Update Sample Edge") {
-                NotificationCenter.default.post(name: .swiftShellUpdateSampleEdge, object: nil)
+            Button("Update Selected Edge") {
+                NotificationCenter.default.post(name: .swiftShellUpdateSelectedEdge, object: nil)
             }
             .keyboardShortcut("u", modifiers: [.command, .shift])
 
-            Button("Delete Sample Edge") {
-                NotificationCenter.default.post(name: .swiftShellDeleteSampleEdge, object: nil)
+            Button("Delete Selected Edge") {
+                NotificationCenter.default.post(name: .swiftShellDeleteSelectedEdge, object: nil)
             }
             .keyboardShortcut(.delete, modifiers: [.command, .shift])
 
