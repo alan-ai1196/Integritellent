@@ -56,6 +56,7 @@ let package = Package(
                 "ShellSurfaces",
                 "FetchRuntime",
                 "LLMRuntime",
+                "SwiftShellApp",
             ]
         ),
     ]

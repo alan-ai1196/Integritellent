@@ -3,6 +3,7 @@ import Foundation
 import KernelBridge
 import LLMRuntime
 import ShellSurfaces
+import SwiftShellApp
 import Testing
 
 @Test
@@ -38,6 +39,30 @@ func capabilityDescriptorsProjectIntoToolDefinitions() {
 
     #expect(definitions.count == 1)
     #expect(definitions.first?.name == "builtin.fetch")
+}
+
+@Test
+@MainActor
+func shellCommandRoutesIncludeAuxiliaryWindows() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+
+    if case .openAuxiliaryWindow(let route) = controller.route(for: ShellCommandItem(id: "window.open.overview", title: "", subtitle: "")) {
+        #expect(route == .overview)
+    } else {
+        Issue.record("Expected overview window route")
+    }
+
+    if case .openAuxiliaryWindow(let route) = controller.route(for: ShellCommandItem(id: "window.open.activity", title: "", subtitle: "")) {
+        #expect(route == .activity)
+    } else {
+        Issue.record("Expected activity window route")
+    }
+
+    if case .openAuxiliaryWindow(let route) = controller.route(for: ShellCommandItem(id: "window.open.diagnostics", title: "", subtitle: "")) {
+        #expect(route == .diagnostics)
+    } else {
+        Issue.record("Expected diagnostics window route")
+    }
 }
 
 @Test

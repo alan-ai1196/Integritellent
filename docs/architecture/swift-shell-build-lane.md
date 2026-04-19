@@ -99,6 +99,7 @@ Phase 1 landing provides:
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 - a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection
+- scene-aware shell controls that can open auxiliary utility windows from both Commands and the shell-local command surface without custom window bookkeeping
 - a dedicated auxiliary diagnostics window scene built from shared runtime-root, provider, capability, template, and bridge-activity projections, keeping diagnostics inside the Apple-native opt-in shell lane instead of inventing a shell-private diagnostics service
 - scene-aware shell command controls that target those auxiliary Overview, Activity, and Diagnostics window scenes directly, keeping window opening inside native SwiftUI scene composition rather than custom shell window glue
 

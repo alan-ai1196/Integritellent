@@ -160,6 +160,7 @@ The shell now also exposes that overview through a dedicated auxiliary `Window` 
 The shell now also exposes a dedicated Activity window that keeps its scope selection scene-scoped via `@SceneStorage`, matching Apple’s guidance for per-window ephemeral state instead of pushing that state back into app-global shell models.
 The same auxiliary-window pattern now also ships a dedicated Diagnostics window: a singleton Apple-native `Window` scene built from shared runtime-root, provider, capability, template, and bridge-activity projections. That window stays read-only and compositional, using grouped native utility layouts over those existing projections instead of inventing a shell-private diagnostics subsystem or a second control plane.
 Those auxiliary windows are opened from the shell command layer through scene-aware controls that target dedicated scene identities, which keeps Overview, Activity, and Diagnostics in SwiftUI `Commands` plus `Window` composition rather than custom shell-local window bookkeeping.
+The command palette now uses that same scene-aware opening path, so auxiliary-window access is available from both the menu bar and the shell-local command surface without duplicating per-window state or scene routing logic.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
 ### `FetchRuntime`
