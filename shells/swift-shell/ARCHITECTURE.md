@@ -166,6 +166,40 @@ The same command-layer model now also addresses the full bounded bottom-panel de
 For the bottom-panel selector, the shell keeps the utility deck to five mutually exclusive options. That stays within Apple-native segmented-control guidance because the selector is a short, mode-like choice over peer utility surfaces rather than a replacement for navigation chrome.
 The settings surface also exposes the active bridge runtime roots so path overrides remain explicit shell configuration instead of hidden process state.
 
+### Utility destination control model
+
+Swift shell currently has three utility-destination layers, each with a different ownership boundary:
+
+1. shell chrome summaries such as the header summary and inspector projections
+2. the bounded bottom-panel deck inside the main workspace scene
+3. detached auxiliary utility windows with their own SwiftUI scene identities
+
+The important architectural rule is that these are presentation destinations, not new runtime authorities.
+They all consume existing shared projections:
+
+- workspace graph snapshots
+- capability and template registry summaries
+- provider inventory
+- bridge-event and audit projections
+- explicit bridge runtime-root metadata where available
+
+The current destination split is:
+
+- bottom-panel deck: `Overview`, `Run`, `Audit`, `Templates`, `Diagnostics`
+- auxiliary windows: `Overview`, `Activity`, `Diagnostics`
+
+That split is deliberate.
+The bounded deck is the right Apple-native place for short mutually exclusive utility choices inside the primary workspace window.
+Detached windows are the right Apple-native place for utility destinations that benefit from separate scene lifetime, window placement, or scene-scoped ephemeral state.
+
+The command system must preserve that split:
+
+- bottom-panel commands change shell-local panel selection
+- auxiliary-window commands open dedicated `Window` scenes
+- command palette actions route back through those same control families rather than inventing another routing layer
+
+This keeps Swift shell aligned with native macOS scene patterns while avoiding a shell-private navigation or diagnostics subsystem.
+
 ### `FetchRuntime`
 
 Owns typed URLSession transport.

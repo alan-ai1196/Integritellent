@@ -2,59 +2,6 @@ import KernelBridge
 import Observation
 import SwiftUI
 
-private enum ShellAuxiliaryWindow: String, CaseIterable, Identifiable {
-    case overview = "window.open.overview"
-    case activity = "window.open.activity"
-    case diagnostics = "window.open.diagnostics"
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .overview:
-            return "Overview"
-        case .activity:
-            return "Activity"
-        case .diagnostics:
-            return "Diagnostics"
-        }
-    }
-
-    var commandItem: ShellCommandItem {
-        switch self {
-        case .overview:
-            return ShellCommandItem(
-                id: rawValue,
-                title: "Open Overview Window",
-                subtitle: "Open the auxiliary overview summary window."
-            )
-        case .activity:
-            return ShellCommandItem(
-                id: rawValue,
-                title: "Open Activity Window",
-                subtitle: "Open the auxiliary runtime activity window."
-            )
-        case .diagnostics:
-            return ShellCommandItem(
-                id: rawValue,
-                title: "Open Diagnostics Window",
-                subtitle: "Open the auxiliary diagnostics utility window."
-            )
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .overview:
-            return "square.grid.2x2"
-        case .activity:
-            return "waveform.path.ecg"
-        case .diagnostics:
-            return "stethoscope"
-        }
-    }
-}
-
 public struct ShellCommandItem: Identifiable, Hashable {
     public var id: String
     public var title: String
@@ -69,12 +16,12 @@ public struct ShellCommandItem: Identifiable, Hashable {
 
 public enum ShellCommandCatalog {
     public static func items(capabilities: [CapabilityDescriptor]) -> [ShellCommandItem] {
-        ShellAuxiliaryWindow.allCases.map(\.commandItem) +
+        ShellAuxiliaryWindowDestination.allCases.map(\.commandItem) +
         ShellBottomPanel.allCases.map { panel in
             ShellCommandItem(
                 id: panel.commandID,
-                title: "Show \(panel.title) Panel",
-                subtitle: panelSubtitle(for: panel)
+                title: panel.commandTitle,
+                subtitle: panel.commandSubtitle
             )
         } + [
             ShellCommandItem(id: "workspace.refresh", title: "Refresh Workspace", subtitle: "Re-query the world graph projection."),
@@ -82,6 +29,8 @@ public enum ShellCommandCatalog {
             ShellCommandItem(id: "template.export.current", title: "Export Current Workspace Template", subtitle: "Export the current workspace as a template release projection."),
             ShellCommandItem(id: "template.import.selected", title: "Import Selected Template", subtitle: "Import the currently selected template entry into a workspace."),
             ShellCommandItem(id: "node.create.sample", title: "Create Sample Node", subtitle: "Dispatch a real world.action.apply node.create command."),
+            ShellCommandItem(id: "node.update.selected", title: "Update Selected Node", subtitle: "Dispatch a real world.action.apply node.update command against the current shell selection."),
+            ShellCommandItem(id: "node.delete.selected", title: "Delete Selected Node", subtitle: "Dispatch a real world.action.apply node.delete command against the current shell selection."),
             ShellCommandItem(id: "edge.create.sample", title: "Create Sample Edge", subtitle: "Dispatch a real world.action.apply edge.create command between visible nodes."),
             ShellCommandItem(id: "edge.update.sample", title: "Update Sample Edge", subtitle: "Dispatch a real world.action.apply edge.update command against the latest edge."),
             ShellCommandItem(id: "edge.delete.sample", title: "Delete Sample Edge", subtitle: "Dispatch a real world.action.apply edge.delete command against the latest edge."),
@@ -93,21 +42,6 @@ public enum ShellCommandCatalog {
                 title: $0.name,
                 subtitle: $0.summary
             )
-        }
-    }
-
-    private static func panelSubtitle(for panel: ShellBottomPanel) -> String {
-        switch panel {
-        case .overview:
-            return "Show the workspace overview summary in the bounded bottom-panel deck."
-        case .run:
-            return "Show recent runtime activity and provider summaries in the bottom-panel deck."
-        case .audit:
-            return "Show filtered bridge and world-action activity in the bottom-panel deck."
-        case .templates:
-            return "Show the structured template registry and import/export tools in the bottom-panel deck."
-        case .diagnostics:
-            return "Show bridge roots, providers, and diagnostics summaries in the bottom-panel deck."
         }
     }
 }
@@ -137,7 +71,7 @@ public struct CommandPaletteSurface: View {
 
             GroupBox("Auxiliary Windows") {
                 ControlGroup {
-                    ForEach(ShellAuxiliaryWindow.allCases) { window in
+                    ForEach(ShellAuxiliaryWindowDestination.allCases) { window in
                         Button {
                             submit(window.commandItem)
                         } label: {
@@ -156,8 +90,8 @@ public struct CommandPaletteSurface: View {
                             submit(
                                 ShellCommandItem(
                                     id: panel.commandID,
-                                    title: "Show \(panel.title) Panel",
-                                    subtitle: "Route the main shell deck to the \(panel.title.lowercased()) surface."
+                                    title: panel.commandTitle,
+                                    subtitle: panel.commandSubtitle
                                 )
                             )
                         } label: {

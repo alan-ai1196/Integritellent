@@ -12,6 +12,8 @@ public enum ShellCommandRoute {
     case exportCurrentWorkspaceTemplate
     case importSelectedTemplate
     case createSampleNode
+    case updateSelectedNode
+    case deleteSelectedNode
     case createSampleEdge
     case updateSampleEdge
     case deleteSampleEdge
@@ -69,13 +71,25 @@ public final class SwiftShellWorkspaceController {
             do {
                 let result = try await environment.bridge.dispatch(command: envelope)
                 await MainActor.run {
+                    let action = envelope.payload["action"]?.objectValue
+                    let actionType = action?["type"]?.stringValue
                     let presentation = result.emittedEvents.first.map(KernelEventPresentation.init(event:))
                     self.statusLine = presentation?.statusSummary ?? result.message
-                    if presentation?.entityType == "node" {
+
+                    switch actionType {
+                    case "node.create":
                         selection.selectedNodeID = presentation?.entityID
-                    } else {
-                        selection.selectedNodeID = envelope.target["node_id"]?.stringValue
+                    case "node.update":
+                        selection.selectedNodeID = action?["node_id"]?.stringValue ?? presentation?.entityID
+                    case "node.delete":
+                        if selection.selectedNodeID == action?["node_id"]?.stringValue ||
+                            selection.selectedNodeID == presentation?.entityID {
+                            selection.selectedNodeID = nil
+                        }
+                    default:
+                        break
                     }
+
                     if !result.emittedEvents.isEmpty {
                         self.events.insert(contentsOf: result.emittedEvents.reversed(), at: 0)
                     }
@@ -111,6 +125,10 @@ public final class SwiftShellWorkspaceController {
             return .importSelectedTemplate
         case "node.create.sample":
             return .createSampleNode
+        case "node.update.selected":
+            return .updateSelectedNode
+        case "node.delete.selected":
+            return .deleteSelectedNode
         case "edge.create.sample":
             return .createSampleEdge
         case "edge.update.sample":
@@ -158,6 +176,10 @@ public final class SwiftShellWorkspaceController {
         statusLine = "At least one edge is required before updating or deleting a sample edge."
     }
 
+    public func acknowledgeNodeMutationRequiresSelection() {
+        statusLine = "Select a node in the shell before updating or deleting it."
+    }
+
     public func selectNode(_ nodeID: String?) {
         if let nodeID {
             statusLine = "Selected node \(nodeID) locally in the shell."
@@ -181,6 +203,38 @@ public final class SwiftShellWorkspaceController {
                 "w": .number(220),
                 "h": .number(110),
                 "is_focused": .bool(false),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
+    }
+
+    public func makeSampleNodeUpdateEnvelope(selectedNodeID: String?) -> KernelEnvelope? {
+        guard let selectedNodeID,
+              let node = workspace.nodes.first(where: { $0.id == selectedNodeID }) else {
+            return nil
+        }
+
+        return .worldAction(
+            [
+                "type": .string("node.update"),
+                "node_id": .string(node.id),
+                "title": .string("\(node.title) Updated"),
+                "note": .string("Updated through the Swift shell bridge host."),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
+    }
+
+    public func makeSampleNodeDeleteEnvelope(selectedNodeID: String?) -> KernelEnvelope? {
+        guard let selectedNodeID,
+              workspace.nodes.contains(where: { $0.id == selectedNodeID }) else {
+            return nil
+        }
+
+        return .worldAction(
+            [
+                "type": .string("node.delete"),
+                "node_id": .string(selectedNodeID),
                 "correlation_id": .string(UUID().uuidString),
             ]
         )

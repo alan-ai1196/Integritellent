@@ -22,6 +22,12 @@ public struct ShellDiagnosticsWindowView: View {
             )
         )
         .navigationTitle("Shell Diagnostics")
+        .safeAreaInset(edge: .bottom) {
+            ShellUtilityDestinationsView(
+                panelRoutes: [.diagnostics, .overview],
+                windowRoutes: [.overview, .activity]
+            )
+        }
         .task {
             await controller.bootstrapIfNeeded()
         }

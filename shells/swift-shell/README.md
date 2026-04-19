@@ -79,6 +79,34 @@ Diagnostics is intentionally available in two shell-owned forms:
 Both forms stay read-only and are built from the same shared runtime-root, provider, capability, template, and bridge-activity projections rather than a shell-private diagnostics model.
 The shell command layer opens the auxiliary windows through scene-aware controls, so Overview, Activity, and Diagnostics stay attached to dedicated scene identities instead of being treated like ad hoc panel toggles.
 
+## Utility destination control model
+
+Swift shell currently uses two explicit utility-destination families:
+
+- the in-window bottom-panel deck for `Overview`, `Run`, `Audit`, `Templates`, and `Diagnostics`
+- dedicated auxiliary `Window` scenes for detached `Overview`, `Activity`, and `Diagnostics` inspection
+
+That split is intentional.
+The bottom-panel deck stays a bounded segmented-control choice over peer utility surfaces inside the main workspace window, which keeps it aligned with Apple-native macOS utility patterns instead of turning it into custom navigation chrome.
+Detached inspection uses native `Window` scenes, so utility work that benefits from its own scene lifetime does not get forced back into panel toggles.
+
+Commands and the shell command palette target those same two destination families.
+They do not create a second window-routing system or a second panel-selection model.
+
+The control state itself remains shell-local presentation state:
+
+- panel selection stays in the shell surface state
+- auxiliary window opening stays in SwiftUI scene routing
+- selection, hover, camera, and panel visibility do not become kernel truth
+
+The data shown by those destinations still comes from shared projections such as:
+
+- workspace graph snapshots
+- capability registry counts
+- template registry entries
+- provider inventory
+- bridge-event and audit projections
+
 ## Module map
 
 ### `SwiftShellApp`
@@ -136,6 +164,7 @@ Owns:
 - the command palette and Shell menu now submit the same full bounded bottom-panel deck commands back through the shell command layer, so Overview, Run, Audit, Templates, and Diagnostics stay peer utility surfaces while the detached auxiliary windows remain separate scene actions
 - the shell now also exposes a dedicated Diagnostics window built from the same shared runtime-root, provider, capability, template, and bridge-activity projections as the Diagnostics bottom-panel surface, keeping diagnostics in SwiftUI shell composition instead of inventing a new runtime authority
 - the shell command layer now treats Overview, Activity, and Diagnostics as scene-aware auxiliary-window actions, keeping window control aligned with Apple-native `Commands` plus dedicated `Window` scenes instead of custom shell-local window registries
+- the shell now keeps all utility destinations under one explicit control model: a bounded five-option bottom-panel deck for in-window inspection, plus separate auxiliary windows when Overview, Activity, or Diagnostics need detached scene lifetimes
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state

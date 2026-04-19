@@ -60,7 +60,8 @@ public struct ShellPanelsDeck: View {
                         capabilityCount: capabilityCount,
                         templates: templates,
                         events: events
-                    )
+                    ),
+                    activeBottomPanel: state.activeBottomPanel
                 )
             case .run:
                 RunPanelSurface(
@@ -81,7 +82,10 @@ public struct ShellPanelsDeck: View {
                     onImportTemplate: onImportTemplate
                 )
             case .diagnostics:
-                DiagnosticsPanelSurface(summary: diagnosticsSummary)
+                DiagnosticsPanelSurface(
+                    summary: diagnosticsSummary,
+                    activeBottomPanel: state.activeBottomPanel
+                )
             }
         }
         .padding()

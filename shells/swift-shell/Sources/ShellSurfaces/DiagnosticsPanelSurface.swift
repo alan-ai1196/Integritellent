@@ -2,9 +2,11 @@ import SwiftUI
 
 public struct DiagnosticsPanelSurface: View {
     public var summary: ShellDiagnosticsSummary
+    public var activeBottomPanel: ShellBottomPanel?
 
-    public init(summary: ShellDiagnosticsSummary) {
+    public init(summary: ShellDiagnosticsSummary, activeBottomPanel: ShellBottomPanel? = nil) {
         self.summary = summary
+        self.activeBottomPanel = activeBottomPanel
     }
 
     public var body: some View {
@@ -14,6 +16,11 @@ public struct DiagnosticsPanelSurface: View {
                     .font(.headline)
                 Text("A shell-native utility summary over bridge roots, provider inventory, shared registry counts, and recent bridge-backed activity.")
                     .foregroundStyle(.secondary)
+
+                ShellUtilityDestinationsGroup(
+                    activeBottomPanel: activeBottomPanel,
+                    message: "Jump between the bounded main utility panels or open detached auxiliary windows from this shared diagnostics surface."
+                )
 
                 GroupBox("Runtime Roots") {
                     if summary.runtimeRootRows.isEmpty {

@@ -3,9 +3,11 @@ import SwiftUI
 
 public struct OverviewPanelSurface: View {
     public var summary: ShellOverviewSummary
+    public var activeBottomPanel: ShellBottomPanel?
 
-    public init(summary: ShellOverviewSummary) {
+    public init(summary: ShellOverviewSummary, activeBottomPanel: ShellBottomPanel? = nil) {
         self.summary = summary
+        self.activeBottomPanel = activeBottomPanel
     }
 
     public var body: some View {
@@ -15,6 +17,11 @@ public struct OverviewPanelSurface: View {
                     .font(.headline)
                 Text("A shell-wide summary over the shared graph, template, capability, and bridge activity projections.")
                     .foregroundStyle(.secondary)
+
+                ShellUtilityDestinationsGroup(
+                    activeBottomPanel: activeBottomPanel,
+                    message: "Switch the main utility deck or open the detached Overview, Activity, or Diagnostics windows without creating a second route model."
+                )
 
                 GroupBox("Workspace") {
                     VStack(alignment: .leading, spacing: 8) {

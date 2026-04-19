@@ -44,6 +44,12 @@ public struct ShellRootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
                 dispatchSampleNode()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedNode)) { _ in
+                dispatchSelectedNodeUpdate()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSelectedNode)) { _ in
+                dispatchSelectedNodeDelete()
+            }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
                 dispatchSampleEdgeCreate()
             }
@@ -196,25 +202,17 @@ public struct ShellRootView: View {
         case .importSelectedTemplate:
             importSelectedTemplate()
         case .createSampleNode:
-            controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
+            dispatchSampleNode()
+        case .updateSelectedNode:
+            dispatchSelectedNodeUpdate()
+        case .deleteSelectedNode:
+            dispatchSelectedNodeDelete()
         case .createSampleEdge:
-            guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
-                controller.acknowledgeEdgeCreationRequiresNodes()
-                return
-            }
-            controller.dispatch(envelope, selection: selection)
+            dispatchSampleEdgeCreate()
         case .updateSampleEdge:
-            guard let envelope = controller.makeSampleEdgeUpdateEnvelope() else {
-                controller.acknowledgeEdgeMutationRequiresEdge()
-                return
-            }
-            controller.dispatch(envelope, selection: selection)
+            dispatchSampleEdgeUpdate()
         case .deleteSampleEdge:
-            guard let envelope = controller.makeSampleEdgeDeleteEnvelope() else {
-                controller.acknowledgeEdgeMutationRequiresEdge()
-                return
-            }
-            controller.dispatch(envelope, selection: selection)
+            dispatchSampleEdgeDelete()
         case .focusCanvas:
             controller.acknowledgeFocusCanvas()
         case .openSettings:
@@ -246,6 +244,22 @@ public struct ShellRootView: View {
 
     private func dispatchSampleNode() {
         controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
+    }
+
+    private func dispatchSelectedNodeUpdate() {
+        guard let envelope = controller.makeSampleNodeUpdateEnvelope(selectedNodeID: selection.selectedNodeID) else {
+            controller.acknowledgeNodeMutationRequiresSelection()
+            return
+        }
+        controller.dispatch(envelope, selection: selection)
+    }
+
+    private func dispatchSelectedNodeDelete() {
+        guard let envelope = controller.makeSampleNodeDeleteEnvelope(selectedNodeID: selection.selectedNodeID) else {
+            controller.acknowledgeNodeMutationRequiresSelection()
+            return
+        }
+        controller.dispatch(envelope, selection: selection)
     }
 
     private func dispatchSampleEdgeCreate() {

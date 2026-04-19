@@ -102,6 +102,22 @@ func shellCommandRoutesIncludeBottomPanels() {
 }
 
 @Test
+@MainActor
+func shellCommandRoutesIncludeSelectedNodeMutations() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+
+    if case .updateSelectedNode = controller.route(for: ShellCommandItem(id: "node.update.selected", title: "", subtitle: "")) {
+    } else {
+        Issue.record("Expected selected-node update route")
+    }
+
+    if case .deleteSelectedNode = controller.route(for: ShellCommandItem(id: "node.delete.selected", title: "", subtitle: "")) {
+    } else {
+        Issue.record("Expected selected-node delete route")
+    }
+}
+
+@Test
 func shellCommandCatalogIncludesBottomPanelsAndSeparateAuxiliaryWindows() {
     let commandIDs = Set(ShellCommandCatalog.items(capabilities: []).map(\.id))
     let bottomPanelCommandIDs = Set(ShellBottomPanel.allCases.map(\.commandID))
@@ -992,6 +1008,152 @@ func hostBackedBridgeDispatchesNodeCreateIntoIsolatedRuntimeRootsWhenBridgeHostI
     #expect(updatedWorkspace.workspaceID == workspace.workspaceID)
     #expect(updatedWorkspace.nodes.count == initialNodeCount + 1)
     #expect(updatedWorkspace.nodes.contains(where: { $0.title == nodeTitle }))
+}
+
+@Test
+func hostBackedBridgeDispatchesNodeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-node-update-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
+        )
+    )
+
+    let workspace = try await bridge.queryWorkspaceGraph(workspaceID: nil)
+    let nodeTitle = "Host Update Node \(UUID().uuidString.prefix(8))"
+    let initialNote = "Host-backed node update seed."
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string(nodeTitle),
+                "note": .string(initialNote),
+                "x": .number(240),
+                "y": .number(180),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+
+    let seededWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+    guard let node = seededWorkspace.nodes.first(where: { $0.title == nodeTitle }) else {
+        throw NSError(domain: "SwiftShellSmokeTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "seed node was not created"])
+    }
+
+    let updatedTitle = "\(nodeTitle) Updated"
+    let correlationID = UUID().uuidString
+    let dispatchResult = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.update"),
+                "node_id": .string(node.id),
+                "title": .string(updatedTitle),
+                "note": .string("Host-backed node update smoke."),
+                "correlation_id": .string(correlationID),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+    let updatedWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+
+    #expect(dispatchResult.accepted)
+    #expect(dispatchResult.emittedEvents.first?.messageName == "node.updated")
+    #expect(dispatchResult.emittedEvents.first?.correlationID == correlationID)
+    #expect(updatedWorkspace.nodes.contains(where: { $0.id == node.id && $0.title == updatedTitle }))
+}
+
+@Test
+func hostBackedBridgeDispatchesNodeDeleteIntoIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-node-delete-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
+        )
+    )
+
+    let workspace = try await bridge.queryWorkspaceGraph(workspaceID: nil)
+    let nodeTitle = "Host Delete Node \(UUID().uuidString.prefix(8))"
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string(nodeTitle),
+                "note": .string("Host-backed node delete seed."),
+                "x": .number(240),
+                "y": .number(180),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+
+    let seededWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+    guard let node = seededWorkspace.nodes.first(where: { $0.title == nodeTitle }) else {
+        throw NSError(domain: "SwiftShellSmokeTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "seed node was not created"])
+    }
+
+    let initialNodeCount = seededWorkspace.nodes.count
+    let correlationID = UUID().uuidString
+    let dispatchResult = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.delete"),
+                "node_id": .string(node.id),
+                "correlation_id": .string(correlationID),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+    let updatedWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+
+    #expect(dispatchResult.accepted)
+    #expect(dispatchResult.emittedEvents.first?.messageName == "node.deleted")
+    #expect(dispatchResult.emittedEvents.first?.correlationID == correlationID)
+    #expect(updatedWorkspace.nodes.count == initialNodeCount - 1)
+    #expect(!updatedWorkspace.nodes.contains(where: { $0.id == node.id }))
 }
 
 @Test
