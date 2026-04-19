@@ -2,6 +2,70 @@ import KernelBridge
 import Observation
 import SwiftUI
 
+private enum ShellAuxiliaryWindow: String, CaseIterable, Identifiable {
+    case overview = "window.open.overview"
+    case activity = "window.open.activity"
+    case diagnostics = "window.open.diagnostics"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .overview:
+            return "Overview"
+        case .activity:
+            return "Activity"
+        case .diagnostics:
+            return "Diagnostics"
+        }
+    }
+
+    var commandItem: ShellCommandItem {
+        switch self {
+        case .overview:
+            return ShellCommandItem(
+                id: rawValue,
+                title: "Open Overview Window",
+                subtitle: "Open the auxiliary overview summary window."
+            )
+        case .activity:
+            return ShellCommandItem(
+                id: rawValue,
+                title: "Open Activity Window",
+                subtitle: "Open the auxiliary runtime activity window."
+            )
+        case .diagnostics:
+            return ShellCommandItem(
+                id: rawValue,
+                title: "Open Diagnostics Window",
+                subtitle: "Open the auxiliary diagnostics utility window."
+            )
+        }
+    }
+
+    var windowID: String {
+        switch self {
+        case .overview:
+            return "overview-window"
+        case .activity:
+            return "activity-window"
+        case .diagnostics:
+            return "diagnostics-window"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .overview:
+            return "square.grid.2x2"
+        case .activity:
+            return "waveform.path.ecg"
+        case .diagnostics:
+            return "stethoscope"
+        }
+    }
+}
+
 public struct ShellCommandItem: Identifiable, Hashable {
     public var id: String
     public var title: String
@@ -15,6 +79,7 @@ public struct ShellCommandItem: Identifiable, Hashable {
 }
 
 public struct CommandPaletteSurface: View {
+    @Environment(\.openWindow) private var openWindow
     @Bindable private var state: ShellSurfaceState
     private var capabilities: [CapabilityDescriptor]
     private var onSubmit: (ShellCommandItem) -> Void
@@ -37,10 +102,23 @@ public struct CommandPaletteSurface: View {
             TextField("Search commands", text: $state.commandQuery)
                 .textFieldStyle(.roundedBorder)
 
+            GroupBox("Auxiliary Windows") {
+                ControlGroup {
+                    ForEach(ShellAuxiliaryWindow.allCases) { window in
+                        Button {
+                            openAuxiliaryWindow(window)
+                        } label: {
+                            Label(window.title, systemImage: window.systemImage)
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
             List(filteredCommands, selection: $state.selectedCommandID) { command in
                 Button {
-                    state.selectedCommandID = command.id
-                    onSubmit(command)
+                    submit(command)
                 } label: {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(command.title)
@@ -59,7 +137,7 @@ public struct CommandPaletteSurface: View {
     }
 
     private var filteredCommands: [ShellCommandItem] {
-        let allCommands = [
+        let allCommands = ShellAuxiliaryWindow.allCases.map(\.commandItem) + [
             ShellCommandItem(id: "workspace.refresh", title: "Refresh Workspace", subtitle: "Re-query the world graph projection."),
             ShellCommandItem(id: "template.refresh.registry", title: "Refresh Template Registry", subtitle: "Reload the structured template registry through the bridge."),
             ShellCommandItem(id: "template.export.current", title: "Export Current Workspace Template", subtitle: "Export the current workspace as a template release projection."),
@@ -84,5 +162,19 @@ public struct CommandPaletteSurface: View {
             $0.title.localizedCaseInsensitiveContains(query) ||
             $0.subtitle.localizedCaseInsensitiveContains(query)
         }
+    }
+
+    private func submit(_ command: ShellCommandItem) {
+        state.selectedCommandID = command.id
+        if let window = ShellAuxiliaryWindow(rawValue: command.id) {
+            openAuxiliaryWindow(window)
+            return
+        }
+        onSubmit(command)
+    }
+
+    private func openAuxiliaryWindow(_ window: ShellAuxiliaryWindow) {
+        state.selectedCommandID = window.rawValue
+        openWindow(id: window.windowID)
     }
 }
