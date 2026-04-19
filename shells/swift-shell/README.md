@@ -71,8 +71,13 @@ If only `INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR` is provided, the shell now deri
 
 Auxiliary utility windows follow the same Apple-native `Window` scene pattern as the main shell.
 Overview, Activity, and Diagnostics are the current shipped examples.
-The Diagnostics window stays read-only and is built from shared runtime-root, provider, capability, template, and bridge-activity projections rather than a shell-private diagnostics model.
-The shell command layer opens those windows through scene-aware controls, so Overview, Activity, and Diagnostics stay attached to dedicated scene identities instead of being treated like ad hoc panel toggles.
+Diagnostics is intentionally available in two shell-owned forms:
+
+- as a first-class Diagnostics surface in the bottom-panel deck
+- as a dedicated auxiliary Diagnostics window for detached inspection
+
+Both forms stay read-only and are built from the same shared runtime-root, provider, capability, template, and bridge-activity projections rather than a shell-private diagnostics model.
+The shell command layer opens the auxiliary windows through scene-aware controls, so Overview, Activity, and Diagnostics stay attached to dedicated scene identities instead of being treated like ad hoc panel toggles.
 
 ## Module map
 
@@ -124,10 +129,11 @@ Owns:
 - the top-level shell header now uses the same event-aware summary approach, with a compact native segmented scope control and summary rows instead of a bare title/status stack
 - the bottom-panel deck now includes an Overview surface that uses the same Apple-native grouped summary patterns for workspace, contracts, and bridge activity instead of introducing a custom dashboard style
 - the Overview surface now adds a higher-level bridge activity breakdown and “latest by scope” summary using the same grouped native summary pattern, rather than forcing users to infer that from raw lists
+- the bottom-panel deck treats Diagnostics as a first-class peer beside Overview, Run, Audit, and Templates, keeping the utility deck to a bounded five-option segmented control that still fits Apple-native guidance for compact mutually exclusive choices
 - the shell now also exposes that overview through a dedicated auxiliary window scene, instead of forcing all shell-wide summary work into the main window layout
 - the shell now also exposes a dedicated Activity window with scene-scoped filter state, so runtime activity can be inspected in an auxiliary window without coupling that filter to the main workspace scene
 - the command palette now also opens the auxiliary Overview, Activity, and Diagnostics windows, so scene-aware utility access is not limited to the menu bar
-- the shell now also exposes a dedicated Diagnostics window built from shared runtime-root, provider, capability, template, and bridge-activity projections, keeping diagnostics in SwiftUI shell composition instead of inventing a new runtime authority
+- the shell now also exposes a dedicated Diagnostics window built from the same shared runtime-root, provider, capability, template, and bridge-activity projections as the Diagnostics bottom-panel surface, keeping diagnostics in SwiftUI shell composition instead of inventing a new runtime authority
 - the shell command layer now treats Overview, Activity, and Diagnostics as scene-aware auxiliary-window actions, keeping window control aligned with Apple-native `Commands` plus dedicated `Window` scenes instead of custom shell-local window registries
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template

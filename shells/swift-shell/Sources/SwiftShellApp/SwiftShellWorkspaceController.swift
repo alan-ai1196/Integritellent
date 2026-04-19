@@ -6,6 +6,7 @@ import ShellSurfaces
 
 public enum ShellCommandRoute {
     case reloadWorkspace
+    case showBottomPanel(SwiftShellBottomPanelRoute)
     case openAuxiliaryWindow(SwiftShellAuxiliaryWindowRoute)
     case refreshTemplateRegistry
     case exportCurrentWorkspaceTemplate
@@ -91,6 +92,10 @@ public final class SwiftShellWorkspaceController {
     }
 
     public func route(for command: ShellCommandItem) -> ShellCommandRoute {
+        if let bottomPanelRoute = SwiftShellBottomPanelRoute(commandID: command.id) {
+            return .showBottomPanel(bottomPanelRoute)
+        }
+
         if let auxiliaryWindowRoute = SwiftShellAuxiliaryWindowRoute(commandID: command.id) {
             return .openAuxiliaryWindow(auxiliaryWindowRoute)
         }
@@ -119,6 +124,14 @@ public final class SwiftShellWorkspaceController {
         default:
             return .inspectCapability(command.id)
         }
+    }
+
+    public func acknowledgeBottomPanelSelection(_ route: SwiftShellBottomPanelRoute) {
+        statusLine = "Switched the main shell deck to the \(route.presentationTitle)."
+    }
+
+    public func acknowledgeBottomPanelUnavailable(_ route: SwiftShellBottomPanelRoute) {
+        statusLine = "\(route.presentationTitle.capitalized) is not available in this shell surface build yet."
     }
 
     public func acknowledgeFocusCanvas() {

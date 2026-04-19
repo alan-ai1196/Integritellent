@@ -6,6 +6,7 @@ public enum ShellBottomPanel: String, CaseIterable, Identifiable {
     case run
     case audit
     case templates
+    case diagnostics
 
     public var id: String { rawValue }
 }

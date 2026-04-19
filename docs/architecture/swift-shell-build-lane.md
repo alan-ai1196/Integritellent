@@ -82,7 +82,9 @@ PowerShell wrappers:
 - The lane must not alter default `ninja-release` semantics.
 - The lane must not require CEF.
 - The lane must not pull Swift shell state or semantics into `engine/*`.
-- Diagnostics-window work must stay a shell-owned auxiliary `Window` scene over shared runtime-root, provider, capability, template, and bridge-activity projections rather than creating a second runtime lane.
+- Diagnostics must stay a shell-owned presentation layer over shared runtime-root, provider, capability, template, and bridge-activity projections, whether it is shown in the bounded bottom-panel deck or in the auxiliary Diagnostics `Window` scene.
+- The bottom-panel selector must stay a short mutually exclusive segmented-control set. The current five-surface utility deck remains within Apple-native segmented-control guidance because it is a bounded shell-local presentation choice, not a custom navigation system.
+- Diagnostics-window work must stay a shell-owned auxiliary `Window` scene over those same shared projections rather than creating a second runtime lane.
 - Auxiliary-window controls must stay scene-aware at the shell command layer, opening dedicated Overview, Activity, and Diagnostics `Window` scenes instead of reintroducing ad hoc shell-local window routing.
 
 ## Current status
@@ -99,8 +101,9 @@ Phase 1 landing provides:
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 - a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection
+- a bounded five-option bottom-panel deck where Diagnostics is a first-class utility surface beside Overview, Run, Audit, and Templates instead of a hidden settings-only concern
 - scene-aware shell controls that can open auxiliary utility windows from both Commands and the shell-local command surface without custom window bookkeeping
-- a dedicated auxiliary diagnostics window scene built from shared runtime-root, provider, capability, template, and bridge-activity projections, keeping diagnostics inside the Apple-native opt-in shell lane instead of inventing a shell-private diagnostics service
+- a dedicated auxiliary diagnostics window scene built from the same shared runtime-root, provider, capability, template, and bridge-activity projections as the bottom-panel Diagnostics surface, keeping diagnostics inside the Apple-native opt-in shell lane instead of inventing a shell-private diagnostics service
 - scene-aware shell command controls that target those auxiliary Overview, Activity, and Diagnostics window scenes directly, keeping window opening inside native SwiftUI scene composition rather than custom shell window glue
 
 It does not yet provide:

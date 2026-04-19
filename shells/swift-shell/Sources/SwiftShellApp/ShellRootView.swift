@@ -16,6 +16,78 @@ public struct ShellRootView: View {
     }
 
     public var body: some View {
+        shellChromeView
+            .task {
+                await controller.bootstrapIfNeeded()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellReloadWorkspace)) { _ in
+                Task {
+                    await controller.reloadWorkspace()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellFocusCanvas)) { _ in
+                controller.acknowledgeFocusCanvas()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellShowDiagnosticsPanel)) { _ in
+                showBottomPanel(.diagnostics)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenOverviewWindow)) { _ in
+                openAuxiliaryWindow(.overview)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenActivityWindow)) { _ in
+                openAuxiliaryWindow(.activity)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenDiagnosticsWindow)) { _ in
+                openAuxiliaryWindow(.diagnostics)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
+                controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
+                guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
+                    controller.acknowledgeEdgeCreationRequiresNodes()
+                    return
+                }
+                controller.dispatch(envelope, selection: selection)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSampleEdge)) { _ in
+                guard let envelope = controller.makeSampleEdgeUpdateEnvelope() else {
+                    controller.acknowledgeEdgeMutationRequiresEdge()
+                    return
+                }
+                controller.dispatch(envelope, selection: selection)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSampleEdge)) { _ in
+                guard let envelope = controller.makeSampleEdgeDeleteEnvelope() else {
+                    controller.acknowledgeEdgeMutationRequiresEdge()
+                    return
+                }
+                controller.dispatch(envelope, selection: selection)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellRefreshTemplates)) { _ in
+                Task {
+                    await controller.refreshTemplateRegistry()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellExportTemplate)) { _ in
+                Task {
+                    await controller.exportCurrentWorkspaceTemplate()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellImportSelectedTemplate)) { _ in
+                importSelectedTemplate()
+            }
+    }
+
+    private var shellChromeView: some View {
+        shellLayout
+            .navigationTitle(controller.workspace.workspaceTitle)
+            .toolbar {
+                headerToolbar
+            }
+    }
+
+    private var shellLayout: some View {
         VStack(spacing: 0) {
             HSplitView {
                 CommandPaletteSurface(
@@ -85,73 +157,17 @@ public struct ShellRootView: View {
             )
             .frame(minHeight: 220, maxHeight: 260)
         }
-        .navigationTitle(controller.workspace.workspaceTitle)
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                ShellHeaderSummaryView(
-                    state: surfaceState,
-                    workspaceTitle: controller.workspace.workspaceTitle,
-                    statusLine: controller.statusLine,
-                    events: controller.events
-                )
-            }
-        }
-        .task {
-            await controller.bootstrapIfNeeded()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellReloadWorkspace)) { _ in
-            Task {
-                await controller.reloadWorkspace()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellFocusCanvas)) { _ in
-            controller.acknowledgeFocusCanvas()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenOverviewWindow)) { _ in
-            openAuxiliaryWindow(.overview)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenActivityWindow)) { _ in
-            openAuxiliaryWindow(.activity)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenDiagnosticsWindow)) { _ in
-            openAuxiliaryWindow(.diagnostics)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
-            controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
-            guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
-                controller.acknowledgeEdgeCreationRequiresNodes()
-                return
-            }
-            controller.dispatch(envelope, selection: selection)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSampleEdge)) { _ in
-            guard let envelope = controller.makeSampleEdgeUpdateEnvelope() else {
-                controller.acknowledgeEdgeMutationRequiresEdge()
-                return
-            }
-            controller.dispatch(envelope, selection: selection)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSampleEdge)) { _ in
-            guard let envelope = controller.makeSampleEdgeDeleteEnvelope() else {
-                controller.acknowledgeEdgeMutationRequiresEdge()
-                return
-            }
-            controller.dispatch(envelope, selection: selection)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellRefreshTemplates)) { _ in
-            Task {
-                await controller.refreshTemplateRegistry()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellExportTemplate)) { _ in
-            Task {
-                await controller.exportCurrentWorkspaceTemplate()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .swiftShellImportSelectedTemplate)) { _ in
-            importSelectedTemplate()
+    }
+
+    @ToolbarContentBuilder
+    private var headerToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            ShellHeaderSummaryView(
+                state: surfaceState,
+                workspaceTitle: controller.workspace.workspaceTitle,
+                statusLine: controller.statusLine,
+                events: controller.events
+            )
         }
     }
 
@@ -165,6 +181,8 @@ public struct ShellRootView: View {
             Task {
                 await controller.reloadWorkspace()
             }
+        case .showBottomPanel(let route):
+            showBottomPanel(route)
         case .openAuxiliaryWindow(let route):
             openAuxiliaryWindow(route)
         case .refreshTemplateRegistry:
@@ -224,5 +242,15 @@ public struct ShellRootView: View {
     private func openAuxiliaryWindow(_ route: SwiftShellAuxiliaryWindowRoute) {
         openWindow(id: route.sceneID)
         controller.acknowledgeWindowOpen(route)
+    }
+
+    private func showBottomPanel(_ route: SwiftShellBottomPanelRoute) {
+        guard let panel = ShellBottomPanel(rawValue: route.panelRawValue) else {
+            controller.acknowledgeBottomPanelUnavailable(route)
+            return
+        }
+
+        surfaceState.activeBottomPanel = panel
+        controller.acknowledgeBottomPanelSelection(route)
     }
 }

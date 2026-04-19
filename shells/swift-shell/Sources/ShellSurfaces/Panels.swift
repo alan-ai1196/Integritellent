@@ -80,10 +80,29 @@ public struct ShellPanelsDeck: View {
                     onExportCurrentWorkspace: onExportCurrentWorkspace,
                     onImportTemplate: onImportTemplate
                 )
+            case .diagnostics:
+                DiagnosticsPanelSurface(summary: diagnosticsSummary)
             }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var diagnosticsSummary: ShellDiagnosticsSummary {
+        ShellDiagnosticsSummary(
+            overview: ShellOverviewSummary(
+                workspace: workspace,
+                capabilityCount: capabilityCount,
+                templates: templates,
+                events: events
+            ),
+            providerNames: providerNames,
+            fetchRuntimeSummary: "Available provider inventory is shown here. Open the Diagnostics window for transport-root detail.",
+            bridgeRuntimeSummaryLines: [
+                "Workspace DB: Open the Diagnostics window for process transport root detail",
+                "Template registry roots: templates=Open the Diagnostics window for discovery roots, appdata=Open the Diagnostics window for app data roots",
+            ]
+        )
     }
 }
 
