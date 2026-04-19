@@ -66,6 +66,58 @@ func shellCommandRoutesIncludeAuxiliaryWindows() {
 }
 
 @Test
+@MainActor
+func shellCommandRoutesIncludeBottomPanels() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+
+    if case .showBottomPanel(let route) = controller.route(for: ShellCommandItem(id: "panel.show.overview", title: "", subtitle: "")) {
+        #expect(route == .overview)
+    } else {
+        Issue.record("Expected overview panel route")
+    }
+
+    if case .showBottomPanel(let route) = controller.route(for: ShellCommandItem(id: "panel.show.run", title: "", subtitle: "")) {
+        #expect(route == .run)
+    } else {
+        Issue.record("Expected run panel route")
+    }
+
+    if case .showBottomPanel(let route) = controller.route(for: ShellCommandItem(id: "panel.show.audit", title: "", subtitle: "")) {
+        #expect(route == .audit)
+    } else {
+        Issue.record("Expected audit panel route")
+    }
+
+    if case .showBottomPanel(let route) = controller.route(for: ShellCommandItem(id: "panel.show.templates", title: "", subtitle: "")) {
+        #expect(route == .templates)
+    } else {
+        Issue.record("Expected templates panel route")
+    }
+
+    if case .showBottomPanel(let route) = controller.route(for: ShellCommandItem(id: "panel.show.diagnostics", title: "", subtitle: "")) {
+        #expect(route == .diagnostics)
+    } else {
+        Issue.record("Expected diagnostics panel route")
+    }
+}
+
+@Test
+func shellCommandCatalogIncludesBottomPanelsAndSeparateAuxiliaryWindows() {
+    let commandIDs = Set(ShellCommandCatalog.items(capabilities: []).map(\.id))
+    let bottomPanelCommandIDs = Set(ShellBottomPanel.allCases.map(\.commandID))
+    let auxiliaryWindowCommandIDs: Set<String> = [
+        "window.open.overview",
+        "window.open.activity",
+        "window.open.diagnostics",
+    ]
+
+    #expect(bottomPanelCommandIDs.isSubset(of: commandIDs))
+    #expect(auxiliaryWindowCommandIDs.isSubset(of: commandIDs))
+    #expect(bottomPanelCommandIDs.isDisjoint(with: auxiliaryWindowCommandIDs))
+    #expect(bottomPanelCommandIDs.count == ShellBottomPanel.allCases.count)
+}
+
+@Test
 func previewBridgeExposesTemplateRegistry() async throws {
     let bridge = ShellKernelBridgeClient(transport: PreviewKernelTransport())
     let catalog = try await bridge.queryTemplateRegistry()

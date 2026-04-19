@@ -1,42 +1,53 @@
 import Foundation
+import SwiftUI
 
-public enum SwiftShellBottomPanelRoute: CaseIterable {
+public enum SwiftShellBottomPanelRoute: String, CaseIterable {
+    case overview
+    case run
+    case audit
+    case templates
     case diagnostics
 
     public var commandID: String {
-        switch self {
-        case .diagnostics:
-            return "panel.show.diagnostics"
-        }
+        "panel.show.\(rawValue)"
     }
 
     public var notificationName: Notification.Name {
-        switch self {
-        case .diagnostics:
-            return .swiftShellShowDiagnosticsPanel
-        }
+        Notification.Name("swift-shell.show-\(rawValue)-panel")
     }
 
     public var panelRawValue: String {
-        switch self {
-        case .diagnostics:
-            return "diagnostics"
-        }
+        rawValue
     }
 
     public var presentationTitle: String {
+        "\(rawValue.capitalized) panel"
+    }
+
+    public var commandMenuTitle: String {
+        "Show \(rawValue.capitalized) Panel"
+    }
+
+    public var commandMenuShortcut: KeyEquivalent {
         switch self {
+        case .overview:
+            return "1"
+        case .run:
+            return "2"
+        case .audit:
+            return "3"
+        case .templates:
+            return "4"
         case .diagnostics:
-            return "Diagnostics panel"
+            return "5"
         }
     }
 
     public init?(commandID: String) {
-        switch commandID {
-        case Self.diagnostics.commandID:
-            self = .diagnostics
-        default:
+        guard let route = Self.allCases.first(where: { $0.commandID == commandID }) else {
             return nil
         }
+
+        self = route
     }
 }

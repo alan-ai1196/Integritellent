@@ -4,7 +4,6 @@ import SwiftUI
 extension Notification.Name {
     static let swiftShellReloadWorkspace = Notification.Name("swift-shell.reload-workspace")
     static let swiftShellFocusCanvas = Notification.Name("swift-shell.focus-canvas")
-    static let swiftShellShowDiagnosticsPanel = Notification.Name("swift-shell.show-diagnostics-panel")
     static let swiftShellOpenOverviewWindow = Notification.Name("swift-shell.open-overview-window")
     static let swiftShellOpenActivityWindow = Notification.Name("swift-shell.open-activity-window")
     static let swiftShellOpenDiagnosticsWindow = Notification.Name("swift-shell.open-diagnostics-window")
@@ -32,11 +31,11 @@ public struct SwiftShellCommands: Commands {
             }
             .keyboardShortcut("g", modifiers: [.command, .shift])
 
-            Button("Show Diagnostics Panel") {
-                NotificationCenter.default.post(
-                    name: SwiftShellBottomPanelRoute.diagnostics.notificationName,
-                    object: nil
-                )
+            ForEach(SwiftShellBottomPanelRoute.allCases, id: \.self) { route in
+                Button(route.commandMenuTitle) {
+                    NotificationCenter.default.post(name: route.notificationName, object: nil)
+                }
+                .keyboardShortcut(route.commandMenuShortcut, modifiers: [.command, .shift])
             }
 
             Divider()

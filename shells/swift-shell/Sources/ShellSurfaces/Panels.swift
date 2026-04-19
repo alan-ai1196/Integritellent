@@ -46,7 +46,7 @@ public struct ShellPanelsDeck: View {
         VStack(alignment: .leading, spacing: 10) {
             Picker("Panel", selection: $state.activeBottomPanel) {
                 ForEach(ShellBottomPanel.allCases) { panel in
-                    Text(panel.rawValue.capitalized)
+                    Text(panel.title)
                         .tag(panel)
                 }
             }

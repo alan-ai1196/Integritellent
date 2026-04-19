@@ -105,6 +105,7 @@ Phase 1 landing provides:
 - scene-aware shell controls that can open auxiliary utility windows from both Commands and the shell-local command surface without custom window bookkeeping
 - a dedicated auxiliary diagnostics window scene built from the same shared runtime-root, provider, capability, template, and bridge-activity projections as the bottom-panel Diagnostics surface, keeping diagnostics inside the Apple-native opt-in shell lane instead of inventing a shell-private diagnostics service
 - scene-aware shell command controls that target those auxiliary Overview, Activity, and Diagnostics window scenes directly, keeping window opening inside native SwiftUI scene composition rather than custom shell window glue
+- a fully command-addressable bounded bottom-panel utility deck where Overview, Run, Audit, Templates, and Diagnostics remain peer shell surfaces under one routing model, while detached auxiliary windows remain separate scene actions
 
 It does not yet provide:
 

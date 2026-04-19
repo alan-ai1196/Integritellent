@@ -1,3 +1,4 @@
+import Combine
 import GraphCanvas
 import KernelBridge
 import ShellSurfaces
@@ -28,8 +29,8 @@ public struct ShellRootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellFocusCanvas)) { _ in
                 controller.acknowledgeFocusCanvas()
             }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellShowDiagnosticsPanel)) { _ in
-                showBottomPanel(.diagnostics)
+            .onReceive(bottomPanelRouteNotifications) { route in
+                showBottomPanel(route)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenOverviewWindow)) { _ in
                 openAuxiliaryWindow(.overview)
@@ -41,28 +42,16 @@ public struct ShellRootView: View {
                 openAuxiliaryWindow(.diagnostics)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
-                controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
+                dispatchSampleNode()
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
-                guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
-                    controller.acknowledgeEdgeCreationRequiresNodes()
-                    return
-                }
-                controller.dispatch(envelope, selection: selection)
+                dispatchSampleEdgeCreate()
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSampleEdge)) { _ in
-                guard let envelope = controller.makeSampleEdgeUpdateEnvelope() else {
-                    controller.acknowledgeEdgeMutationRequiresEdge()
-                    return
-                }
-                controller.dispatch(envelope, selection: selection)
+                dispatchSampleEdgeUpdate()
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSampleEdge)) { _ in
-                guard let envelope = controller.makeSampleEdgeDeleteEnvelope() else {
-                    controller.acknowledgeEdgeMutationRequiresEdge()
-                    return
-                }
-                controller.dispatch(envelope, selection: selection)
+                dispatchSampleEdgeDelete()
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellRefreshTemplates)) { _ in
                 Task {
@@ -77,6 +66,17 @@ public struct ShellRootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellImportSelectedTemplate)) { _ in
                 importSelectedTemplate()
             }
+    }
+
+    private var bottomPanelRouteNotifications: AnyPublisher<SwiftShellBottomPanelRoute, Never> {
+        Publishers.MergeMany(
+            SwiftShellBottomPanelRoute.allCases.map { route in
+                NotificationCenter.default.publisher(for: route.notificationName)
+                    .map { _ in route }
+                    .eraseToAnyPublisher()
+            }
+        )
+        .eraseToAnyPublisher()
     }
 
     private var shellChromeView: some View {
@@ -242,6 +242,34 @@ public struct ShellRootView: View {
     private func openAuxiliaryWindow(_ route: SwiftShellAuxiliaryWindowRoute) {
         openWindow(id: route.sceneID)
         controller.acknowledgeWindowOpen(route)
+    }
+
+    private func dispatchSampleNode() {
+        controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
+    }
+
+    private func dispatchSampleEdgeCreate() {
+        guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
+            controller.acknowledgeEdgeCreationRequiresNodes()
+            return
+        }
+        controller.dispatch(envelope, selection: selection)
+    }
+
+    private func dispatchSampleEdgeUpdate() {
+        guard let envelope = controller.makeSampleEdgeUpdateEnvelope() else {
+            controller.acknowledgeEdgeMutationRequiresEdge()
+            return
+        }
+        controller.dispatch(envelope, selection: selection)
+    }
+
+    private func dispatchSampleEdgeDelete() {
+        guard let envelope = controller.makeSampleEdgeDeleteEnvelope() else {
+            controller.acknowledgeEdgeMutationRequiresEdge()
+            return
+        }
+        controller.dispatch(envelope, selection: selection)
     }
 
     private func showBottomPanel(_ route: SwiftShellBottomPanelRoute) {

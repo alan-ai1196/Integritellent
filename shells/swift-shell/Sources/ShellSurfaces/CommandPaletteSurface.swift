@@ -43,17 +43,6 @@ private enum ShellAuxiliaryWindow: String, CaseIterable, Identifiable {
         }
     }
 
-    var windowID: String {
-        switch self {
-        case .overview:
-            return "overview-window"
-        case .activity:
-            return "activity-window"
-        case .diagnostics:
-            return "diagnostics-window"
-        }
-    }
-
     var systemImage: String {
         switch self {
         case .overview:
@@ -78,8 +67,52 @@ public struct ShellCommandItem: Identifiable, Hashable {
     }
 }
 
+public enum ShellCommandCatalog {
+    public static func items(capabilities: [CapabilityDescriptor]) -> [ShellCommandItem] {
+        ShellAuxiliaryWindow.allCases.map(\.commandItem) +
+        ShellBottomPanel.allCases.map { panel in
+            ShellCommandItem(
+                id: panel.commandID,
+                title: "Show \(panel.title) Panel",
+                subtitle: panelSubtitle(for: panel)
+            )
+        } + [
+            ShellCommandItem(id: "workspace.refresh", title: "Refresh Workspace", subtitle: "Re-query the world graph projection."),
+            ShellCommandItem(id: "template.refresh.registry", title: "Refresh Template Registry", subtitle: "Reload the structured template registry through the bridge."),
+            ShellCommandItem(id: "template.export.current", title: "Export Current Workspace Template", subtitle: "Export the current workspace as a template release projection."),
+            ShellCommandItem(id: "template.import.selected", title: "Import Selected Template", subtitle: "Import the currently selected template entry into a workspace."),
+            ShellCommandItem(id: "node.create.sample", title: "Create Sample Node", subtitle: "Dispatch a real world.action.apply node.create command."),
+            ShellCommandItem(id: "edge.create.sample", title: "Create Sample Edge", subtitle: "Dispatch a real world.action.apply edge.create command between visible nodes."),
+            ShellCommandItem(id: "edge.update.sample", title: "Update Sample Edge", subtitle: "Dispatch a real world.action.apply edge.update command against the latest edge."),
+            ShellCommandItem(id: "edge.delete.sample", title: "Delete Sample Edge", subtitle: "Dispatch a real world.action.apply edge.delete command against the latest edge."),
+            ShellCommandItem(id: "canvas.focus", title: "Focus Graph Canvas", subtitle: "Bring keyboard focus back to the AppKit canvas."),
+            ShellCommandItem(id: "settings.open", title: "Open Settings", subtitle: "Route into the SwiftUI settings scene."),
+        ] + capabilities.map {
+            ShellCommandItem(
+                id: $0.id,
+                title: $0.name,
+                subtitle: $0.summary
+            )
+        }
+    }
+
+    private static func panelSubtitle(for panel: ShellBottomPanel) -> String {
+        switch panel {
+        case .overview:
+            return "Show the workspace overview summary in the bounded bottom-panel deck."
+        case .run:
+            return "Show recent runtime activity and provider summaries in the bottom-panel deck."
+        case .audit:
+            return "Show filtered bridge and world-action activity in the bottom-panel deck."
+        case .templates:
+            return "Show the structured template registry and import/export tools in the bottom-panel deck."
+        case .diagnostics:
+            return "Show bridge roots, providers, and diagnostics summaries in the bottom-panel deck."
+        }
+    }
+}
+
 public struct CommandPaletteSurface: View {
-    @Environment(\.openWindow) private var openWindow
     @Bindable private var state: ShellSurfaceState
     private var capabilities: [CapabilityDescriptor]
     private var onSubmit: (ShellCommandItem) -> Void
@@ -106,9 +139,29 @@ public struct CommandPaletteSurface: View {
                 ControlGroup {
                     ForEach(ShellAuxiliaryWindow.allCases) { window in
                         Button {
-                            openAuxiliaryWindow(window)
+                            submit(window.commandItem)
                         } label: {
                             Label(window.title, systemImage: window.systemImage)
+                        }
+                    }
+                }
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            GroupBox("Bottom Panels") {
+                ControlGroup {
+                    ForEach(ShellBottomPanel.allCases) { panel in
+                        Button {
+                            submit(
+                                ShellCommandItem(
+                                    id: panel.commandID,
+                                    title: "Show \(panel.title) Panel",
+                                    subtitle: "Route the main shell deck to the \(panel.title.lowercased()) surface."
+                                )
+                            )
+                        } label: {
+                            Label(panel.title, systemImage: panel.systemImage)
                         }
                     }
                 }
@@ -137,24 +190,7 @@ public struct CommandPaletteSurface: View {
     }
 
     private var filteredCommands: [ShellCommandItem] {
-        let allCommands = ShellAuxiliaryWindow.allCases.map(\.commandItem) + [
-            ShellCommandItem(id: "workspace.refresh", title: "Refresh Workspace", subtitle: "Re-query the world graph projection."),
-            ShellCommandItem(id: "template.refresh.registry", title: "Refresh Template Registry", subtitle: "Reload the structured template registry through the bridge."),
-            ShellCommandItem(id: "template.export.current", title: "Export Current Workspace Template", subtitle: "Export the current workspace as a template release projection."),
-            ShellCommandItem(id: "template.import.selected", title: "Import Selected Template", subtitle: "Import the currently selected template entry into a workspace."),
-            ShellCommandItem(id: "node.create.sample", title: "Create Sample Node", subtitle: "Dispatch a real world.action.apply node.create command."),
-            ShellCommandItem(id: "edge.create.sample", title: "Create Sample Edge", subtitle: "Dispatch a real world.action.apply edge.create command between visible nodes."),
-            ShellCommandItem(id: "edge.update.sample", title: "Update Sample Edge", subtitle: "Dispatch a real world.action.apply edge.update command against the latest edge."),
-            ShellCommandItem(id: "edge.delete.sample", title: "Delete Sample Edge", subtitle: "Dispatch a real world.action.apply edge.delete command against the latest edge."),
-            ShellCommandItem(id: "canvas.focus", title: "Focus Graph Canvas", subtitle: "Bring keyboard focus back to the AppKit canvas."),
-            ShellCommandItem(id: "settings.open", title: "Open Settings", subtitle: "Route into the SwiftUI settings scene."),
-        ] + capabilities.map {
-            ShellCommandItem(
-                id: $0.id,
-                title: $0.name,
-                subtitle: $0.summary
-            )
-        }
+        let allCommands = ShellCommandCatalog.items(capabilities: capabilities)
 
         let query = state.commandQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return allCommands }
@@ -166,15 +202,6 @@ public struct CommandPaletteSurface: View {
 
     private func submit(_ command: ShellCommandItem) {
         state.selectedCommandID = command.id
-        if let window = ShellAuxiliaryWindow(rawValue: command.id) {
-            openAuxiliaryWindow(window)
-            return
-        }
         onSubmit(command)
-    }
-
-    private func openAuxiliaryWindow(_ window: ShellAuxiliaryWindow) {
-        state.selectedCommandID = window.rawValue
-        openWindow(id: window.windowID)
     }
 }

@@ -133,6 +133,7 @@ Owns:
 - the shell now also exposes that overview through a dedicated auxiliary window scene, instead of forcing all shell-wide summary work into the main window layout
 - the shell now also exposes a dedicated Activity window with scene-scoped filter state, so runtime activity can be inspected in an auxiliary window without coupling that filter to the main workspace scene
 - the command palette now also opens the auxiliary Overview, Activity, and Diagnostics windows, so scene-aware utility access is not limited to the menu bar
+- the command palette and Shell menu now submit the same full bounded bottom-panel deck commands back through the shell command layer, so Overview, Run, Audit, Templates, and Diagnostics stay peer utility surfaces while the detached auxiliary windows remain separate scene actions
 - the shell now also exposes a dedicated Diagnostics window built from the same shared runtime-root, provider, capability, template, and bridge-activity projections as the Diagnostics bottom-panel surface, keeping diagnostics in SwiftUI shell composition instead of inventing a new runtime authority
 - the shell command layer now treats Overview, Activity, and Diagnostics as scene-aware auxiliary-window actions, keeping window control aligned with Apple-native `Commands` plus dedicated `Window` scenes instead of custom shell-local window registries
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths

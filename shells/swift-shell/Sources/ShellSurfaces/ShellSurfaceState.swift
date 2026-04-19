@@ -9,6 +9,40 @@ public enum ShellBottomPanel: String, CaseIterable, Identifiable {
     case diagnostics
 
     public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .overview:
+            return "Overview"
+        case .run:
+            return "Run"
+        case .audit:
+            return "Audit"
+        case .templates:
+            return "Templates"
+        case .diagnostics:
+            return "Diagnostics"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .overview:
+            return "square.grid.2x2"
+        case .run:
+            return "play.circle"
+        case .audit:
+            return "checklist"
+        case .templates:
+            return "square.stack.3d.up"
+        case .diagnostics:
+            return "stethoscope"
+        }
+    }
+
+    public var commandID: String {
+        "panel.show.\(rawValue)"
+    }
 }
 
 @Observable
