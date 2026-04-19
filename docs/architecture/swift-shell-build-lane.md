@@ -82,6 +82,8 @@ PowerShell wrappers:
 - The lane must not alter default `ninja-release` semantics.
 - The lane must not require CEF.
 - The lane must not pull Swift shell state or semantics into `engine/*`.
+- Node selection, edge selection, hover, camera, and panel visibility must remain shell-local interaction state under Apple-native view ownership rather than being projected into kernel truth.
+- Bridge-backed selected-node and selected-edge commands may use that shell-local interaction state only to choose targets; the actual graph mutation must still go through the shared bridge host and `world.action.apply`.
 - Diagnostics must stay a shell-owned presentation layer over shared runtime-root, provider, capability, template, and bridge-activity projections, whether it is shown in the bounded bottom-panel deck or in the auxiliary Diagnostics `Window` scene.
 - The bottom-panel selector must stay a short mutually exclusive segmented-control set. The current five-surface utility deck remains within Apple-native segmented-control guidance because it is a bounded shell-local presentation choice, not a custom navigation system.
 - Utility destinations must stay split into two explicit control families:
@@ -102,6 +104,7 @@ Phase 1 landing provides:
 - a bridge-host executable that exposes real shared queries through a subprocess seam
 - a bridge-host executable that can bootstrap a workspace and dispatch supported `world.action.apply` node/edge create/update/delete writes
 - a bridge-host executable that now appends audit-backed world events for those supported actions so the shell event stream can observe them
+- shell-local selected-node and selected-edge targeting that can drive bridge-backed graph edit commands without reclassifying interaction state as shared world truth
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 - a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection

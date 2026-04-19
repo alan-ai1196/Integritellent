@@ -127,7 +127,8 @@ It may coordinate module composition, but it must not become a new semantic auth
 
 Consumes graph descriptors projected by the bridge and emits shell interaction commands back through the bridge.
 It owns camera, selection, hit-testing, and rendering state, but not graph truth.
-Selection itself remains shell-local state and is not projected back as fake kernel truth.
+Node selection, edge selection, hover, and camera remain shell-local interaction state and are not projected back as fake kernel truth.
+When a graph edit is driven from the current shell selection, that local state is used only to choose the mutation target; the actual create/update/delete still goes through the shared bridge host and `world.action.apply`.
 
 ### `ShellSurfaces`
 
@@ -144,6 +145,7 @@ The current bootstrap now does this for template registry entries in the Swift s
 The panel also filters templates by structured fields rather than narrative file scraping.
 It now also provides menu/panel command paths for refreshing the template registry, exporting the current workspace, and importing the selected template with structured import presets.
 The command palette and shell command menu now route real sample node and edge create/update/delete mutations through the bridge instead of stopping at shell-local placeholders.
+The same boundary applies when those commands operate on the current shell selection: selected-node and selected-edge targeting stays shell-local, while the resulting graph mutation remains bridge-backed shared world truth.
 The current host-backed smoke path also validates streamed edge update/delete events in addition to node-created events, so the poll-based audit/event seam is exercised across the current sample graph mutations.
 The audit panel now consumes that nested event shape directly, showing action names and correlation/workspace context instead of only wrapper event labels.
 Command/status feedback now uses that same projection for successful graph mutations, so the shell surfaces are not split between a rich audit model and a generic toolbar-status model.

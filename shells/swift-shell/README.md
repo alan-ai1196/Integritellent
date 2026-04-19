@@ -97,7 +97,8 @@ The control state itself remains shell-local presentation state:
 
 - panel selection stays in the shell surface state
 - auxiliary window opening stays in SwiftUI scene routing
-- selection, hover, camera, and panel visibility do not become kernel truth
+- node selection, edge selection, hover, camera, and panel visibility do not become kernel truth
+- selected-node and selected-edge edit commands use that shell-local interaction state only to choose targets; the actual create/update/delete mutation still goes through the shared bridge host and `world.action.apply`
 
 The data shown by those destinations still comes from shared projections such as:
 
@@ -133,7 +134,7 @@ Owns:
 
 This layer consumes bridge descriptors.
 It does not redefine the workflow graph model.
-Selection and hover remain shell-local interaction state.
+Node selection, edge selection, and hover remain shell-local interaction state.
 
 ### `ShellSurfaces`
 
@@ -142,6 +143,7 @@ Owns:
 - command palette scaffold
 - command palette now includes real sample node and edge create/update/delete world-action commands over the bridge
 - the shell command menu now exposes the same sample node and edge create/update/delete actions, instead of leaving graph mutation paths palette-only
+- shell-local selected-node and selected-edge targeting may be used to choose mutation targets, but the mutations themselves still remain bridge-backed shared world actions rather than shell-private graph edits
 - host-backed smoke now covers streamed edge update/delete events as well as node-created events, so the current audit/event path is verified across the shipped sample graph mutations
 - inspector scaffold
 - run panel scaffold
