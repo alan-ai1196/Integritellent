@@ -72,6 +72,7 @@ If only `INTEGRITELLENT_SWIFT_SHELL_APPDATA_DIR` is provided, the shell now deri
 Auxiliary utility windows follow the same Apple-native `Window` scene pattern as the main shell.
 Overview, Activity, and Diagnostics are the current shipped examples.
 The Diagnostics window stays read-only and is built from shared runtime-root, provider, capability, template, and bridge-activity projections rather than a shell-private diagnostics model.
+The shell command layer opens those windows through scene-aware controls, so Overview, Activity, and Diagnostics stay attached to dedicated scene identities instead of being treated like ad hoc panel toggles.
 
 ## Module map
 
@@ -126,6 +127,7 @@ Owns:
 - the shell now also exposes that overview through a dedicated auxiliary window scene, instead of forcing all shell-wide summary work into the main window layout
 - the shell now also exposes a dedicated Activity window with scene-scoped filter state, so runtime activity can be inspected in an auxiliary window without coupling that filter to the main workspace scene
 - the shell now also exposes a dedicated Diagnostics window built from shared runtime-root, provider, capability, template, and bridge-activity projections, keeping diagnostics in SwiftUI shell composition instead of inventing a new runtime authority
+- the shell command layer now treats Overview, Activity, and Diagnostics as scene-aware auxiliary-window actions, keeping window control aligned with Apple-native `Commands` plus dedicated `Window` scenes instead of custom shell-local window registries
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state

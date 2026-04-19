@@ -83,6 +83,7 @@ PowerShell wrappers:
 - The lane must not require CEF.
 - The lane must not pull Swift shell state or semantics into `engine/*`.
 - Diagnostics-window work must stay a shell-owned auxiliary `Window` scene over shared runtime-root, provider, capability, template, and bridge-activity projections rather than creating a second runtime lane.
+- Auxiliary-window controls must stay scene-aware at the shell command layer, opening dedicated Overview, Activity, and Diagnostics `Window` scenes instead of reintroducing ad hoc shell-local window routing.
 
 ## Current status
 
@@ -99,6 +100,7 @@ Phase 1 landing provides:
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 - a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection
 - a dedicated auxiliary diagnostics window scene built from shared runtime-root, provider, capability, template, and bridge-activity projections, keeping diagnostics inside the Apple-native opt-in shell lane instead of inventing a shell-private diagnostics service
+- scene-aware shell command controls that target those auxiliary Overview, Activity, and Diagnostics window scenes directly, keeping window opening inside native SwiftUI scene composition rather than custom shell window glue
 
 It does not yet provide:
 
