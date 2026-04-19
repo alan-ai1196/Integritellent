@@ -18,6 +18,8 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
     public var providerNames: [String]
     public var fetchRuntimeSummary: String
     public var bridgeRuntimeSummaryLines: [String]
+    private var fallbackRecentAcknowledgedEvents: [KernelEventPresentation]
+    private var fallbackRecentBridgeErrors: [KernelEventPresentation]
 
     public init(
         overview: ShellOverviewSummary? = nil,
@@ -29,6 +31,8 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
         self.providerNames = providerNames
         self.fetchRuntimeSummary = fetchRuntimeSummary
         self.bridgeRuntimeSummaryLines = bridgeRuntimeSummaryLines
+        fallbackRecentAcknowledgedEvents = []
+        fallbackRecentBridgeErrors = []
     }
 
     public init(
@@ -58,6 +62,8 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
                 "Template registry roots: templates=\(bridgeRuntimeConfiguration.templatesDirectory ?? "default discovery"), appdata=\(bridgeRuntimeConfiguration.appDataDirectory ?? "default appdata")",
             ]
         )
+        fallbackRecentAcknowledgedEvents = KernelEventPresentation.recentAcknowledgedEvents(from: events, limit: 4)
+        fallbackRecentBridgeErrors = KernelEventPresentation.filteredEvents(from: events, scope: .bridgeErrors, limit: 3)
     }
 
     public var providerSummary: String {
@@ -105,11 +111,17 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
     }
 
     public var recentAcknowledgedEvents: [KernelEventPresentation] {
-        activitySummary.latestEvent.map { [$0] } ?? []
+        if overview != nil {
+            return activitySummary.latestEvent.map { [$0] } ?? []
+        }
+        return fallbackRecentAcknowledgedEvents
     }
 
     public var recentBridgeErrors: [KernelEventPresentation] {
-        activityBreakdown.latestBridgeError.map { [$0] } ?? []
+        if overview != nil {
+            return activityBreakdown.latestBridgeError.map { [$0] } ?? []
+        }
+        return fallbackRecentBridgeErrors
     }
 
     private var templateRegistryRoots: [String: String] {

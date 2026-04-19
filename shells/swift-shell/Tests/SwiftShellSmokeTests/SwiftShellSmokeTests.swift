@@ -537,6 +537,117 @@ func shellOverviewSummaryBuildsActivityBreakdown() {
 }
 
 @Test
+func shellDiagnosticsSummaryAggregatesRuntimeRegistryAndBridgeState() {
+    let summary = ShellDiagnosticsSummary(
+        fetchRuntimeSummary: "URLSession-backed request/response + streaming transport scaffold.",
+        providerNames: ["openai-compatible", "local-llm"],
+        bridgeRuntimeConfiguration: ProcessTransportConfiguration(
+            templatesDirectory: "/tmp/diagnostics/templates",
+            appDataDirectory: "/tmp/diagnostics/appdata"
+        ),
+        capabilityCount: 4,
+        templates: TemplateRegistryCatalog(
+            builtIn: TemplateRegistryCatalog.preview.builtIn,
+            user: [
+                TemplateRegistryEntry(
+                    id: "user.template",
+                    name: "User Template",
+                    description: nil,
+                    tabCount: 1,
+                    paneCount: 1,
+                    templateKind: "template_release_projection",
+                    templatePromotionState: "candidate",
+                    sourceAssetRef: nil,
+                    sourceRevisionRef: nil,
+                    sourceWorkspaceRef: "workspace.user",
+                    narrativeRefs: [],
+                    included: TemplateRegistryIncludes(urls: false, scroll: false, screenshot: false, mhtml: false),
+                    zipPath: "/tmp/user-template.zip",
+                    folderPath: "/tmp",
+                    readmePath: nil,
+                    shareCardPath: nil,
+                    source: "user"
+                ),
+            ]
+        ),
+        events: [
+            KernelEnvelope(
+                kind: .event,
+                messageName: "event.stream.item",
+                source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+                actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+                payload: [
+                    "kind": .string("world.action"),
+                    "payload": .object(
+                        [
+                            "name": .string("node.created"),
+                            "correlation_id": .string("corr-diag-node"),
+                            "target": .object(
+                                [
+                                    "entity_type": .string("node"),
+                                    "entity_id": .string("node.diag"),
+                                ]
+                            ),
+                        ]
+                    ),
+                ]
+            ),
+            KernelEnvelope(
+                kind: .event,
+                messageName: "bridge.host.error",
+                source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+                actor: KernelEnvelopeActor(actorType: "system", actorID: "bridge-host"),
+                payload: [
+                    "message": .string("example"),
+                ]
+            ),
+        ]
+    )
+
+    #expect(summary.fetchRuntimeSummary.contains("URLSession-backed"))
+    #expect(summary.providerSummary == "openai-compatible, local-llm")
+    #expect(summary.runtimeRootRows.count == 2)
+    #expect(summary.runtimeRootRows[0].title == "Workspace DB")
+    #expect(summary.runtimeRootRows[0].value == "/tmp/diagnostics/appdata/workspace/integritellent.db")
+    #expect(summary.runtimeRootRows[1].title == "Template registry roots")
+    #expect(summary.runtimeRootRows[1].value.contains("/tmp/diagnostics/templates"))
+    #expect(summary.runtimeRootRows[1].value.contains("/tmp/diagnostics/appdata"))
+    #expect(summary.capabilityCount == 4)
+    #expect(summary.builtInTemplateCount == TemplateRegistryCatalog.preview.builtIn.count)
+    #expect(summary.userTemplateCount == 1)
+    #expect(summary.totalTemplateCount == TemplateRegistryCatalog.preview.builtIn.count + 1)
+    #expect(summary.activitySummary.acknowledgedEventCount == 2)
+    #expect(summary.activityBreakdown.worldActionCount == 1)
+    #expect(summary.activityBreakdown.bridgeErrorCount == 1)
+    #expect(summary.recentAcknowledgedEvents.count == 1)
+    #expect(summary.recentAcknowledgedEvents.first?.title == "node.created")
+    #expect(summary.recentBridgeErrors.count == 1)
+    #expect(summary.recentBridgeErrors.first?.title == "bridge.host.error")
+}
+
+@Test
+func shellDiagnosticsSummaryFallsBackToDefaultRuntimeLabels() {
+    let summary = ShellDiagnosticsSummary(
+        fetchRuntimeSummary: "fetch",
+        providerNames: [],
+        bridgeRuntimeConfiguration: ProcessTransportConfiguration(),
+        capabilityCount: 0,
+        templates: TemplateRegistryCatalog(builtIn: [], user: []),
+        events: []
+    )
+
+    #expect(summary.providerSummary == "No configured providers")
+    #expect(summary.runtimeRootRows.count == 2)
+    #expect(summary.runtimeRootRows[0].value == "default runtime path")
+    #expect(summary.runtimeRootRows[1].value.contains("default discovery"))
+    #expect(summary.runtimeRootRows[1].value.contains("default appdata"))
+    #expect(summary.capabilityCount == 0)
+    #expect(summary.totalTemplateCount == 0)
+    #expect(summary.recentAcknowledgedEvents.isEmpty)
+    #expect(summary.recentBridgeErrors.isEmpty)
+}
+
+@Test
 func kernelEventPresentationRecentAcknowledgedEventsCanFilterByEntity() {
     let events = [
         KernelEnvelope(
