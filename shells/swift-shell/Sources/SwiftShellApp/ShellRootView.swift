@@ -135,16 +135,11 @@ public struct ShellRootView: View {
                 .background(Color(nsColor: .windowBackgroundColor))
 
                 InspectorSurface(
-                    selectedNode: selectedNode,
+                    selectedNode: selectedNodeForInspector,
+                    selectedEdge: selectedEdgeForInspector,
                     capabilityCount: controller.capabilities.count,
-                    recentNodeEvents: selectedNode.map {
-                        KernelEventPresentation.recentAcknowledgedEvents(
-                            from: controller.events,
-                            matchingEntityType: "node",
-                            entityID: $0.id,
-                            limit: 3
-                        )
-                    } ?? []
+                    recentNodeEvents: recentNodeEventsForInspector,
+                    recentEdgeEvents: recentEdgeEventsForInspector
                 )
                 .frame(minWidth: 260, idealWidth: 280, maxWidth: 320)
             }
@@ -198,8 +193,58 @@ public struct ShellRootView: View {
         }
     }
 
-    private var selectedNode: NodeDescriptor? {
-        controller.workspace.nodes.first { $0.id == selection.selectedNodeID }
+    private var selectedNodeForInspector: NodeDescriptor? {
+        guard selectedEdgeForInspector == nil else {
+            return nil
+        }
+
+        return controller.workspace.nodes.first { $0.id == selection.selectedNodeID }
+    }
+
+    private var selectedEdgeForInspector: EdgeDescriptor? {
+        guard let selectedEdgeID = inspectorSelectedEdgeID else {
+            return nil
+        }
+
+        return controller.workspace.edges.first { $0.id == selectedEdgeID }
+    }
+
+    private var inspectorSelectedEdgeID: String? {
+        if let selectedEdgeID = selection.selectedEdgeID {
+            return selectedEdgeID
+        }
+
+        guard selection.selectedNodeID == nil else {
+            return nil
+        }
+
+        return controller.selectedEdgeID
+    }
+
+    private var recentNodeEventsForInspector: [KernelEventPresentation] {
+        guard let selectedNode = selectedNodeForInspector else {
+            return []
+        }
+
+        return KernelEventPresentation.recentAcknowledgedEvents(
+            from: controller.events,
+            matchingEntityType: "node",
+            entityID: selectedNode.id,
+            limit: 3
+        )
+    }
+
+    private var recentEdgeEventsForInspector: [KernelEventPresentation] {
+        guard let selectedEdge = selectedEdgeForInspector else {
+            return []
+        }
+
+        return KernelEventPresentation.recentAcknowledgedEvents(
+            from: controller.events,
+            matchingEntityType: "edge",
+            entityID: selectedEdge.id,
+            limit: 3
+        )
     }
 
     private func handleCommandPaletteSelection(_ command: ShellCommandItem) {

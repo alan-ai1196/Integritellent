@@ -128,6 +128,7 @@ It may coordinate module composition, but it must not become a new semantic auth
 Consumes graph descriptors projected by the bridge and emits shell interaction commands back through the bridge.
 It owns camera, selection, hit-testing, and rendering state, but not graph truth.
 Node selection, edge selection, hover, and camera remain shell-local interaction state under SwiftUI/AppKit ownership and are not projected back as fake kernel truth.
+Selected-edge inspection follows the same boundary: shell-local edge selection may choose which shared edge descriptor a detail surface shows, but the inspected edge state remains read-only shell presentation state rather than shared world truth.
 When a graph edit is driven from the current shell selection, that local state is used only to choose the mutation target; the actual create/update/delete still goes through the shared bridge host and `world.action.apply`.
 
 ### `ShellSurfaces`
@@ -153,7 +154,8 @@ The streamed event subscription path now also updates shell status feedback for 
 The Run panel now also surfaces recent acknowledged bridge activity from that same projection layer, so runtime activity is readable in more than one shell surface without introducing another event model.
 That surface now uses native SwiftUI summary patterns (`GroupBox`, `LabeledContent`, `ContentUnavailableView`) rather than custom shell-specific chrome for utility-state presentation.
 It now also uses a native segmented filter over the shared event scopes, keeping the scope count within the range Apple recommends for segmented controls.
-The Inspector now uses the same Apple-native summary pattern for selected-node detail and recent node activity, with event filtering driven by the shared bridge-event projection instead of a shell-private activity model.
+Inspector and related detail surfaces should use the same Apple-native summary/detail pattern for selected-node detail, selected-edge inspection, and recent graph activity, with compact labeled values, grouped summary sections, and native empty states driven by the shared bridge-event projection instead of a shell-private activity model.
+When an edge is selected, the inspector may use that shell-local target to choose which shared edge descriptor is shown, but the rendered edge metadata and recent edge activity remain read-only shell projections over shared graph/event data rather than a second graph authority.
 The Audit panel now also uses a native segmented filter and grouped summary rows over that same projection, rather than treating the event stream as an undifferentiated raw list.
 The top-level shell header now also uses a compact native segmented summary over the same projection, so high-level runtime overview is not split away from the shell chrome.
 The bottom-panel deck now also includes an Overview surface built from the same shared projections, using Apple-native grouped summary patterns instead of a bespoke dashboard model.
@@ -184,6 +186,9 @@ They all consume existing shared projections:
 - provider inventory
 - bridge-event and audit projections
 - explicit bridge runtime-root metadata where available
+
+Selected-node detail and selected-edge inspection belong in this same presentation layer.
+They may be driven by shell-local interaction state, but they still render queried shared graph projections and shared bridge-event projections and must not be treated as a second graph authority or a second editable graph state.
 
 The current destination split is:
 

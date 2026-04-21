@@ -99,6 +99,10 @@ The control state itself remains shell-local presentation state:
 - auxiliary window opening stays in SwiftUI scene routing
 - node selection, edge selection, hover, camera, and panel visibility stay under SwiftUI/AppKit shell ownership and do not become kernel truth
 - selected-node and selected-edge edit commands use that shell-local interaction state only to choose targets; the actual create/update/delete mutation still goes through the shared bridge host and `world.action.apply`
+- selected-node and selected-edge inspection use that same shell-local interaction state only to choose which shared graph projection a detail surface presents; the inspected state itself does not become kernel truth and remains read-only until a bridge-backed mutation command is invoked
+- when an edge is selected, the Inspector may show edge metadata and recent edge activity, but both remain shell-native read-only projections over shared descriptors and shared bridge-event data rather than shell-owned graph truth
+
+When Swift shell presents selected-node detail or selected-edge inspection, those views should stay in Apple-native utility/detail patterns such as grouped summary sections, compact labeled rows, and native empty states. They are read-only shell presentations over shared graph data until a bridge-backed mutation command is explicitly invoked.
 
 The data shown by those destinations still comes from shared projections such as:
 
@@ -135,6 +139,7 @@ Owns:
 This layer consumes bridge descriptors.
 It does not redefine the workflow graph model.
 Node selection, edge selection, and hover remain shell-local interaction state under SwiftUI/AppKit ownership.
+Selected-edge inspection follows the same rule: the shell may use local edge selection to choose which shared edge descriptor to inspect, but it must not turn inspected edge state into shell-private graph truth.
 
 ### `ShellSurfaces`
 
@@ -144,6 +149,7 @@ Owns:
 - command palette now includes real sample node and edge create/update/delete world-action commands over the bridge
 - the shell command menu now exposes the same sample node and edge create/update/delete actions, instead of leaving graph mutation paths palette-only
 - shell-local selected-node and selected-edge targeting may be used to choose mutation targets, but the mutations themselves still remain bridge-backed shared world actions rather than shell-private graph edits
+- selected-node detail and selected-edge inspection should remain Apple-native utility/detail presentations over shared graph projections rather than custom shell-local inspector truth
 - host-backed smoke now covers streamed edge update/delete events as well as node-created events, so the current audit/event path is verified across the shipped sample graph mutations
 - inspector scaffold
 - run panel scaffold
@@ -154,7 +160,8 @@ Owns:
 - the Run panel now reuses the same acknowledged event projection to show recent bridge activity, instead of leaving runtime activity legible only in the audit panel
 - the Run panel now uses native `GroupBox`, `LabeledContent`, and `ContentUnavailableView` patterns for recent activity and runtime summary, in line with Apple’s macOS SwiftUI guidance for utility-style surfaces
 - the Run panel now adds a native segmented activity-scope filter over those same summaries, which stays within Apple’s recommended range for segmented controls and avoids inventing custom filter chrome
-- the Inspector now follows the same native summary pattern for selected-node detail and recent node activity, instead of a flat stack of text rows
+- the Inspector now follows the same native summary/detail pattern for selected-node detail, selected-edge inspection, and related graph activity, instead of a flat stack of text rows
+- when an edge is selected, the Inspector now shows edge metadata and recent edge activity using the existing shared event projection instead of a shell-private inspector activity model
 - the Audit panel now uses a native segmented filter plus grouped summary rows over the shared event projection, instead of a raw unfiltered event list
 - the top-level shell header now uses the same event-aware summary approach, with a compact native segmented scope control and summary rows instead of a bare title/status stack
 - the bottom-panel deck now includes an Overview surface that uses the same Apple-native grouped summary patterns for workspace, contracts, and bridge activity instead of introducing a custom dashboard style

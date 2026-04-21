@@ -838,6 +838,128 @@ func kernelEventPresentationRecentAcknowledgedEventsCanFilterByEntity() {
 }
 
 @Test
+func kernelEventPresentationRecentAcknowledgedEventsCanFilterForSelectedEdgeInspectorSlice() {
+    let events = [
+        makeEdgeInspectorEvent(
+            name: "edge.updated",
+            correlationID: "corr-edge-a",
+            entityID: "edge.a"
+        ),
+        makeEdgeInspectorEvent(
+            name: "edge.deleted",
+            correlationID: "corr-edge-b-1",
+            entityID: "edge.b"
+        ),
+        makeEdgeInspectorEvent(
+            name: "edge.updated",
+            correlationID: "corr-edge-b-2",
+            entityID: "edge.b"
+        ),
+        KernelEnvelope(
+            kind: .event,
+            messageName: "event.stream.item",
+            source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+            actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+            payload: [
+                "kind": .string("world.action"),
+                "payload": .object(
+                    [
+                        "name": .string("node.updated"),
+                        "correlation_id": .string("corr-node-z"),
+                        "target": .object(
+                            [
+                                "entity_type": .string("node"),
+                                "entity_id": .string("node.z"),
+                            ]
+                        ),
+                    ]
+                ),
+            ]
+        ),
+    ]
+
+    let filtered = KernelEventPresentation.recentAcknowledgedEvents(
+        from: events,
+        matchingEntityType: "edge",
+        entityID: "edge.b",
+        limit: 3
+    )
+
+    #expect(filtered.count == 2)
+    #expect(filtered.allSatisfy { $0.entityType == "edge" && $0.entityID == "edge.b" })
+    #expect(filtered.map(\.title) == ["edge.deleted", "edge.updated"])
+    #expect(filtered.map(\.correlationID) == ["corr-edge-b-1", "corr-edge-b-2"])
+}
+
+@Test
+@MainActor
+func shellLocalSelectedEdgeStatePersistsAndReconcilesForInspectorPath() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let edge = WorkspaceGraphSnapshot.bootstrap.edges.first ?? EdgeDescriptor(
+        id: "edge.bootstrap",
+        fromNodeID: "node.a",
+        toNodeID: "node.b",
+        kind: "reference",
+        label: "Bootstrap Edge"
+    )
+    let workspaceWithEdge = WorkspaceGraphSnapshot(
+        workspaceID: "workspace.inspect.edge",
+        workspaceTitle: "Inspector Edge Workspace",
+        nodes: WorkspaceGraphSnapshot.bootstrap.nodes,
+        edges: [edge]
+    )
+    let workspaceWithoutEdge = WorkspaceGraphSnapshot(
+        workspaceID: "workspace.inspect.empty",
+        workspaceTitle: "Inspector Empty Workspace",
+        nodes: WorkspaceGraphSnapshot.bootstrap.nodes,
+        edges: []
+    )
+
+    controller.selectEdge(edge.id)
+    #expect(controller.selectedEdgeID == edge.id)
+
+    controller.reconcileSelectedEdge(in: workspaceWithEdge)
+    #expect(controller.selectedEdgeID == edge.id)
+
+    controller.reconcileSelectedEdge(in: workspaceWithoutEdge)
+    #expect(controller.selectedEdgeID == nil)
+}
+
+@Test
+@MainActor
+func inspectorSurfaceCarriesSelectedEdgeSliceWithoutNodeSelection() {
+    let edge = EdgeDescriptor(
+        id: "edge.inspect",
+        fromNodeID: "node.source",
+        toNodeID: "node.target",
+        kind: "reference",
+        label: "Inspect Edge"
+    )
+    let edgeEvents = [
+        KernelEventPresentation(
+            event: makeEdgeInspectorEvent(
+                name: "edge.updated",
+                correlationID: "corr-inspect-edge",
+                entityID: edge.id
+            )
+        ),
+    ]
+    let surface = InspectorSurface(
+        selectedNode: nil,
+        selectedEdge: edge,
+        capabilityCount: 2,
+        recentNodeEvents: [],
+        recentEdgeEvents: edgeEvents
+    )
+
+    #expect(surface.selectedNode == nil)
+    #expect(surface.selectedEdge?.id == edge.id)
+    #expect(surface.recentNodeEvents.isEmpty)
+    #expect(surface.recentEdgeEvents.count == 1)
+    #expect(surface.recentEdgeEvents.first?.entityID == edge.id)
+}
+
+@Test
 func kernelEventPresentationFilteredEventsRespectScope() {
     let events = [
         KernelEnvelope(
@@ -897,6 +1019,34 @@ func kernelEventPresentationFilteredEventsRespectScope() {
     #expect(KernelEventPresentation.filteredEvents(from: events, scope: .edgeActivity).first?.entityID == "edge.alpha")
     #expect(KernelEventPresentation.filteredEvents(from: events, scope: .bridgeErrors).count == 1)
     #expect(KernelEventPresentation.filteredEvents(from: events, scope: .bridgeErrors).first?.title == "bridge.host.error")
+}
+
+private func makeEdgeInspectorEvent(
+    name: String,
+    correlationID: String,
+    entityID: String
+) -> KernelEnvelope {
+    KernelEnvelope(
+        kind: .event,
+        messageName: "event.stream.item",
+        source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+        actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+        payload: [
+            "kind": .string("world.action"),
+            "payload": .object(
+                [
+                    "name": .string(name),
+                    "correlation_id": .string(correlationID),
+                    "target": .object(
+                        [
+                            "entity_type": .string("edge"),
+                            "entity_id": .string(entityID),
+                        ]
+                    ),
+                ]
+            ),
+        ]
+    )
 }
 
 @Test
