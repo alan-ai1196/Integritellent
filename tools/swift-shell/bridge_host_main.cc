@@ -7,6 +7,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #include "app/capability_registry_query.h"
 #include "app/event_stream_query.h"
@@ -127,6 +128,127 @@ namespace
         {"ok", true},
         {"operation", operation},
         {"payload", aw::util::ParseJsonStrict(response.payload)},
+    };
+  }
+
+  nlohmann::json BridgeSupportOperation(const std::string &id,
+                                        const std::string &title,
+                                        const std::string &category,
+                                        const std::string &support,
+                                        const std::string &detail)
+  {
+    return nlohmann::json{
+        {"id", id},
+        {"title", title},
+        {"category", category},
+        {"support", support},
+        {"detail", detail},
+    };
+  }
+
+  nlohmann::json DescribeBridgeSupport()
+  {
+    static constexpr const char *kTransportKind = "subprocess-flat-transport";
+    static constexpr const char *kContractVersion = "swift-shell-bridge-host-1";
+    static constexpr const char *kNotes =
+        "Explicit bridge-host subprocess for shared query surfaces and the advertised world.action subset. "
+        "Preview fallback remains shell-owned and non-authoritative for unsupported paths.";
+
+    const std::vector<std::string> supported_world_action_types = {
+        "node.create",
+        "node.update",
+        "node.delete",
+        "edge.create",
+        "edge.update",
+        "edge.delete",
+    };
+
+    nlohmann::json operations = nlohmann::json::array({
+        BridgeSupportOperation(
+            "query-world-state",
+            "Query workspace graph",
+            "query",
+            "bridge-backed",
+            "Uses the shared world-state service against the workspace store."),
+        BridgeSupportOperation(
+            "ensure-bootstrap-workspace",
+            "Ensure bootstrap workspace",
+            "query",
+            "bridge-backed",
+            "Creates or returns the initial shared workspace in the workspace store."),
+        BridgeSupportOperation(
+            "list-capabilities",
+            "List capabilities",
+            "query",
+            "bridge-backed",
+            "Uses the shared capability registry query path."),
+        BridgeSupportOperation(
+            "poll-event-stream",
+            "Poll event stream",
+            "event",
+            "bridge-backed",
+            "Uses the shared event-stream query path backed by audit/event data."),
+        BridgeSupportOperation(
+            "list-template-registry",
+            "List template registry",
+            "template",
+            "bridge-backed",
+            "Uses the shared template-registry collection path."),
+        BridgeSupportOperation(
+            "export-template-safe",
+            "Export template projection",
+            "template",
+            "bridge-backed",
+            "Uses the shared template export path."),
+        BridgeSupportOperation(
+            "import-template-safe",
+            "Import template projection",
+            "template",
+            "bridge-backed",
+            "Uses the shared template import path."),
+        BridgeSupportOperation(
+            "world.action.apply",
+            "Apply supported world action",
+            "world-action",
+            "bridge-backed-subset",
+            "Routes only the advertised shared world.action subset through ApplyWorldStateAction."),
+        BridgeSupportOperation(
+            "shell.preview.fallback",
+            "Shell preview fallback boundary",
+            "boundary",
+            "shell-owned",
+            "Commands and mutations outside the advertised host-backed subset are not implemented here; any preview fallback stays explicit and non-authoritative in the shell."),
+    });
+
+    nlohmann::json world_action_support = nlohmann::json::object();
+    world_action_support["mode"] = "shared-world-action-subset";
+    world_action_support["supported_types"] = supported_world_action_types;
+    world_action_support["unsupported_behavior"] =
+        "Unlisted world.action types are not advertised as host-backed here. They must remain unsupported or explicit preview fallback in the shell.";
+
+    nlohmann::json fallback_boundaries = nlohmann::json::array({
+        nlohmann::json{
+            {"id", "unsupported-world-action"},
+            {"scope", "world.action.apply"},
+            {"support", "not-advertised"},
+            {"detail", "Only the listed node/edge lifecycle actions are currently advertised as host-backed."},
+        },
+        nlohmann::json{
+            {"id", "non-world-command-dispatch"},
+            {"scope", "command dispatch"},
+            {"support", "shell-preview-fallback"},
+            {"detail", "This host does not implement arbitrary shell command dispatch outside the query/template/world.action subset."},
+        },
+    });
+
+    return nlohmann::json{
+        {"ok", true},
+        {"transport_kind", kTransportKind},
+        {"contract_version", kContractVersion},
+        {"notes", kNotes},
+        {"operations", operations},
+        {"world_action_support", world_action_support},
+        {"fallback_boundaries", fallback_boundaries},
     };
   }
 
@@ -620,6 +742,18 @@ int main()
                            {"ok", true},
                            {"operation", operation},
                            {"payload", ListTemplateRegistry(request)},
+                       })
+                << std::endl;
+      return 0;
+    }
+
+    if (operation == "describe-bridge-support")
+    {
+      std::cout << aw::util::DumpCanonical(
+                       nlohmann::json{
+                           {"ok", true},
+                           {"operation", operation},
+                           {"payload", DescribeBridgeSupport()},
                        })
                 << std::endl;
       return 0;

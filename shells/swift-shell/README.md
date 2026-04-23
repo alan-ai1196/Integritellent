@@ -107,6 +107,7 @@ AppKit canvas drag state remains shell-local interaction state, but committing a
 
 When Swift shell presents selected-node detail or selected-edge inspection, those views should stay in Apple-native utility/detail patterns such as grouped summary sections, compact labeled rows, and native empty states. They are read-only shell presentations over shared graph data until a bridge-backed mutation command is explicitly invoked.
 The current Inspector now also provides detail-driven bridge-backed edits for the currently selected node title and selected edge label. Those edit controls remain shell-local UI state, while the resulting mutations still route back through `SwiftShellApp` and the shared bridge host.
+When the subprocess bridge host is present, diagnostics support reporting is now derived from the host’s `describe-bridge-support` operation rather than a purely Swift-declared support matrix. Preview-only mode remains explicit when the host is absent.
 
 The data shown by those destinations still comes from shared projections such as:
 
@@ -180,7 +181,7 @@ Owns:
 - the shell now also exposes a dedicated Diagnostics window built from the same shared runtime-root, provider, capability, template, and bridge-activity projections as the Diagnostics bottom-panel surface, keeping diagnostics in SwiftUI shell composition instead of inventing a new runtime authority
 - the shell command layer now treats Overview, Activity, and Diagnostics as scene-aware auxiliary-window actions, keeping window control aligned with Apple-native `Commands` plus dedicated `Window` scenes instead of custom shell-local window registries
 - the shell now keeps all utility destinations under one explicit control model: a bounded five-option bottom-panel deck for in-window inspection, plus separate auxiliary windows when Overview, Activity, or Diagnostics need detached scene lifetimes
-- Diagnostics now exposes bridge transport mode, host-path resolution, supported bridge-backed operations, and preview fallback boundaries directly in the existing diagnostics surface/window instead of leaving those seams implicit
+- Diagnostics now exposes bridge transport mode, host-path resolution, host-derived support reporting, and preview fallback boundaries directly in the existing diagnostics surface/window instead of leaving those seams implicit
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state

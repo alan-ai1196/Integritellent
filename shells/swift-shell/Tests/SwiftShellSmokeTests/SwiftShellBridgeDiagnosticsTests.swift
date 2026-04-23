@@ -5,14 +5,123 @@ import SwiftShellApp
 import Testing
 
 @Test
-func shellDiagnosticsSummaryProjectsBridgeDiagnosticsAndObservedPreviewFallbacks() {
+func bridgeDiagnosticsDescriptorUsesHostReportedSupportWhenAvailable() throws {
     let boundary = KernelBridgeBoundaryDescriptor(
         transportKind: "subprocess-flat-transport",
         contractVersion: "swift-shell-bridge-host-1",
         notes: "Uses a bridge host for shared surfaces and preview for unsupported paths."
     )
+    let hostURL = try makeBridgeSupportHostScript(
+        responsePayload: [
+            "ok": true,
+            "operation": "describe-bridge-support",
+            "payload": [
+                "transport_kind": "host-reported-transport",
+                "contract_version": "host-report-v2",
+                "notes": "Host-derived bridge support report.",
+                "operations": [
+                    [
+                        "id": "query-world-state",
+                        "title": "Query workspace graph",
+                        "category": "query",
+                        "support": "bridge-backed",
+                        "detail": "Host-reported query support.",
+                    ],
+                    [
+                        "id": "world.action.apply",
+                        "title": "Apply supported world action",
+                        "category": "world-action",
+                        "support": "bridge-backed-subset",
+                        "detail": "Host-reported world action subset.",
+                    ],
+                ],
+                "world_action_support": [
+                    "mode": "shared-world-action-subset",
+                    "supported_types": [
+                        "node.create",
+                        "edge.update",
+                    ],
+                    "unsupported_behavior": "Unlisted actions stay unsupported or explicit preview fallback.",
+                ],
+                "fallback_boundaries": [
+                    [
+                        "id": "unsupported-world-action",
+                        "scope": "world.action.apply",
+                        "support": "not-advertised",
+                        "detail": "Only the listed world.action types are advertised as host-backed.",
+                    ],
+                ],
+            ],
+        ]
+    )
+
     let diagnostics = BridgeDiagnosticsDescriptor.subprocessHost(
-        hostURL: URL(fileURLWithPath: "/tmp/IntegritellentSwiftShellBridgeHost"),
+        hostURL: hostURL,
+        boundaryDescriptor: boundary
+    )
+
+    #expect(diagnostics.coverageSource == .hostReported)
+    #expect(diagnostics.boundaryDescriptor.transportKind == "host-reported-transport")
+    #expect(diagnostics.boundaryDescriptor.contractVersion == "host-report-v2")
+    #expect(diagnostics.coverageSummary.contains("describe-bridge-support"))
+    #expect(diagnostics.supportedOperations.contains(where: { $0.id == "query-world-state" && $0.support == .bridgeBacked }))
+    #expect(diagnostics.supportedOperations.contains(where: { $0.id == "world.action.node.create" && $0.support == .bridgeBacked }))
+    #expect(diagnostics.supportedOperations.contains(where: { $0.id == "world.action.edge.update" && $0.support == .bridgeBacked }))
+    #expect(diagnostics.supportedOperations.contains(where: { $0.id == "boundary.unsupported-world-action" && $0.support == .previewFallback }))
+}
+
+@Test
+func shellDiagnosticsSummaryProjectsHostReportedBridgeDiagnosticsAndObservedPreviewFallbacks() throws {
+    let boundary = KernelBridgeBoundaryDescriptor(
+        transportKind: "subprocess-flat-transport",
+        contractVersion: "swift-shell-bridge-host-1",
+        notes: "Uses a bridge host for shared surfaces and preview for unsupported paths."
+    )
+    let hostURL = try makeBridgeSupportHostScript(
+        responsePayload: [
+            "ok": true,
+            "operation": "describe-bridge-support",
+            "payload": [
+                "transport_kind": "subprocess-flat-transport",
+                "contract_version": "swift-shell-bridge-host-1",
+                "notes": "Uses a bridge host for shared surfaces and preview for unsupported paths.",
+                "operations": [
+                    [
+                        "id": "query-world-state",
+                        "title": "Query workspace graph",
+                        "category": "query",
+                        "support": "bridge-backed",
+                        "detail": "Uses the shared world-state service against the workspace store.",
+                    ],
+                    [
+                        "id": "shell.preview.fallback",
+                        "title": "Shell preview fallback boundary",
+                        "category": "boundary",
+                        "support": "shell-owned",
+                        "detail": "Preview fallback stays shell-owned and non-authoritative.",
+                    ],
+                ],
+                "world_action_support": [
+                    "mode": "shared-world-action-subset",
+                    "supported_types": [
+                        "node.update",
+                        "edge.delete",
+                    ],
+                    "unsupported_behavior": "Unlisted world.action types remain unsupported or preview fallback.",
+                ],
+                "fallback_boundaries": [
+                    [
+                        "id": "non-world-command-dispatch",
+                        "scope": "command dispatch",
+                        "support": "shell-preview-fallback",
+                        "detail": "Unsupported command dispatch remains a shell preview fallback boundary.",
+                    ],
+                ],
+            ],
+        ]
+    )
+    let diagnostics = BridgeDiagnosticsDescriptor.subprocessHost(
+        hostURL: hostURL,
         boundaryDescriptor: boundary
     )
 
@@ -36,11 +145,12 @@ func shellDiagnosticsSummaryProjectsBridgeDiagnosticsAndObservedPreviewFallbacks
     )
 
     #expect(summary.bridgeTransportModeTitle == "Subprocess bridge host")
-    #expect(summary.bridgeHostPath == "/tmp/IntegritellentSwiftShellBridgeHost")
+    #expect(summary.bridgeHostPath == hostURL.path)
     #expect(summary.bridgeBoundaryTransportKind == "subprocess-flat-transport")
     #expect(summary.bridgeContractVersion == "swift-shell-bridge-host-1")
     #expect(summary.bridgeBackedOperationCount > 0)
     #expect(summary.previewFallbackOperationCount > 0)
+    #expect(summary.bridgeCoverageSummary.contains("describe-bridge-support"))
     #expect(summary.previewFallbackStatus.contains("observed 1 time"))
 }
 
@@ -86,4 +196,28 @@ func nodeMoveEnvelopeUsesExplicitGraphPosition() {
     #expect(envelope?.payload["action"]?.objectValue?["node_id"]?.stringValue == node.id)
     #expect(envelope?.payload["action"]?.objectValue?["x"]?.numberValue == 512)
     #expect(envelope?.payload["action"]?.objectValue?["y"]?.numberValue == 384)
+}
+
+private func makeBridgeSupportHostScript(responsePayload: [String: Any]) throws -> URL {
+    let scriptURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("swift-shell-bridge-support-\(UUID().uuidString)")
+        .appendingPathExtension("sh")
+
+    let responseData = try JSONSerialization.data(withJSONObject: responsePayload, options: [])
+    let responseText = String(decoding: responseData, as: UTF8.self)
+    let script = """
+    #!/bin/sh
+    cat >/dev/null
+    cat <<'EOF'
+    \(responseText)
+    EOF
+    """
+
+    try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes(
+        [.posixPermissions: 0o755],
+        ofItemAtPath: scriptURL.path
+    )
+
+    return scriptURL
 }

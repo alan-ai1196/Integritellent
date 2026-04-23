@@ -434,7 +434,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
         try Self.runHost(request, hostURL: hostURL, encoder: JSONEncoder(), decoder: JSONDecoder())
     }
 
-    private static func runHost(
+    static func runHost(
         _ request: BridgeHostRequest,
         hostURL: URL,
         encoder: JSONEncoder,
