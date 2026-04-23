@@ -84,6 +84,7 @@ PowerShell wrappers:
 - The lane must not pull Swift shell state or semantics into `engine/*`.
 - Node selection, edge selection, hover, camera, and panel visibility must remain shell-local interaction state under SwiftUI/AppKit shell view ownership rather than being projected into kernel truth.
 - Bridge-backed selected-node and selected-edge commands may use that shell-local interaction state only to choose targets; the actual graph mutation must still go through the shared bridge host and `world.action.apply`.
+- Bridge-backed node movement now follows that same rule: AppKit drag state chooses the target and intended position, but the actual move is still expressed as a shared bridge-backed world action rather than a shell-local canvas write.
 - Selected-edge inspection must stay a shell-owned read-only utility/detail presentation over queried shared graph descriptors. The shell may use shell-local edge selection to choose which edge is being inspected, but that inspected state must not become engine truth.
 - When an edge is selected, the Inspector may show grouped edge metadata and recent edge activity, but that activity must still come from the existing shared bridge-event projection rather than a shell-private inspector event model.
 - Detail-driven inspector edits may use shell-local draft fields for the selected node title or selected edge label, but the applied mutation must still route back through `SwiftShellApp` and the shared bridge-host `world.action.apply` path.
@@ -111,6 +112,7 @@ Phase 1 landing provides:
 - a bridge-host executable that now appends audit-backed world events for those supported actions so the shell event stream can observe them
 - shell-local selected-node and selected-edge targeting that can drive bridge-backed graph edit commands and inspection surfaces without reclassifying interaction state as shared world truth
 - inspector-driven node-title and edge-label edits that stay shell-local until they are applied through bridge-backed world actions
+- bridge-backed node movement from AppKit drag interaction now lands beside the detail-driven node-update path, with graph-position changes still going through shared `world.action.apply`
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - diagnostics projections that now expose bridge mode, host-path resolution, supported bridge-backed operations, and preview fallback boundaries directly in the shell
 - direct Swift smoke coverage for URLSession request/response transport, streaming accumulation, and OpenAI-compatible SSE/tool-call parsing over the Swift-shell runtime modules

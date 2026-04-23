@@ -102,6 +102,9 @@ The control state itself remains shell-local presentation state:
 - selected-node and selected-edge inspection use that same shell-local interaction state only to choose which shared graph projection a detail surface presents; the inspected state itself does not become kernel truth and remains read-only until a bridge-backed mutation command is invoked
 - when an edge is selected, the Inspector may show edge metadata and recent edge activity, but both remain shell-native read-only projections over shared descriptors and shared bridge-event data rather than shell-owned graph truth
 
+Bridge-backed node movement is now part of the current graph-editing loop.
+AppKit canvas drag state remains shell-local interaction state, but committing a node drag now dispatches a shared bridge-backed position update instead of leaving the move as shell-only preview state.
+
 When Swift shell presents selected-node detail or selected-edge inspection, those views should stay in Apple-native utility/detail patterns such as grouped summary sections, compact labeled rows, and native empty states. They are read-only shell presentations over shared graph data until a bridge-backed mutation command is explicitly invoked.
 The current Inspector now also provides detail-driven bridge-backed edits for the currently selected node title and selected edge label. Those edit controls remain shell-local UI state, while the resulting mutations still route back through `SwiftShellApp` and the shared bridge host.
 
@@ -141,6 +144,7 @@ This layer consumes bridge descriptors.
 It does not redefine the workflow graph model.
 Node selection, edge selection, and hover remain shell-local interaction state under SwiftUI/AppKit ownership.
 Selected-edge inspection follows the same rule: the shell may use local edge selection to choose which shared edge descriptor to inspect, but it must not turn inspected edge state into shell-private graph truth.
+Canvas-local drag/hover state follows the same boundary. The current node-move loop now uses shell-local drag state only to choose a position update target, then dispatches the actual move through the shared bridge host rather than mutating graph truth inside `GraphCanvas`.
 
 ### `ShellSurfaces`
 
@@ -151,6 +155,7 @@ Owns:
 - the shell command menu now exposes the same sample node and edge create/update/delete actions, instead of leaving graph mutation paths palette-only
 - shell-local selected-node and selected-edge targeting may be used to choose mutation targets, but the mutations themselves still remain bridge-backed shared world actions rather than shell-private graph edits
 - selected-node detail and selected-edge inspection should remain Apple-native utility/detail presentations over shared graph projections rather than custom shell-local inspector truth
+- current node-update coverage now includes both detail-driven edits and bridge-backed node movement from AppKit drag interaction
 - host-backed smoke now covers streamed edge update/delete events as well as node-created events, so the current audit/event path is verified across the shipped sample graph mutations
 - inspector scaffold
 - run panel scaffold

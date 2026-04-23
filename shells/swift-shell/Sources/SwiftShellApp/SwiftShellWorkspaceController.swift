@@ -267,6 +267,25 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
+    public func makeNodeMoveEnvelope(
+        nodeID: String,
+        position: GraphPoint
+    ) -> KernelEnvelope? {
+        guard workspace.nodes.contains(where: { $0.id == nodeID }) else {
+            return nil
+        }
+
+        return .worldAction(
+            [
+                "type": .string("node.update"),
+                "node_id": .string(nodeID),
+                "x": .number(position.x),
+                "y": .number(position.y),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
+    }
+
     public func makeSampleNodeUpdateEnvelope(selectedNodeID: String?) -> KernelEnvelope? {
         guard let selectedNodeID,
               let node = workspace.nodes.first(where: { $0.id == selectedNodeID }) else {
@@ -377,6 +396,15 @@ public final class SwiftShellWorkspaceController {
             title: trimmedTitle,
             note: "Updated through the Swift shell inspector."
         ) else {
+            acknowledgeNodeMutationRequiresSelection()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
+    public func performNodeMove(nodeID: String, position: GraphPoint, selection: GraphSelectionModel) {
+        guard let envelope = makeNodeMoveEnvelope(nodeID: nodeID, position: position) else {
             acknowledgeNodeMutationRequiresSelection()
             return
         }

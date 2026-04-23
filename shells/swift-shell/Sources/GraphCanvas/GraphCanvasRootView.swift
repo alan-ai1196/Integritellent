@@ -8,19 +8,22 @@ public struct GraphCanvasRootView: NSViewRepresentable {
     public var selection: GraphSelectionModel
     public var inputState: GraphCanvasInputState
     public var onSelectionChanged: @MainActor (String?) -> Void
+    public var onNodeMoveCommitted: @MainActor (String, GraphPoint) -> Void
 
     public init(
         workspace: WorkspaceGraphSnapshot,
         camera: GraphCameraModel,
         selection: GraphSelectionModel,
         inputState: GraphCanvasInputState,
-        onSelectionChanged: @escaping @MainActor (String?) -> Void
+        onSelectionChanged: @escaping @MainActor (String?) -> Void,
+        onNodeMoveCommitted: @escaping @MainActor (String, GraphPoint) -> Void = { _, _ in }
     ) {
         self.workspace = workspace
         self.camera = camera
         self.selection = selection
         self.inputState = inputState
         self.onSelectionChanged = onSelectionChanged
+        self.onNodeMoveCommitted = onNodeMoveCommitted
     }
 
     public func makeNSView(context: Context) -> GraphCanvasNSView {
@@ -30,7 +33,8 @@ public struct GraphCanvasRootView: NSViewRepresentable {
             camera: camera,
             selection: selection,
             inputState: inputState,
-            onSelectionChanged: onSelectionChanged
+            onSelectionChanged: onSelectionChanged,
+            onNodeMoveCommitted: onNodeMoveCommitted
         )
         return view
     }
@@ -41,7 +45,8 @@ public struct GraphCanvasRootView: NSViewRepresentable {
             camera: camera,
             selection: selection,
             inputState: inputState,
-            onSelectionChanged: onSelectionChanged
+            onSelectionChanged: onSelectionChanged,
+            onNodeMoveCommitted: onNodeMoveCommitted
         )
     }
 }

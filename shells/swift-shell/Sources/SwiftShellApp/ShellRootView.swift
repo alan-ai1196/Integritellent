@@ -129,7 +129,8 @@ public struct ShellRootView: View {
                     camera: camera,
                     selection: selection,
                     inputState: inputState,
-                    onSelectionChanged: handleSelectionChanged
+                    onSelectionChanged: handleSelectionChanged,
+                    onNodeMoveCommitted: handleNodeMoveCommitted
                 )
                 .frame(minWidth: 520, minHeight: 420)
                 .background(Color(nsColor: .windowBackgroundColor))
@@ -296,6 +297,11 @@ public struct ShellRootView: View {
     @MainActor
     private func handleSelectionChanged(_ nodeID: String?) {
         controller.selectNode(nodeID)
+    }
+
+    @MainActor
+    private func handleNodeMoveCommitted(_ nodeID: String, position: GraphPoint) {
+        controller.performNodeMove(nodeID: nodeID, position: position, selection: selection)
     }
 
     private func importSelectedTemplate() {

@@ -70,3 +70,20 @@ func inspectorEnvelopeBuildersUseExplicitDetailValues() {
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["edge_id"]?.stringValue == edge.id)
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["label"]?.stringValue == "Updated Edge Label")
 }
+
+@Test
+@MainActor
+func nodeMoveEnvelopeUsesExplicitGraphPosition() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let node = WorkspaceGraphSnapshot.bootstrap.nodes.first!
+
+    let envelope = controller.makeNodeMoveEnvelope(
+        nodeID: node.id,
+        position: GraphPoint(x: 512, y: 384)
+    )
+
+    #expect(envelope?.payload["action"]?.objectValue?["type"]?.stringValue == "node.update")
+    #expect(envelope?.payload["action"]?.objectValue?["node_id"]?.stringValue == node.id)
+    #expect(envelope?.payload["action"]?.objectValue?["x"]?.numberValue == 512)
+    #expect(envelope?.payload["action"]?.objectValue?["y"]?.numberValue == 384)
+}

@@ -1273,6 +1273,85 @@ func hostBackedBridgeDispatchesNodeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
 }
 
 @Test
+func hostBackedBridgeDispatchesNodeMoveIntoIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-node-move-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
+        )
+    )
+
+    let workspace = try await bridge.queryWorkspaceGraph(workspaceID: nil)
+    let nodeTitle = "Host Move Node \(UUID().uuidString.prefix(8))"
+    _ = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string(nodeTitle),
+                "note": .string("Host-backed node move seed."),
+                "x": .number(240),
+                "y": .number(180),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+
+    let seededWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+    guard let node = seededWorkspace.nodes.first(where: { $0.title == nodeTitle }) else {
+        throw NSError(domain: "SwiftShellSmokeTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "seed node was not created"])
+    }
+
+    let movedPosition = GraphPoint(x: node.position.x + 180, y: node.position.y + 96)
+    let correlationID = UUID().uuidString
+    let dispatchResult = try await bridge.dispatch(
+        command: KernelEnvelope.worldAction(
+            [
+                "type": .string("node.update"),
+                "node_id": .string(node.id),
+                "x": .number(movedPosition.x),
+                "y": .number(movedPosition.y),
+                "correlation_id": .string(correlationID),
+            ],
+            actorID: "swift-shell-smoke"
+        )
+    )
+    let movedWorkspace = try await bridge.queryWorkspaceGraph(workspaceID: workspace.workspaceID)
+
+    #expect(dispatchResult.accepted)
+    #expect(dispatchResult.emittedEvents.first?.messageName == "node.updated")
+    #expect(dispatchResult.emittedEvents.first?.correlationID == correlationID)
+    #expect(
+        movedWorkspace.nodes.contains {
+            $0.id == node.id &&
+            $0.position.x == movedPosition.x &&
+            $0.position.y == movedPosition.y
+        }
+    )
+}
+
+@Test
 func hostBackedBridgeDispatchesNodeDeleteIntoIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
     guard let hostURL = KernelBridgeHostLocator().locate() else {
         return

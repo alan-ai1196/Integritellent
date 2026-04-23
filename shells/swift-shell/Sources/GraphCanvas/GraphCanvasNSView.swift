@@ -2,12 +2,28 @@ import AppKit
 import KernelBridge
 
 public final class GraphCanvasNSView: NSView {
+    private static let dragCommitThreshold: CGFloat = 4
+
+    private struct NodeDragPreview {
+        var nodeID: String
+        var originalPosition: GraphPoint
+        var previewPosition: GraphPoint
+        var startLocation: CGPoint
+
+        var hasCommittedMove: Bool {
+            originalPosition != previewPosition
+        }
+    }
+
     private var workspace: WorkspaceGraphSnapshot = .bootstrap
     private var camera = GraphCameraModel()
     private var selection = GraphSelectionModel()
     private var inputState = GraphCanvasInputState()
     private var onSelectionChanged: (@MainActor (String?) -> Void)?
+    private var onNodeMoveCommitted: (@MainActor (String, GraphPoint) -> Void)?
     private var activeTrackingArea: NSTrackingArea?
+    private var dragPreview: NodeDragPreview?
+    private var mouseDownLocation: CGPoint?
 
     public override var isFlipped: Bool {
         true
@@ -22,13 +38,16 @@ public final class GraphCanvasNSView: NSView {
         camera: GraphCameraModel,
         selection: GraphSelectionModel,
         inputState: GraphCanvasInputState,
-        onSelectionChanged: @escaping @MainActor (String?) -> Void
+        onSelectionChanged: @escaping @MainActor (String?) -> Void,
+        onNodeMoveCommitted: @escaping @MainActor (String, GraphPoint) -> Void
     ) {
         self.workspace = workspace
         self.camera = camera
         self.selection = selection
         self.inputState = inputState
         self.onSelectionChanged = onSelectionChanged
+        self.onNodeMoveCommitted = onNodeMoveCommitted
+        reconcileDragPreview(with: workspace)
         needsDisplay = true
     }
 
@@ -60,6 +79,8 @@ public final class GraphCanvasNSView: NSView {
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        mouseDownLocation = point
+        dragPreview = nil
         let hitTarget = hitTarget(at: point)
         inputState.pressedTarget = hitTarget
         applyHoverTarget(hitTarget)
@@ -69,6 +90,22 @@ public final class GraphCanvasNSView: NSView {
             onSelectionChanged?(selection.selectedNodeID)
         }
 
+        needsDisplay = true
+    }
+
+    public override func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        updateDragPreview(at: point)
+        needsDisplay = true
+    }
+
+    public override func mouseUp(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let releaseTarget = hitTarget(at: point)
+        finishDragPreview()
+        applyHoverTarget(releaseTarget)
+        inputState.pressedTarget = .canvas
+        mouseDownLocation = nil
         needsDisplay = true
     }
 
@@ -141,8 +178,8 @@ public final class GraphCanvasNSView: NSView {
 
     private func drawEdges() {
         for edge in workspace.edges {
-            guard let source = workspace.nodes.first(where: { $0.id == edge.fromNodeID }),
-                  let target = workspace.nodes.first(where: { $0.id == edge.toNodeID }) else {
+            guard let source = nodeDescriptor(for: edge.fromNodeID),
+                  let target = nodeDescriptor(for: edge.toNodeID) else {
                 continue
             }
 
@@ -177,6 +214,7 @@ public final class GraphCanvasNSView: NSView {
 
     private func drawNodes() {
         for node in workspace.nodes {
+            let node = previewedNode(from: node)
             let rect = GraphCanvasRendering.nodeRect(for: node, camera: camera)
             let selected = selection.selectedNodeID == node.id
             let hovered = selection.hoveredNodeID == node.id
@@ -226,14 +264,14 @@ public final class GraphCanvasNSView: NSView {
 
     private func hitTestNode(at point: CGPoint) -> NodeDescriptor? {
         workspace.nodes.reversed().first { node in
-            GraphCanvasRendering.nodeRect(for: node, camera: camera).contains(point)
+            GraphCanvasRendering.nodeRect(for: previewedNode(from: node), camera: camera).contains(point)
         }
     }
 
     private func hitTestEdge(at point: CGPoint) -> EdgeDescriptor? {
         workspace.edges.first { edge in
-            guard let source = workspace.nodes.first(where: { $0.id == edge.fromNodeID }),
-                  let target = workspace.nodes.first(where: { $0.id == edge.toNodeID }) else {
+            guard let source = nodeDescriptor(for: edge.fromNodeID),
+                  let target = nodeDescriptor(for: edge.toNodeID) else {
                 return false
             }
 
@@ -244,6 +282,80 @@ public final class GraphCanvasNSView: NSView {
 
     private func midpoint(_ lhs: CGPoint, _ rhs: CGPoint) -> CGPoint {
         CGPoint(x: (lhs.x + rhs.x) * 0.5, y: (lhs.y + rhs.y) * 0.5)
+    }
+
+    private func previewedNode(from node: NodeDescriptor) -> NodeDescriptor {
+        guard let dragPreview, dragPreview.nodeID == node.id else {
+            return node
+        }
+
+        var previewedNode = node
+        previewedNode.position = dragPreview.previewPosition
+        return previewedNode
+    }
+
+    private func nodeDescriptor(for nodeID: String) -> NodeDescriptor? {
+        workspace.nodes.first(where: { $0.id == nodeID }).map(previewedNode(from:))
+    }
+
+    private func reconcileDragPreview(with workspace: WorkspaceGraphSnapshot) {
+        guard let dragPreview else {
+            return
+        }
+
+        guard workspace.nodes.contains(where: { $0.id == dragPreview.nodeID }) else {
+            self.dragPreview = nil
+            return
+        }
+    }
+
+    private func updateDragPreview(at point: CGPoint) {
+        guard case .node(let nodeID) = inputState.pressedTarget,
+              selection.selectedNodeID == nodeID,
+              let startLocation = mouseDownLocation,
+              let node = workspace.nodes.first(where: { $0.id == nodeID }) else {
+            return
+        }
+
+        let delta = CGPoint(x: point.x - startLocation.x, y: point.y - startLocation.y)
+        guard hypot(delta.x, delta.y) >= Self.dragCommitThreshold else {
+            return
+        }
+
+        let basePreview = dragPreview ?? NodeDragPreview(
+            nodeID: nodeID,
+            originalPosition: node.position,
+            previewPosition: node.position,
+            startLocation: startLocation
+        )
+        let graphDeltaX = Double(delta.x / max(camera.zoom, 0.001))
+        let graphDeltaY = Double(delta.y / max(camera.zoom, 0.001))
+
+        dragPreview = NodeDragPreview(
+            nodeID: basePreview.nodeID,
+            originalPosition: basePreview.originalPosition,
+            previewPosition: GraphPoint(
+                x: basePreview.originalPosition.x + graphDeltaX,
+                y: basePreview.originalPosition.y + graphDeltaY
+            ),
+            startLocation: basePreview.startLocation
+        )
+    }
+
+    private func finishDragPreview() {
+        guard let dragPreview else {
+            return
+        }
+
+        defer { self.dragPreview = nil }
+
+        guard dragPreview.hasCommittedMove else {
+            return
+        }
+
+        Task { @MainActor in
+            onNodeMoveCommitted?(dragPreview.nodeID, dragPreview.previewPosition)
+        }
     }
 
     private func applySelectionTarget(_ target: GraphHitTarget) {
