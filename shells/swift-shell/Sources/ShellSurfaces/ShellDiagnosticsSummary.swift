@@ -18,6 +18,8 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
     public var providerNames: [String]
     public var fetchRuntimeSummary: String
     public var bridgeRuntimeSummaryLines: [String]
+    public var bridgeDiagnostics: BridgeDiagnosticsDescriptor?
+    private var previewFallbackEventCount: Int
     private var fallbackRecentAcknowledgedEvents: [KernelEventPresentation]
     private var fallbackRecentBridgeErrors: [KernelEventPresentation]
 
@@ -25,27 +27,32 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
         overview: ShellOverviewSummary? = nil,
         providerNames: [String],
         fetchRuntimeSummary: String,
-        bridgeRuntimeSummaryLines: [String]
+        bridgeRuntimeSummaryLines: [String],
+        bridgeDiagnostics: BridgeDiagnosticsDescriptor? = nil
     ) {
         self.overview = overview
         self.providerNames = providerNames
         self.fetchRuntimeSummary = fetchRuntimeSummary
         self.bridgeRuntimeSummaryLines = bridgeRuntimeSummaryLines
+        self.bridgeDiagnostics = bridgeDiagnostics
+        self.previewFallbackEventCount = 0
         fallbackRecentAcknowledgedEvents = []
         fallbackRecentBridgeErrors = []
     }
 
     public init(
+        workspace: WorkspaceGraphSnapshot? = nil,
         fetchRuntimeSummary: String,
         providerNames: [String],
         bridgeRuntimeConfiguration: ProcessTransportConfiguration,
         capabilityCount: Int,
         templates: TemplateRegistryCatalog,
-        events: [KernelEnvelope]
+        events: [KernelEnvelope],
+        bridgeDiagnostics: BridgeDiagnosticsDescriptor? = nil
     ) {
         self.init(
             overview: ShellOverviewSummary(
-                workspace: WorkspaceGraphSnapshot(
+                workspace: workspace ?? WorkspaceGraphSnapshot(
                     workspaceID: "diagnostics",
                     workspaceTitle: "Diagnostics",
                     nodes: [],
@@ -60,8 +67,13 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
             bridgeRuntimeSummaryLines: [
                 "Workspace DB: \(bridgeRuntimeConfiguration.effectiveWorkspaceDatabasePath ?? "default runtime path")",
                 "Template registry roots: templates=\(bridgeRuntimeConfiguration.templatesDirectory ?? "default discovery"), appdata=\(bridgeRuntimeConfiguration.appDataDirectory ?? "default appdata")",
-            ]
+            ],
+            bridgeDiagnostics: bridgeDiagnostics
         )
+        previewFallbackEventCount = events.filter { event in
+            event.meta["preview_transport"]?.boolValue == true &&
+                event.messageName != "world.events.bootstrap"
+        }.count
         fallbackRecentAcknowledgedEvents = KernelEventPresentation.recentAcknowledgedEvents(from: events, limit: 4)
         fallbackRecentBridgeErrors = KernelEventPresentation.filteredEvents(from: events, scope: .bridgeErrors, limit: 3)
     }
@@ -111,6 +123,9 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
     }
 
     public var recentAcknowledgedEvents: [KernelEventPresentation] {
+        if !fallbackRecentAcknowledgedEvents.isEmpty {
+            return fallbackRecentAcknowledgedEvents
+        }
         if overview != nil {
             return activitySummary.latestEvent.map { [$0] } ?? []
         }
@@ -118,10 +133,69 @@ public struct ShellDiagnosticsSummary: Sendable, Hashable {
     }
 
     public var recentBridgeErrors: [KernelEventPresentation] {
+        if !fallbackRecentBridgeErrors.isEmpty {
+            return fallbackRecentBridgeErrors
+        }
         if overview != nil {
             return activityBreakdown.latestBridgeError.map { [$0] } ?? []
         }
         return fallbackRecentBridgeErrors
+    }
+
+    public var bridgeTransportModeTitle: String {
+        bridgeDiagnostics?.mode.title ?? "Window-local diagnostics only"
+    }
+
+    public var bridgeTransportSummary: String {
+        bridgeDiagnostics?.mode.summary ?? "Open the dedicated Diagnostics window to inspect composed bridge transport state."
+    }
+
+    public var bridgeHostPath: String? {
+        bridgeDiagnostics?.hostBinaryPath
+    }
+
+    public var bridgeContractVersion: String {
+        bridgeDiagnostics?.boundaryDescriptor.contractVersion ?? "Unavailable"
+    }
+
+    public var bridgeBoundaryTransportKind: String {
+        bridgeDiagnostics?.boundaryDescriptor.transportKind ?? "Unavailable"
+    }
+
+    public var bridgeBoundaryNotes: String {
+        bridgeDiagnostics?.boundaryDescriptor.notes ?? "Bridge diagnostics are only available from the dedicated Diagnostics window composition path."
+    }
+
+    public var bridgeCoverageSummary: String {
+        bridgeDiagnostics?.coverageSummary ?? "Bridge operation coverage details are only available from the dedicated Diagnostics window composition path."
+    }
+
+    public var supportedBridgeOperations: [BridgeOperationDescriptor] {
+        bridgeDiagnostics?.supportedOperations ?? []
+    }
+
+    public var bridgeBackedOperationCount: Int {
+        bridgeDiagnostics?.bridgeBackedOperationCount ?? 0
+    }
+
+    public var previewFallbackOperationCount: Int {
+        bridgeDiagnostics?.previewFallbackOperationCount ?? 0
+    }
+
+    public var previewOnlyOperationCount: Int {
+        bridgeDiagnostics?.previewOnlyOperationCount ?? 0
+    }
+
+    public var previewFallbackStatus: String {
+        guard let bridgeDiagnostics else {
+            return "Preview fallback boundaries are not available from this in-window summary."
+        }
+
+        if previewFallbackEventCount > 0 {
+            return "Preview fallback has been observed \(previewFallbackEventCount) time(s) in current shell activity. Those paths remain non-authoritative."
+        }
+
+        return bridgeDiagnostics.previewStatusSummary
     }
 
     private var templateRegistryRoots: [String: String] {

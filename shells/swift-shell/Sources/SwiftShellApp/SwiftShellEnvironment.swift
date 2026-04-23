@@ -9,33 +9,43 @@ public struct SwiftShellEnvironment {
     public let openAIProvider: OpenAICompatibleProvider
     public let localProvider: LocalLLMProvider
     public let bridgeRuntimeConfiguration: ProcessTransportConfiguration
+    public let bridgeDiagnostics: BridgeDiagnosticsDescriptor?
 
     public init(
         bridge: any ShellKernelBridge,
         fetchClient: any FetchClient,
         openAIProvider: OpenAICompatibleProvider,
         localProvider: LocalLLMProvider,
-        bridgeRuntimeConfiguration: ProcessTransportConfiguration = ProcessTransportConfiguration()
+        bridgeRuntimeConfiguration: ProcessTransportConfiguration = ProcessTransportConfiguration(),
+        bridgeDiagnostics: BridgeDiagnosticsDescriptor? = nil
     ) {
         self.bridge = bridge
         self.fetchClient = fetchClient
         self.openAIProvider = openAIProvider
         self.localProvider = localProvider
         self.bridgeRuntimeConfiguration = bridgeRuntimeConfiguration
+        self.bridgeDiagnostics = bridgeDiagnostics
     }
 
     public static func bootstrapPreview() -> SwiftShellEnvironment {
         let previewTransport = PreviewKernelTransport()
         let bridgeRuntimeConfiguration = ProcessTransportConfiguration.fromEnvironment(ProcessInfo.processInfo.environment)
         let transport: any FlatKernelBridgeTransport
+        let bridgeDiagnostics: BridgeDiagnosticsDescriptor
         if let hostURL = KernelBridgeHostLocator().locate() {
-            transport = ProcessBackedKernelTransport(
+            let processTransport = ProcessBackedKernelTransport(
                 hostURL: hostURL,
                 fallback: previewTransport,
                 configuration: bridgeRuntimeConfiguration
             )
+            transport = processTransport
+            bridgeDiagnostics = .subprocessHost(
+                hostURL: hostURL,
+                boundaryDescriptor: processTransport.boundaryDescriptor
+            )
         } else {
             transport = previewTransport
+            bridgeDiagnostics = .previewOnly(boundaryDescriptor: previewTransport.boundaryDescriptor)
         }
 
         let bridge = ShellKernelBridgeClient(transport: transport)
@@ -54,7 +64,8 @@ public struct SwiftShellEnvironment {
             fetchClient: fetchClient,
             openAIProvider: openAIProvider,
             localProvider: localProvider,
-            bridgeRuntimeConfiguration: bridgeRuntimeConfiguration
+            bridgeRuntimeConfiguration: bridgeRuntimeConfiguration,
+            bridgeDiagnostics: bridgeDiagnostics
         )
     }
 
@@ -63,7 +74,7 @@ public struct SwiftShellEnvironment {
     }
 
     public var fetchRuntimeSummary: String {
-        "URLSession-backed request/response + streaming transport scaffold."
+        "URLSession data/bytes transport with streaming relay, cancellation handling, and SSE-ready provider plumbing."
     }
 
     public var bridgeRuntimeSummaryLines: [String] {

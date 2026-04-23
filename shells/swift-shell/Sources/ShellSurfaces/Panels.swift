@@ -9,6 +9,7 @@ public struct ShellPanelsDeck: View {
     private var capabilityCount: Int
     private var events: [KernelEnvelope]
     private var providerNames: [String]
+    private var bridgeDiagnostics: BridgeDiagnosticsDescriptor?
     private var templates: TemplateRegistryCatalog
     private var lastTemplateExport: TemplateExportOperationResult?
     private var lastTemplateImport: TemplateImportOperationResult?
@@ -22,6 +23,7 @@ public struct ShellPanelsDeck: View {
         capabilityCount: Int,
         events: [KernelEnvelope],
         providerNames: [String],
+        bridgeDiagnostics: BridgeDiagnosticsDescriptor? = nil,
         templates: TemplateRegistryCatalog,
         lastTemplateExport: TemplateExportOperationResult?,
         lastTemplateImport: TemplateImportOperationResult?,
@@ -34,6 +36,7 @@ public struct ShellPanelsDeck: View {
         self.capabilityCount = capabilityCount
         self.events = events
         self.providerNames = providerNames
+        self.bridgeDiagnostics = bridgeDiagnostics
         self.templates = templates
         self.lastTemplateExport = lastTemplateExport
         self.lastTemplateImport = lastTemplateImport
@@ -105,7 +108,8 @@ public struct ShellPanelsDeck: View {
             bridgeRuntimeSummaryLines: [
                 "Workspace DB: Open the Diagnostics window for process transport root detail",
                 "Template registry roots: templates=Open the Diagnostics window for discovery roots, appdata=Open the Diagnostics window for app data roots",
-            ]
+            ],
+            bridgeDiagnostics: bridgeDiagnostics
         )
     }
 }

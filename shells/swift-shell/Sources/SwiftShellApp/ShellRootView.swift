@@ -139,7 +139,11 @@ public struct ShellRootView: View {
                     selectedEdge: selectedEdgeForInspector,
                     capabilityCount: controller.capabilities.count,
                     recentNodeEvents: recentNodeEventsForInspector,
-                    recentEdgeEvents: recentEdgeEventsForInspector
+                    recentEdgeEvents: recentEdgeEventsForInspector,
+                    onUpdateSelectedNode: dispatchInspectorSelectedNodeUpdate,
+                    onDeleteSelectedNode: dispatchInspectorSelectedNodeDelete,
+                    onUpdateSelectedEdge: dispatchInspectorSelectedEdgeUpdate,
+                    onDeleteSelectedEdge: dispatchInspectorSelectedEdgeDelete
                 )
                 .frame(minWidth: 260, idealWidth: 280, maxWidth: 320)
             }
@@ -152,6 +156,7 @@ public struct ShellRootView: View {
                 capabilityCount: controller.capabilities.count,
                 events: controller.events,
                 providerNames: controller.providerNames,
+                bridgeDiagnostics: controller.bridgeDiagnostics,
                 templates: controller.templates,
                 lastTemplateExport: controller.lastTemplateExport,
                 lastTemplateImport: controller.lastTemplateImport,
@@ -337,7 +342,8 @@ public struct ShellRootView: View {
     }
 
     private func dispatchSelectedEdgeUpdate() {
-        guard let envelope = controller.makeSampleEdgeUpdateEnvelope(selectedEdgeID: controller.selectedEdgeID) else {
+        let targetEdgeID = selection.selectedEdgeID ?? controller.selectedEdgeID
+        guard let envelope = controller.makeSampleEdgeUpdateEnvelope(selectedEdgeID: targetEdgeID) else {
             controller.acknowledgeEdgeMutationRequiresEdge()
             return
         }
@@ -345,11 +351,28 @@ public struct ShellRootView: View {
     }
 
     private func dispatchSelectedEdgeDelete() {
-        guard let envelope = controller.makeSampleEdgeDeleteEnvelope(selectedEdgeID: controller.selectedEdgeID) else {
+        let targetEdgeID = selection.selectedEdgeID ?? controller.selectedEdgeID
+        guard let envelope = controller.makeSampleEdgeDeleteEnvelope(selectedEdgeID: targetEdgeID) else {
             controller.acknowledgeEdgeMutationRequiresEdge()
             return
         }
         controller.dispatch(envelope, selection: selection)
+    }
+
+    private func dispatchInspectorSelectedNodeUpdate(_ title: String) {
+        controller.performInspectorSelectedNodeUpdate(title: title, selection: selection)
+    }
+
+    private func dispatchInspectorSelectedNodeDelete() {
+        controller.performInspectorSelectedNodeDelete(selection: selection)
+    }
+
+    private func dispatchInspectorSelectedEdgeUpdate(_ label: String) {
+        controller.performInspectorSelectedEdgeUpdate(label: label, selection: selection)
+    }
+
+    private func dispatchInspectorSelectedEdgeDelete() {
+        controller.performInspectorSelectedEdgeDelete(selection: selection)
     }
 
     private func showBottomPanel(_ route: SwiftShellBottomPanelRoute) {

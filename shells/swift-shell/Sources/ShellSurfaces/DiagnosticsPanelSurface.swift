@@ -40,6 +40,72 @@ public struct DiagnosticsPanelSurface: View {
                     }
                 }
 
+                GroupBox("Bridge Transport") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        LabeledContent("Mode", value: summary.bridgeTransportModeTitle)
+                        LabeledContent("Boundary", value: summary.bridgeBoundaryTransportKind)
+                        LabeledContent("Contract", value: summary.bridgeContractVersion)
+                        LabeledContent("Preview status") {
+                            Text(summary.previewFallbackStatus)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        if let bridgeHostPath = summary.bridgeHostPath {
+                            LabeledContent("Host path") {
+                                Text(bridgeHostPath)
+                                    .multilineTextAlignment(.trailing)
+                                    .textSelection(.enabled)
+                            }
+                        } else {
+                            LabeledContent("Host path", value: "No bridge host resolved")
+                        }
+                        LabeledContent("Notes") {
+                            Text(summary.bridgeTransportSummary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                GroupBox("Bridge Operation Coverage") {
+                    if summary.supportedBridgeOperations.isEmpty {
+                        ContentUnavailableView(
+                            "No Bridge Coverage Details",
+                            systemImage: "questionmark.diamond",
+                            description: Text("Open the dedicated Diagnostics window to inspect composed bridge operation coverage and preview fallback boundaries.")
+                        )
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        VStack(alignment: .leading, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                LabeledContent("Bridge-backed", value: "\(summary.bridgeBackedOperationCount)")
+                                LabeledContent("Preview fallback", value: "\(summary.previewFallbackOperationCount)")
+                                LabeledContent("Preview-only", value: "\(summary.previewOnlyOperationCount)")
+                                LabeledContent("Coverage basis") {
+                                    Text(summary.bridgeCoverageSummary)
+                                        .multilineTextAlignment(.trailing)
+                                }
+                                LabeledContent("Boundary notes") {
+                                    Text(summary.bridgeBoundaryNotes)
+                                        .multilineTextAlignment(.trailing)
+                                }
+                            }
+
+                            ForEach(summary.supportedBridgeOperations) { operation in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    LabeledContent(operation.title) {
+                                        Label(operation.support.title, systemImage: operation.support.systemImage)
+                                            .labelStyle(.titleAndIcon)
+                                    }
+                                    Text(operation.detail)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+
                 GroupBox("Provider Runtime") {
                     VStack(alignment: .leading, spacing: 8) {
                         LabeledContent("Count", value: "\(summary.providerNames.count)")

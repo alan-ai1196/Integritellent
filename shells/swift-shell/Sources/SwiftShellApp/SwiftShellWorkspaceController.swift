@@ -191,6 +191,14 @@ public final class SwiftShellWorkspaceController {
         statusLine = "Select a node in the shell before updating or deleting it."
     }
 
+    public func acknowledgeInspectorNodeTitleRequired() {
+        statusLine = "Enter a node title before applying inspector edits."
+    }
+
+    public func acknowledgeInspectorEdgeLabelRequired() {
+        statusLine = "Enter an edge label before applying inspector edits."
+    }
+
     public func selectNode(_ nodeID: String?) {
         if let nodeID {
             statusLine = "Selected node \(nodeID) locally in the shell."
@@ -238,20 +246,36 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
-    public func makeSampleNodeUpdateEnvelope(selectedNodeID: String?) -> KernelEnvelope? {
+    public func makeNodeUpdateEnvelope(
+        selectedNodeID: String?,
+        title: String,
+        note: String = "Updated through the Swift shell bridge host."
+    ) -> KernelEnvelope? {
         guard let selectedNodeID,
-              let node = workspace.nodes.first(where: { $0.id == selectedNodeID }) else {
+              workspace.nodes.contains(where: { $0.id == selectedNodeID }) else {
             return nil
         }
 
         return .worldAction(
             [
                 "type": .string("node.update"),
-                "node_id": .string(node.id),
-                "title": .string("\(node.title) Updated"),
-                "note": .string("Updated through the Swift shell bridge host."),
+                "node_id": .string(selectedNodeID),
+                "title": .string(title),
+                "note": .string(note),
                 "correlation_id": .string(UUID().uuidString),
             ]
+        )
+    }
+
+    public func makeSampleNodeUpdateEnvelope(selectedNodeID: String?) -> KernelEnvelope? {
+        guard let selectedNodeID,
+              let node = workspace.nodes.first(where: { $0.id == selectedNodeID }) else {
+            return nil
+        }
+
+        return makeNodeUpdateEnvelope(
+            selectedNodeID: node.id,
+            title: "\(node.title) Updated"
         )
     }
 
@@ -296,21 +320,33 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
-    public func makeSampleEdgeUpdateEnvelope(selectedEdgeID: String?) -> KernelEnvelope? {
+    public func makeEdgeUpdateEnvelope(selectedEdgeID: String?, label: String) -> KernelEnvelope? {
         guard let selectedEdgeID,
-              let edge = workspace.edges.first(where: { $0.id == selectedEdgeID }) else {
+              workspace.edges.contains(where: { $0.id == selectedEdgeID }) else {
             return nil
         }
 
         return .worldAction(
             [
                 "type": .string("edge.update"),
-                "edge_id": .string(edge.id),
-                "label": .string("\(edge.label) Updated"),
+                "edge_id": .string(selectedEdgeID),
+                "label": .string(label),
                 "weakened": .bool(false),
                 "broken": .bool(false),
                 "correlation_id": .string(UUID().uuidString),
             ]
+        )
+    }
+
+    public func makeSampleEdgeUpdateEnvelope(selectedEdgeID: String?) -> KernelEnvelope? {
+        guard let selectedEdgeID,
+              let edge = workspace.edges.first(where: { $0.id == selectedEdgeID }) else {
+            return nil
+        }
+
+        return makeEdgeUpdateEnvelope(
+            selectedEdgeID: edge.id,
+            label: "\(edge.label) Updated"
         )
     }
 
@@ -329,8 +365,69 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
+    public func performInspectorSelectedNodeUpdate(title: String, selection: GraphSelectionModel) {
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else {
+            acknowledgeInspectorNodeTitleRequired()
+            return
+        }
+
+        guard let envelope = makeNodeUpdateEnvelope(
+            selectedNodeID: selection.selectedNodeID,
+            title: trimmedTitle,
+            note: "Updated through the Swift shell inspector."
+        ) else {
+            acknowledgeNodeMutationRequiresSelection()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
+    public func performInspectorSelectedNodeDelete(selection: GraphSelectionModel) {
+        guard let envelope = makeSampleNodeDeleteEnvelope(selectedNodeID: selection.selectedNodeID) else {
+            acknowledgeNodeMutationRequiresSelection()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
+    public func performInspectorSelectedEdgeUpdate(label: String, selection: GraphSelectionModel) {
+        let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedLabel.isEmpty else {
+            acknowledgeInspectorEdgeLabelRequired()
+            return
+        }
+
+        let targetEdgeID = selection.selectedEdgeID ?? selectedEdgeID
+        guard let envelope = makeEdgeUpdateEnvelope(
+            selectedEdgeID: targetEdgeID,
+            label: trimmedLabel
+        ) else {
+            acknowledgeEdgeMutationRequiresEdge()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
+    public func performInspectorSelectedEdgeDelete(selection: GraphSelectionModel) {
+        let targetEdgeID = selection.selectedEdgeID ?? selectedEdgeID
+        guard let envelope = makeSampleEdgeDeleteEnvelope(selectedEdgeID: targetEdgeID) else {
+            acknowledgeEdgeMutationRequiresEdge()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
     public var providerNames: [String] {
         environment.providerDisplayNames
+    }
+
+    public var bridgeDiagnostics: BridgeDiagnosticsDescriptor? {
+        environment.bridgeDiagnostics
     }
 
     public func exportCurrentWorkspaceTemplate() async -> TemplateExportOperationResult? {

@@ -750,7 +750,7 @@ func shellDiagnosticsSummaryAggregatesRuntimeRegistryAndBridgeState() {
     #expect(summary.activitySummary.acknowledgedEventCount == 2)
     #expect(summary.activityBreakdown.worldActionCount == 1)
     #expect(summary.activityBreakdown.bridgeErrorCount == 1)
-    #expect(summary.recentAcknowledgedEvents.count == 1)
+    #expect(summary.recentAcknowledgedEvents.count == 2)
     #expect(summary.recentAcknowledgedEvents.first?.title == "node.created")
     #expect(summary.recentBridgeErrors.count == 1)
     #expect(summary.recentBridgeErrors.first?.title == "bridge.host.error")

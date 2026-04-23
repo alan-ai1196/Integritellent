@@ -13,12 +13,14 @@ public struct ShellDiagnosticsWindowView: View {
     public var body: some View {
         DiagnosticsPanelSurface(
             summary: ShellDiagnosticsSummary(
+                workspace: controller.workspace,
                 fetchRuntimeSummary: environment.fetchRuntimeSummary,
                 providerNames: environment.providerDisplayNames,
                 bridgeRuntimeConfiguration: environment.bridgeRuntimeConfiguration,
                 capabilityCount: controller.capabilities.count,
                 templates: controller.templates,
-                events: controller.events
+                events: controller.events,
+                bridgeDiagnostics: environment.bridgeDiagnostics
             )
         )
         .navigationTitle("Shell Diagnostics")

@@ -7,19 +7,34 @@ public struct InspectorSurface: View {
     public var capabilityCount: Int
     public var recentNodeEvents: [KernelEventPresentation]
     public var recentEdgeEvents: [KernelEventPresentation]
+    public var onUpdateSelectedNode: (String) -> Void
+    public var onDeleteSelectedNode: () -> Void
+    public var onUpdateSelectedEdge: (String) -> Void
+    public var onDeleteSelectedEdge: () -> Void
+
+    @State private var nodeTitleDraft = ""
+    @State private var edgeLabelDraft = ""
 
     public init(
         selectedNode: NodeDescriptor?,
         selectedEdge: EdgeDescriptor? = nil,
         capabilityCount: Int,
         recentNodeEvents: [KernelEventPresentation],
-        recentEdgeEvents: [KernelEventPresentation] = []
+        recentEdgeEvents: [KernelEventPresentation] = [],
+        onUpdateSelectedNode: @escaping (String) -> Void = { _ in },
+        onDeleteSelectedNode: @escaping () -> Void = {},
+        onUpdateSelectedEdge: @escaping (String) -> Void = { _ in },
+        onDeleteSelectedEdge: @escaping () -> Void = {}
     ) {
         self.selectedNode = selectedNode
         self.selectedEdge = selectedEdge
         self.capabilityCount = capabilityCount
         self.recentNodeEvents = recentNodeEvents
         self.recentEdgeEvents = recentEdgeEvents
+        self.onUpdateSelectedNode = onUpdateSelectedNode
+        self.onDeleteSelectedNode = onDeleteSelectedNode
+        self.onUpdateSelectedEdge = onUpdateSelectedEdge
+        self.onDeleteSelectedEdge = onDeleteSelectedEdge
     }
 
     public var body: some View {
@@ -36,6 +51,12 @@ public struct InspectorSurface: View {
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    if let selectedNode {
+                        nodeEditGroup(selectedNode)
+                    } else if let selectedEdge {
+                        edgeEditGroup(selectedEdge)
                     }
 
                     GroupBox(selection.recentActivityTitle) {
@@ -76,6 +97,19 @@ public struct InspectorSurface: View {
             .padding()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear(perform: syncDrafts)
+        .onChange(of: selectedNode?.id) { _, _ in
+            syncDrafts()
+        }
+        .onChange(of: selectedNode?.title) { _, _ in
+            syncDrafts()
+        }
+        .onChange(of: selectedEdge?.id) { _, _ in
+            syncDrafts()
+        }
+        .onChange(of: selectedEdge?.label) { _, _ in
+            syncDrafts()
+        }
     }
 }
 
@@ -95,6 +129,14 @@ private struct InspectorSelectionSummary {
 }
 
 private extension InspectorSurface {
+    var trimmedNodeTitleDraft: String {
+        nodeTitleDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var trimmedEdgeLabelDraft: String {
+        edgeLabelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     var selectionSummary: InspectorSelectionSummary? {
         if let selectedEdge {
             return InspectorSelectionSummary(
@@ -131,5 +173,103 @@ private extension InspectorSurface {
         }
 
         return nil
+    }
+
+    var canSubmitNodeUpdate: Bool {
+        guard let selectedNode else {
+            return false
+        }
+        return !trimmedNodeTitleDraft.isEmpty && trimmedNodeTitleDraft != selectedNode.title
+    }
+
+    var canSubmitEdgeUpdate: Bool {
+        guard let selectedEdge else {
+            return false
+        }
+        return !trimmedEdgeLabelDraft.isEmpty && trimmedEdgeLabelDraft != selectedEdge.label
+    }
+
+    func nodeEditGroup(_ selectedNode: NodeDescriptor) -> some View {
+        GroupBox("Node Actions") {
+            VStack(alignment: .leading, spacing: 10) {
+                LabeledContent("Title") {
+                    TextField("Node title", text: $nodeTitleDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 140)
+                        .onSubmit {
+                            guard canSubmitNodeUpdate else {
+                                return
+                            }
+                            onUpdateSelectedNode(trimmedNodeTitleDraft)
+                        }
+                }
+
+                Text("Selection stays shell-local. Applying changes dispatches a bridge-backed node update against the shared graph.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 8) {
+                    Button("Apply Title") {
+                        onUpdateSelectedNode(trimmedNodeTitleDraft)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSubmitNodeUpdate)
+
+                    Button("Delete Node", role: .destructive) {
+                        onDeleteSelectedNode()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    func edgeEditGroup(_ selectedEdge: EdgeDescriptor) -> some View {
+        GroupBox("Edge Actions") {
+            VStack(alignment: .leading, spacing: 10) {
+                LabeledContent("Label") {
+                    TextField("Edge label", text: $edgeLabelDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 140)
+                        .onSubmit {
+                            guard canSubmitEdgeUpdate else {
+                                return
+                            }
+                            onUpdateSelectedEdge(trimmedEdgeLabelDraft)
+                        }
+                }
+
+                Text("Selection stays shell-local. Applying changes dispatches a bridge-backed edge update against the shared graph.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                HStack(spacing: 8) {
+                    Button("Apply Label") {
+                        onUpdateSelectedEdge(trimmedEdgeLabelDraft)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!canSubmitEdgeUpdate)
+
+                    Button("Delete Edge", role: .destructive) {
+                        onDeleteSelectedEdge()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    func syncDrafts() {
+        if let selectedNode {
+            nodeTitleDraft = selectedNode.title
+        } else {
+            nodeTitleDraft = ""
+        }
+
+        if let selectedEdge {
+            edgeLabelDraft = selectedEdge.label
+        } else {
+            edgeLabelDraft = ""
+        }
     }
 }
