@@ -195,8 +195,16 @@ public final class SwiftShellWorkspaceController {
         statusLine = "Enter a node title before applying inspector edits."
     }
 
+    public func acknowledgeInspectorNodeDetailsUnchanged() {
+        statusLine = "Adjust node details in the inspector before applying bridge-backed updates."
+    }
+
     public func acknowledgeInspectorEdgeLabelRequired() {
         statusLine = "Enter an edge label before applying inspector edits."
+    }
+
+    public func acknowledgeInspectorEdgeDetailsUnchanged() {
+        statusLine = "Adjust edge details in the inspector before applying bridge-backed updates."
     }
 
     public func selectNode(_ nodeID: String?) {
@@ -265,6 +273,47 @@ public final class SwiftShellWorkspaceController {
                 "correlation_id": .string(UUID().uuidString),
             ]
         )
+    }
+
+    public func makeNodeDetailUpdateEnvelope(
+        selectedNodeID: String?,
+        request: InspectorNodeEditRequest
+    ) -> KernelEnvelope? {
+        guard let selectedNodeID,
+              let node = workspace.nodes.first(where: { $0.id == selectedNodeID }) else {
+            return nil
+        }
+
+        var action: [String: JSONValue] = [
+            "type": .string("node.update"),
+            "node_id": .string(selectedNodeID),
+            "correlation_id": .string(UUID().uuidString),
+        ]
+
+        if request.title != node.title {
+            action["title"] = .string(request.title)
+        }
+        if request.kind != node.kind {
+            action["node_type"] = .string(request.kind)
+        }
+        if request.position.x != node.position.x {
+            action["x"] = .number(request.position.x)
+        }
+        if request.position.y != node.position.y {
+            action["y"] = .number(request.position.y)
+        }
+        if request.size.x != node.size.x {
+            action["w"] = .number(request.size.x)
+        }
+        if request.size.y != node.size.y {
+            action["h"] = .number(request.size.y)
+        }
+
+        guard action.count > 3 else {
+            return nil
+        }
+
+        return .worldAction(action)
     }
 
     public func makeNodeMoveEnvelope(
@@ -340,21 +389,48 @@ public final class SwiftShellWorkspaceController {
     }
 
     public func makeEdgeUpdateEnvelope(selectedEdgeID: String?, label: String) -> KernelEnvelope? {
+        makeEdgeDetailUpdateEnvelope(
+            selectedEdgeID: selectedEdgeID,
+            request: InspectorEdgeEditRequest(label: label)
+        )
+    }
+
+    public func makeEdgeDetailUpdateEnvelope(
+        selectedEdgeID: String?,
+        request: InspectorEdgeEditRequest
+    ) -> KernelEnvelope? {
         guard let selectedEdgeID,
-              workspace.edges.contains(where: { $0.id == selectedEdgeID }) else {
+              let edge = workspace.edges.first(where: { $0.id == selectedEdgeID }) else {
             return nil
         }
 
-        return .worldAction(
-            [
-                "type": .string("edge.update"),
-                "edge_id": .string(selectedEdgeID),
-                "label": .string(label),
-                "weakened": .bool(false),
-                "broken": .bool(false),
-                "correlation_id": .string(UUID().uuidString),
-            ]
-        )
+        var action: [String: JSONValue] = [
+            "type": .string("edge.update"),
+            "edge_id": .string(selectedEdgeID),
+            "correlation_id": .string(UUID().uuidString),
+        ]
+
+        if request.label != edge.label {
+            action["label"] = .string(request.label)
+        }
+        if let sourceURL = request.sourceURL {
+            action["source_url"] = sourceURL.isEmpty ? .null : .string(sourceURL)
+        }
+        if let sourceAnchorText = request.sourceAnchorText {
+            action["source_anchor_text"] = sourceAnchorText.isEmpty ? .null : .string(sourceAnchorText)
+        }
+        if let weakened = request.weakened {
+            action["weakened"] = .bool(weakened)
+        }
+        if let broken = request.broken {
+            action["broken"] = .bool(broken)
+        }
+
+        guard action.count > 3 else {
+            return nil
+        }
+
+        return .worldAction(action)
     }
 
     public func makeSampleEdgeUpdateEnvelope(selectedEdgeID: String?) -> KernelEnvelope? {
@@ -403,6 +479,23 @@ public final class SwiftShellWorkspaceController {
         dispatch(envelope, selection: selection)
     }
 
+    public func performInspectorSelectedNodeUpdate(request: InspectorNodeEditRequest, selection: GraphSelectionModel) {
+        guard selection.selectedNodeID != nil else {
+            acknowledgeNodeMutationRequiresSelection()
+            return
+        }
+
+        guard let envelope = makeNodeDetailUpdateEnvelope(
+            selectedNodeID: selection.selectedNodeID,
+            request: request
+        ) else {
+            acknowledgeInspectorNodeDetailsUnchanged()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
     public func performNodeMove(nodeID: String, position: GraphPoint, selection: GraphSelectionModel) {
         guard let envelope = makeNodeMoveEnvelope(nodeID: nodeID, position: position) else {
             acknowledgeNodeMutationRequiresSelection()
@@ -434,6 +527,24 @@ public final class SwiftShellWorkspaceController {
             label: trimmedLabel
         ) else {
             acknowledgeEdgeMutationRequiresEdge()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
+    public func performInspectorSelectedEdgeUpdate(request: InspectorEdgeEditRequest, selection: GraphSelectionModel) {
+        let targetEdgeID = selection.selectedEdgeID ?? selectedEdgeID
+        guard targetEdgeID != nil else {
+            acknowledgeEdgeMutationRequiresEdge()
+            return
+        }
+
+        guard let envelope = makeEdgeDetailUpdateEnvelope(
+            selectedEdgeID: targetEdgeID,
+            request: request
+        ) else {
+            acknowledgeInspectorEdgeDetailsUnchanged()
             return
         }
 

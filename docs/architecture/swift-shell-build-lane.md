@@ -113,9 +113,12 @@ Phase 1 landing provides:
 - shell-local selected-node and selected-edge targeting that can drive bridge-backed graph edit commands and inspection surfaces without reclassifying interaction state as shared world truth
 - inspector-driven node-title and edge-label edits that stay shell-local until they are applied through bridge-backed world actions
 - bridge-backed node movement from AppKit drag interaction now lands beside the detail-driven node-update path, with graph-position changes still going through shared `world.action.apply`
+- richer detail-driven node and edge updates now round-trip additional shared fields already supported by the engine, rather than stopping at title/label-only edits
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - diagnostics projections that now expose bridge mode, host-path resolution, host-derived support reporting, and preview fallback boundaries directly in the shell
-- direct Swift smoke coverage for URLSession request/response transport, streaming accumulation, and OpenAI-compatible SSE/tool-call parsing over the Swift-shell runtime modules
+- direct Swift smoke coverage for URLSession request/response transport, fetch stream materialization, fragmented OpenAI-compatible SSE/tool-call parsing, malformed SSE failure handling, provider rejection reporting, and explicit cancellation propagation over the Swift-shell runtime modules
+- the current lane still does not claim timeout or retry support in the runtime docs
+- richer inspector-driven node and edge updates now round-trip additional shared fields already supported by the engine, including node kind/geometry and edge source URL plus health flags
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 - a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection
 - a bounded five-option bottom-panel deck where Diagnostics is a first-class utility surface beside Overview, Run, Audit, and Templates instead of a hidden settings-only concern

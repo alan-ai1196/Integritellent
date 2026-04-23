@@ -1258,7 +1258,12 @@ func hostBackedBridgeDispatchesNodeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
                 "type": .string("node.update"),
                 "node_id": .string(node.id),
                 "title": .string(updatedTitle),
+                "node_type": .string("note.detail"),
                 "note": .string("Host-backed node update smoke."),
+                "x": .number(node.position.x + 32),
+                "y": .number(node.position.y + 20),
+                "w": .number(node.size.x + 24),
+                "h": .number(node.size.y + 12),
                 "correlation_id": .string(correlationID),
             ],
             actorID: "swift-shell-smoke"
@@ -1269,7 +1274,17 @@ func hostBackedBridgeDispatchesNodeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
     #expect(dispatchResult.accepted)
     #expect(dispatchResult.emittedEvents.first?.messageName == "node.updated")
     #expect(dispatchResult.emittedEvents.first?.correlationID == correlationID)
-    #expect(updatedWorkspace.nodes.contains(where: { $0.id == node.id && $0.title == updatedTitle }))
+    #expect(
+        updatedWorkspace.nodes.contains {
+            $0.id == node.id &&
+            $0.title == updatedTitle &&
+            $0.kind == "note.detail" &&
+            $0.position.x == node.position.x + 32 &&
+            $0.position.y == node.position.y + 20 &&
+            $0.size.x == node.size.x + 24 &&
+            $0.size.y == node.size.y + 12
+        }
+    )
 }
 
 @Test
@@ -1619,8 +1634,9 @@ func hostBackedBridgeDispatchesEdgeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
                 "type": .string("edge.update"),
                 "edge_id": .string(edge.id),
                 "label": .string(updatedLabel),
-                "weakened": .bool(false),
-                "broken": .bool(false),
+                "source_url": .string("https://example.com/edge-updated"),
+                "weakened": .bool(true),
+                "broken": .bool(true),
                 "correlation_id": .string(correlationID),
             ],
             actorID: "swift-shell-smoke"
@@ -1632,7 +1648,15 @@ func hostBackedBridgeDispatchesEdgeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
     #expect(dispatchResult.emittedEvents.first?.messageName == "edge.updated")
     #expect(dispatchResult.emittedEvents.first?.correlationID == correlationID)
     #expect(updatedWorkspace.edges.count == initialEdgeCount + 1)
-    #expect(updatedWorkspace.edges.contains(where: { $0.id == edge.id && $0.label == updatedLabel }))
+    #expect(
+        updatedWorkspace.edges.contains {
+            $0.id == edge.id &&
+            $0.label == updatedLabel &&
+            $0.sourceURL == "https://example.com/edge-updated" &&
+            $0.weakened &&
+            $0.broken
+        }
+    )
 }
 
 @Test

@@ -232,6 +232,176 @@ func openAICompatibleProviderStreamAccumulatesFragmentedToolCalls() async throws
     #expect(completedResponse?.toolCalls.first?.arguments["city"]?.stringValue == "Paris")
 }
 
+@Test
+func openAICompatibleProviderStreamFailsOnMalformedSSEPayload() async {
+    let head = FetchResponseHead(
+        requestID: UUID().uuidString,
+        url: URL(string: "https://api.example.com/v1/chat/completions")!,
+        statusCode: 200,
+        headers: ["Content-Type": "text/event-stream"],
+        mimeType: "text/event-stream"
+    )
+    let fetchClient = MockFetchClient(
+        performHandler: { _, _ in
+            throw FetchRuntimeError("perform path not used in this malformed SSE test")
+        },
+        streamHandler: { _, _ in
+            makeFetchStream(
+                [
+                    .responseHead(head),
+                    .chunk(
+                        Data(
+                            """
+                            data: {"choices":[{"delta":{"content":"ok"}}]}\r
+                            \r
+                            data: {"choices":[{"delta":{"content":"broken"}}]\r
+                            \r
+                            """
+                                .utf8
+                        )
+                    ),
+                ]
+            )
+        }
+    )
+
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    let stream = provider.stream(
+        LLMRequest(
+            model: "gpt-test",
+            messages: [LLMMessage(role: .user, content: "Stream malformed SSE.")]
+        ),
+        toolBridge: nil
+    )
+
+    var started = false
+    var sawCompleted = false
+
+    do {
+        for try await event in stream {
+            switch event {
+            case .started:
+                started = true
+            case .completed:
+                sawCompleted = true
+            case .textDelta, .toolCall:
+                break
+            }
+        }
+        Issue.record("Expected malformed SSE payload to terminate the stream with an error.")
+    } catch {
+        #expect(started)
+        #expect(!sawCompleted)
+    }
+}
+
+@Test
+func openAICompatibleProviderSendRejectsNonSuccessHTTPResponses() async {
+    let fetchClient = MockFetchClient(
+        performHandler: { request, _ in
+            FetchResponse(
+                head: FetchResponseHead(
+                    requestID: request.id,
+                    url: request.url,
+                    statusCode: 429,
+                    headers: ["Content-Type": "application/json"],
+                    mimeType: "application/json"
+                ),
+                body: Data(
+                    #"""
+                    {
+                      "error": {
+                        "message": "rate limit exceeded",
+                        "type": "rate_limit",
+                        "code": "too_many_requests"
+                      }
+                    }
+                    """#.utf8
+                )
+            )
+        },
+        streamHandler: { _, _ in
+            makeFetchStream([])
+        }
+    )
+
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    do {
+        _ = try await provider.send(
+            LLMRequest(
+                model: "gpt-test",
+                messages: [LLMMessage(role: .user, content: "Fail with provider rejection.")]
+            ),
+            toolBridge: nil
+        )
+        Issue.record("Expected provider send to reject non-success HTTP responses.")
+    } catch let error as LLMRuntimeError {
+        #expect(error.errorDescription?.contains("HTTP 429") == true)
+        #expect(error.errorDescription?.contains("rate limit exceeded") == true)
+    } catch {
+        Issue.record("Expected LLMRuntimeError, got \(error)")
+    }
+}
+
+@Test
+func openAICompatibleProviderStreamCancelsUnderlyingFetchStreamWhenConsumerTaskIsCancelled() async throws {
+    let head = FetchResponseHead(
+        requestID: UUID().uuidString,
+        url: URL(string: "https://api.example.com/v1/chat/completions")!,
+        statusCode: 200,
+        headers: ["Content-Type": "text/event-stream"],
+        mimeType: "text/event-stream"
+    )
+    let cancellationProbe = CancellationProbe()
+    let startedProbe = CancellationProbe()
+    let fetchClient = MockFetchClient(
+        performHandler: { _, _ in
+            throw FetchRuntimeError("perform path not used in this cancellation test")
+        },
+        streamHandler: { _, _ in
+            makeCancellableFetchStream(head: head, cancellationProbe: cancellationProbe)
+        }
+    )
+
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    let stream = provider.stream(
+        LLMRequest(
+            model: "gpt-test",
+            messages: [LLMMessage(role: .user, content: "Cancel this stream.")]
+        ),
+        toolBridge: nil
+    )
+
+    let consumerTask = Task {
+        do {
+            for try await event in stream {
+                if case .started = event {
+                    await startedProbe.markCancelled()
+                }
+            }
+        } catch {}
+    }
+
+    try await waitForProbe(startedProbe)
+    consumerTask.cancel()
+    _ = await consumerTask.result
+    try await waitForProbe(cancellationProbe)
+
+    #expect(await cancellationProbe.wasCancelled())
+}
+
 private struct StubbedHTTPResponse {
     var statusCode: Int
     var headers: [String: String]
@@ -312,6 +482,18 @@ private struct MockFetchClient: FetchClient {
     }
 }
 
+private actor CancellationProbe {
+    private var cancelled = false
+
+    func markCancelled() {
+        cancelled = true
+    }
+
+    func wasCancelled() -> Bool {
+        cancelled
+    }
+}
+
 private func makeStubbedURLSession() -> URLSession {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.protocolClasses = [TestURLProtocol.self]
@@ -330,4 +512,53 @@ private func makeFetchStream(_ events: [FetchStreamEvent]) -> FetchStreaming {
         },
         cancel: {}
     )
+}
+
+private func makeCancellableFetchStream(
+    head: FetchResponseHead,
+    cancellationProbe: CancellationProbe
+) -> FetchStreaming {
+    FetchStreaming(
+        stream: AsyncThrowingStream { continuation in
+            let producer = Task {
+                continuation.yield(.responseHead(head))
+                do {
+                    while !Task.isCancelled {
+                        try await Task.sleep(for: .milliseconds(50))
+                    }
+                } catch {
+                    continuation.finish(throwing: error)
+                    return
+                }
+                continuation.finish()
+            }
+
+            continuation.onTermination = { @Sendable _ in
+                producer.cancel()
+            }
+        },
+        cancel: {
+            Task {
+                await cancellationProbe.markCancelled()
+            }
+        }
+    )
+}
+
+private func waitForProbe(
+    _ probe: CancellationProbe,
+    timeout: Duration = .seconds(2)
+) async throws {
+    let deadline = ContinuousClock.now + timeout
+    var success = false
+
+    while ContinuousClock.now < deadline {
+        if await probe.wasCancelled() {
+            success = true
+            break
+        }
+        try await Task.sleep(for: .milliseconds(10))
+    }
+
+    #expect(success)
 }

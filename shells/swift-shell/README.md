@@ -106,7 +106,7 @@ Bridge-backed node movement is now part of the current graph-editing loop.
 AppKit canvas drag state remains shell-local interaction state, but committing a node drag now dispatches a shared bridge-backed position update instead of leaving the move as shell-only preview state.
 
 When Swift shell presents selected-node detail or selected-edge inspection, those views should stay in Apple-native utility/detail patterns such as grouped summary sections, compact labeled rows, and native empty states. They are read-only shell presentations over shared graph data until a bridge-backed mutation command is explicitly invoked.
-The current Inspector now also provides detail-driven bridge-backed edits for the currently selected node title and selected edge label. Those edit controls remain shell-local UI state, while the resulting mutations still route back through `SwiftShellApp` and the shared bridge host.
+The current Inspector now also provides richer detail-driven bridge-backed edits for shared node and edge fields. Those edit controls remain shell-local UI state, while the resulting mutations still route back through `SwiftShellApp` and the shared bridge host.
 When the subprocess bridge host is present, diagnostics support reporting is now derived from the host’s `describe-bridge-support` operation rather than a purely Swift-declared support matrix. Preview-only mode remains explicit when the host is absent.
 
 The data shown by those destinations still comes from shared projections such as:
@@ -156,7 +156,8 @@ Owns:
 - the shell command menu now exposes the same sample node and edge create/update/delete actions, instead of leaving graph mutation paths palette-only
 - shell-local selected-node and selected-edge targeting may be used to choose mutation targets, but the mutations themselves still remain bridge-backed shared world actions rather than shell-private graph edits
 - selected-node detail and selected-edge inspection should remain Apple-native utility/detail presentations over shared graph projections rather than custom shell-local inspector truth
-- current node-update coverage now includes both detail-driven edits and bridge-backed node movement from AppKit drag interaction
+- current node-update coverage now includes richer detail-driven node edits for shared kind/position/size fields plus bridge-backed node movement from AppKit drag interaction
+- edge detail updates now also round-trip shared edge source URL and health flags (`weakened` / `broken`) through the bridge-backed update path
 - host-backed smoke now covers streamed edge update/delete events as well as node-created events, so the current audit/event path is verified across the shipped sample graph mutations
 - inspector scaffold
 - run panel scaffold
@@ -199,7 +200,8 @@ Owns:
 - `FetchPolicy`
 
 This layer is URLSession-based and is prepared to feed shared contracts rather than becoming a shell-only black box.
-It now also has direct Swift smoke coverage for request/response transport, streaming accumulation, and OpenAI-compatible SSE/tool-call parsing over the fetch layer.
+It now also has direct Swift smoke coverage for request/response transport, streaming accumulation, and cancellation propagation over the fetch layer.
+The current runtime slice still does not claim timeout/retry support.
 
 ### `LLMRuntime`
 
@@ -213,7 +215,8 @@ Owns:
 
 This layer is runtime/provider infrastructure.
 It is not a second workflow engine.
-The current runtime now also hardens OpenAI-compatible SSE parsing for CRLF and multiline `data:` fragments, and has direct smoke coverage for streamed text plus fragmented tool-call assembly.
+The current runtime now also hardens OpenAI-compatible SSE parsing for CRLF, multiline `data:` fragments, malformed stream payloads, fragmented tool-call assembly, provider rejection reporting, explicit cancellation propagation, and `[DONE]` termination.
+Timeout/retry behavior is still not presented as part of the current shell-runtime contract.
 
 ### `KernelBridge`
 

@@ -158,7 +158,8 @@ That surface now uses native SwiftUI summary patterns (`GroupBox`, `LabeledConte
 It now also uses a native segmented filter over the shared event scopes, keeping the scope count within the range Apple recommends for segmented controls.
 Inspector and related detail surfaces should use the same Apple-native summary/detail pattern for selected-node detail, selected-edge inspection, and recent graph activity, with compact labeled values, grouped summary sections, and native empty states driven by the shared bridge-event projection instead of a shell-private activity model.
 When an edge is selected, the inspector may use that shell-local target to choose which shared edge descriptor is shown, but the rendered edge metadata and recent edge activity remain read-only shell projections over shared graph/event data rather than a second graph authority.
-The Inspector now also hosts detail-driven edit controls for the selected node title and selected edge label. Those edit drafts remain shell-local UI state, but applying them routes back through `SwiftShellApp` into bridge-backed `world.action.apply` mutations instead of inventing an inspector-local edit path.
+The Inspector now also hosts richer detail-driven edit controls over shared node and edge fields. Those edit drafts remain shell-local UI state, but applying them routes back through `SwiftShellApp` into bridge-backed `world.action.apply` mutations instead of inventing an inspector-local edit path.
+The current detail loop now covers richer node updates for shared kind/position/size fields and richer edge updates for shared source URL plus health flags (`weakened` / `broken`) where the bridge already supports them.
 The Audit panel now also uses a native segmented filter and grouped summary rows over that same projection, rather than treating the event stream as an undifferentiated raw list.
 The top-level shell header now also uses a compact native segmented summary over the same projection, so high-level runtime overview is not split away from the shell chrome.
 The bottom-panel deck now also includes an Overview surface built from the same shared projections, using Apple-native grouped summary patterns instead of a bespoke dashboard model.
@@ -215,13 +216,15 @@ This keeps Swift shell aligned with native macOS scene patterns while avoiding a
 
 Owns typed URLSession transport.
 Its outputs are shaped for later kernel/capability integration instead of being trapped in UI-only types.
-The runtime now also has direct smoke coverage for URLSession request/response transport, streaming accumulation, and OpenAI-compatible SSE/tool-call parsing over the fetch layer.
+The runtime now also has direct smoke coverage for URLSession request/response transport, stream materialization, and cancellation propagation over the fetch layer.
+This document still does not treat timeout/retry behavior as part of the current runtime contract.
 
 ### `LLMRuntime`
 
 Owns provider abstraction and streaming/tool-call transport.
 It does not become a new workflow engine or policy bypass.
-The current OpenAI-compatible provider now also hardens SSE parsing for CRLF and multiline `data:` fragments, and its smoke coverage now exercises streamed text plus fragmented tool-call assembly over the FetchRuntime abstraction.
+The current OpenAI-compatible provider now also hardens SSE parsing for CRLF, multiline `data:` fragments, malformed stream payloads, fragmented tool-call assembly, provider rejection reporting, explicit cancellation propagation, and `[DONE]` termination, and its smoke coverage exercises streamed text plus fragmented tool-call assembly over the FetchRuntime abstraction.
+Timeout/retry behavior is still not part of the current documented shell-runtime contract.
 
 ### `KernelBridge`
 

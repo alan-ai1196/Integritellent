@@ -365,16 +365,16 @@ public struct ShellRootView: View {
         controller.dispatch(envelope, selection: selection)
     }
 
-    private func dispatchInspectorSelectedNodeUpdate(_ title: String) {
-        controller.performInspectorSelectedNodeUpdate(title: title, selection: selection)
+    private func dispatchInspectorSelectedNodeUpdate(_ request: InspectorNodeEditRequest) {
+        controller.performInspectorSelectedNodeUpdate(request: request, selection: selection)
     }
 
     private func dispatchInspectorSelectedNodeDelete() {
         controller.performInspectorSelectedNodeDelete(selection: selection)
     }
 
-    private func dispatchInspectorSelectedEdgeUpdate(_ label: String) {
-        controller.performInspectorSelectedEdgeUpdate(label: label, selection: selection)
+    private func dispatchInspectorSelectedEdgeUpdate(_ request: InspectorEdgeEditRequest) {
+        controller.performInspectorSelectedEdgeUpdate(request: request, selection: selection)
     }
 
     private func dispatchInspectorSelectedEdgeDelete() {

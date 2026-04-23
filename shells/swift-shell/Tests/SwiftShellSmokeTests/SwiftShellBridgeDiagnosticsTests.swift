@@ -183,6 +183,44 @@ func inspectorEnvelopeBuildersUseExplicitDetailValues() {
 
 @Test
 @MainActor
+func inspectorDetailEnvelopeBuildersUseExpandedSharedFields() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let node = WorkspaceGraphSnapshot.bootstrap.nodes.first!
+    let edge = WorkspaceGraphSnapshot.bootstrap.edges.first!
+
+    let nodeEnvelope = controller.makeNodeDetailUpdateEnvelope(
+        selectedNodeID: node.id,
+        request: InspectorNodeEditRequest(
+            title: "Expanded Node",
+            kind: "workspace.graph.detail",
+            position: GraphPoint(x: 200, y: 240),
+            size: GraphPoint(x: 260, y: 140)
+        )
+    )
+    let edgeEnvelope = controller.makeEdgeDetailUpdateEnvelope(
+        selectedEdgeID: edge.id,
+        request: InspectorEdgeEditRequest(
+            label: "Expanded Edge",
+            sourceURL: "https://example.com/source",
+            weakened: true,
+            broken: true
+        )
+    )
+
+    #expect(nodeEnvelope?.payload["action"]?.objectValue?["node_type"]?.stringValue == "workspace.graph.detail")
+    #expect(nodeEnvelope?.payload["action"]?.objectValue?["x"]?.numberValue == 200)
+    #expect(nodeEnvelope?.payload["action"]?.objectValue?["y"]?.numberValue == 240)
+    #expect(nodeEnvelope?.payload["action"]?.objectValue?["w"]?.numberValue == 260)
+    #expect(nodeEnvelope?.payload["action"]?.objectValue?["h"]?.numberValue == 140)
+
+    #expect(edgeEnvelope?.payload["action"]?.objectValue?["label"]?.stringValue == "Expanded Edge")
+    #expect(edgeEnvelope?.payload["action"]?.objectValue?["source_url"]?.stringValue == "https://example.com/source")
+    #expect(edgeEnvelope?.payload["action"]?.objectValue?["weakened"]?.boolValue == true)
+    #expect(edgeEnvelope?.payload["action"]?.objectValue?["broken"]?.boolValue == true)
+}
+
+@Test
+@MainActor
 func nodeMoveEnvelopeUsesExplicitGraphPosition() {
     let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
     let node = WorkspaceGraphSnapshot.bootstrap.nodes.first!

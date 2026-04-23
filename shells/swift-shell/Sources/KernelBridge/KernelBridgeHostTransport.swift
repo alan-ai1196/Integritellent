@@ -492,6 +492,9 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                 id: nodeID,
                 title: node["title"]?.stringValue ?? node["node_type"]?.stringValue ?? nodeID,
                 kind: node["node_type"]?.stringValue ?? "node",
+                url: node["url"]?.stringValue,
+                note: node["note"]?.stringValue,
+                color: node["color"]?.stringValue,
                 position: GraphPoint(
                     x: node["x"]?.numberValue ?? 0,
                     y: node["y"]?.numberValue ?? 0
@@ -517,7 +520,11 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
                 fromNodeID: fromNodeID,
                 toNodeID: toNodeID,
                 kind: edge["relation_type"]?.stringValue ?? "reference",
-                label: edge["label"]?.stringValue ?? edge["relation_type"]?.stringValue ?? "edge"
+                label: edge["label"]?.stringValue ?? edge["relation_type"]?.stringValue ?? "edge",
+                sourceURL: edge["source_url"]?.stringValue,
+                sourceAnchorText: edge["source_anchor_text"]?.stringValue,
+                weakened: edge["weakened"]?.boolValue ?? false,
+                broken: edge["broken"]?.boolValue ?? false
             )
         }
 

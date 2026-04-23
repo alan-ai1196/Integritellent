@@ -14,6 +14,9 @@ public struct NodeDescriptor: Sendable, Hashable, Codable, Identifiable {
     public var id: String
     public var title: String
     public var kind: String
+    public var url: String?
+    public var note: String?
+    public var color: String?
     public var position: GraphPoint
     public var size: GraphPoint
     public var capabilityIDs: [String]
@@ -22,6 +25,9 @@ public struct NodeDescriptor: Sendable, Hashable, Codable, Identifiable {
         id: String,
         title: String,
         kind: String,
+        url: String? = nil,
+        note: String? = nil,
+        color: String? = nil,
         position: GraphPoint,
         size: GraphPoint = GraphPoint(x: 180, y: 88),
         capabilityIDs: [String] = []
@@ -29,6 +35,9 @@ public struct NodeDescriptor: Sendable, Hashable, Codable, Identifiable {
         self.id = id
         self.title = title
         self.kind = kind
+        self.url = url
+        self.note = note
+        self.color = color
         self.position = position
         self.size = size
         self.capabilityIDs = capabilityIDs
@@ -41,13 +50,31 @@ public struct EdgeDescriptor: Sendable, Hashable, Codable, Identifiable {
     public var toNodeID: String
     public var kind: String
     public var label: String
+    public var sourceURL: String?
+    public var sourceAnchorText: String?
+    public var weakened: Bool
+    public var broken: Bool
 
-    public init(id: String, fromNodeID: String, toNodeID: String, kind: String, label: String) {
+    public init(
+        id: String,
+        fromNodeID: String,
+        toNodeID: String,
+        kind: String,
+        label: String,
+        sourceURL: String? = nil,
+        sourceAnchorText: String? = nil,
+        weakened: Bool = false,
+        broken: Bool = false
+    ) {
         self.id = id
         self.fromNodeID = fromNodeID
         self.toNodeID = toNodeID
         self.kind = kind
         self.label = label
+        self.sourceURL = sourceURL
+        self.sourceAnchorText = sourceAnchorText
+        self.weakened = weakened
+        self.broken = broken
     }
 }
 

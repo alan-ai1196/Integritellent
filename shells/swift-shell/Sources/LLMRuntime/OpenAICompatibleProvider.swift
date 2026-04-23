@@ -16,10 +16,16 @@ public struct OpenAIProviderConfiguration: Sendable, Hashable {
 
 public enum LLMRuntimeError: Error, LocalizedError {
     case invalidResponse(String)
+    case providerRejected(statusCode: Int, message: String, bodyText: String?)
+    case malformedStreamPayload(String)
 
     public var errorDescription: String? {
         switch self {
         case .invalidResponse(let message):
+            return message
+        case .providerRejected(let statusCode, let message, _):
+            return "OpenAI-compatible provider rejected the request with HTTP \(statusCode): \(message)"
+        case .malformedStreamPayload(let message):
             return message
         }
     }
@@ -47,7 +53,8 @@ public final class OpenAICompatibleProvider: LLMProvider {
     public func send(_ request: LLMRequest, toolBridge: ToolCallBridge?) async throws -> LLMResponse {
         let payload = try JSONEncoder().encode(OpenAIChatRequest(runtimeRequest: request, stream: false))
         let response = try await fetchClient.perform(makeFetchRequest(body: payload), policy: .init(capabilityID: "cap.llm.invoke"))
-        let decoded = try JSONDecoder().decode(OpenAIChatResponse.self, from: response.body)
+        try validateSuccessfulStatus(for: response)
+        let decoded = try decodeChatResponse(from: response)
 
         guard let choice = decoded.choices.first else {
             throw LLMRuntimeError.invalidResponse("OpenAI-compatible provider returned no choices.")
@@ -120,22 +127,30 @@ public final class OpenAICompatibleProvider: LLMProvider {
             let producer = Task(priority: .userInitiated) {
                 var pendingData = Data()
                 var accumulatedText = ""
+                var nonSuccessHead: FetchResponseHead?
+                var nonSuccessBody = Data()
                 var toolCallOrder: [String] = []
                 var toolCallStates: [String: StreamingToolCallState] = [:]
 
                 do {
                     for try await event in fetchStream {
                         switch event {
-                        case .responseHead:
-                            break
+                        case .responseHead(let head):
+                            if !(200..<300).contains(head.statusCode) {
+                                nonSuccessHead = head
+                            }
                         case .chunk(let data):
+                            if nonSuccessHead != nil {
+                                nonSuccessBody.append(data)
+                                continue
+                            }
                             pendingData.append(data)
                             let fragments = pendingData.sseFragments()
                             pendingData = fragments.remainder
 
                             for line in fragments.fragments {
                                 guard line != "[DONE]" else { continue }
-                                let decoded = try JSONDecoder().decode(OpenAIChatStreamChunk.self, from: Data(line.utf8))
+                                let decoded = try decodeStreamChunk(from: line)
                                 for choice in decoded.choices {
                                     if let deltaText = choice.delta.content {
                                         accumulatedText += deltaText
@@ -154,7 +169,16 @@ public final class OpenAICompatibleProvider: LLMProvider {
                                     }
                                 }
                             }
-                        case .completed:
+                        case .completed(let response):
+                            if let nonSuccessHead {
+                                throw makeProviderRejectedError(
+                                    statusCode: nonSuccessHead.statusCode,
+                                    body: nonSuccessBody.isEmpty ? response.body : nonSuccessBody
+                                )
+                            }
+
+                            try validateStreamingRemainder(pendingData)
+
                             let toolCalls = toolCallOrder.compactMap { toolCallStates[$0]?.finalizedCall }
                             let response = LLMResponse(
                                 message: LLMMessage(role: .assistant, content: accumulatedText),
@@ -176,6 +200,107 @@ public final class OpenAICompatibleProvider: LLMProvider {
                 producer.cancel()
             }
         }
+    }
+
+    private func validateSuccessfulStatus(for response: FetchResponse) throws {
+        guard (200..<300).contains(response.head.statusCode) else {
+            throw makeProviderRejectedError(statusCode: response.head.statusCode, body: response.body)
+        }
+    }
+
+    private func decodeChatResponse(from response: FetchResponse) throws -> OpenAIChatResponse {
+        do {
+            return try JSONDecoder().decode(OpenAIChatResponse.self, from: response.body)
+        } catch {
+            let snippet = sanitizedBodySnippet(from: response.body)
+            throw LLMRuntimeError.invalidResponse(
+                "OpenAI-compatible provider returned an invalid JSON response\(snippet.map { ": \($0)" } ?? ".")"
+            )
+        }
+    }
+
+    private func decodeStreamChunk(from line: String) throws -> OpenAIChatStreamChunk {
+        do {
+            return try JSONDecoder().decode(OpenAIChatStreamChunk.self, from: Data(line.utf8))
+        } catch {
+            throw LLMRuntimeError.malformedStreamPayload(
+                "OpenAI-compatible stream emitted a malformed JSON chunk: \(sanitizedLineSnippet(line))"
+            )
+        }
+    }
+
+    private func validateStreamingRemainder(_ pendingData: Data) throws {
+        guard !pendingData.isEmpty else {
+            return
+        }
+
+        if let remainderText = String(data: pendingData, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !remainderText.isEmpty {
+            throw LLMRuntimeError.malformedStreamPayload(
+                "OpenAI-compatible stream ended with an incomplete SSE frame: \(sanitizedLineSnippet(remainderText))"
+            )
+        }
+
+        throw LLMRuntimeError.malformedStreamPayload(
+            "OpenAI-compatible stream ended with undecodable UTF-8 payload bytes."
+        )
+    }
+
+    private func makeProviderRejectedError(statusCode: Int, body: Data) -> LLMRuntimeError {
+        let bodyText = String(data: body, encoding: .utf8)
+        let parsedMessage = parseErrorMessage(from: body)
+            ?? bodyText?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? HTTPURLResponse.localizedString(forStatusCode: statusCode)
+
+        return .providerRejected(
+            statusCode: statusCode,
+            message: parsedMessage,
+            bodyText: bodyText
+        )
+    }
+
+    private func parseErrorMessage(from body: Data) -> String? {
+        guard let decoded = try? JSONDecoder().decode(OpenAIErrorEnvelope.self, from: body) else {
+            return nil
+        }
+
+        var parts: [String] = []
+        if let message = decoded.error.message?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !message.isEmpty {
+            parts.append(message)
+        }
+        if let type = decoded.error.type?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !type.isEmpty {
+            parts.append("type=\(type)")
+        }
+        if let code = decoded.error.code?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !code.isEmpty {
+            parts.append("code=\(code)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    private func sanitizedBodySnippet(from data: Data) -> String? {
+        guard let text = String(data: data, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else {
+            return nil
+        }
+
+        return sanitizedLineSnippet(text)
+    }
+
+    private func sanitizedLineSnippet(_ text: String) -> String {
+        let collapsed = text
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+        let trimmed = collapsed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count <= 240 {
+            return trimmed
+        }
+        return String(trimmed.prefix(240)) + "..."
     }
 }
 
@@ -287,6 +412,16 @@ private struct OpenAIChatStreamChunk: Codable {
     }
 
     var choices: [Choice]
+}
+
+private struct OpenAIErrorEnvelope: Codable {
+    struct ErrorPayload: Codable {
+        var message: String?
+        var type: String?
+        var code: String?
+    }
+
+    var error: ErrorPayload
 }
 
 private extension OpenAIChatStreamChunk.Choice.Delta.ToolCall {
