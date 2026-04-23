@@ -32,7 +32,7 @@ public final class URLSessionFetchClient: FetchClient {
         }
 
         let stream = AsyncThrowingStream<FetchStreamEvent, Error> { continuation in
-            Task(priority: .userInitiated) {
+            let relayTask = Task(priority: .userInitiated) {
                 do {
                     let eventStream = try await streamTask.value
                     for try await event in eventStream {
@@ -42,6 +42,11 @@ public final class URLSessionFetchClient: FetchClient {
                 } catch {
                     continuation.finish(throwing: error)
                 }
+            }
+
+            continuation.onTermination = { @Sendable _ in
+                relayTask.cancel()
+                streamTask.cancel()
             }
         }
 

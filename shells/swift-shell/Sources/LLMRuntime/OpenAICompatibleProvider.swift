@@ -73,7 +73,7 @@ public final class OpenAICompatibleProvider: LLMProvider {
         }
 
         let stream = AsyncThrowingStream<LLMStreamEvent, Error> { continuation in
-            Task(priority: .userInitiated) {
+            let relayTask = Task(priority: .userInitiated) {
                 do {
                     continuation.yield(.started(providerID: self.id))
                     let eventStream = try await streamTask.value
@@ -84,6 +84,11 @@ public final class OpenAICompatibleProvider: LLMProvider {
                 } catch {
                     continuation.finish(throwing: error)
                 }
+            }
+
+            continuation.onTermination = { @Sendable _ in
+                relayTask.cancel()
+                streamTask.cancel()
             }
         }
 
@@ -115,7 +120,8 @@ public final class OpenAICompatibleProvider: LLMProvider {
             let producer = Task(priority: .userInitiated) {
                 var pendingData = Data()
                 var accumulatedText = ""
-                var toolCalls: [LLMToolCall] = []
+                var toolCallOrder: [String] = []
+                var toolCallStates: [String: StreamingToolCallState] = [:]
 
                 do {
                     for try await event in fetchStream {
@@ -136,17 +142,20 @@ public final class OpenAICompatibleProvider: LLMProvider {
                                         continuation.yield(.textDelta(deltaText))
                                     }
                                     for toolCall in choice.delta.toolCalls {
-                                        let bridgedCall = LLMToolCall(
-                                            id: toolCall.id ?? UUID().uuidString,
-                                            name: toolCall.function.name ?? "tool.call",
-                                            arguments: toolCall.function.arguments?.jsonObject ?? [:]
-                                        )
-                                        toolCalls.append(bridgedCall)
-                                        continuation.yield(.toolCall(bridgedCall))
+                                        let key = toolCall.streamKey
+                                        if toolCallStates[key] == nil {
+                                            toolCallOrder.append(key)
+                                            toolCallStates[key] = StreamingToolCallState(key: key)
+                                        }
+                                        toolCallStates[key]?.merge(toolCall)
+                                        if let bridgedCall = toolCallStates[key]?.bridgedCallIfReady {
+                                            continuation.yield(.toolCall(bridgedCall))
+                                        }
                                     }
                                 }
                             }
                         case .completed:
+                            let toolCalls = toolCallOrder.compactMap { toolCallStates[$0]?.finalizedCall }
                             let response = LLMResponse(
                                 message: LLMMessage(role: .assistant, content: accumulatedText),
                                 toolCalls: toolCalls,
@@ -221,6 +230,17 @@ private struct OpenAIChatResponse: Codable {
                 case content
                 case toolCalls = "tool_calls"
             }
+
+            init(content: String?, toolCalls: [ToolCall]) {
+                self.content = content
+                self.toolCalls = toolCalls
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                content = try container.decodeIfPresent(String.self, forKey: .content)
+                toolCalls = try container.decodeIfPresent([ToolCall].self, forKey: .toolCalls) ?? []
+            }
         }
 
         var message: Message
@@ -238,6 +258,7 @@ private struct OpenAIChatStreamChunk: Codable {
                     var arguments: String?
                 }
 
+                var index: Int?
                 var id: String?
                 var function: Function
             }
@@ -249,12 +270,78 @@ private struct OpenAIChatStreamChunk: Codable {
                 case content
                 case toolCalls = "tool_calls"
             }
+
+            init(content: String?, toolCalls: [ToolCall]) {
+                self.content = content
+                self.toolCalls = toolCalls
+            }
+
+            init(from decoder: Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                content = try container.decodeIfPresent(String.self, forKey: .content)
+                toolCalls = try container.decodeIfPresent([ToolCall].self, forKey: .toolCalls) ?? []
+            }
         }
 
         var delta: Delta
     }
 
     var choices: [Choice]
+}
+
+private extension OpenAIChatStreamChunk.Choice.Delta.ToolCall {
+    var streamKey: String {
+        if let index {
+            return "tool-call-\(index)"
+        }
+        if let id, !id.isEmpty {
+            return id
+        }
+        return "tool-call-anonymous"
+    }
+}
+
+private struct StreamingToolCallState {
+    let key: String
+    var id: String?
+    var name: String?
+    var argumentsText = ""
+
+    mutating func merge(_ delta: OpenAIChatStreamChunk.Choice.Delta.ToolCall) {
+        if let deltaID = delta.id, !deltaID.isEmpty {
+            id = deltaID
+        }
+        if let deltaName = delta.function.name, !deltaName.isEmpty {
+            name = deltaName
+        }
+        if let deltaArguments = delta.function.arguments, !deltaArguments.isEmpty {
+            argumentsText += deltaArguments
+        }
+    }
+
+    var bridgedCallIfReady: LLMToolCall? {
+        guard let name else {
+            return nil
+        }
+
+        guard let arguments = argumentsText.jsonObjectIfValid else {
+            return nil
+        }
+
+        return LLMToolCall(id: id ?? key, name: name, arguments: arguments)
+    }
+
+    var finalizedCall: LLMToolCall? {
+        guard let name else {
+            return nil
+        }
+
+        return LLMToolCall(
+            id: id ?? key,
+            name: name,
+            arguments: argumentsText.jsonObjectIfValid ?? [:]
+        )
+    }
 }
 
 private extension String {
@@ -265,6 +352,13 @@ private extension String {
         }
         return object
     }
+
+    var jsonObjectIfValid: [String: JSONValue]? {
+        guard let data = data(using: .utf8) else {
+            return nil
+        }
+        return try? JSONDecoder().decode([String: JSONValue].self, from: data)
+    }
 }
 
 private extension Data {
@@ -273,15 +367,24 @@ private extension Data {
             return ([], self)
         }
 
-        let parts = text.components(separatedBy: "\n\n")
+        let normalizedText = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+
+        let parts = normalizedText.components(separatedBy: "\n\n")
         let completeParts = parts.dropLast().compactMap { part -> String? in
-            let trimmed = part
-                .split(separator: "\n")
-                .compactMap { line -> String? in
-                    guard line.hasPrefix("data: ") else { return nil }
-                    return String(line.dropFirst(6))
+            let dataLines = part
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .compactMap { rawLine -> String? in
+                    guard rawLine.hasPrefix("data:") else { return nil }
+                    let contentStart = rawLine.index(rawLine.startIndex, offsetBy: 5)
+                    let remainder = rawLine[contentStart...]
+                    if remainder.first == " " {
+                        return String(remainder.dropFirst())
+                    }
+                    return String(remainder)
                 }
-                .joined()
+            let trimmed = dataLines.joined(separator: "\n")
 
             return trimmed.isEmpty ? nil : trimmed
         }

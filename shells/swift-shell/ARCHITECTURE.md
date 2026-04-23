@@ -156,11 +156,13 @@ That surface now uses native SwiftUI summary patterns (`GroupBox`, `LabeledConte
 It now also uses a native segmented filter over the shared event scopes, keeping the scope count within the range Apple recommends for segmented controls.
 Inspector and related detail surfaces should use the same Apple-native summary/detail pattern for selected-node detail, selected-edge inspection, and recent graph activity, with compact labeled values, grouped summary sections, and native empty states driven by the shared bridge-event projection instead of a shell-private activity model.
 When an edge is selected, the inspector may use that shell-local target to choose which shared edge descriptor is shown, but the rendered edge metadata and recent edge activity remain read-only shell projections over shared graph/event data rather than a second graph authority.
+The Inspector now also hosts detail-driven edit controls for the selected node title and selected edge label. Those edit drafts remain shell-local UI state, but applying them routes back through `SwiftShellApp` into bridge-backed `world.action.apply` mutations instead of inventing an inspector-local edit path.
 The Audit panel now also uses a native segmented filter and grouped summary rows over that same projection, rather than treating the event stream as an undifferentiated raw list.
 The top-level shell header now also uses a compact native segmented summary over the same projection, so high-level runtime overview is not split away from the shell chrome.
 The bottom-panel deck now also includes an Overview surface built from the same shared projections, using Apple-native grouped summary patterns instead of a bespoke dashboard model.
 That overview now also exposes a higher-level activity breakdown and latest-by-scope summary over the shared bridge-event projection, still without introducing a shell-private runtime model.
 Diagnostics follows that same rule in two forms: it is a first-class bottom-panel utility surface in the bounded five-option panel deck, and it is also available as a detached auxiliary Diagnostics window. Both forms project the same shared runtime-root, provider, capability, template, and bridge-activity data instead of creating separate shell-local diagnostics truth.
+That diagnostics projection now also makes the current bridge seam explicit by surfacing transport mode, host-path resolution, supported bridge-backed operations, and preview fallback boundaries in the same existing utility surface rather than a second diagnostics subsystem.
 The shell now also exposes that overview through a dedicated auxiliary `Window` scene, which keeps summary/utility presentation aligned with Apple’s macOS scene model instead of overloading the primary workspace window.
 The shell now also exposes a dedicated Activity window that keeps its scope selection scene-scoped via `@SceneStorage`, matching Apple’s guidance for per-window ephemeral state instead of pushing that state back into app-global shell models.
 The same auxiliary-window pattern now also ships a dedicated Diagnostics window: a singleton Apple-native `Window` scene built from the same shared runtime-root, provider, capability, template, and bridge-activity projections as the Diagnostics bottom-panel surface. That window stays read-only and compositional, using grouped native utility layouts over those existing projections instead of inventing a shell-private diagnostics subsystem or a second control plane.
@@ -211,11 +213,13 @@ This keeps Swift shell aligned with native macOS scene patterns while avoiding a
 
 Owns typed URLSession transport.
 Its outputs are shaped for later kernel/capability integration instead of being trapped in UI-only types.
+The runtime now also has direct smoke coverage for URLSession request/response transport, streaming accumulation, and OpenAI-compatible SSE/tool-call parsing over the fetch layer.
 
 ### `LLMRuntime`
 
 Owns provider abstraction and streaming/tool-call transport.
 It does not become a new workflow engine or policy bypass.
+The current OpenAI-compatible provider now also hardens SSE parsing for CRLF and multiline `data:` fragments, and its smoke coverage now exercises streamed text plus fragmented tool-call assembly over the FetchRuntime abstraction.
 
 ### `KernelBridge`
 

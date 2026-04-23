@@ -103,6 +103,7 @@ The control state itself remains shell-local presentation state:
 - when an edge is selected, the Inspector may show edge metadata and recent edge activity, but both remain shell-native read-only projections over shared descriptors and shared bridge-event data rather than shell-owned graph truth
 
 When Swift shell presents selected-node detail or selected-edge inspection, those views should stay in Apple-native utility/detail patterns such as grouped summary sections, compact labeled rows, and native empty states. They are read-only shell presentations over shared graph data until a bridge-backed mutation command is explicitly invoked.
+The current Inspector now also provides detail-driven bridge-backed edits for the currently selected node title and selected edge label. Those edit controls remain shell-local UI state, while the resulting mutations still route back through `SwiftShellApp` and the shared bridge host.
 
 The data shown by those destinations still comes from shared projections such as:
 
@@ -174,6 +175,7 @@ Owns:
 - the shell now also exposes a dedicated Diagnostics window built from the same shared runtime-root, provider, capability, template, and bridge-activity projections as the Diagnostics bottom-panel surface, keeping diagnostics in SwiftUI shell composition instead of inventing a new runtime authority
 - the shell command layer now treats Overview, Activity, and Diagnostics as scene-aware auxiliary-window actions, keeping window control aligned with Apple-native `Commands` plus dedicated `Window` scenes instead of custom shell-local window registries
 - the shell now keeps all utility destinations under one explicit control model: a bounded five-option bottom-panel deck for in-window inspection, plus separate auxiliary windows when Overview, Activity, or Diagnostics need detached scene lifetimes
+- Diagnostics now exposes bridge transport mode, host-path resolution, supported bridge-backed operations, and preview fallback boundaries directly in the existing diagnostics surface/window instead of leaving those seams implicit
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state
@@ -191,6 +193,7 @@ Owns:
 - `FetchPolicy`
 
 This layer is URLSession-based and is prepared to feed shared contracts rather than becoming a shell-only black box.
+It now also has direct Swift smoke coverage for request/response transport, streaming accumulation, and OpenAI-compatible SSE/tool-call parsing over the fetch layer.
 
 ### `LLMRuntime`
 
@@ -204,6 +207,7 @@ Owns:
 
 This layer is runtime/provider infrastructure.
 It is not a second workflow engine.
+The current runtime now also hardens OpenAI-compatible SSE parsing for CRLF and multiline `data:` fragments, and has direct smoke coverage for streamed text plus fragmented tool-call assembly.
 
 ### `KernelBridge`
 

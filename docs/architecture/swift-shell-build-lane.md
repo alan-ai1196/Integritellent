@@ -86,7 +86,9 @@ PowerShell wrappers:
 - Bridge-backed selected-node and selected-edge commands may use that shell-local interaction state only to choose targets; the actual graph mutation must still go through the shared bridge host and `world.action.apply`.
 - Selected-edge inspection must stay a shell-owned read-only utility/detail presentation over queried shared graph descriptors. The shell may use shell-local edge selection to choose which edge is being inspected, but that inspected state must not become engine truth.
 - When an edge is selected, the Inspector may show grouped edge metadata and recent edge activity, but that activity must still come from the existing shared bridge-event projection rather than a shell-private inspector event model.
+- Detail-driven inspector edits may use shell-local draft fields for the selected node title or selected edge label, but the applied mutation must still route back through `SwiftShellApp` and the shared bridge-host `world.action.apply` path.
 - Diagnostics must stay a shell-owned presentation layer over shared runtime-root, provider, capability, template, and bridge-activity projections, whether it is shown in the bounded bottom-panel deck or in the auxiliary Diagnostics `Window` scene.
+- Diagnostics should make bridge completeness visible by surfacing transport mode, host-path resolution, declared bridge-backed operation coverage, and preview fallback boundaries in the existing diagnostics surface/window rather than a new subsystem.
 - The bottom-panel selector must stay a short mutually exclusive segmented-control set. The current five-surface utility deck remains within Apple-native segmented-control guidance because it is a bounded shell-local presentation choice, not a custom navigation system.
 - Inspector and other utility/detail surfaces should keep using Apple-native grouped summary/detail patterns for selected-node detail and selected-edge inspection, with compact labeled values, grouped sections, and native empty states over shared graph descriptors rather than custom shell-local chrome.
 - Utility destinations must stay split into two explicit control families:
@@ -108,7 +110,10 @@ Phase 1 landing provides:
 - a bridge-host executable that can bootstrap a workspace and dispatch supported `world.action.apply` node/edge create/update/delete writes
 - a bridge-host executable that now appends audit-backed world events for those supported actions so the shell event stream can observe them
 - shell-local selected-node and selected-edge targeting that can drive bridge-backed graph edit commands and inspection surfaces without reclassifying interaction state as shared world truth
+- inspector-driven node-title and edge-label edits that stay shell-local until they are applied through bridge-backed world actions
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
+- diagnostics projections that now expose bridge mode, host-path resolution, supported bridge-backed operations, and preview fallback boundaries directly in the shell
+- direct Swift smoke coverage for URLSession request/response transport, streaming accumulation, and OpenAI-compatible SSE/tool-call parsing over the Swift-shell runtime modules
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 - a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection
 - a bounded five-option bottom-panel deck where Diagnostics is a first-class utility surface beside Overview, Run, Audit, and Templates instead of a hidden settings-only concern
