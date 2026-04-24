@@ -112,6 +112,9 @@ The canvas now also supports two bridge-backed native creation gestures:
 - Option-Command-click a second node while a source node is already selected to create an edge between them
 - Delete/Forward Delete on a selected node or edge requests the matching bridge-backed delete mutation through `SwiftShellApp`
 
+When the bridge reports a created or updated edge id, Swift shell promotes that edge into shell-local selection so follow-up Inspector edits and Delete shortcuts target the real bridge-created edge.
+That selection remains presentation state only.
+
 When Swift shell presents selected-node detail or selected-edge inspection, those views should stay in Apple-native utility/detail patterns such as grouped summary sections, compact labeled rows, and native empty states. They are read-only shell presentations over shared graph data until a bridge-backed mutation command is explicitly invoked.
 The current Inspector now also provides richer detail-driven bridge-backed edits for shared node and edge fields. Those edit controls remain shell-local UI state, while the resulting mutations still route back through `SwiftShellApp` and the shared bridge host.
 When the subprocess bridge host is present, diagnostics support reporting is now derived from the host’s `describe-bridge-support` operation rather than a purely Swift-declared support matrix. Preview-only mode remains explicit when the host is absent.

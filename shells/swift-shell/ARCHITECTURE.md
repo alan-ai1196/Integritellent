@@ -135,6 +135,7 @@ The current AppKit bridge now also exposes a narrow callback seam for canvas-nat
 It also exposes a narrow keyboard callback for deleting the current shell-local selection.
 The canvas decides only which local selection target was requested; `SwiftShellApp` still builds and dispatches the shared node/edge delete action.
 Committed node drags may be rendered through an explicit pending canvas projection while the bridge round trip is in flight, but that projection is shell-local presentation continuity and is reconciled away against the next queried workspace snapshot.
+Bridge-created or bridge-updated edge ids may be reflected back into shell-local selection so the next Inspector or keyboard command targets the shared edge that the bridge just reported.
 
 ### `ShellSurfaces`
 
@@ -156,6 +157,7 @@ Current node-update coverage now includes both detail-driven title/note edits an
 Canvas-native node creation and canvas-assisted edge creation now also route back through `SwiftShellApp` and the shared bridge instead of remaining menu- or command-surface-only affordances.
 Canvas-native Delete/Forward Delete now follows the same route for the current selected node or edge.
 The actual delete still flows through bridge-backed `world.action.apply`, and the keyboard path does not make selection or hover state authoritative.
+After edge create/update dispatch succeeds, the shell selection can follow the returned bridge event id so follow-up detail edits and keyboard deletes are aligned with shared world state.
 The current host-backed smoke path also validates streamed edge update/delete events in addition to node-created events, so the poll-based audit/event seam is exercised across the current sample graph mutations.
 The audit panel now consumes that nested event shape directly, showing action names and correlation/workspace context instead of only wrapper event labels.
 Command/status feedback now uses that same projection for successful graph mutations, so the shell surfaces are not split between a rich audit model and a generic toolbar-status model.

@@ -87,6 +87,7 @@ PowerShell wrappers:
 - Bridge-backed node movement now follows that same rule: AppKit drag state chooses the target and intended position, but the actual move is still expressed as a shared bridge-backed world action rather than a shell-local canvas write.
 - Swift shell may render explicit pending node-move positions for canvas continuity while a bridge-backed move is in flight, but those pending positions remain shell-local presentation state and are reconciled against the next queried workspace snapshot.
 - Canvas-native Delete/Forward Delete may use shell-local node or edge selection only to choose the target; the delete itself must still route through `SwiftShellApp` and bridge-backed `world.action.apply`.
+- Bridge-created or bridge-updated edge ids may update shell-local edge selection so immediate follow-up Inspector edits and Delete shortcuts target the shared edge reported by the bridge.
 - Selected-edge inspection must stay a shell-owned read-only utility/detail presentation over queried shared graph descriptors. The shell may use shell-local edge selection to choose which edge is being inspected, but that inspected state must not become engine truth.
 - When an edge is selected, the Inspector may show grouped edge metadata and recent edge activity, but that activity must still come from the existing shared bridge-event projection rather than a shell-private inspector event model.
 - Detail-driven inspector edits may use shell-local draft fields for the selected node title or selected edge label, but the applied mutation must still route back through `SwiftShellApp` and the shared bridge-host `world.action.apply` path.
@@ -119,6 +120,7 @@ Phase 1 landing provides:
 - richer detail-driven node and edge updates now round-trip additional shared fields already supported by the engine, rather than stopping at title/label-only edits
 - canvas-native node creation and canvas-assisted edge creation now route through `SwiftShellApp` and shared `world.action.apply` instead of only through menu/palette commands
 - canvas-native Delete/Forward Delete now routes selected node/edge deletion through `SwiftShellApp` and shared `world.action.apply`
+- edge create/update dispatch now promotes the returned bridge event edge id into shell-local selection for immediate follow-up edits
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - diagnostics projections that now expose bridge mode, host-path resolution, host-derived support reporting, and preview fallback boundaries directly in the shell
 - direct Swift smoke coverage for URLSession request/response transport, fetch stream materialization, fragmented OpenAI-compatible SSE/tool-call parsing, malformed SSE failure handling, provider rejection reporting, and explicit cancellation propagation over the Swift-shell runtime modules

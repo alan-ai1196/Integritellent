@@ -84,28 +84,12 @@ public final class SwiftShellWorkspaceController {
                     let presentation = result.emittedEvents.first.map(KernelEventPresentation.init(event:))
                     self.statusLine = presentation?.statusSummary ?? result.message
 
-                    switch actionType {
-                    case "node.create":
-                        selection.selectedNodeID = presentation?.entityID
-                    case "node.update":
-                        selection.selectedNodeID = action?["node_id"]?.stringValue ?? presentation?.entityID
-                    case "node.delete":
-                        if selection.selectedNodeID == action?["node_id"]?.stringValue ||
-                            selection.selectedNodeID == presentation?.entityID {
-                            selection.selectedNodeID = nil
-                        }
-                    case "edge.create":
-                        self.selectedEdgeID = presentation?.entityID
-                    case "edge.update":
-                        self.selectedEdgeID = action?["edge_id"]?.stringValue ?? presentation?.entityID
-                    case "edge.delete":
-                        if self.selectedEdgeID == action?["edge_id"]?.stringValue ||
-                            self.selectedEdgeID == presentation?.entityID {
-                            self.selectedEdgeID = nil
-                        }
-                    default:
-                        break
-                    }
+                    self.applyPostDispatchSelection(
+                        actionType: actionType,
+                        action: action,
+                        presentation: presentation,
+                        selection: selection
+                    )
 
                     if !result.emittedEvents.isEmpty {
                         self.events.insert(contentsOf: result.emittedEvents.reversed(), at: 0)
@@ -122,6 +106,49 @@ public final class SwiftShellWorkspaceController {
                     self.statusLine = "Dispatch failed: \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    public func applyPostDispatchSelection(
+        actionType: String?,
+        action: [String: JSONValue]?,
+        presentation: KernelEventPresentation?,
+        selection: GraphSelectionModel
+    ) {
+        switch actionType {
+        case "node.create":
+            if let entityID = presentation?.entityID {
+                selection.selectedNodeID = entityID
+            }
+        case "node.update":
+            if let nodeID = action?["node_id"]?.stringValue ?? presentation?.entityID {
+                selection.selectedNodeID = nodeID
+            }
+        case "node.delete":
+            let deletedNodeID = action?["node_id"]?.stringValue ?? presentation?.entityID
+            if selection.selectedNodeID == deletedNodeID {
+                selection.selectedNodeID = nil
+            }
+        case "edge.create":
+            if let edgeID = presentation?.entityID {
+                selection.selectedEdgeID = edgeID
+                selectedEdgeID = edgeID
+            }
+        case "edge.update":
+            if let edgeID = action?["edge_id"]?.stringValue ?? presentation?.entityID {
+                selection.selectedEdgeID = edgeID
+                selectedEdgeID = edgeID
+            }
+        case "edge.delete":
+            let deletedEdgeID = action?["edge_id"]?.stringValue ?? presentation?.entityID
+            if selection.selectedEdgeID == deletedEdgeID {
+                selection.selectedEdgeID = nil
+            }
+            if selectedEdgeID == deletedEdgeID {
+                selectedEdgeID = nil
+            }
+        default:
+            break
         }
     }
 

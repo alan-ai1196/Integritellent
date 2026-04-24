@@ -314,6 +314,58 @@ func canvasDeleteCommandTargetsShellLocalSelectionOnly() {
     #expect(GraphCanvasKeyboardCommand.deleteTarget(from: emptySelection) == nil)
 }
 
+@Test
+@MainActor
+func edgeCreateDispatchResultPromotesCreatedEdgeToShellLocalSelection() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let selection = GraphSelectionModel(selectedNodeID: "node.source")
+    let presentation = KernelEventPresentation(
+        event: makeWorldActionPresentationEvent(
+            name: "edge.created",
+            entityType: "edge",
+            entityID: "edge.created.1"
+        )
+    )
+
+    controller.applyPostDispatchSelection(
+        actionType: "edge.create",
+        action: ["type": .string("edge.create")],
+        presentation: presentation,
+        selection: selection
+    )
+
+    #expect(selection.selectedNodeID == nil)
+    #expect(selection.selectedEdgeID == "edge.created.1")
+    #expect(controller.selectedEdgeID == "edge.created.1")
+}
+
+private func makeWorldActionPresentationEvent(
+    name: String,
+    entityType: String,
+    entityID: String
+) -> KernelEnvelope {
+    KernelEnvelope(
+        kind: .event,
+        messageName: "event.stream.item",
+        source: KernelEnvelopeSource(kind: "bridge", id: "swift-shell-bridge-host"),
+        actor: KernelEnvelopeActor(actorType: "system", actorID: "event-stream"),
+        payload: [
+            "kind": .string("world.action"),
+            "payload": .object(
+                [
+                    "name": .string(name),
+                    "target": .object(
+                        [
+                            "entity_type": .string(entityType),
+                            "entity_id": .string(entityID),
+                        ]
+                    ),
+                ]
+            ),
+        ]
+    )
+}
+
 private func makeBridgeSupportHostScript(responsePayload: [String: Any]) throws -> URL {
     let scriptURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("swift-shell-bridge-support-\(UUID().uuidString)")
