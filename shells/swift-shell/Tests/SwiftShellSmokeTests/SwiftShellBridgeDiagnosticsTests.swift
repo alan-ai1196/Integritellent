@@ -203,6 +203,7 @@ func inspectorDetailEnvelopeBuildersUseExpandedSharedFields() {
         request: InspectorEdgeEditRequest(
             label: "Expanded Edge",
             sourceURL: "https://example.com/source",
+            sourceAnchorText: "Section 4.2",
             weakened: true,
             broken: true
         )
@@ -216,8 +217,33 @@ func inspectorDetailEnvelopeBuildersUseExpandedSharedFields() {
 
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["label"]?.stringValue == "Expanded Edge")
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["source_url"]?.stringValue == "https://example.com/source")
+    #expect(edgeEnvelope?.payload["action"]?.objectValue?["source_anchor_text"]?.stringValue == "Section 4.2")
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["weakened"]?.boolValue == true)
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["broken"]?.boolValue == true)
+}
+
+@Test
+func inspectorEdgeEditDraftBuildsSourceAnchorTextRequest() {
+    let request = InspectorEdgeEditRequest.fromDraft(
+        label: " Cited Edge ",
+        sourceURL: " https://example.com/source ",
+        sourceAnchorText: " Section 4.2 ",
+        weakened: false,
+        broken: false
+    )
+    let clearingRequest = InspectorEdgeEditRequest.fromDraft(
+        label: "Cited Edge",
+        sourceURL: "",
+        sourceAnchorText: "   ",
+        weakened: false,
+        broken: false
+    )
+
+    #expect(request?.label == "Cited Edge")
+    #expect(request?.sourceURL == "https://example.com/source")
+    #expect(request?.sourceAnchorText == "Section 4.2")
+    #expect(clearingRequest?.sourceURL == nil)
+    #expect(clearingRequest?.sourceAnchorText == nil)
 }
 
 @Test

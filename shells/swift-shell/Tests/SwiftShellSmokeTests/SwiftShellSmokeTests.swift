@@ -1658,6 +1658,7 @@ func hostBackedBridgeDispatchesEdgeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
                 "edge_id": .string(edge.id),
                 "label": .string(updatedLabel),
                 "source_url": .string("https://example.com/edge-updated"),
+                "source_anchor_text": .string("Section 4.2"),
                 "weakened": .bool(true),
                 "broken": .bool(true),
                 "correlation_id": .string(correlationID),
@@ -1676,6 +1677,7 @@ func hostBackedBridgeDispatchesEdgeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
             $0.id == edge.id &&
             $0.label == updatedLabel &&
             $0.sourceURL == "https://example.com/edge-updated" &&
+            $0.sourceAnchorText == "Section 4.2" &&
             $0.weakened &&
             $0.broken
         }

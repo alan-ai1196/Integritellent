@@ -35,6 +35,29 @@ public struct InspectorEdgeEditRequest: Sendable, Hashable {
         self.weakened = weakened
         self.broken = broken
     }
+
+    public static func fromDraft(
+        label: String,
+        sourceURL: String,
+        sourceAnchorText: String,
+        weakened: Bool,
+        broken: Bool
+    ) -> InspectorEdgeEditRequest? {
+        let normalizedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedLabel.isEmpty else {
+            return nil
+        }
+
+        let normalizedSourceURL = sourceURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedSourceAnchorText = sourceAnchorText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return InspectorEdgeEditRequest(
+            label: normalizedLabel,
+            sourceURL: normalizedSourceURL.isEmpty ? nil : normalizedSourceURL,
+            sourceAnchorText: normalizedSourceAnchorText.isEmpty ? nil : normalizedSourceAnchorText,
+            weakened: weakened,
+            broken: broken
+        )
+    }
 }
 
 public struct InspectorSurface: View {
@@ -56,6 +79,7 @@ public struct InspectorSurface: View {
     @State private var nodeHeightDraft = ""
     @State private var edgeLabelDraft = ""
     @State private var edgeSourceURLDraft = ""
+    @State private var edgeSourceAnchorTextDraft = ""
     @State private var edgeWeakenedDraft = false
     @State private var edgeBrokenDraft = false
 
@@ -172,6 +196,9 @@ public struct InspectorSurface: View {
         .onChange(of: selectedEdge?.sourceURL) { _, _ in
             syncDrafts()
         }
+        .onChange(of: selectedEdge?.sourceAnchorText) { _, _ in
+            syncDrafts()
+        }
         .onChange(of: selectedEdge?.weakened) { _, _ in
             syncDrafts()
         }
@@ -203,14 +230,6 @@ private extension InspectorSurface {
 
     var trimmedNodeKindDraft: String {
         nodeKindDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var trimmedEdgeLabelDraft: String {
-        edgeLabelDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    var trimmedEdgeSourceURLDraft: String {
-        edgeSourceURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var parsedNodeX: Double? {
@@ -330,13 +349,10 @@ private extension InspectorSurface {
     }
 
     var edgeEditRequest: InspectorEdgeEditRequest? {
-        guard !trimmedEdgeLabelDraft.isEmpty else {
-            return nil
-        }
-
-        return InspectorEdgeEditRequest(
-            label: trimmedEdgeLabelDraft,
-            sourceURL: trimmedEdgeSourceURLDraft.isEmpty ? nil : trimmedEdgeSourceURLDraft,
+        InspectorEdgeEditRequest.fromDraft(
+            label: edgeLabelDraft,
+            sourceURL: edgeSourceURLDraft,
+            sourceAnchorText: edgeSourceAnchorTextDraft,
             weakened: edgeWeakenedDraft,
             broken: edgeBrokenDraft
         )
@@ -415,6 +431,12 @@ private extension InspectorSurface {
                         .frame(minWidth: 140)
                 }
 
+                LabeledContent("Source Anchor") {
+                    TextField("Quoted anchor or citation text", text: $edgeSourceAnchorTextDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minWidth: 140)
+                }
+
                 Toggle("Weakened", isOn: $edgeWeakenedDraft)
                 Toggle("Broken", isOn: $edgeBrokenDraft)
 
@@ -487,11 +509,13 @@ private extension InspectorSurface {
         if let selectedEdge {
             edgeLabelDraft = selectedEdge.label
             edgeSourceURLDraft = selectedEdge.sourceURL ?? ""
+            edgeSourceAnchorTextDraft = selectedEdge.sourceAnchorText ?? ""
             edgeWeakenedDraft = selectedEdge.weakened
             edgeBrokenDraft = selectedEdge.broken
         } else {
             edgeLabelDraft = ""
             edgeSourceURLDraft = ""
+            edgeSourceAnchorTextDraft = ""
             edgeWeakenedDraft = false
             edgeBrokenDraft = false
         }

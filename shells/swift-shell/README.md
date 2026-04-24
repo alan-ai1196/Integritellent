@@ -168,7 +168,7 @@ Owns:
 - shell-local selected-node and selected-edge targeting may be used to choose mutation targets, but the mutations themselves still remain bridge-backed shared world actions rather than shell-private graph edits
 - selected-node detail and selected-edge inspection should remain Apple-native utility/detail presentations over shared graph projections rather than custom shell-local inspector truth
 - current node-update coverage now includes richer detail-driven node edits for shared kind/position/size fields plus bridge-backed node movement from AppKit drag interaction
-- edge detail updates now also round-trip shared edge source URL and health flags (`weakened` / `broken`) through the bridge-backed update path
+- edge detail updates now also round-trip shared edge source URL, source anchor text, and health flags (`weakened` / `broken`) through the bridge-backed update path
 - canvas-native node and edge creation now route through `SwiftShellApp` and the bridge instead of staying menu-only or command-palette-only
 - host-backed smoke now covers streamed edge update/delete events as well as node-created events, so the current audit/event path is verified across the shipped sample graph mutations
 - inspector scaffold

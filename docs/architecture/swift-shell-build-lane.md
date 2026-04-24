@@ -126,7 +126,7 @@ Phase 1 landing provides:
 - diagnostics projections that now expose bridge mode, host-path resolution, host-derived support reporting, and preview fallback boundaries directly in the shell
 - direct Swift smoke coverage for URLSession request/response transport, fetch stream materialization, explicit fetch HTTP status policy, fragmented OpenAI-compatible SSE/tool-call parsing, non-streaming and streaming tool-call bridge invocation/failure propagation, malformed SSE failure handling, non-streaming and streaming provider rejection reporting, and explicit cancellation propagation over the Swift-shell runtime modules
 - the current lane still does not claim timeout or retry support in the runtime docs
-- richer inspector-driven node and edge updates now round-trip additional shared fields already supported by the engine, including node kind/geometry and edge source URL plus health flags
+- richer inspector-driven node and edge updates now round-trip additional shared fields already supported by the engine, including node kind/geometry and edge source URL/source anchor text plus health flags
 - a dedicated auxiliary overview window scene built from the same shared projections, keeping summary presentation inside native macOS scene patterns
 - a dedicated auxiliary activity window scene with scene-scoped filter state over the same shared bridge-event projection
 - a bounded five-option bottom-panel deck where Diagnostics is a first-class utility surface beside Overview, Run, Audit, and Templates instead of a hidden settings-only concern
