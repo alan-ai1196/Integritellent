@@ -60,15 +60,18 @@ public final class OpenAICompatibleProvider: LLMProvider {
             throw LLMRuntimeError.invalidResponse("OpenAI-compatible provider returned no choices.")
         }
 
+        let toolCalls = choice.message.toolCalls.map { toolCall in
+            LLMToolCall(
+                id: toolCall.id,
+                name: toolCall.function.name,
+                arguments: toolCall.function.arguments.jsonObject
+            )
+        }
+        try await invokeToolCalls(toolCalls, declaredTools: request.tools, toolBridge: toolBridge)
+
         return LLMResponse(
             message: LLMMessage(role: .assistant, content: choice.message.content ?? ""),
-            toolCalls: choice.message.toolCalls.map { toolCall in
-                LLMToolCall(
-                    id: toolCall.id,
-                    name: toolCall.function.name,
-                    arguments: toolCall.function.arguments.jsonObject
-                )
-            },
+            toolCalls: toolCalls,
             providerID: id,
             rawText: response.bodyText ?? ""
         )
@@ -205,6 +208,23 @@ public final class OpenAICompatibleProvider: LLMProvider {
     private func validateSuccessfulStatus(for response: FetchResponse) throws {
         guard (200..<300).contains(response.head.statusCode) else {
             throw makeProviderRejectedError(statusCode: response.head.statusCode, body: response.body)
+        }
+    }
+
+    private func invokeToolCalls(
+        _ toolCalls: [LLMToolCall],
+        declaredTools: [LLMToolDefinition],
+        toolBridge: ToolCallBridge?
+    ) async throws {
+        guard let toolBridge else {
+            return
+        }
+
+        let toolIDsByName = Dictionary(uniqueKeysWithValues: declaredTools.map { ($0.name, $0.id) })
+
+        for toolCall in toolCalls {
+            let capabilityID = toolIDsByName[toolCall.name] ?? toolCall.name
+            _ = try await toolBridge.invokeCapability(capabilityID, toolCall.arguments)
         }
     }
 

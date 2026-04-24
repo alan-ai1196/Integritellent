@@ -74,7 +74,7 @@ public struct SwiftShellEnvironment {
     }
 
     public var fetchRuntimeSummary: String {
-        "URLSession data/bytes transport with streaming relay, cancellation handling, explicit HTTP status policy, and SSE-ready provider plumbing."
+        "URLSession data/bytes transport with streaming relay, cancellation handling, explicit HTTP status policy, SSE-ready provider plumbing, and capability-plane tool-call dispatch."
     }
 
     public var bridgeRuntimeSummaryLines: [String] {

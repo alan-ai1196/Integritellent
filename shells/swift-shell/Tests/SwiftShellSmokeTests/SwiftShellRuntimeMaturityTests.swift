@@ -259,6 +259,156 @@ func openAICompatibleProviderSendParsesAssistantContentAndToolCalls() async thro
 }
 
 @Test
+func openAICompatibleProviderSendInvokesToolBridgeWithMatchingToolID() async throws {
+    let body = Data(
+        #"""
+        {
+          "choices": [
+            {
+              "message": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "tool.call.weather",
+                    "function": {
+                      "name": "lookup_weather",
+                      "arguments": "{\"city\":\"Paris\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """#.utf8
+    )
+    let fetchClient = MockFetchClient(
+        performHandler: { request, _ in
+            FetchResponse(
+                head: FetchResponseHead(
+                    requestID: request.id,
+                    url: request.url,
+                    statusCode: 200,
+                    headers: ["Content-Type": "application/json"],
+                    mimeType: "application/json"
+                ),
+                body: body
+            )
+        },
+        streamHandler: { _, _ in
+            makeFetchStream([])
+        }
+    )
+    let invocationRecorder = ToolInvocationRecorder()
+    let toolBridge = ToolCallBridge(
+        lookupCapabilities: { _ in [] },
+        invokeCapability: { capabilityID, arguments in
+            await invocationRecorder.record(capabilityID: capabilityID, arguments: arguments)
+            return KernelDispatchResult(accepted: true, message: "accepted")
+        }
+    )
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    let response = try await provider.send(
+        LLMRequest(
+            model: "gpt-test",
+            messages: [LLMMessage(role: .user, content: "Use the weather tool.")],
+            tools: [
+                LLMToolDefinition(
+                    id: "cap.weather.lookup",
+                    name: "lookup_weather",
+                    summary: "Looks up weather."
+                ),
+            ]
+        ),
+        toolBridge: toolBridge
+    )
+
+    let invocations = await invocationRecorder.invocations
+
+    #expect(response.toolCalls.count == 1)
+    #expect(invocations.count == 1)
+    #expect(invocations.first?.capabilityID == "cap.weather.lookup")
+    #expect(invocations.first?.arguments["city"]?.stringValue == "Paris")
+}
+
+@Test
+func openAICompatibleProviderSendPropagatesToolBridgeFailures() async throws {
+    let body = Data(
+        #"""
+        {
+          "choices": [
+            {
+              "message": {
+                "content": "",
+                "tool_calls": [
+                  {
+                    "id": "tool.call.failure",
+                    "function": {
+                      "name": "lookup_weather",
+                      "arguments": "{\"city\":\"Paris\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """#.utf8
+    )
+    let fetchClient = MockFetchClient(
+        performHandler: { request, _ in
+            FetchResponse(
+                head: FetchResponseHead(
+                    requestID: request.id,
+                    url: request.url,
+                    statusCode: 200,
+                    headers: ["Content-Type": "application/json"],
+                    mimeType: "application/json"
+                ),
+                body: body
+            )
+        },
+        streamHandler: { _, _ in
+            makeFetchStream([])
+        }
+    )
+    let toolBridge = ToolCallBridge(
+        lookupCapabilities: { _ in [] },
+        invokeCapability: { _, _ in
+            throw FetchRuntimeError("tool bridge rejected invocation")
+        }
+    )
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    do {
+        _ = try await provider.send(
+            LLMRequest(
+                model: "gpt-test",
+                messages: [LLMMessage(role: .user, content: "Use the weather tool.")],
+                tools: [
+                    LLMToolDefinition(
+                        id: "cap.weather.lookup",
+                        name: "lookup_weather",
+                        summary: "Looks up weather."
+                    ),
+                ]
+            ),
+            toolBridge: toolBridge
+        )
+        Issue.record("Expected OpenAI-compatible send to propagate tool bridge failures.")
+    } catch let error as FetchRuntimeError {
+        #expect(error.errorDescription == "tool bridge rejected invocation")
+    }
+}
+
+@Test
 func openAICompatibleProviderStreamAccumulatesFragmentedToolCalls() async throws {
     let head = FetchResponseHead(
         requestID: UUID().uuidString,
@@ -603,6 +753,19 @@ private actor CancellationProbe {
 
     func wasCancelled() -> Bool {
         cancelled
+    }
+}
+
+private actor ToolInvocationRecorder {
+    struct Invocation: Sendable, Hashable {
+        var capabilityID: String
+        var arguments: [String: JSONValue]
+    }
+
+    private(set) var invocations: [Invocation] = []
+
+    func record(capabilityID: String, arguments: [String: JSONValue]) {
+        invocations.append(Invocation(capabilityID: capabilityID, arguments: arguments))
     }
 }
 
