@@ -960,6 +960,29 @@ func inspectorSurfaceCarriesSelectedEdgeSliceWithoutNodeSelection() {
 }
 
 @Test
+func processBackedSubscribeDoesNotEmitPreviewBootstrapWhenHostIsPresent() async {
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: URL(fileURLWithPath: "/usr/bin/false"),
+            fallback: PreviewKernelTransport()
+        )
+    )
+    let stream = await bridge.subscribe(
+        to: KernelEventSubscription(streamName: "world.events", workspaceID: "workspace.host")
+    )
+
+    let firstEventTask = Task<KernelEnvelope?, Never> {
+        var iterator = stream.makeAsyncIterator()
+        return await iterator.next()
+    }
+
+    let firstEvent = await waitForStreamedEvent(firstEventTask, timeout: .seconds(2))
+
+    #expect(firstEvent?.messageName == "bridge.host.error")
+    #expect(firstEvent?.meta["transport"]?.stringValue == "subprocess-flat-transport")
+}
+
+@Test
 func kernelEventPresentationFilteredEventsRespectScope() {
     let events = [
         KernelEnvelope(

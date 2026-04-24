@@ -113,6 +113,7 @@ Phase 1 landing provides:
 - a bridge-host executable that exposes real shared queries through a subprocess seam
 - a bridge-host executable that can bootstrap a workspace and dispatch supported `world.action.apply` node/edge create/update/delete writes
 - a bridge-host executable that now appends audit-backed world events for those supported actions so the shell event stream can observe them
+- host-backed Swift event subscription now polls the bridge host without first yielding preview bootstrap events, keeping preview subscription data out of subprocess mode
 - shell-local selected-node and selected-edge targeting that can drive bridge-backed graph edit commands and inspection surfaces without reclassifying interaction state as shared world truth
 - inspector-driven node-title and edge-label edits that stay shell-local until they are applied through bridge-backed world actions
 - bridge-backed node movement from AppKit drag interaction now lands beside the detail-driven node-update path, with graph-position changes still going through shared `world.action.apply`

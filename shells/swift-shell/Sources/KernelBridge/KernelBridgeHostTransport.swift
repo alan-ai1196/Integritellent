@@ -217,18 +217,11 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
 
     public func subscribe(to subscription: KernelEventSubscription) async -> KernelEventStream {
         let hostURL = self.hostURL
-        let fallback = self.fallback
         let configuration = self.configuration
 
         return KernelEventStream { continuation in
             let pollTask = Task<Void, Never> {
                 var cursor: Double = 0
-
-                let bootstrap = await fallback.subscribe(to: subscription)
-                for await event in bootstrap {
-                    continuation.yield(event)
-                    break
-                }
 
                 let encoder = JSONEncoder()
                 let decoder = JSONDecoder()

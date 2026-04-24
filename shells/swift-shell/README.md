@@ -195,6 +195,7 @@ Owns:
 - the shell command layer now treats Overview, Activity, and Diagnostics as scene-aware auxiliary-window actions, keeping window control aligned with Apple-native `Commands` plus dedicated `Window` scenes instead of custom shell-local window registries
 - the shell now keeps all utility destinations under one explicit control model: a bounded five-option bottom-panel deck for in-window inspection, plus separate auxiliary windows when Overview, Activity, or Diagnostics need detached scene lifetimes
 - Diagnostics now exposes bridge transport mode, host-path resolution, host-derived support reporting, and preview fallback boundaries directly in the existing diagnostics surface/window instead of leaving those seams implicit
+- host-backed event subscription now polls bridge-host events directly and no longer emits a preview bootstrap event ahead of subprocess transport results
 - template panel over structured template registry entries with search/filter, refresh, current-workspace export, structured import presets, selected-template import actions, and matching command/menu paths
 - by default, shell-driven template export targets the user template library so refreshed registry entries can immediately show the new template
 - shell settings now surface the active bridge runtime roots so isolated local/dev overrides are visible instead of hidden transport state
