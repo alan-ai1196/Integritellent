@@ -5,6 +5,61 @@ import LLMRuntime
 import Testing
 
 @Test
+func fetchContractProjectionBuildsSharedEnvelopeEvents() {
+    let request = FetchRequest(
+        id: "fetch.request.1",
+        url: URL(string: "https://example.com/data.json")!,
+        method: .get
+    )
+    let response = FetchResponse(
+        head: FetchResponseHead(
+            requestID: request.id,
+            url: request.url,
+            statusCode: 200,
+            headers: ["Content-Type": "application/json"],
+            mimeType: "application/json"
+        ),
+        body: Data(#"{"ok":true}"#.utf8)
+    )
+    let context = FetchProjectionContext(
+        workspaceID: "workspace.fetch",
+        actorID: "swift-shell-test",
+        sourceID: "swift-shell.fetch.test"
+    )
+
+    let completed = FetchContractProjection.completedEvent(
+        request: request,
+        response: response,
+        context: context
+    )
+    let chunk = FetchContractProjection.chunkEvent(
+        request: request,
+        chunkSize: 42,
+        context: context
+    )
+
+    #expect(completed.kind == .event)
+    #expect(completed.messageName == "fetch.response.completed")
+    #expect(completed.source.id == "swift-shell.fetch.test")
+    #expect(completed.actor.actorID == "swift-shell-test")
+    #expect(completed.context["workspace_id"]?.stringValue == "workspace.fetch")
+    #expect(completed.context["request_id"]?.stringValue == request.id)
+    #expect(completed.target["url"]?.stringValue == request.url.absoluteString)
+    #expect(completed.payload["request_id"]?.stringValue == request.id)
+    #expect(completed.payload["status_code"]?.numberValue == 200)
+    #expect(completed.payload["mime_type"]?.stringValue == "application/json")
+    #expect(completed.payload["body_text"]?.stringValue == #"{"ok":true}"#)
+    #expect(completed.meta["transport"]?.stringValue == "urlsession")
+
+    #expect(chunk.kind == .event)
+    #expect(chunk.messageName == "fetch.response.chunk")
+    #expect(chunk.context["request_id"]?.stringValue == request.id)
+    #expect(chunk.target["url"]?.stringValue == request.url.absoluteString)
+    #expect(chunk.payload["chunk_size"]?.numberValue == 42)
+    #expect(chunk.meta["transport"]?.stringValue == "urlsession")
+}
+
+@Test
 func urlSessionFetchClientPerformsRequestsAgainstStubbedSession() async throws {
     let url = URL(string: "https://integritellent.test/fetch-perform-\(UUID().uuidString)")!
     await TestURLProtocol.register(

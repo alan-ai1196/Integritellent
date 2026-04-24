@@ -216,6 +216,7 @@ This layer is URLSession-based and is prepared to feed shared contracts rather t
 It now also has direct Swift smoke coverage for request/response transport, streaming accumulation, cancellation propagation, and explicit HTTP status handling over the fetch layer.
 By default, non-2xx HTTP responses remain structured `FetchResponse` values so callers can decide how to project them into shared contracts.
 Callers that need fail-closed behavior can opt into `FetchPolicy.failOnHTTPErrorStatus`, which applies to both one-shot and streaming fetches.
+Smoke coverage now also locks the `FetchContractProjection` event shape for completed responses and chunks, keeping fetch output ready for shared envelope/event consumers instead of UI-only parsing.
 The current runtime slice still does not claim timeout/retry support.
 
 ### `LLMRuntime`
