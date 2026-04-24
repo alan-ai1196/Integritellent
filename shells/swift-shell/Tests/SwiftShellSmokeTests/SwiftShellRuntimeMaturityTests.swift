@@ -5,6 +5,45 @@ import LLMRuntime
 import Testing
 
 @Test
+func fetchRequestBuilderBuildsJSONRequestsWithMergedHeaders() throws {
+    struct Payload: Encodable {
+        var query: String
+        var limit: Int
+    }
+
+    let request = try FetchRequestBuilder.jsonRequest(
+        url: URL(string: "https://example.com/search")!,
+        method: .post,
+        headers: [
+            "Accept": "application/json",
+            "Content-Type": "text/plain",
+        ],
+        payload: Payload(query: "graph", limit: 3)
+    )
+    let decoded = try JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any]
+
+    #expect(request.method == .post)
+    #expect(request.headers["Accept"] == "application/json")
+    #expect(request.headers["Content-Type"] == "application/json")
+    #expect(decoded?["query"] as? String == "graph")
+    #expect(decoded?["limit"] as? Int == 3)
+}
+
+@Test
+func fetchRequestBuilderAuthorizationPreservesRequestWhenTokenIsMissing() {
+    let request = FetchRequest(
+        id: "fetch.request.auth",
+        url: URL(string: "https://example.com")!,
+        method: .post,
+        headers: ["Accept": "application/json"],
+        body: Data("{}".utf8)
+    )
+
+    #expect(FetchRequestBuilder.authorized(request: request, bearerToken: nil) == request)
+    #expect(FetchRequestBuilder.authorized(request: request, bearerToken: "") == request)
+}
+
+@Test
 func fetchContractProjectionBuildsSharedEnvelopeEvents() {
     let request = FetchRequest(
         id: "fetch.request.1",
