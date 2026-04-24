@@ -23,6 +23,7 @@ public final class GraphCanvasNSView: NSView {
     private var onNodeMoveCommitted: (@MainActor (String, GraphPoint) -> Void)?
     private var onNodeCreateRequested: (@MainActor (GraphPoint) -> Void)?
     private var onEdgeCreateRequested: (@MainActor (String, String) -> Void)?
+    private var onDeleteSelectionRequested: (@MainActor (GraphHitTarget) -> Void)?
     private var activeTrackingArea: NSTrackingArea?
     private var dragPreview: NodeDragPreview?
     private var mouseDownLocation: CGPoint?
@@ -43,7 +44,8 @@ public final class GraphCanvasNSView: NSView {
         onSelectionChanged: @escaping @MainActor (String?) -> Void,
         onNodeMoveCommitted: @escaping @MainActor (String, GraphPoint) -> Void,
         onNodeCreateRequested: @escaping @MainActor (GraphPoint) -> Void,
-        onEdgeCreateRequested: @escaping @MainActor (String, String) -> Void
+        onEdgeCreateRequested: @escaping @MainActor (String, String) -> Void,
+        onDeleteSelectionRequested: @escaping @MainActor (GraphHitTarget) -> Void
     ) {
         self.workspace = workspace
         self.camera = camera
@@ -53,6 +55,7 @@ public final class GraphCanvasNSView: NSView {
         self.onNodeMoveCommitted = onNodeMoveCommitted
         self.onNodeCreateRequested = onNodeCreateRequested
         self.onEdgeCreateRequested = onEdgeCreateRequested
+        self.onDeleteSelectionRequested = onDeleteSelectionRequested
         reconcileDragPreview(with: workspace)
         needsDisplay = true
     }
@@ -154,6 +157,15 @@ public final class GraphCanvasNSView: NSView {
         inputState.isKeyboardNavigating = true
 
         switch event.keyCode {
+        case 51, 117:
+            if let deleteTarget = GraphCanvasKeyboardCommand.deleteTarget(from: selection) {
+                Task { @MainActor in
+                    onDeleteSelectionRequested?(deleteTarget)
+                }
+            } else {
+                super.keyDown(with: event)
+            }
+            return
         case 123:
             camera.offset.x += 24
         case 124:

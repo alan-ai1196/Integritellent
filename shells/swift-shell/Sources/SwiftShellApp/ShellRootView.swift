@@ -125,14 +125,15 @@ public struct ShellRootView: View {
                 .frame(minWidth: 260, idealWidth: 280, maxWidth: 320)
 
                 GraphCanvasRootView(
-                    workspace: controller.workspace,
+                    workspace: controller.canvasWorkspaceProjection,
                     camera: camera,
                     selection: selection,
                     inputState: inputState,
                     onSelectionChanged: handleSelectionChanged,
                     onNodeMoveCommitted: handleNodeMoveCommitted,
                     onNodeCreateRequested: handleCanvasNodeCreateRequested,
-                    onEdgeCreateRequested: handleCanvasEdgeCreateRequested
+                    onEdgeCreateRequested: handleCanvasEdgeCreateRequested,
+                    onDeleteSelectionRequested: handleCanvasDeleteSelectionRequested
                 )
                 .frame(minWidth: 520, minHeight: 420)
                 .background(Color(nsColor: .windowBackgroundColor))
@@ -314,6 +315,11 @@ public struct ShellRootView: View {
     @MainActor
     private func handleCanvasEdgeCreateRequested(_ sourceNodeID: String, _ targetNodeID: String) {
         controller.performCanvasEdgeCreate(sourceNodeID: sourceNodeID, targetNodeID: targetNodeID, selection: selection)
+    }
+
+    @MainActor
+    private func handleCanvasDeleteSelectionRequested(_ target: GraphHitTarget) {
+        controller.performCanvasDeleteSelection(target, selection: selection)
     }
 
     private func importSelectedTemplate() {

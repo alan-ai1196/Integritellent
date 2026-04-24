@@ -35,6 +35,7 @@ public final class SwiftShellWorkspaceController {
     public private(set) var selectedEdgeID: String?
 
     private let environment: SwiftShellEnvironment
+    private var pendingNodeMoves: [String: GraphPoint]
     private var hasBootstrapped = false
     private var eventTask: Task<Void, Never>?
 
@@ -48,6 +49,7 @@ public final class SwiftShellWorkspaceController {
         self.events = []
         self.statusLine = "Bridge idle."
         self.selectedEdgeID = nil
+        self.pendingNodeMoves = [:]
     }
 
     public func bootstrapIfNeeded() async {
@@ -61,7 +63,9 @@ public final class SwiftShellWorkspaceController {
 
     public func reloadWorkspace() async {
         do {
-            workspace = try await environment.bridge.queryWorkspaceGraph(workspaceID: nil)
+            let queriedWorkspace = try await environment.bridge.queryWorkspaceGraph(workspaceID: nil)
+            workspace = queriedWorkspace
+            reconcilePendingGraphEdits(with: queriedWorkspace)
             statusLine = "Workspace loaded from kernel bridge scaffold."
         } catch {
             statusLine = "Workspace query failed: \(error.localizedDescription)"
@@ -69,12 +73,14 @@ public final class SwiftShellWorkspaceController {
     }
 
     public func dispatch(_ envelope: KernelEnvelope, selection: GraphSelectionModel) {
+        let action = envelope.payload["action"]?.objectValue
+        let actionType = action?["type"]?.stringValue
+        let pendingMoveNodeID = pendingMoveNodeID(from: action)
+
         Task {
             do {
                 let result = try await environment.bridge.dispatch(command: envelope)
                 await MainActor.run {
-                    let action = envelope.payload["action"]?.objectValue
-                    let actionType = action?["type"]?.stringValue
                     let presentation = result.emittedEvents.first.map(KernelEventPresentation.init(event:))
                     self.statusLine = presentation?.statusSummary ?? result.message
 
@@ -110,10 +116,62 @@ public final class SwiftShellWorkspaceController {
                 }
             } catch {
                 await MainActor.run {
+                    if let pendingMoveNodeID {
+                        self.removePendingNodeMove(pendingMoveNodeID)
+                    }
                     self.statusLine = "Dispatch failed: \(error.localizedDescription)"
                 }
             }
         }
+    }
+
+    public var canvasWorkspaceProjection: WorkspaceGraphSnapshot {
+        guard !pendingNodeMoves.isEmpty else {
+            return workspace
+        }
+
+        var projectedWorkspace = workspace
+        projectedWorkspace.nodes = workspace.nodes.map { node in
+            guard let pendingPosition = pendingNodeMoves[node.id] else {
+                return node
+            }
+
+            var projectedNode = node
+            projectedNode.position = pendingPosition
+            return projectedNode
+        }
+        return projectedWorkspace
+    }
+
+    public var pendingGraphEditCount: Int {
+        pendingNodeMoves.count
+    }
+
+    public func recordPendingNodeMove(nodeID: String, position: GraphPoint) {
+        guard workspace.nodes.contains(where: { $0.id == nodeID }) else {
+            return
+        }
+
+        var moves = pendingNodeMoves
+        moves[nodeID] = position
+        pendingNodeMoves = moves
+    }
+
+    public func reconcilePendingGraphEdits(with workspace: WorkspaceGraphSnapshot) {
+        var moves = pendingNodeMoves
+
+        for (nodeID, pendingPosition) in moves {
+            guard let node = workspace.nodes.first(where: { $0.id == nodeID }) else {
+                moves.removeValue(forKey: nodeID)
+                continue
+            }
+
+            if node.position == pendingPosition {
+                moves.removeValue(forKey: nodeID)
+            }
+        }
+
+        pendingNodeMoves = moves
     }
 
     public func route(for command: ShellCommandItem) -> ShellCommandRoute {
@@ -543,6 +601,8 @@ public final class SwiftShellWorkspaceController {
             return
         }
 
+        recordPendingNodeMove(nodeID: nodeID, position: position)
+        statusLine = "Moving node \(nodeID) through the bridge host."
         dispatch(envelope, selection: selection)
     }
 
@@ -615,12 +675,47 @@ public final class SwiftShellWorkspaceController {
         dispatch(envelope, selection: selection)
     }
 
+    public func performCanvasDeleteSelection(_ target: GraphHitTarget, selection: GraphSelectionModel) {
+        switch target {
+        case .canvas:
+            acknowledgeNodeMutationRequiresSelection()
+        case .node(let nodeID):
+            guard let envelope = makeSampleNodeDeleteEnvelope(selectedNodeID: nodeID) else {
+                acknowledgeNodeMutationRequiresSelection()
+                return
+            }
+            dispatch(envelope, selection: selection)
+        case .edge(let edgeID):
+            guard let envelope = makeSampleEdgeDeleteEnvelope(selectedEdgeID: edgeID) else {
+                acknowledgeEdgeMutationRequiresEdge()
+                return
+            }
+            dispatch(envelope, selection: selection)
+        }
+    }
+
     public var providerNames: [String] {
         environment.providerDisplayNames
     }
 
     public var bridgeDiagnostics: BridgeDiagnosticsDescriptor? {
         environment.bridgeDiagnostics
+    }
+
+    private func pendingMoveNodeID(from action: [String: JSONValue]?) -> String? {
+        guard action?["type"]?.stringValue == "node.update",
+              action?["x"]?.numberValue != nil,
+              action?["y"]?.numberValue != nil else {
+            return nil
+        }
+
+        return action?["node_id"]?.stringValue
+    }
+
+    private func removePendingNodeMove(_ nodeID: String) {
+        var moves = pendingNodeMoves
+        moves.removeValue(forKey: nodeID)
+        pendingNodeMoves = moves
     }
 
     public func exportCurrentWorkspaceTemplate() async -> TemplateExportOperationResult? {

@@ -1,4 +1,5 @@
 import Foundation
+import GraphCanvas
 import KernelBridge
 import ShellSurfaces
 import SwiftShellApp
@@ -238,6 +239,49 @@ func nodeMoveEnvelopeUsesExplicitGraphPosition() {
 
 @Test
 @MainActor
+func canvasWorkspaceProjectionUsesPendingNodeMoveWithoutMutatingCanonicalWorkspace() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let node = WorkspaceGraphSnapshot.bootstrap.nodes.first!
+    let pendingPosition = GraphPoint(x: node.position.x + 72, y: node.position.y + 48)
+
+    controller.recordPendingNodeMove(nodeID: node.id, position: pendingPosition)
+
+    let canonicalNode = controller.workspace.nodes.first { $0.id == node.id }
+    let projectedNode = controller.canvasWorkspaceProjection.nodes.first { $0.id == node.id }
+
+    #expect(canonicalNode?.position == node.position)
+    #expect(projectedNode?.position == pendingPosition)
+}
+
+@Test
+@MainActor
+func pendingNodeMoveReconcilesAfterCanonicalWorkspaceMatches() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let node = WorkspaceGraphSnapshot.bootstrap.nodes.first!
+    let pendingPosition = GraphPoint(x: node.position.x + 96, y: node.position.y + 64)
+
+    controller.recordPendingNodeMove(nodeID: node.id, position: pendingPosition)
+    controller.reconcilePendingGraphEdits(
+        with: WorkspaceGraphSnapshot(
+            workspaceID: WorkspaceGraphSnapshot.bootstrap.workspaceID,
+            workspaceTitle: WorkspaceGraphSnapshot.bootstrap.workspaceTitle,
+            nodes: WorkspaceGraphSnapshot.bootstrap.nodes.map { candidate in
+                guard candidate.id == node.id else { return candidate }
+                var moved = candidate
+                moved.position = pendingPosition
+                return moved
+            },
+            edges: WorkspaceGraphSnapshot.bootstrap.edges,
+            lastUpdatedAt: WorkspaceGraphSnapshot.bootstrap.lastUpdatedAt
+        )
+    )
+
+    #expect(controller.pendingGraphEditCount == 0)
+    #expect(controller.canvasWorkspaceProjection == controller.workspace)
+}
+
+@Test
+@MainActor
 func canvasNativeCreateEnvelopeBuildersUseExplicitPositionAndEndpoints() {
     let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
     let sourceNode = WorkspaceGraphSnapshot.bootstrap.nodes[0]
@@ -256,6 +300,18 @@ func canvasNativeCreateEnvelopeBuildersUseExplicitPositionAndEndpoints() {
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["type"]?.stringValue == "edge.create")
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["from_node_id"]?.stringValue == sourceNode.id)
     #expect(edgeEnvelope?.payload["action"]?.objectValue?["to_node_id"]?.stringValue == targetNode.id)
+}
+
+@Test
+@MainActor
+func canvasDeleteCommandTargetsShellLocalSelectionOnly() {
+    let nodeSelection = GraphSelectionModel(selectedNodeID: "node.a")
+    let edgeSelection = GraphSelectionModel(selectedEdgeID: "edge.a")
+    let emptySelection = GraphSelectionModel()
+
+    #expect(GraphCanvasKeyboardCommand.deleteTarget(from: nodeSelection) == .node("node.a"))
+    #expect(GraphCanvasKeyboardCommand.deleteTarget(from: edgeSelection) == .edge("edge.a"))
+    #expect(GraphCanvasKeyboardCommand.deleteTarget(from: emptySelection) == nil)
 }
 
 private func makeBridgeSupportHostScript(responsePayload: [String: Any]) throws -> URL {

@@ -104,10 +104,13 @@ The control state itself remains shell-local presentation state:
 
 Bridge-backed node movement is now part of the current graph-editing loop.
 AppKit canvas drag state remains shell-local interaction state, but committing a node drag now dispatches a shared bridge-backed position update instead of leaving the move as shell-only preview state.
+While that bridge round trip is in flight, Swift shell may render an explicit pending canvas projection for the moved node so the graph does not visually snap back before the canonical workspace reload arrives.
+That projection is shell-local presentation continuity only and is reconciled away once shared world state catches up.
 The canvas now also supports two bridge-backed native creation gestures:
 
 - double-click empty canvas to create a node at that graph position
 - Option-Command-click a second node while a source node is already selected to create an edge between them
+- Delete/Forward Delete on a selected node or edge requests the matching bridge-backed delete mutation through `SwiftShellApp`
 
 When Swift shell presents selected-node detail or selected-edge inspection, those views should stay in Apple-native utility/detail patterns such as grouped summary sections, compact labeled rows, and native empty states. They are read-only shell presentations over shared graph data until a bridge-backed mutation command is explicitly invoked.
 The current Inspector now also provides richer detail-driven bridge-backed edits for shared node and edge fields. Those edit controls remain shell-local UI state, while the resulting mutations still route back through `SwiftShellApp` and the shared bridge host.
@@ -150,6 +153,7 @@ It does not redefine the workflow graph model.
 Node selection, edge selection, and hover remain shell-local interaction state under SwiftUI/AppKit ownership.
 Selected-edge inspection follows the same rule: the shell may use local edge selection to choose which shared edge descriptor to inspect, but it must not turn inspected edge state into shell-private graph truth.
 Canvas-local drag/hover state follows the same boundary. The current node-move loop now uses shell-local drag state only to choose a position update target, then dispatches the actual move through the shared bridge host rather than mutating graph truth inside `GraphCanvas`.
+The canvas can render pending node positions after a committed drag, but those pending positions are not canonical graph data and are removed when the queried workspace confirms or invalidates them.
 
 ### `ShellSurfaces`
 

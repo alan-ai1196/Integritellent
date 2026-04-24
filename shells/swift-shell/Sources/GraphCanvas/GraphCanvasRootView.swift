@@ -11,6 +11,7 @@ public struct GraphCanvasRootView: NSViewRepresentable {
     public var onNodeMoveCommitted: @MainActor (String, GraphPoint) -> Void
     public var onNodeCreateRequested: @MainActor (GraphPoint) -> Void
     public var onEdgeCreateRequested: @MainActor (String, String) -> Void
+    public var onDeleteSelectionRequested: @MainActor (GraphHitTarget) -> Void
 
     public init(
         workspace: WorkspaceGraphSnapshot,
@@ -20,7 +21,8 @@ public struct GraphCanvasRootView: NSViewRepresentable {
         onSelectionChanged: @escaping @MainActor (String?) -> Void,
         onNodeMoveCommitted: @escaping @MainActor (String, GraphPoint) -> Void = { _, _ in },
         onNodeCreateRequested: @escaping @MainActor (GraphPoint) -> Void = { _ in },
-        onEdgeCreateRequested: @escaping @MainActor (String, String) -> Void = { _, _ in }
+        onEdgeCreateRequested: @escaping @MainActor (String, String) -> Void = { _, _ in },
+        onDeleteSelectionRequested: @escaping @MainActor (GraphHitTarget) -> Void = { _ in }
     ) {
         self.workspace = workspace
         self.camera = camera
@@ -30,6 +32,7 @@ public struct GraphCanvasRootView: NSViewRepresentable {
         self.onNodeMoveCommitted = onNodeMoveCommitted
         self.onNodeCreateRequested = onNodeCreateRequested
         self.onEdgeCreateRequested = onEdgeCreateRequested
+        self.onDeleteSelectionRequested = onDeleteSelectionRequested
     }
 
     public func makeNSView(context: Context) -> GraphCanvasNSView {
@@ -42,7 +45,8 @@ public struct GraphCanvasRootView: NSViewRepresentable {
             onSelectionChanged: onSelectionChanged,
             onNodeMoveCommitted: onNodeMoveCommitted,
             onNodeCreateRequested: onNodeCreateRequested,
-            onEdgeCreateRequested: onEdgeCreateRequested
+            onEdgeCreateRequested: onEdgeCreateRequested,
+            onDeleteSelectionRequested: onDeleteSelectionRequested
         )
         return view
     }
@@ -56,7 +60,8 @@ public struct GraphCanvasRootView: NSViewRepresentable {
             onSelectionChanged: onSelectionChanged,
             onNodeMoveCommitted: onNodeMoveCommitted,
             onNodeCreateRequested: onNodeCreateRequested,
-            onEdgeCreateRequested: onEdgeCreateRequested
+            onEdgeCreateRequested: onEdgeCreateRequested,
+            onDeleteSelectionRequested: onDeleteSelectionRequested
         )
     }
 }
