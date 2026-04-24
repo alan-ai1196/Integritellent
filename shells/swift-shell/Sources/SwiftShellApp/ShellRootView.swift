@@ -64,28 +64,28 @@ public struct ShellRootView: View {
     private var shellGraphCommandView: some View {
         shellWindowCommandView
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
-                dispatchSampleNode()
+                controller.performGraphCommand(.createSampleNode, selection: selection)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellDuplicateSelectedNode)) { _ in
-                controller.performSelectedNodeDuplicate(selection: selection)
+                controller.performGraphCommand(.duplicateSelectedNode, selection: selection)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedNode)) { _ in
-                dispatchSelectedNodeUpdate()
+                controller.performGraphCommand(.updateSelectedNode, selection: selection)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSelectedNode)) { _ in
-                dispatchSelectedNodeDelete()
+                controller.performGraphCommand(.deleteSelectedNode, selection: selection)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
-                dispatchSampleEdgeCreate()
+                controller.performGraphCommand(.createSampleEdge, selection: selection)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellDuplicateSelectedEdge)) { _ in
-                controller.performSelectedEdgeDuplicate(selection: selection)
+                controller.performGraphCommand(.duplicateSelectedEdge, selection: selection)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedEdge)) { _ in
-                dispatchSelectedEdgeUpdate()
+                controller.performGraphCommand(.updateSelectedEdge, selection: selection)
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSelectedEdge)) { _ in
-                dispatchSelectedEdgeDelete()
+                controller.performGraphCommand(.deleteSelectedEdge, selection: selection)
             }
     }
 
@@ -295,21 +295,21 @@ public struct ShellRootView: View {
         case .importSelectedTemplate:
             importSelectedTemplate()
         case .createSampleNode:
-            dispatchSampleNode()
+            controller.performGraphCommand(.createSampleNode, selection: selection)
         case .duplicateSelectedNode:
-            controller.performSelectedNodeDuplicate(selection: selection)
+            controller.performGraphCommand(.duplicateSelectedNode, selection: selection)
         case .updateSelectedNode:
-            dispatchSelectedNodeUpdate()
+            controller.performGraphCommand(.updateSelectedNode, selection: selection)
         case .deleteSelectedNode:
-            dispatchSelectedNodeDelete()
+            controller.performGraphCommand(.deleteSelectedNode, selection: selection)
         case .createSampleEdge:
-            dispatchSampleEdgeCreate()
+            controller.performGraphCommand(.createSampleEdge, selection: selection)
         case .duplicateSelectedEdge:
-            controller.performSelectedEdgeDuplicate(selection: selection)
+            controller.performGraphCommand(.duplicateSelectedEdge, selection: selection)
         case .updateSelectedEdge:
-            dispatchSelectedEdgeUpdate()
+            controller.performGraphCommand(.updateSelectedEdge, selection: selection)
         case .deleteSelectedEdge:
-            dispatchSelectedEdgeDelete()
+            controller.performGraphCommand(.deleteSelectedEdge, selection: selection)
         case .focusCanvas:
             controller.acknowledgeFocusCanvas()
         case .openSettings:
@@ -357,52 +357,6 @@ public struct ShellRootView: View {
     private func openAuxiliaryWindow(_ route: SwiftShellAuxiliaryWindowRoute) {
         openWindow(id: route.sceneID)
         controller.acknowledgeWindowOpen(route)
-    }
-
-    private func dispatchSampleNode() {
-        controller.dispatch(controller.makeSampleNodeCreateEnvelope(), selection: selection)
-    }
-
-    private func dispatchSelectedNodeUpdate() {
-        guard let envelope = controller.makeSampleNodeUpdateEnvelope(selectedNodeID: selection.selectedNodeID) else {
-            controller.acknowledgeNodeMutationRequiresSelection()
-            return
-        }
-        controller.dispatch(envelope, selection: selection)
-    }
-
-    private func dispatchSelectedNodeDelete() {
-        guard let envelope = controller.makeSampleNodeDeleteEnvelope(selectedNodeID: selection.selectedNodeID) else {
-            controller.acknowledgeNodeMutationRequiresSelection()
-            return
-        }
-        controller.dispatch(envelope, selection: selection)
-    }
-
-    private func dispatchSampleEdgeCreate() {
-        guard let envelope = controller.makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID) else {
-            controller.acknowledgeEdgeCreationRequiresNodes()
-            return
-        }
-        controller.dispatch(envelope, selection: selection)
-    }
-
-    private func dispatchSelectedEdgeUpdate() {
-        let targetEdgeID = selection.selectedEdgeID ?? controller.selectedEdgeID
-        guard let envelope = controller.makeSampleEdgeUpdateEnvelope(selectedEdgeID: targetEdgeID) else {
-            controller.acknowledgeEdgeMutationRequiresEdge()
-            return
-        }
-        controller.dispatch(envelope, selection: selection)
-    }
-
-    private func dispatchSelectedEdgeDelete() {
-        let targetEdgeID = selection.selectedEdgeID ?? controller.selectedEdgeID
-        guard let envelope = controller.makeSampleEdgeDeleteEnvelope(selectedEdgeID: targetEdgeID) else {
-            controller.acknowledgeEdgeMutationRequiresEdge()
-            return
-        }
-        controller.dispatch(envelope, selection: selection)
     }
 
     private func dispatchInspectorSelectedNodeUpdate(_ request: InspectorNodeEditRequest) {

@@ -655,6 +655,54 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
+    public func makeGraphCommandEnvelope(
+        for route: ShellCommandRoute,
+        selection: GraphSelectionModel
+    ) -> KernelEnvelope? {
+        switch route {
+        case .createSampleNode:
+            return makeSampleNodeCreateEnvelope()
+        case .duplicateSelectedNode:
+            return makeSelectedNodeDuplicateEnvelope(selectedNodeID: selection.selectedNodeID)
+        case .updateSelectedNode:
+            return makeSampleNodeUpdateEnvelope(selectedNodeID: selection.selectedNodeID)
+        case .deleteSelectedNode:
+            return makeSampleNodeDeleteEnvelope(selectedNodeID: selection.selectedNodeID)
+        case .createSampleEdge:
+            return makeSampleEdgeCreateEnvelope(selectedNodeID: selection.selectedNodeID)
+        case .duplicateSelectedEdge:
+            return makeSelectedEdgeDuplicateEnvelope(selectedEdgeID: selection.selectedEdgeID ?? selectedEdgeID)
+        case .updateSelectedEdge:
+            return makeSampleEdgeUpdateEnvelope(selectedEdgeID: selection.selectedEdgeID ?? selectedEdgeID)
+        case .deleteSelectedEdge:
+            return makeSampleEdgeDeleteEnvelope(selectedEdgeID: selection.selectedEdgeID ?? selectedEdgeID)
+        default:
+            return nil
+        }
+    }
+
+    public func performGraphCommand(_ route: ShellCommandRoute, selection: GraphSelectionModel) {
+        guard let envelope = makeGraphCommandEnvelope(for: route, selection: selection) else {
+            acknowledgeMissingGraphCommandInput(for: route)
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
+    public func acknowledgeMissingGraphCommandInput(for route: ShellCommandRoute) {
+        switch route {
+        case .createSampleEdge:
+            acknowledgeEdgeCreationRequiresNodes()
+        case .duplicateSelectedEdge, .updateSelectedEdge, .deleteSelectedEdge:
+            acknowledgeEdgeMutationRequiresEdge()
+        case .duplicateSelectedNode, .updateSelectedNode, .deleteSelectedNode:
+            acknowledgeNodeMutationRequiresSelection()
+        default:
+            statusLine = "Graph command is not available from this route."
+        }
+    }
+
     public func performInspectorSelectedNodeUpdate(title: String, selection: GraphSelectionModel) {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else {
@@ -704,15 +752,6 @@ public final class SwiftShellWorkspaceController {
 
     public func performCanvasNodeCreate(at position: GraphPoint, selection: GraphSelectionModel) {
         dispatch(makeNodeCreateEnvelope(at: position), selection: selection)
-    }
-
-    public func performSelectedNodeDuplicate(selection: GraphSelectionModel) {
-        guard let envelope = makeSelectedNodeDuplicateEnvelope(selectedNodeID: selection.selectedNodeID) else {
-            acknowledgeNodeMutationRequiresSelection()
-            return
-        }
-
-        dispatch(envelope, selection: selection)
     }
 
     public func performInspectorSelectedNodeDelete(selection: GraphSelectionModel) {
@@ -774,16 +813,6 @@ public final class SwiftShellWorkspaceController {
     public func performCanvasEdgeCreate(sourceNodeID: String, targetNodeID: String, selection: GraphSelectionModel) {
         guard let envelope = makeEdgeCreateEnvelope(sourceNodeID: sourceNodeID, targetNodeID: targetNodeID) else {
             acknowledgeEdgeCreationRequiresNodes()
-            return
-        }
-
-        dispatch(envelope, selection: selection)
-    }
-
-    public func performSelectedEdgeDuplicate(selection: GraphSelectionModel) {
-        let targetEdgeID = selection.selectedEdgeID ?? selectedEdgeID
-        guard let envelope = makeSelectedEdgeDuplicateEnvelope(selectedEdgeID: targetEdgeID) else {
-            acknowledgeEdgeMutationRequiresEdge()
             return
         }
 

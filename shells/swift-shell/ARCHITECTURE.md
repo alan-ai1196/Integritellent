@@ -155,6 +155,7 @@ The panel also filters templates by structured fields rather than narrative file
 It now also provides menu/panel command paths for refreshing the template registry, exporting the current workspace, and importing the selected template with structured import presets.
 The command palette and shell command menu now route real sample node and edge create/update/delete mutations through the bridge instead of stopping at shell-local placeholders.
 They also expose duplicate selected node and duplicate selected edge as command-layer affordances over the existing bridge-backed create world actions.
+Those graph mutation routes now converge through `SwiftShellWorkspaceController`'s graph command envelope seam, keeping `ShellRootView` as notification/composition glue rather than a growing command-logic owner.
 The same boundary applies when those commands operate on the current shell selection: selected-node and selected-edge targeting stays shell-local, while the resulting graph mutation remains bridge-backed shared world truth.
 Current node-update coverage now includes both detail-driven title/note edits and bridge-backed node movement from AppKit drag interaction, with matching smoke coverage at the bridge layer.
 Canvas-native node creation and canvas-assisted edge creation now also route back through `SwiftShellApp` and the shared bridge instead of remaining menu- or command-surface-only affordances.

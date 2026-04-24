@@ -374,6 +374,31 @@ func selectedEdgeDuplicateEnvelopeCopiesSharedDescriptorFieldsThroughEdgeCreate(
 
 @Test
 @MainActor
+func graphCommandEnvelopeFactoryKeepsMutationRoutingInController() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let nodeSelection = GraphSelectionModel(selectedNodeID: WorkspaceGraphSnapshot.bootstrap.nodes[0].id)
+    let edgeSelection = GraphSelectionModel(selectedEdgeID: WorkspaceGraphSnapshot.bootstrap.edges[0].id)
+
+    let nodeDuplicate = controller.makeGraphCommandEnvelope(
+        for: .duplicateSelectedNode,
+        selection: nodeSelection
+    )
+    let edgeDuplicate = controller.makeGraphCommandEnvelope(
+        for: .duplicateSelectedEdge,
+        selection: edgeSelection
+    )
+    let nonGraphCommand = controller.makeGraphCommandEnvelope(
+        for: .focusCanvas,
+        selection: GraphSelectionModel()
+    )
+
+    #expect(nodeDuplicate?.payload["action"]?.objectValue?["type"]?.stringValue == "node.create")
+    #expect(edgeDuplicate?.payload["action"]?.objectValue?["type"]?.stringValue == "edge.create")
+    #expect(nonGraphCommand == nil)
+}
+
+@Test
+@MainActor
 func canvasDeleteCommandTargetsShellLocalSelectionOnly() {
     let nodeSelection = GraphSelectionModel(selectedNodeID: "node.a")
     let edgeSelection = GraphSelectionModel(selectedEdgeID: "edge.a")

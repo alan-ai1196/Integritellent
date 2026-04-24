@@ -166,6 +166,7 @@ Owns:
 - command palette scaffold
 - command palette now includes real sample node/edge create/update/delete world-action commands over the bridge, plus duplicate-selected-node and duplicate-selected-edge affordances built on the same bridge-backed create paths
 - the shell command menu now exposes the same sample node and edge create/update/delete actions plus selected node/edge duplicate commands, instead of leaving graph mutation paths palette-only
+- graph mutation command surfaces now route through a controller-owned graph command envelope factory instead of accumulating per-command mutation helpers in the root view
 - shell-local selected-node and selected-edge targeting may be used to choose mutation targets, but the mutations themselves still remain bridge-backed shared world actions rather than shell-private graph edits
 - selected-node detail and selected-edge inspection should remain Apple-native utility/detail presentations over shared graph projections rather than custom shell-local inspector truth
 - current node-update coverage now includes richer detail-driven node edits for shared kind/position/size fields plus bridge-backed node movement from AppKit drag interaction
