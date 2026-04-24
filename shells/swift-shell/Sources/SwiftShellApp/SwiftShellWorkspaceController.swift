@@ -254,6 +254,25 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
+    public func makeNodeCreateEnvelope(at position: GraphPoint) -> KernelEnvelope {
+        .worldAction(
+            [
+                "type": .string("node.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "node_type": .string("note"),
+                "state": .string("open"),
+                "title": .string("Swift Shell Node \(workspace.nodes.count + 1)"),
+                "note": .string("Created from the Swift shell canvas."),
+                "x": .number(position.x),
+                "y": .number(position.y),
+                "w": .number(220),
+                "h": .number(110),
+                "is_focused": .bool(false),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
+    }
+
     public func makeNodeUpdateEnvelope(
         selectedNodeID: String?,
         title: String,
@@ -388,6 +407,28 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
+    public func makeEdgeCreateEnvelope(sourceNodeID: String, targetNodeID: String) -> KernelEnvelope? {
+        guard sourceNodeID != targetNodeID,
+              workspace.nodes.contains(where: { $0.id == sourceNodeID }),
+              workspace.nodes.contains(where: { $0.id == targetNodeID }) else {
+            return nil
+        }
+
+        return .worldAction(
+            [
+                "type": .string("edge.create"),
+                "workspace_id": .string(workspace.workspaceID),
+                "from_node_id": .string(sourceNodeID),
+                "to_node_id": .string(targetNodeID),
+                "relation_type": .string("reference"),
+                "label": .string("Swift Shell Edge \(workspace.edges.count + 1)"),
+                "weakened": .bool(false),
+                "broken": .bool(false),
+                "correlation_id": .string(UUID().uuidString),
+            ]
+        )
+    }
+
     public func makeEdgeUpdateEnvelope(selectedEdgeID: String?, label: String) -> KernelEnvelope? {
         makeEdgeDetailUpdateEnvelope(
             selectedEdgeID: selectedEdgeID,
@@ -505,6 +546,10 @@ public final class SwiftShellWorkspaceController {
         dispatch(envelope, selection: selection)
     }
 
+    public func performCanvasNodeCreate(at position: GraphPoint, selection: GraphSelectionModel) {
+        dispatch(makeNodeCreateEnvelope(at: position), selection: selection)
+    }
+
     public func performInspectorSelectedNodeDelete(selection: GraphSelectionModel) {
         guard let envelope = makeSampleNodeDeleteEnvelope(selectedNodeID: selection.selectedNodeID) else {
             acknowledgeNodeMutationRequiresSelection()
@@ -555,6 +600,15 @@ public final class SwiftShellWorkspaceController {
         let targetEdgeID = selection.selectedEdgeID ?? selectedEdgeID
         guard let envelope = makeSampleEdgeDeleteEnvelope(selectedEdgeID: targetEdgeID) else {
             acknowledgeEdgeMutationRequiresEdge()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
+    public func performCanvasEdgeCreate(sourceNodeID: String, targetNodeID: String, selection: GraphSelectionModel) {
+        guard let envelope = makeEdgeCreateEnvelope(sourceNodeID: sourceNodeID, targetNodeID: targetNodeID) else {
+            acknowledgeEdgeCreationRequiresNodes()
             return
         }
 

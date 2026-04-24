@@ -131,6 +131,7 @@ Node selection, edge selection, hover, and camera remain shell-local interaction
 Selected-edge inspection follows the same boundary: shell-local edge selection may choose which shared edge descriptor a detail surface shows, but the inspected edge state remains read-only shell presentation state rather than shared world truth.
 When a graph edit is driven from the current shell selection, that local state is used only to choose the mutation target; the actual create/update/delete still goes through the shared bridge host and `world.action.apply`.
 The same rule now applies to node movement too: AppKit drag state stays shell-local, and the committed move is expressed as a shared bridge-backed position update rather than a shell-private canvas mutation.
+The current AppKit bridge now also exposes a narrow callback seam for canvas-native creation gestures, so double-click node creation and modifier-assisted edge creation can stay canvas-local until they are handed back to `SwiftShellApp` for bridge-backed mutation dispatch.
 
 ### `ShellSurfaces`
 
@@ -149,6 +150,7 @@ It now also provides menu/panel command paths for refreshing the template regist
 The command palette and shell command menu now route real sample node and edge create/update/delete mutations through the bridge instead of stopping at shell-local placeholders.
 The same boundary applies when those commands operate on the current shell selection: selected-node and selected-edge targeting stays shell-local, while the resulting graph mutation remains bridge-backed shared world truth.
 Current node-update coverage now includes both detail-driven title/note edits and bridge-backed node movement from AppKit drag interaction, with matching smoke coverage at the bridge layer.
+Canvas-native node creation and canvas-assisted edge creation now also route back through `SwiftShellApp` and the shared bridge instead of remaining menu- or command-surface-only affordances.
 The current host-backed smoke path also validates streamed edge update/delete events in addition to node-created events, so the poll-based audit/event seam is exercised across the current sample graph mutations.
 The audit panel now consumes that nested event shape directly, showing action names and correlation/workspace context instead of only wrapper event labels.
 Command/status feedback now uses that same projection for successful graph mutations, so the shell surfaces are not split between a rich audit model and a generic toolbar-status model.

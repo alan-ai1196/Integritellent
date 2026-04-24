@@ -236,6 +236,28 @@ func nodeMoveEnvelopeUsesExplicitGraphPosition() {
     #expect(envelope?.payload["action"]?.objectValue?["y"]?.numberValue == 384)
 }
 
+@Test
+@MainActor
+func canvasNativeCreateEnvelopeBuildersUseExplicitPositionAndEndpoints() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let sourceNode = WorkspaceGraphSnapshot.bootstrap.nodes[0]
+    let targetNode = WorkspaceGraphSnapshot.bootstrap.nodes[1]
+
+    let nodeEnvelope = controller.makeNodeCreateEnvelope(at: GraphPoint(x: 640, y: 420))
+    let edgeEnvelope = controller.makeEdgeCreateEnvelope(
+        sourceNodeID: sourceNode.id,
+        targetNodeID: targetNode.id
+    )
+
+    #expect(nodeEnvelope.payload["action"]?.objectValue?["type"]?.stringValue == "node.create")
+    #expect(nodeEnvelope.payload["action"]?.objectValue?["x"]?.numberValue == 640)
+    #expect(nodeEnvelope.payload["action"]?.objectValue?["y"]?.numberValue == 420)
+
+    #expect(edgeEnvelope?.payload["action"]?.objectValue?["type"]?.stringValue == "edge.create")
+    #expect(edgeEnvelope?.payload["action"]?.objectValue?["from_node_id"]?.stringValue == sourceNode.id)
+    #expect(edgeEnvelope?.payload["action"]?.objectValue?["to_node_id"]?.stringValue == targetNode.id)
+}
+
 private func makeBridgeSupportHostScript(responsePayload: [String: Any]) throws -> URL {
     let scriptURL = FileManager.default.temporaryDirectory
         .appendingPathComponent("swift-shell-bridge-support-\(UUID().uuidString)")

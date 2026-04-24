@@ -104,6 +104,10 @@ The control state itself remains shell-local presentation state:
 
 Bridge-backed node movement is now part of the current graph-editing loop.
 AppKit canvas drag state remains shell-local interaction state, but committing a node drag now dispatches a shared bridge-backed position update instead of leaving the move as shell-only preview state.
+The canvas now also supports two bridge-backed native creation gestures:
+
+- double-click empty canvas to create a node at that graph position
+- Option-Command-click a second node while a source node is already selected to create an edge between them
 
 When Swift shell presents selected-node detail or selected-edge inspection, those views should stay in Apple-native utility/detail patterns such as grouped summary sections, compact labeled rows, and native empty states. They are read-only shell presentations over shared graph data until a bridge-backed mutation command is explicitly invoked.
 The current Inspector now also provides richer detail-driven bridge-backed edits for shared node and edge fields. Those edit controls remain shell-local UI state, while the resulting mutations still route back through `SwiftShellApp` and the shared bridge host.
@@ -158,6 +162,7 @@ Owns:
 - selected-node detail and selected-edge inspection should remain Apple-native utility/detail presentations over shared graph projections rather than custom shell-local inspector truth
 - current node-update coverage now includes richer detail-driven node edits for shared kind/position/size fields plus bridge-backed node movement from AppKit drag interaction
 - edge detail updates now also round-trip shared edge source URL and health flags (`weakened` / `broken`) through the bridge-backed update path
+- canvas-native node and edge creation now route through `SwiftShellApp` and the bridge instead of staying menu-only or command-palette-only
 - host-backed smoke now covers streamed edge update/delete events as well as node-created events, so the current audit/event path is verified across the shipped sample graph mutations
 - inspector scaffold
 - run panel scaffold

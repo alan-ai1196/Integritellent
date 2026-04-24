@@ -130,7 +130,9 @@ public struct ShellRootView: View {
                     selection: selection,
                     inputState: inputState,
                     onSelectionChanged: handleSelectionChanged,
-                    onNodeMoveCommitted: handleNodeMoveCommitted
+                    onNodeMoveCommitted: handleNodeMoveCommitted,
+                    onNodeCreateRequested: handleCanvasNodeCreateRequested,
+                    onEdgeCreateRequested: handleCanvasEdgeCreateRequested
                 )
                 .frame(minWidth: 520, minHeight: 420)
                 .background(Color(nsColor: .windowBackgroundColor))
@@ -302,6 +304,16 @@ public struct ShellRootView: View {
     @MainActor
     private func handleNodeMoveCommitted(_ nodeID: String, position: GraphPoint) {
         controller.performNodeMove(nodeID: nodeID, position: position, selection: selection)
+    }
+
+    @MainActor
+    private func handleCanvasNodeCreateRequested(_ position: GraphPoint) {
+        controller.performCanvasNodeCreate(at: position, selection: selection)
+    }
+
+    @MainActor
+    private func handleCanvasEdgeCreateRequested(_ sourceNodeID: String, _ targetNodeID: String) {
+        controller.performCanvasEdgeCreate(sourceNodeID: sourceNodeID, targetNodeID: targetNodeID, selection: selection)
     }
 
     private func importSelectedTemplate() {

@@ -21,6 +21,8 @@ public final class GraphCanvasNSView: NSView {
     private var inputState = GraphCanvasInputState()
     private var onSelectionChanged: (@MainActor (String?) -> Void)?
     private var onNodeMoveCommitted: (@MainActor (String, GraphPoint) -> Void)?
+    private var onNodeCreateRequested: (@MainActor (GraphPoint) -> Void)?
+    private var onEdgeCreateRequested: (@MainActor (String, String) -> Void)?
     private var activeTrackingArea: NSTrackingArea?
     private var dragPreview: NodeDragPreview?
     private var mouseDownLocation: CGPoint?
@@ -39,7 +41,9 @@ public final class GraphCanvasNSView: NSView {
         selection: GraphSelectionModel,
         inputState: GraphCanvasInputState,
         onSelectionChanged: @escaping @MainActor (String?) -> Void,
-        onNodeMoveCommitted: @escaping @MainActor (String, GraphPoint) -> Void
+        onNodeMoveCommitted: @escaping @MainActor (String, GraphPoint) -> Void,
+        onNodeCreateRequested: @escaping @MainActor (GraphPoint) -> Void,
+        onEdgeCreateRequested: @escaping @MainActor (String, String) -> Void
     ) {
         self.workspace = workspace
         self.camera = camera
@@ -47,6 +51,8 @@ public final class GraphCanvasNSView: NSView {
         self.inputState = inputState
         self.onSelectionChanged = onSelectionChanged
         self.onNodeMoveCommitted = onNodeMoveCommitted
+        self.onNodeCreateRequested = onNodeCreateRequested
+        self.onEdgeCreateRequested = onEdgeCreateRequested
         reconcileDragPreview(with: workspace)
         needsDisplay = true
     }
@@ -79,9 +85,21 @@ public final class GraphCanvasNSView: NSView {
     public override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let point = convert(event.locationInWindow, from: nil)
+        let hitTarget = hitTarget(at: point)
+        let previousSelectedNodeID = selection.selectedNodeID
+
+        if handleCreationGesture(
+            event: event,
+            point: point,
+            hitTarget: hitTarget,
+            previousSelectedNodeID: previousSelectedNodeID
+        ) {
+            needsDisplay = true
+            return
+        }
+
         mouseDownLocation = point
         dragPreview = nil
-        let hitTarget = hitTarget(at: point)
         inputState.pressedTarget = hitTarget
         applyHoverTarget(hitTarget)
         applySelectionTarget(hitTarget)
@@ -284,6 +302,14 @@ public final class GraphCanvasNSView: NSView {
         CGPoint(x: (lhs.x + rhs.x) * 0.5, y: (lhs.y + rhs.y) * 0.5)
     }
 
+    private func graphPoint(for viewPoint: CGPoint) -> GraphPoint {
+        let safeZoom = max(camera.zoom, 0.001)
+        return GraphPoint(
+            x: Double((viewPoint.x - camera.offset.x) / safeZoom),
+            y: Double((viewPoint.y - camera.offset.y) / safeZoom)
+        )
+    }
+
     private func previewedNode(from node: NodeDescriptor) -> NodeDescriptor {
         guard let dragPreview, dragPreview.nodeID == node.id else {
             return node
@@ -356,6 +382,46 @@ public final class GraphCanvasNSView: NSView {
         Task { @MainActor in
             onNodeMoveCommitted?(dragPreview.nodeID, dragPreview.previewPosition)
         }
+    }
+
+    private func handleCreationGesture(
+        event: NSEvent,
+        point: CGPoint,
+        hitTarget: GraphHitTarget,
+        previousSelectedNodeID: String?
+    ) -> Bool {
+        if event.clickCount == 2, case .canvas = hitTarget {
+            applyHoverTarget(.canvas)
+            applySelectionTarget(.canvas)
+            inputState.pressedTarget = .canvas
+            mouseDownLocation = nil
+            dragPreview = nil
+
+            Task { @MainActor in
+                onSelectionChanged?(selection.selectedNodeID)
+                onNodeCreateRequested?(graphPoint(for: point))
+            }
+            return true
+        }
+
+        if event.modifierFlags.intersection([.option, .command]) == [.option, .command],
+           case .node(let targetNodeID) = hitTarget,
+           let sourceNodeID = previousSelectedNodeID,
+           sourceNodeID != targetNodeID {
+            applyHoverTarget(hitTarget)
+            applySelectionTarget(hitTarget)
+            inputState.pressedTarget = .canvas
+            mouseDownLocation = nil
+            dragPreview = nil
+
+            Task { @MainActor in
+                onSelectionChanged?(selection.selectedNodeID)
+                onEdgeCreateRequested?(sourceNodeID, targetNodeID)
+            }
+            return true
+        }
+
+        return false
     }
 
     private func applySelectionTarget(_ target: GraphHitTarget) {

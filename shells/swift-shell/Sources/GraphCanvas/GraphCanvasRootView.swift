@@ -9,6 +9,8 @@ public struct GraphCanvasRootView: NSViewRepresentable {
     public var inputState: GraphCanvasInputState
     public var onSelectionChanged: @MainActor (String?) -> Void
     public var onNodeMoveCommitted: @MainActor (String, GraphPoint) -> Void
+    public var onNodeCreateRequested: @MainActor (GraphPoint) -> Void
+    public var onEdgeCreateRequested: @MainActor (String, String) -> Void
 
     public init(
         workspace: WorkspaceGraphSnapshot,
@@ -16,7 +18,9 @@ public struct GraphCanvasRootView: NSViewRepresentable {
         selection: GraphSelectionModel,
         inputState: GraphCanvasInputState,
         onSelectionChanged: @escaping @MainActor (String?) -> Void,
-        onNodeMoveCommitted: @escaping @MainActor (String, GraphPoint) -> Void = { _, _ in }
+        onNodeMoveCommitted: @escaping @MainActor (String, GraphPoint) -> Void = { _, _ in },
+        onNodeCreateRequested: @escaping @MainActor (GraphPoint) -> Void = { _ in },
+        onEdgeCreateRequested: @escaping @MainActor (String, String) -> Void = { _, _ in }
     ) {
         self.workspace = workspace
         self.camera = camera
@@ -24,6 +28,8 @@ public struct GraphCanvasRootView: NSViewRepresentable {
         self.inputState = inputState
         self.onSelectionChanged = onSelectionChanged
         self.onNodeMoveCommitted = onNodeMoveCommitted
+        self.onNodeCreateRequested = onNodeCreateRequested
+        self.onEdgeCreateRequested = onEdgeCreateRequested
     }
 
     public func makeNSView(context: Context) -> GraphCanvasNSView {
@@ -34,7 +40,9 @@ public struct GraphCanvasRootView: NSViewRepresentable {
             selection: selection,
             inputState: inputState,
             onSelectionChanged: onSelectionChanged,
-            onNodeMoveCommitted: onNodeMoveCommitted
+            onNodeMoveCommitted: onNodeMoveCommitted,
+            onNodeCreateRequested: onNodeCreateRequested,
+            onEdgeCreateRequested: onEdgeCreateRequested
         )
         return view
     }
@@ -46,7 +54,9 @@ public struct GraphCanvasRootView: NSViewRepresentable {
             selection: selection,
             inputState: inputState,
             onSelectionChanged: onSelectionChanged,
-            onNodeMoveCommitted: onNodeMoveCommitted
+            onNodeMoveCommitted: onNodeMoveCommitted,
+            onNodeCreateRequested: onNodeCreateRequested,
+            onEdgeCreateRequested: onEdgeCreateRequested
         )
     }
 }

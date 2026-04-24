@@ -114,6 +114,7 @@ Phase 1 landing provides:
 - inspector-driven node-title and edge-label edits that stay shell-local until they are applied through bridge-backed world actions
 - bridge-backed node movement from AppKit drag interaction now lands beside the detail-driven node-update path, with graph-position changes still going through shared `world.action.apply`
 - richer detail-driven node and edge updates now round-trip additional shared fields already supported by the engine, rather than stopping at title/label-only edits
+- canvas-native node creation and canvas-assisted edge creation now route through `SwiftShellApp` and shared `world.action.apply` instead of only through menu/palette commands
 - a bridge-host/runtime override path for isolated local template registry, export, and import validation
 - diagnostics projections that now expose bridge mode, host-path resolution, host-derived support reporting, and preview fallback boundaries directly in the shell
 - direct Swift smoke coverage for URLSession request/response transport, fetch stream materialization, fragmented OpenAI-compatible SSE/tool-call parsing, malformed SSE failure handling, provider rejection reporting, and explicit cancellation propagation over the Swift-shell runtime modules
