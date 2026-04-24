@@ -571,6 +571,81 @@ func openAICompatibleProviderStreamInvokesToolBridgeWhenArgumentsBecomeComplete(
 }
 
 @Test
+func openAICompatibleProviderStreamPropagatesToolBridgeFailures() async throws {
+    let head = FetchResponseHead(
+        requestID: UUID().uuidString,
+        url: URL(string: "https://api.example.com/v1/chat/completions")!,
+        statusCode: 200,
+        headers: ["Content-Type": "text/event-stream"],
+        mimeType: "text/event-stream"
+    )
+    let fetchClient = MockFetchClient(
+        performHandler: { _, _ in
+            throw FetchRuntimeError("perform path not used in this streaming tool bridge failure test")
+        },
+        streamHandler: { _, _ in
+            makeFetchStream(
+                [
+                    .responseHead(head),
+                    .chunk(
+                        Data(
+                            """
+                            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup_weather","arguments":"{\\"city\\":\\"Paris\\"}"}}]}}]}\r
+                            \r
+                            data: [DONE]\r
+                            \r
+                            """
+                                .utf8
+                        )
+                    ),
+                    .completed(FetchResponse(head: head, body: Data())),
+                ]
+            )
+        }
+    )
+    let toolBridge = ToolCallBridge(
+        lookupCapabilities: { _ in [] },
+        invokeCapability: { _, _ in
+            throw FetchRuntimeError("streaming tool bridge rejected invocation")
+        }
+    )
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    let stream = provider.stream(
+        LLMRequest(
+            model: "gpt-test",
+            messages: [LLMMessage(role: .user, content: "Use a streamed tool call.")],
+            tools: [
+                LLMToolDefinition(
+                    id: "cap.weather.lookup",
+                    name: "lookup_weather",
+                    summary: "Looks up weather."
+                ),
+            ]
+        ),
+        toolBridge: toolBridge
+    )
+
+    var started = false
+    do {
+        for try await event in stream {
+            if case .started = event {
+                started = true
+            }
+        }
+        Issue.record("Expected streaming tool bridge failures to terminate the stream with an error.")
+    } catch let error as FetchRuntimeError {
+        #expect(started)
+        #expect(error.errorDescription == "streaming tool bridge rejected invocation")
+    } catch {
+        Issue.record("Expected FetchRuntimeError, got \(error)")
+    }
+}
+
+@Test
 func openAICompatibleProviderStreamFailsOnMalformedSSEPayload() async {
     let head = FetchResponseHead(
         requestID: UUID().uuidString,
@@ -684,6 +759,72 @@ func openAICompatibleProviderSendRejectsNonSuccessHTTPResponses() async {
     } catch let error as LLMRuntimeError {
         #expect(error.errorDescription?.contains("HTTP 429") == true)
         #expect(error.errorDescription?.contains("rate limit exceeded") == true)
+    } catch {
+        Issue.record("Expected LLMRuntimeError, got \(error)")
+    }
+}
+
+@Test
+func openAICompatibleProviderStreamRejectsNonSuccessHTTPResponses() async {
+    let head = FetchResponseHead(
+        requestID: UUID().uuidString,
+        url: URL(string: "https://api.example.com/v1/chat/completions")!,
+        statusCode: 503,
+        headers: ["Content-Type": "application/json"],
+        mimeType: "application/json"
+    )
+    let fetchClient = MockFetchClient(
+        performHandler: { _, _ in
+            throw FetchRuntimeError("perform path not used in this streaming provider rejection test")
+        },
+        streamHandler: { _, _ in
+            makeFetchStream(
+                [
+                    .responseHead(head),
+                    .chunk(
+                        Data(
+                            #"""
+                            {
+                              "error": {
+                                "message": "upstream overloaded",
+                                "type": "server_error",
+                                "code": "overloaded"
+                              }
+                            }
+                            """#.utf8
+                        )
+                    ),
+                    .completed(FetchResponse(head: head, body: Data())),
+                ]
+            )
+        }
+    )
+
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    let stream = provider.stream(
+        LLMRequest(
+            model: "gpt-test",
+            messages: [LLMMessage(role: .user, content: "Fail with provider rejection.")]
+        ),
+        toolBridge: nil
+    )
+
+    var started = false
+    do {
+        for try await event in stream {
+            if case .started = event {
+                started = true
+            }
+        }
+        Issue.record("Expected provider stream to reject non-success HTTP responses.")
+    } catch let error as LLMRuntimeError {
+        #expect(started)
+        #expect(error.errorDescription?.contains("HTTP 503") == true)
+        #expect(error.errorDescription?.contains("upstream overloaded") == true)
     } catch {
         Issue.record("Expected LLMRuntimeError, got \(error)")
     }
