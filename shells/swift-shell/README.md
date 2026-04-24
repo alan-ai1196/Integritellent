@@ -231,7 +231,7 @@ Owns:
 
 This layer is runtime/provider infrastructure.
 It is not a second workflow engine.
-The current runtime now also hardens OpenAI-compatible SSE parsing for CRLF, multiline `data:` fragments, malformed stream payloads, fragmented tool-call assembly, non-streaming and streaming provider rejection reporting, explicit cancellation propagation, and `[DONE]` termination.
+The current runtime now also hardens OpenAI-compatible SSE parsing for CRLF, multiline `data:` fragments, malformed stream payloads, fragmented tool-call assembly, invalid non-streaming response rejection, non-streaming and streaming provider rejection reporting, explicit cancellation propagation, and `[DONE]` termination.
 For OpenAI-compatible responses, parsed non-streaming tool calls and completed streaming tool-call deltas now invoke `ToolCallBridge` by matching the returned tool name to the declared request tool id, then routing the invocation through the configured capability bridge.
 Non-streaming and streaming tool invocation failures propagate back to the runtime caller instead of being swallowed by the provider.
 Timeout/retry behavior is still not presented as part of the current shell-runtime contract.

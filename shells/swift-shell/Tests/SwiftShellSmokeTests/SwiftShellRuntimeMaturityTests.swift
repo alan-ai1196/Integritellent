@@ -820,6 +820,87 @@ func openAICompatibleProviderSendRejectsNonSuccessHTTPResponses() async {
 }
 
 @Test
+func openAICompatibleProviderSendRejectsInvalidJSONResponses() async {
+    let fetchClient = MockFetchClient(
+        performHandler: { request, _ in
+            FetchResponse(
+                head: FetchResponseHead(
+                    requestID: request.id,
+                    url: request.url,
+                    statusCode: 200,
+                    headers: ["Content-Type": "application/json"],
+                    mimeType: "application/json"
+                ),
+                body: Data("not-json".utf8)
+            )
+        },
+        streamHandler: { _, _ in
+            makeFetchStream([])
+        }
+    )
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    do {
+        _ = try await provider.send(
+            LLMRequest(
+                model: "gpt-test",
+                messages: [LLMMessage(role: .user, content: "Return invalid JSON.")]
+            ),
+            toolBridge: nil
+        )
+        Issue.record("Expected provider send to reject invalid JSON responses.")
+    } catch let error as LLMRuntimeError {
+        #expect(error.errorDescription?.contains("invalid JSON response") == true)
+        #expect(error.errorDescription?.contains("not-json") == true)
+    } catch {
+        Issue.record("Expected LLMRuntimeError, got \(error)")
+    }
+}
+
+@Test
+func openAICompatibleProviderSendRejectsResponsesWithoutChoices() async {
+    let fetchClient = MockFetchClient(
+        performHandler: { request, _ in
+            FetchResponse(
+                head: FetchResponseHead(
+                    requestID: request.id,
+                    url: request.url,
+                    statusCode: 200,
+                    headers: ["Content-Type": "application/json"],
+                    mimeType: "application/json"
+                ),
+                body: Data(#"{"choices":[]}"#.utf8)
+            )
+        },
+        streamHandler: { _, _ in
+            makeFetchStream([])
+        }
+    )
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+
+    do {
+        _ = try await provider.send(
+            LLMRequest(
+                model: "gpt-test",
+                messages: [LLMMessage(role: .user, content: "Return no choices.")]
+            ),
+            toolBridge: nil
+        )
+        Issue.record("Expected provider send to reject responses without choices.")
+    } catch let error as LLMRuntimeError {
+        #expect(error.errorDescription == "OpenAI-compatible provider returned no choices.")
+    } catch {
+        Issue.record("Expected LLMRuntimeError, got \(error)")
+    }
+}
+
+@Test
 func openAICompatibleProviderStreamRejectsNonSuccessHTTPResponses() async {
     let head = FetchResponseHead(
         requestID: UUID().uuidString,

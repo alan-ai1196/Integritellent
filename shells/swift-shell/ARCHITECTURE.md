@@ -235,7 +235,7 @@ This document still does not treat timeout/retry behavior as part of the current
 
 Owns provider abstraction and streaming/tool-call transport.
 It does not become a new workflow engine or policy bypass.
-The current OpenAI-compatible provider now also hardens SSE parsing for CRLF, multiline `data:` fragments, malformed stream payloads, fragmented tool-call assembly, non-streaming and streaming provider rejection reporting, explicit cancellation propagation, and `[DONE]` termination, and its smoke coverage exercises streamed text plus fragmented tool-call assembly over the FetchRuntime abstraction.
+The current OpenAI-compatible provider now also hardens SSE parsing for CRLF, multiline `data:` fragments, malformed stream payloads, fragmented tool-call assembly, invalid non-streaming response rejection, non-streaming and streaming provider rejection reporting, explicit cancellation propagation, and `[DONE]` termination, and its smoke coverage exercises streamed text plus fragmented tool-call assembly over the FetchRuntime abstraction.
 Non-streaming tool calls and completed streaming tool-call deltas now invoke `ToolCallBridge` through the declared request tool id, keeping tool execution in the capability-plane bridge path instead of shell views.
 Non-streaming and streaming bridge invocation failures propagate back to the runtime caller.
 Timeout/retry behavior is still not part of the current documented shell-runtime contract.
