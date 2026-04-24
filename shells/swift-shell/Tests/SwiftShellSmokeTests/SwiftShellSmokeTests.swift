@@ -107,6 +107,11 @@ func shellCommandRoutesIncludeBottomPanels() {
 func shellCommandRoutesIncludeSelectedNodeMutations() {
     let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
 
+    if case .duplicateSelectedNode = controller.route(for: ShellCommandItem(id: "node.duplicate.selected", title: "", subtitle: "")) {
+    } else {
+        Issue.record("Expected selected-node duplicate route")
+    }
+
     if case .updateSelectedNode = controller.route(for: ShellCommandItem(id: "node.update.selected", title: "", subtitle: "")) {
     } else {
         Issue.record("Expected selected-node update route")
@@ -169,6 +174,13 @@ func shellCommandCatalogIncludesBottomPanelsAndSeparateAuxiliaryWindows() {
     #expect(auxiliaryWindowCommandIDs.isSubset(of: commandIDs))
     #expect(bottomPanelCommandIDs.isDisjoint(with: auxiliaryWindowCommandIDs))
     #expect(bottomPanelCommandIDs.count == ShellBottomPanel.allCases.count)
+}
+
+@Test
+func shellCommandCatalogIncludesBridgeBackedDuplicateNode() {
+    let commandIDs = Set(ShellCommandCatalog.items(capabilities: []).map(\.id))
+
+    #expect(commandIDs.contains("node.duplicate.selected"))
 }
 
 @Test

@@ -12,6 +12,7 @@ public enum ShellCommandRoute {
     case exportCurrentWorkspaceTemplate
     case importSelectedTemplate
     case createSampleNode
+    case duplicateSelectedNode
     case updateSelectedNode
     case deleteSelectedNode
     case createSampleEdge
@@ -221,6 +222,8 @@ public final class SwiftShellWorkspaceController {
             return .importSelectedTemplate
         case "node.create.sample":
             return .createSampleNode
+        case "node.duplicate.selected":
+            return .duplicateSelectedNode
         case "node.update.selected":
             return .updateSelectedNode
         case "node.delete.selected":
@@ -356,6 +359,39 @@ public final class SwiftShellWorkspaceController {
                 "correlation_id": .string(UUID().uuidString),
             ]
         )
+    }
+
+    public func makeSelectedNodeDuplicateEnvelope(selectedNodeID: String?) -> KernelEnvelope? {
+        guard let selectedNodeID,
+              let sourceNode = workspace.nodes.first(where: { $0.id == selectedNodeID }) else {
+            return nil
+        }
+
+        var action: [String: JSONValue] = [
+            "type": .string("node.create"),
+            "workspace_id": .string(workspace.workspaceID),
+            "node_type": .string(sourceNode.kind),
+            "state": .string("open"),
+            "title": .string("\(sourceNode.title) Copy"),
+            "x": .number(sourceNode.position.x + 32),
+            "y": .number(sourceNode.position.y + 32),
+            "w": .number(sourceNode.size.x),
+            "h": .number(sourceNode.size.y),
+            "is_focused": .bool(false),
+            "correlation_id": .string(UUID().uuidString),
+        ]
+
+        if let url = sourceNode.url {
+            action["url"] = .string(url)
+        }
+        if let note = sourceNode.note {
+            action["note"] = .string(note)
+        }
+        if let color = sourceNode.color {
+            action["color"] = .string(color)
+        }
+
+        return .worldAction(action)
     }
 
     public func makeNodeUpdateEnvelope(
@@ -635,6 +671,15 @@ public final class SwiftShellWorkspaceController {
 
     public func performCanvasNodeCreate(at position: GraphPoint, selection: GraphSelectionModel) {
         dispatch(makeNodeCreateEnvelope(at: position), selection: selection)
+    }
+
+    public func performSelectedNodeDuplicate(selection: GraphSelectionModel) {
+        guard let envelope = makeSelectedNodeDuplicateEnvelope(selectedNodeID: selection.selectedNodeID) else {
+            acknowledgeNodeMutationRequiresSelection()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
     }
 
     public func performInspectorSelectedNodeDelete(selection: GraphSelectionModel) {

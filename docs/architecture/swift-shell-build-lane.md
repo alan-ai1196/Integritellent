@@ -84,6 +84,7 @@ PowerShell wrappers:
 - The lane must not pull Swift shell state or semantics into `engine/*`.
 - Node selection, edge selection, hover, camera, and panel visibility must remain shell-local interaction state under SwiftUI/AppKit shell view ownership rather than being projected into kernel truth.
 - Bridge-backed selected-node and selected-edge commands may use that shell-local interaction state only to choose targets; the actual graph mutation must still go through the shared bridge host and `world.action.apply`.
+- Duplicate-selected-node is a shell command affordance over the existing bridge-backed `node.create` action. Shell-local selection may choose the source descriptor, but the duplicate is still shared world state only after the bridge accepts and reports it.
 - Bridge-backed node movement now follows that same rule: AppKit drag state chooses the target and intended position, but the actual move is still expressed as a shared bridge-backed world action rather than a shell-local canvas write.
 - Swift shell may render explicit pending node-move positions for canvas continuity while a bridge-backed move is in flight, but those pending positions remain shell-local presentation state and are reconciled against the next queried workspace snapshot.
 - Canvas-native Delete/Forward Delete may use shell-local node or edge selection only to choose the target; the delete itself must still route through `SwiftShellApp` and bridge-backed `world.action.apply`.
@@ -116,6 +117,7 @@ Phase 1 landing provides:
 - host-backed Swift event subscription now polls the bridge host without first yielding preview bootstrap events, keeping preview subscription data out of subprocess mode
 - shell-local selected-node and selected-edge targeting that can drive bridge-backed graph edit commands and inspection surfaces without reclassifying interaction state as shared world truth
 - inspector-driven node-title and edge-label edits that stay shell-local until they are applied through bridge-backed world actions
+- command-layer duplicate-selected-node now derives a bridge-backed `node.create` from the selected shared node descriptor instead of adding a shell-private duplicate model or new kernel action type
 - bridge-backed node movement from AppKit drag interaction now lands beside the detail-driven node-update path, with graph-position changes still going through shared `world.action.apply`
 - committed node drags now keep a shell-local pending visual projection until the next canonical workspace query confirms or removes it, reducing visual snap-back without changing graph authority
 - richer detail-driven node and edge updates now round-trip additional shared fields already supported by the engine, rather than stopping at title/label-only edits

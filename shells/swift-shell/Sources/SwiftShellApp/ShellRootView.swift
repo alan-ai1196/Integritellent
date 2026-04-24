@@ -65,6 +65,9 @@ public struct ShellRootView: View {
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
                 dispatchSampleNode()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDuplicateSelectedNode)) { _ in
+                controller.performSelectedNodeDuplicate(selection: selection)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedNode)) { _ in
                 dispatchSelectedNodeUpdate()
             }
@@ -278,6 +281,8 @@ public struct ShellRootView: View {
             importSelectedTemplate()
         case .createSampleNode:
             dispatchSampleNode()
+        case .duplicateSelectedNode:
+            controller.performSelectedNodeDuplicate(selection: selection)
         case .updateSelectedNode:
             dispatchSelectedNodeUpdate()
         case .deleteSelectedNode:

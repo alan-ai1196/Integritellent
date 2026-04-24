@@ -29,6 +29,7 @@ public enum ShellCommandCatalog {
             ShellCommandItem(id: "template.export.current", title: "Export Current Workspace Template", subtitle: "Export the current workspace as a template release projection."),
             ShellCommandItem(id: "template.import.selected", title: "Import Selected Template", subtitle: "Import the currently selected template entry into a workspace."),
             ShellCommandItem(id: "node.create.sample", title: "Create Sample Node", subtitle: "Dispatch a real world.action.apply node.create command."),
+            ShellCommandItem(id: "node.duplicate.selected", title: "Duplicate Selected Node", subtitle: "Dispatch a bridge-backed node.create copied from the selected node descriptor."),
             ShellCommandItem(id: "node.update.selected", title: "Update Selected Node", subtitle: "Dispatch a real world.action.apply node.update command against the current shell selection."),
             ShellCommandItem(id: "node.delete.selected", title: "Delete Selected Node", subtitle: "Dispatch a real world.action.apply node.delete command against the current shell selection."),
             ShellCommandItem(id: "edge.create.sample", title: "Create Sample Edge", subtitle: "Dispatch a real world.action.apply edge.create command between visible nodes."),

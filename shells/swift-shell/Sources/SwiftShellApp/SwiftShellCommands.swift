@@ -11,6 +11,7 @@ extension Notification.Name {
     static let swiftShellExportTemplate = Notification.Name("swift-shell.export-template")
     static let swiftShellImportSelectedTemplate = Notification.Name("swift-shell.import-selected-template")
     static let swiftShellCreateSampleNode = Notification.Name("swift-shell.create-sample-node")
+    static let swiftShellDuplicateSelectedNode = Notification.Name("swift-shell.duplicate-selected-node")
     static let swiftShellUpdateSelectedNode = Notification.Name("swift-shell.update-selected-node")
     static let swiftShellDeleteSelectedNode = Notification.Name("swift-shell.delete-selected-node")
     static let swiftShellCreateSampleEdge = Notification.Name("swift-shell.create-sample-edge")
@@ -72,6 +73,11 @@ public struct SwiftShellCommands: Commands {
                 NotificationCenter.default.post(name: .swiftShellCreateSampleNode, object: nil)
             }
             .keyboardShortcut("n", modifiers: [.command, .shift])
+
+            Button("Duplicate Selected Node") {
+                NotificationCenter.default.post(name: .swiftShellDuplicateSelectedNode, object: nil)
+            }
+            .keyboardShortcut("d", modifiers: [.command])
 
             Button("Update Selected Node") {
                 NotificationCenter.default.post(name: .swiftShellUpdateSelectedNode, object: nil)
