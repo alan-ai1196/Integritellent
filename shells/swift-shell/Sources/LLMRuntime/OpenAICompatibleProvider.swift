@@ -79,7 +79,7 @@ public final class OpenAICompatibleProvider: LLMProvider {
 
     public func stream(_ request: LLMRequest, toolBridge: ToolCallBridge?) -> LLMStreaming {
         let streamTask = Task(priority: .userInitiated) {
-            try await self.makeStreamingEvents(for: request)
+            try await self.makeStreamingEvents(for: request, toolBridge: toolBridge)
         }
 
         let stream = AsyncThrowingStream<LLMStreamEvent, Error> { continuation in
@@ -122,7 +122,10 @@ public final class OpenAICompatibleProvider: LLMProvider {
         return FetchRequestBuilder.authorized(request: baseRequest, bearerToken: configuration.apiKey)
     }
 
-    private func makeStreamingEvents(for request: LLMRequest) async throws -> AsyncThrowingStream<LLMStreamEvent, Error> {
+    private func makeStreamingEvents(
+        for request: LLMRequest,
+        toolBridge: ToolCallBridge?
+    ) async throws -> AsyncThrowingStream<LLMStreamEvent, Error> {
         let payload = try JSONEncoder().encode(OpenAIChatRequest(runtimeRequest: request, stream: true))
         let fetchStream = fetchClient.stream(makeFetchRequest(body: payload), policy: .init(capabilityID: "cap.llm.invoke"))
 
@@ -134,6 +137,7 @@ public final class OpenAICompatibleProvider: LLMProvider {
                 var nonSuccessBody = Data()
                 var toolCallOrder: [String] = []
                 var toolCallStates: [String: StreamingToolCallState] = [:]
+                var emittedToolCallKeys: Set<String> = []
 
                 do {
                     for try await event in fetchStream {
@@ -166,7 +170,14 @@ public final class OpenAICompatibleProvider: LLMProvider {
                                             toolCallStates[key] = StreamingToolCallState(key: key)
                                         }
                                         toolCallStates[key]?.merge(toolCall)
-                                        if let bridgedCall = toolCallStates[key]?.bridgedCallIfReady {
+                                        if !emittedToolCallKeys.contains(key),
+                                           let bridgedCall = toolCallStates[key]?.bridgedCallIfReady {
+                                            try await invokeToolCalls(
+                                                [bridgedCall],
+                                                declaredTools: request.tools,
+                                                toolBridge: toolBridge
+                                            )
+                                            emittedToolCallKeys.insert(key)
                                             continuation.yield(.toolCall(bridgedCall))
                                         }
                                     }

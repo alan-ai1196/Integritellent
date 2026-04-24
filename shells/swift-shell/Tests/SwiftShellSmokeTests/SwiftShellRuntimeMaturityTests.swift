@@ -495,6 +495,82 @@ func openAICompatibleProviderStreamAccumulatesFragmentedToolCalls() async throws
 }
 
 @Test
+func openAICompatibleProviderStreamInvokesToolBridgeWhenArgumentsBecomeComplete() async throws {
+    let head = FetchResponseHead(
+        requestID: UUID().uuidString,
+        url: URL(string: "https://api.example.com/v1/chat/completions")!,
+        statusCode: 200,
+        headers: ["Content-Type": "text/event-stream"],
+        mimeType: "text/event-stream"
+    )
+    let fetchClient = MockFetchClient(
+        performHandler: { _, _ in
+            throw FetchRuntimeError("perform path not used in this stream tool bridge test")
+        },
+        streamHandler: { _, _ in
+            makeFetchStream(
+                [
+                    .responseHead(head),
+                    .chunk(
+                        Data(
+                            """
+                            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"lookup_weather","arguments":"{\\"city\\""}}]}}]}\r
+                            \r
+                            data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":":\\"Paris\\"}"}}]}}]}\r
+                            \r
+                            data: [DONE]\r
+                            \r
+                            """
+                                .utf8
+                        )
+                    ),
+                    .completed(FetchResponse(head: head, body: Data())),
+                ]
+            )
+        }
+    )
+    let invocationRecorder = ToolInvocationRecorder()
+    let toolBridge = ToolCallBridge(
+        lookupCapabilities: { _ in [] },
+        invokeCapability: { capabilityID, arguments in
+            await invocationRecorder.record(capabilityID: capabilityID, arguments: arguments)
+            return KernelDispatchResult(accepted: true, message: "accepted")
+        }
+    )
+    let provider = OpenAICompatibleProvider(
+        fetchClient: fetchClient,
+        configuration: OpenAIProviderConfiguration(baseURL: URL(string: "https://api.example.com/v1")!)
+    )
+    let stream = provider.stream(
+        LLMRequest(
+            model: "gpt-test",
+            messages: [LLMMessage(role: .user, content: "Use a streamed tool call.")],
+            tools: [
+                LLMToolDefinition(
+                    id: "cap.weather.lookup",
+                    name: "lookup_weather",
+                    summary: "Looks up weather."
+                ),
+            ]
+        ),
+        toolBridge: toolBridge
+    )
+
+    var streamedToolCalls: [LLMToolCall] = []
+    for try await event in stream {
+        if case .toolCall(let toolCall) = event {
+            streamedToolCalls.append(toolCall)
+        }
+    }
+    let invocations = await invocationRecorder.invocations
+
+    #expect(streamedToolCalls.count == 1)
+    #expect(invocations.count == 1)
+    #expect(invocations.first?.capabilityID == "cap.weather.lookup")
+    #expect(invocations.first?.arguments["city"]?.stringValue == "Paris")
+}
+
+@Test
 func openAICompatibleProviderStreamFailsOnMalformedSSEPayload() async {
     let head = FetchResponseHead(
         requestID: UUID().uuidString,
