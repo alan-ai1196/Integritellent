@@ -352,6 +352,28 @@ func selectedNodeDuplicateEnvelopeCopiesSharedDescriptorFieldsThroughNodeCreate(
 
 @Test
 @MainActor
+func selectedEdgeDuplicateEnvelopeCopiesSharedDescriptorFieldsThroughEdgeCreate() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let sourceEdge = WorkspaceGraphSnapshot.bootstrap.edges[0]
+
+    let duplicateEnvelope = controller.makeSelectedEdgeDuplicateEnvelope(selectedEdgeID: sourceEdge.id)
+    let action = duplicateEnvelope?.payload["action"]?.objectValue
+
+    #expect(action?["type"]?.stringValue == "edge.create")
+    #expect(action?["workspace_id"]?.stringValue == WorkspaceGraphSnapshot.bootstrap.workspaceID)
+    #expect(action?["from_node_id"]?.stringValue == sourceEdge.fromNodeID)
+    #expect(action?["to_node_id"]?.stringValue == sourceEdge.toNodeID)
+    #expect(action?["relation_type"]?.stringValue == sourceEdge.kind)
+    #expect(action?["label"]?.stringValue == "\(sourceEdge.label) Copy")
+    #expect(action?["source_url"]?.stringValue == sourceEdge.sourceURL)
+    #expect(action?["source_anchor_text"]?.stringValue == sourceEdge.sourceAnchorText)
+    #expect(action?["weakened"]?.boolValue == sourceEdge.weakened)
+    #expect(action?["broken"]?.boolValue == sourceEdge.broken)
+    #expect(action?["correlation_id"]?.stringValue != nil)
+}
+
+@Test
+@MainActor
 func canvasDeleteCommandTargetsShellLocalSelectionOnly() {
     let nodeSelection = GraphSelectionModel(selectedNodeID: "node.a")
     let edgeSelection = GraphSelectionModel(selectedEdgeID: "edge.a")

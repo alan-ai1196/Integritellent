@@ -33,6 +33,7 @@ public enum ShellCommandCatalog {
             ShellCommandItem(id: "node.update.selected", title: "Update Selected Node", subtitle: "Dispatch a real world.action.apply node.update command against the current shell selection."),
             ShellCommandItem(id: "node.delete.selected", title: "Delete Selected Node", subtitle: "Dispatch a real world.action.apply node.delete command against the current shell selection."),
             ShellCommandItem(id: "edge.create.sample", title: "Create Sample Edge", subtitle: "Dispatch a real world.action.apply edge.create command between visible nodes."),
+            ShellCommandItem(id: "edge.duplicate.selected", title: "Duplicate Selected Edge", subtitle: "Dispatch a bridge-backed edge.create copied from the selected edge descriptor."),
             ShellCommandItem(id: "edge.update.selected", title: "Update Selected Edge", subtitle: "Dispatch a real world.action.apply edge.update command against the current shell edge selection."),
             ShellCommandItem(id: "edge.delete.selected", title: "Delete Selected Edge", subtitle: "Dispatch a real world.action.apply edge.delete command against the current shell edge selection."),
             ShellCommandItem(id: "canvas.focus", title: "Focus Graph Canvas", subtitle: "Bring keyboard focus back to the AppKit canvas."),

@@ -128,6 +128,11 @@ func shellCommandRoutesIncludeSelectedNodeMutations() {
 func shellCommandRoutesIncludeSelectedEdgeMutations() {
     let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
 
+    if case .duplicateSelectedEdge = controller.route(for: ShellCommandItem(id: "edge.duplicate.selected", title: "", subtitle: "")) {
+    } else {
+        Issue.record("Expected selected-edge duplicate route")
+    }
+
     if case .updateSelectedEdge = controller.route(for: ShellCommandItem(id: "edge.update.selected", title: "", subtitle: "")) {
     } else {
         Issue.record("Expected selected-edge update route")
@@ -181,6 +186,13 @@ func shellCommandCatalogIncludesBridgeBackedDuplicateNode() {
     let commandIDs = Set(ShellCommandCatalog.items(capabilities: []).map(\.id))
 
     #expect(commandIDs.contains("node.duplicate.selected"))
+}
+
+@Test
+func shellCommandCatalogIncludesBridgeBackedDuplicateEdge() {
+    let commandIDs = Set(ShellCommandCatalog.items(capabilities: []).map(\.id))
+
+    #expect(commandIDs.contains("edge.duplicate.selected"))
 }
 
 @Test

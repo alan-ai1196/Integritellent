@@ -131,7 +131,7 @@ It owns camera, selection, hit-testing, and rendering state, but not graph truth
 Node selection, edge selection, hover, and camera remain shell-local interaction state under SwiftUI/AppKit ownership and are not projected back as fake kernel truth.
 Selected-edge inspection follows the same boundary: shell-local edge selection may choose which shared edge descriptor a detail surface shows, but the inspected edge state remains read-only shell presentation state rather than shared world truth.
 When a graph edit is driven from the current shell selection, that local state is used only to choose the mutation target; the actual create/update/delete still goes through the shared bridge host and `world.action.apply`.
-Duplicate-selected-node follows the same boundary: Swift shell derives a `node.create` action from the selected shared descriptor, applies a small presentation offset, and sends that command through the bridge instead of inventing a `node.duplicate` kernel action or mutating a shell-owned graph.
+Duplicate-selected-node and duplicate-selected-edge follow the same boundary: Swift shell derives `node.create` / `edge.create` actions from the selected shared descriptors and sends those commands through the bridge instead of inventing duplicate-specific kernel actions or mutating a shell-owned graph.
 The same rule now applies to node movement too: AppKit drag state stays shell-local, and the committed move is expressed as a shared bridge-backed position update rather than a shell-private canvas mutation.
 The current AppKit bridge now also exposes a narrow callback seam for canvas-native creation gestures, so double-click node creation and modifier-assisted edge creation can stay canvas-local until they are handed back to `SwiftShellApp` for bridge-backed mutation dispatch.
 It also exposes a narrow keyboard callback for deleting the current shell-local selection.
@@ -154,7 +154,7 @@ The current bootstrap now does this for template registry entries in the Swift s
 The panel also filters templates by structured fields rather than narrative file scraping.
 It now also provides menu/panel command paths for refreshing the template registry, exporting the current workspace, and importing the selected template with structured import presets.
 The command palette and shell command menu now route real sample node and edge create/update/delete mutations through the bridge instead of stopping at shell-local placeholders.
-They also expose duplicate selected node as a command-layer affordance over the existing bridge-backed `node.create` world action.
+They also expose duplicate selected node and duplicate selected edge as command-layer affordances over the existing bridge-backed create world actions.
 The same boundary applies when those commands operate on the current shell selection: selected-node and selected-edge targeting stays shell-local, while the resulting graph mutation remains bridge-backed shared world truth.
 Current node-update coverage now includes both detail-driven title/note edits and bridge-backed node movement from AppKit drag interaction, with matching smoke coverage at the bridge layer.
 Canvas-native node creation and canvas-assisted edge creation now also route back through `SwiftShellApp` and the shared bridge instead of remaining menu- or command-surface-only affordances.

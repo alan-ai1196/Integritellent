@@ -99,7 +99,7 @@ The control state itself remains shell-local presentation state:
 - auxiliary window opening stays in SwiftUI scene routing
 - node selection, edge selection, hover, camera, and panel visibility stay under SwiftUI/AppKit shell ownership and do not become kernel truth
 - selected-node and selected-edge edit commands use that shell-local interaction state only to choose targets; the actual create/update/delete mutation still goes through the shared bridge host and `world.action.apply`
-- duplicate-selected-node uses shell-local selection only to choose the source descriptor; the duplicate itself is dispatched as a bridge-backed `node.create`, not as shell-private graph state or a new kernel action
+- duplicate-selected-node and duplicate-selected-edge use shell-local selection only to choose the source descriptor; the duplicate itself is dispatched as bridge-backed `node.create` / `edge.create`, not as shell-private graph state or a new kernel action
 - selected-node and selected-edge inspection use that same shell-local interaction state only to choose which shared graph projection a detail surface presents; the inspected state itself does not become kernel truth and remains read-only until a bridge-backed mutation command is invoked
 - when an edge is selected, the Inspector may show edge metadata and recent edge activity, but both remain shell-native read-only projections over shared descriptors and shared bridge-event data rather than shell-owned graph truth
 
@@ -164,8 +164,8 @@ The canvas can render pending node positions after a committed drag, but those p
 Owns:
 
 - command palette scaffold
-- command palette now includes real sample node/edge create/update/delete world-action commands over the bridge, plus a duplicate-selected-node affordance built on the same bridge-backed `node.create` path
-- the shell command menu now exposes the same sample node and edge create/update/delete actions plus duplicate selected node, instead of leaving graph mutation paths palette-only
+- command palette now includes real sample node/edge create/update/delete world-action commands over the bridge, plus duplicate-selected-node and duplicate-selected-edge affordances built on the same bridge-backed create paths
+- the shell command menu now exposes the same sample node and edge create/update/delete actions plus selected node/edge duplicate commands, instead of leaving graph mutation paths palette-only
 - shell-local selected-node and selected-edge targeting may be used to choose mutation targets, but the mutations themselves still remain bridge-backed shared world actions rather than shell-private graph edits
 - selected-node detail and selected-edge inspection should remain Apple-native utility/detail presentations over shared graph projections rather than custom shell-local inspector truth
 - current node-update coverage now includes richer detail-driven node edits for shared kind/position/size fields plus bridge-backed node movement from AppKit drag interaction

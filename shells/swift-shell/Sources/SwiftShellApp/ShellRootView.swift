@@ -41,6 +41,55 @@ public struct ShellRootView: View {
     }
 
     private var shellCommandView: some View {
+        shellTemplateCommandView
+    }
+
+    private var shellTemplateCommandView: some View {
+        shellGraphCommandView
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellRefreshTemplates)) { _ in
+                Task {
+                    await controller.refreshTemplateRegistry()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellExportTemplate)) { _ in
+                Task {
+                    await controller.exportCurrentWorkspaceTemplate()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellImportSelectedTemplate)) { _ in
+                importSelectedTemplate()
+            }
+    }
+
+    private var shellGraphCommandView: some View {
+        shellWindowCommandView
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
+                dispatchSampleNode()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDuplicateSelectedNode)) { _ in
+                controller.performSelectedNodeDuplicate(selection: selection)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedNode)) { _ in
+                dispatchSelectedNodeUpdate()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSelectedNode)) { _ in
+                dispatchSelectedNodeDelete()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
+                dispatchSampleEdgeCreate()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDuplicateSelectedEdge)) { _ in
+                controller.performSelectedEdgeDuplicate(selection: selection)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedEdge)) { _ in
+                dispatchSelectedEdgeUpdate()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSelectedEdge)) { _ in
+                dispatchSelectedEdgeDelete()
+            }
+    }
+
+    private var shellWindowCommandView: some View {
         shellLifecycleView
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellReloadWorkspace)) { _ in
                 Task {
@@ -61,40 +110,6 @@ public struct ShellRootView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .swiftShellOpenDiagnosticsWindow)) { _ in
                 openAuxiliaryWindow(.diagnostics)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleNode)) { _ in
-                dispatchSampleNode()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDuplicateSelectedNode)) { _ in
-                controller.performSelectedNodeDuplicate(selection: selection)
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedNode)) { _ in
-                dispatchSelectedNodeUpdate()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSelectedNode)) { _ in
-                dispatchSelectedNodeDelete()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellCreateSampleEdge)) { _ in
-                dispatchSampleEdgeCreate()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellUpdateSelectedEdge)) { _ in
-                dispatchSelectedEdgeUpdate()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellDeleteSelectedEdge)) { _ in
-                dispatchSelectedEdgeDelete()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellRefreshTemplates)) { _ in
-                Task {
-                    await controller.refreshTemplateRegistry()
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellExportTemplate)) { _ in
-                Task {
-                    await controller.exportCurrentWorkspaceTemplate()
-                }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .swiftShellImportSelectedTemplate)) { _ in
-                importSelectedTemplate()
             }
     }
 
@@ -289,6 +304,8 @@ public struct ShellRootView: View {
             dispatchSelectedNodeDelete()
         case .createSampleEdge:
             dispatchSampleEdgeCreate()
+        case .duplicateSelectedEdge:
+            controller.performSelectedEdgeDuplicate(selection: selection)
         case .updateSelectedEdge:
             dispatchSelectedEdgeUpdate()
         case .deleteSelectedEdge:

@@ -16,6 +16,7 @@ public enum ShellCommandRoute {
     case updateSelectedNode
     case deleteSelectedNode
     case createSampleEdge
+    case duplicateSelectedEdge
     case updateSelectedEdge
     case deleteSelectedEdge
     case focusCanvas
@@ -230,6 +231,8 @@ public final class SwiftShellWorkspaceController {
             return .deleteSelectedNode
         case "edge.create.sample":
             return .createSampleEdge
+        case "edge.duplicate.selected":
+            return .duplicateSelectedEdge
         case "edge.update.selected":
             return .updateSelectedEdge
         case "edge.delete.selected":
@@ -550,6 +553,36 @@ public final class SwiftShellWorkspaceController {
         )
     }
 
+    public func makeSelectedEdgeDuplicateEnvelope(selectedEdgeID: String?) -> KernelEnvelope? {
+        guard let selectedEdgeID,
+              let sourceEdge = workspace.edges.first(where: { $0.id == selectedEdgeID }),
+              workspace.nodes.contains(where: { $0.id == sourceEdge.fromNodeID }),
+              workspace.nodes.contains(where: { $0.id == sourceEdge.toNodeID }) else {
+            return nil
+        }
+
+        var action: [String: JSONValue] = [
+            "type": .string("edge.create"),
+            "workspace_id": .string(workspace.workspaceID),
+            "from_node_id": .string(sourceEdge.fromNodeID),
+            "to_node_id": .string(sourceEdge.toNodeID),
+            "relation_type": .string(sourceEdge.kind),
+            "label": .string("\(sourceEdge.label) Copy"),
+            "weakened": .bool(sourceEdge.weakened),
+            "broken": .bool(sourceEdge.broken),
+            "correlation_id": .string(UUID().uuidString),
+        ]
+
+        if let sourceURL = sourceEdge.sourceURL {
+            action["source_url"] = .string(sourceURL)
+        }
+        if let sourceAnchorText = sourceEdge.sourceAnchorText {
+            action["source_anchor_text"] = .string(sourceAnchorText)
+        }
+
+        return .worldAction(action)
+    }
+
     public func makeEdgeUpdateEnvelope(selectedEdgeID: String?, label: String) -> KernelEnvelope? {
         makeEdgeDetailUpdateEnvelope(
             selectedEdgeID: selectedEdgeID,
@@ -741,6 +774,16 @@ public final class SwiftShellWorkspaceController {
     public func performCanvasEdgeCreate(sourceNodeID: String, targetNodeID: String, selection: GraphSelectionModel) {
         guard let envelope = makeEdgeCreateEnvelope(sourceNodeID: sourceNodeID, targetNodeID: targetNodeID) else {
             acknowledgeEdgeCreationRequiresNodes()
+            return
+        }
+
+        dispatch(envelope, selection: selection)
+    }
+
+    public func performSelectedEdgeDuplicate(selection: GraphSelectionModel) {
+        let targetEdgeID = selection.selectedEdgeID ?? selectedEdgeID
+        guard let envelope = makeSelectedEdgeDuplicateEnvelope(selectedEdgeID: targetEdgeID) else {
+            acknowledgeEdgeMutationRequiresEdge()
             return
         }
 

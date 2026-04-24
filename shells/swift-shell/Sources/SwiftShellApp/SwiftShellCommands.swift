@@ -15,6 +15,7 @@ extension Notification.Name {
     static let swiftShellUpdateSelectedNode = Notification.Name("swift-shell.update-selected-node")
     static let swiftShellDeleteSelectedNode = Notification.Name("swift-shell.delete-selected-node")
     static let swiftShellCreateSampleEdge = Notification.Name("swift-shell.create-sample-edge")
+    static let swiftShellDuplicateSelectedEdge = Notification.Name("swift-shell.duplicate-selected-edge")
     static let swiftShellUpdateSelectedEdge = Notification.Name("swift-shell.update-selected-edge")
     static let swiftShellDeleteSelectedEdge = Notification.Name("swift-shell.delete-selected-edge")
 }
@@ -91,6 +92,10 @@ public struct SwiftShellCommands: Commands {
                 NotificationCenter.default.post(name: .swiftShellCreateSampleEdge, object: nil)
             }
             .keyboardShortcut("l", modifiers: [.command, .shift])
+
+            Button("Duplicate Selected Edge") {
+                NotificationCenter.default.post(name: .swiftShellDuplicateSelectedEdge, object: nil)
+            }
 
             Button("Update Selected Edge") {
                 NotificationCenter.default.post(name: .swiftShellUpdateSelectedEdge, object: nil)
