@@ -34,6 +34,118 @@ func urlSessionFetchClientPerformsRequestsAgainstStubbedSession() async throws {
 }
 
 @Test
+func urlSessionFetchClientCanFailClosedOnNonSuccessStatus() async throws {
+    let url = URL(string: "https://integritellent.test/fetch-status-\(UUID().uuidString)")!
+    await TestURLProtocol.register(
+        .init(
+            statusCode: 503,
+            headers: ["Content-Type": "text/plain"],
+            chunks: [Data("maintenance window".utf8)]
+        ),
+        for: url
+    )
+    defer {
+        Task {
+            await TestURLProtocol.unregister(url)
+        }
+    }
+
+    let client = URLSessionFetchClient(session: makeStubbedURLSession())
+
+    do {
+        _ = try await client.perform(
+            FetchRequest(url: url),
+            policy: FetchPolicy(capabilityID: "cap.fetch", failOnHTTPErrorStatus: true)
+        )
+        Issue.record("Expected fetch client to fail closed on configured non-success HTTP status.")
+    } catch let error as FetchRuntimeError {
+        #expect(error.errorDescription?.contains("HTTP 503") == true)
+        #expect(error.errorDescription?.contains("maintenance window") == true)
+    }
+}
+
+@Test
+func urlSessionFetchClientCanStreamNonSuccessStatusAsStructuredResponseByDefault() async throws {
+    let url = URL(string: "https://integritellent.test/fetch-stream-status-\(UUID().uuidString)")!
+    await TestURLProtocol.register(
+        .init(
+            statusCode: 404,
+            headers: ["Content-Type": "text/plain"],
+            chunks: [Data("not found".utf8)]
+        ),
+        for: url
+    )
+    defer {
+        Task {
+            await TestURLProtocol.unregister(url)
+        }
+    }
+
+    let client = URLSessionFetchClient(session: makeStubbedURLSession())
+    let stream = client.stream(
+        FetchRequest(url: url),
+        policy: FetchPolicy(capabilityID: "cap.fetch")
+    )
+
+    var sawHeadStatus: Int?
+    var completedResponse: FetchResponse?
+
+    for try await event in stream {
+        switch event {
+        case .responseHead(let head):
+            sawHeadStatus = head.statusCode
+        case .chunk:
+            break
+        case .completed(let response):
+            completedResponse = response
+        }
+    }
+
+    #expect(sawHeadStatus == 404)
+    #expect(completedResponse?.head.statusCode == 404)
+    #expect(completedResponse?.bodyText == "not found")
+}
+
+@Test
+func urlSessionFetchClientCanFailClosedOnStreamingNonSuccessStatus() async throws {
+    let url = URL(string: "https://integritellent.test/fetch-stream-fail-status-\(UUID().uuidString)")!
+    await TestURLProtocol.register(
+        .init(
+            statusCode: 500,
+            headers: ["Content-Type": "text/plain"],
+            chunks: [Data("stream failed".utf8)]
+        ),
+        for: url
+    )
+    defer {
+        Task {
+            await TestURLProtocol.unregister(url)
+        }
+    }
+
+    let client = URLSessionFetchClient(session: makeStubbedURLSession())
+    let stream = client.stream(
+        FetchRequest(url: url),
+        policy: FetchPolicy(capabilityID: "cap.fetch", failOnHTTPErrorStatus: true)
+    )
+
+    var sawHeadStatus: Int?
+
+    do {
+        for try await event in stream {
+            if case .responseHead(let head) = event {
+                sawHeadStatus = head.statusCode
+            }
+        }
+        Issue.record("Expected streaming fetch to fail closed on configured non-success HTTP status.")
+    } catch let error as FetchRuntimeError {
+        #expect(sawHeadStatus == 500)
+        #expect(error.errorDescription?.contains("HTTP 500") == true)
+        #expect(error.errorDescription?.contains("stream failed") == true)
+    }
+}
+
+@Test
 func urlSessionFetchClientStreamMaterializesResponseThroughAccumulator() async throws {
     let url = URL(string: "https://integritellent.test/fetch-stream-\(UUID().uuidString)")!
     let bodyText = String(repeating: "stream-body-", count: 150)

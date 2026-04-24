@@ -15,19 +15,22 @@ public struct FetchPolicy: Sendable, Hashable {
     public var cachePolicy: URLRequest.CachePolicy
     public var capabilityID: String?
     public var retainBodyDuringStreaming: Bool
+    public var failOnHTTPErrorStatus: Bool
 
     public init(
         timeout: TimeInterval = 30,
         allowsCellularAccess: Bool = true,
         cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
         capabilityID: String? = nil,
-        retainBodyDuringStreaming: Bool = true
+        retainBodyDuringStreaming: Bool = true,
+        failOnHTTPErrorStatus: Bool = false
     ) {
         self.timeout = timeout
         self.allowsCellularAccess = allowsCellularAccess
         self.cachePolicy = cachePolicy
         self.capabilityID = capabilityID
         self.retainBodyDuringStreaming = retainBodyDuringStreaming
+        self.failOnHTTPErrorStatus = failOnHTTPErrorStatus
     }
 }
 

@@ -10,6 +10,13 @@ public struct FetchRuntimeError: Error, LocalizedError {
     public var errorDescription: String? {
         message
     }
+
+    public static func httpStatus(statusCode: Int, url: URL, body: Data) -> FetchRuntimeError {
+        let bodyText = String(data: body, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = bodyText.flatMap { $0.isEmpty ? nil : ": \($0.prefix(240))" } ?? ""
+        return FetchRuntimeError("Fetch request to \(url.absoluteString) failed with HTTP \(statusCode)\(suffix)")
+    }
 }
 
 public final class URLSessionFetchClient: FetchClient {
@@ -23,6 +30,7 @@ public final class URLSessionFetchClient: FetchClient {
         let urlRequest = request.makeURLRequest(policy: policy)
         let (body, response) = try await session.data(for: urlRequest)
         let head = try responseHead(for: request, response: response)
+        try validateHTTPStatus(head, body: body, policy: policy)
         return FetchResponse(head: head, body: body)
     }
 
@@ -77,6 +85,19 @@ public final class URLSessionFetchClient: FetchClient {
         )
     }
 
+    private func validateHTTPStatus(
+        _ head: FetchResponseHead,
+        body: Data,
+        policy: FetchPolicy
+    ) throws {
+        guard policy.failOnHTTPErrorStatus,
+              !(200..<300).contains(head.statusCode) else {
+            return
+        }
+
+        throw FetchRuntimeError.httpStatus(statusCode: head.statusCode, url: head.url, body: body)
+    }
+
     private func streamResponse(
         for request: FetchRequest,
         policy: FetchPolicy
@@ -91,10 +112,16 @@ public final class URLSessionFetchClient: FetchClient {
             let producer = Task(priority: .userInitiated) {
                 var chunkBuffer = Data()
                 var fullBody = Data()
+                let shouldFailOnStatus = policy.failOnHTTPErrorStatus && !(200..<300).contains(head.statusCode)
 
                 do {
                     for try await byte in bytes {
                         try Task.checkCancellation()
+                        if shouldFailOnStatus {
+                            fullBody.append(byte)
+                            continue
+                        }
+
                         chunkBuffer.append(byte)
                         if policy.retainBodyDuringStreaming {
                             fullBody.append(byte)
@@ -108,6 +135,10 @@ public final class URLSessionFetchClient: FetchClient {
 
                     if !chunkBuffer.isEmpty {
                         continuation.yield(.chunk(chunkBuffer))
+                    }
+
+                    if shouldFailOnStatus {
+                        throw FetchRuntimeError.httpStatus(statusCode: head.statusCode, url: head.url, body: fullBody)
                     }
 
                     continuation.yield(

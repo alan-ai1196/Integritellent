@@ -225,7 +225,8 @@ This keeps Swift shell aligned with native macOS scene patterns while avoiding a
 
 Owns typed URLSession transport.
 Its outputs are shaped for later kernel/capability integration instead of being trapped in UI-only types.
-The runtime now also has direct smoke coverage for URLSession request/response transport, stream materialization, and cancellation propagation over the fetch layer.
+The runtime now also has direct smoke coverage for URLSession request/response transport, stream materialization, cancellation propagation, and explicit HTTP status policy over the fetch layer.
+Non-2xx responses remain structured data by default, and callers can opt into fail-closed behavior through `FetchPolicy.failOnHTTPErrorStatus` for both one-shot and streaming requests.
 This document still does not treat timeout/retry behavior as part of the current runtime contract.
 
 ### `LLMRuntime`
