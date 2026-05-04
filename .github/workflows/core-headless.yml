@@ -8,120 +8,141 @@ concurrency:
   group: core-headless-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
+env:
+  VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+  VCPKG_OVERLAY_PORTS: ${{ github.workspace }}/vcpkg-overlay-ports
+  FEED_URL: https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json
+  VCPKG_USE_NUGET_CACHE: 1
+  VCPKG_BINARY_SOURCES: ${{ github.event_name == 'pull_request' && format('clear;nuget,https://nuget.pkg.github.com/{0}/index.json,read', github.repository_owner) || format('clear;nuget,https://nuget.pkg.github.com/{0}/index.json,readwrite', github.repository_owner) }}
+
+defaults:
+  run:
+    shell: pwsh
+
 jobs:
-  windows-core-headless:
-    runs-on: windows-latest
-    timeout-minutes: 30
+  matrix-core-headless:
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-latest
+          - macos-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
       - name: Install pnpm
         run: npm install -g pnpm@10.27.0
-        shell: pwsh
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "24"
           cache: "pnpm"
           cache-dependency-path: |
             apps/ui/pnpm-lock.yaml
 
+      - name: Setup .NET for vcpkg NuGet cache auth
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: "8.0.x"
+          source-url: ${{ env.FEED_URL }}
+        env:
+          NUGET_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Build UI
-        shell: pwsh
         run: |
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
 
       - name: Run UI native bridge tests
-        shell: pwsh
-        run: |
-          pnpm -C apps/ui test:native-bridge
+        run: pnpm -C apps/ui test:native-bridge
 
-      - name: Setup vcpkg
-        uses: lukka/run-vcpkg@v11
+      - name: Setup vcpkg (macOS overlay, attempt 1)
+        id: setup_vcpkg_macos
+        if: matrix.os == 'macos-latest'
+        continue-on-error: true
+        uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
+        env:
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
         with:
           vcpkgJsonGlob: "vcpkg.json"
-          runVcpkgInstall: true
-          vcpkgDirectory: "${{ github.workspace }}\\vcpkg"
+          runVcpkgInstall: false
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
+          doNotCache: false
 
-      - name: Configure core/headless
-        shell: pwsh
-        run: |
-          $env:VCPKG_ROOT = "${{ github.workspace }}\\vcpkg"
-          ./scripts/configure.ps1 -BuildDir out/build-core
+      - name: Retry setup vcpkg (macOS overlay)
+        if: always() && matrix.os == 'macos-latest' && steps.setup_vcpkg_macos.outcome == 'failure'
+        uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
+        env:
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
+        with:
+          vcpkgJsonGlob: "vcpkg.json"
+          runVcpkgInstall: false
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
+          doNotCache: false
 
-      - name: Build core/headless
-        shell: pwsh
-        run: |
-          ./scripts/build.ps1 -BuildDir out/build-core -Config Release
+      - name: Setup vcpkg (attempt 1)
+        id: setup_vcpkg_non_macos
+        if: matrix.os != 'macos-latest'
+        continue-on-error: true
+        uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
+        env:
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
+        with:
+          vcpkgJsonGlob: "vcpkg.json"
+          runVcpkgInstall: false
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
+          doNotCache: false
 
-      - name: Enforce no legacy IPC symbols
-        shell: pwsh
-        run: |
-          ./scripts/check_no_legacy_api.ps1
+      - name: Retry setup vcpkg
+        if: always() && matrix.os != 'macos-latest' && steps.setup_vcpkg_non_macos.outcome == 'failure'
+        uses: lukka/run-vcpkg@7d259227a1fb6471a0253dd5ab7419835228f7d7
+        env:
+          VCPKG_OVERLAY_PORTS: ${{ env.VCPKG_OVERLAY_PORTS }}
+        with:
+          vcpkgJsonGlob: "vcpkg.json"
+          runVcpkgInstall: false
+          vcpkgDirectory: ${{ env.VCPKG_ROOT }}
+          doNotCache: false
+
+      - name: Bootstrap MSVC toolchain env (Windows)
+        if: matrix.os == 'windows-latest'
+        run: ./scripts/windows_msvc_bootstrap.ps1 -ExportGitHubEnv
+
+      - name: Configure, build, and test core/headless
+        run: cmake --workflow --preset ninja-workflow-release
 
       - name: Inventory engine CEF leak paths
-        shell: pwsh
-        run: |
-          ./scripts/check_no_legacy_api.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
-
-      - name: Enforce engine CEF leak paths
-        shell: pwsh
-        run: |
-          ./scripts/check_no_legacy_api.ps1 -EnforceEngineCefLeakPaths
-
-      - name: Enforce build graph consistency
-        shell: pwsh
-        run: |
-          ./scripts/check_no_legacy_api.ps1 -EnforceBuildGraphConsistency
-
-      - name: Run headless shell selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --headless-shell-selfcheck --out-dir="out/core-selfchecks/headless"
-
-      - name: Run plugin selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --plugin-selfcheck --out-dir="out/core-selfchecks/plugin"
-
-      - name: Run capability registry selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --capability-registry-selfcheck --out-dir="out/core-selfchecks/capability"
-
-      - name: Run policy decision selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --policy-decision-selfcheck --out-dir="out/core-selfchecks/policy"
-
-      - name: Run storage GC selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --storage-gc-selfcheck --out-dir="out/core-selfchecks/storage_gc"
-
-      - name: Run env isolation selfcheck
-        shell: pwsh
-        run: |
-          ./out/build-core/bin/Release/IntegritellentRunnerCore.exe --env-isolation-selfcheck --out-dir="out/core-selfchecks/env_isolation"
+        run: ./scripts/check_boundaries.ps1 -InventoryEngineCefLeakPaths -ReportPath out/engine_cef_leak_inventory.txt
 
       - name: Upload engine CEF leak inventory
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: integritellent-engine-cef-leak-inventory
+          name: integritellent-engine-cef-leak-inventory-${{ matrix.os }}
           if-no-files-found: warn
           path: |
             out/engine_cef_leak_inventory.txt
 
-      - name: Upload core/headless selfcheck artifacts
+      - name: Upload core/headless ctest artifacts
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: integritellent-core-headless-selfchecks
+          name: integritellent-core-headless-ctest-${{ matrix.os }}
           if-no-files-found: warn
           path: |
-            out/core-selfchecks
+            out/build-core/ctest-selfchecks
+            out/build-core/Testing
+
+

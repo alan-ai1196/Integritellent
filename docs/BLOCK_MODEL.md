@@ -1,6 +1,19 @@
 # Block Model
 
+**Status**: Supplemental model note  
+**Source of Truth Inputs**:
+- `docs/architecture/workflow-graph-domain-model.md`
+- `docs/architecture/graph-asset-lifecycle.md`
+- `docs/contracts/structured-data-authority.md`
+
 Integritellent still uses a block/property data layer for workspace-centric views (runs, logs, schema-driven panels).
+
+This document does not redefine:
+
+- workspace vs asset vs template semantics
+- machine-canonical vs narrative authority rules
+
+It only describes the current block/property layer.
 
 ## Core Tables
 

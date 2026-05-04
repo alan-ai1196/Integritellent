@@ -100,7 +100,7 @@ namespace aw::engine::contracts
       {
         return false;
       }
-      if (descriptor.provider_kind != "plugin" || descriptor.provider_id != manifest.plugin_id)
+      if (descriptor.provider_kind != ProviderKind::kPlugin || descriptor.provider_id != manifest.plugin_id)
       {
         if (error)
         {
@@ -175,8 +175,8 @@ namespace aw::engine::contracts
         {"sensitive_fields", manifest.settings.sensitive_fields},
         {"required_permissions_read", manifest.settings.required_permissions_read},
         {"required_permissions_write", manifest.settings.required_permissions_write},
-        {"audit_level_read", manifest.settings.audit_level_read},
-        {"audit_level_write", manifest.settings.audit_level_write},
+        {"audit_level_read", std::string(AuditLevelToString(manifest.settings.audit_level_read))},
+        {"audit_level_write", std::string(AuditLevelToString(manifest.settings.audit_level_write))},
         {"storage_profile", CapabilityStorageProfileToJson(manifest.settings.storage_profile)},
         {"export_policy", manifest.settings.export_policy},
         {"policy_tags", manifest.settings.policy_tags},
@@ -223,7 +223,7 @@ namespace aw::engine::contracts
         {"required_templates", manifest.dependencies.required_templates},
     };
     out["deprecation"] = nlohmann::json{
-        {"status", manifest.deprecation.status},
+        {"status", std::string(DeprecationStatusToString(manifest.deprecation.status))},
         {"note", manifest.deprecation.note},
     };
     return out;

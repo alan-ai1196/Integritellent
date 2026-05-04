@@ -35,7 +35,7 @@ namespace aw::engine::contracts
         {"when", descriptor.when},
         {"required_context", descriptor.required_context},
         {"required_permissions", descriptor.required_permissions},
-        {"audit_level", descriptor.audit_level},
+        {"audit_level", std::string(AuditLevelToString(descriptor.audit_level))},
         {"policy_tags", descriptor.policy_tags},
         {"command_ref", descriptor.command_ref},
         {"capability_ref", descriptor.capability_ref},

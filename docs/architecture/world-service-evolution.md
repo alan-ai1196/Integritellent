@@ -3,7 +3,9 @@
 **Status**: Active draft
 **Source of Truth Inputs**:
 - `docs/architecture/world-kernel-and-shell-architecture.md`
+- `docs/architecture/graph-asset-lifecycle.md`
 - `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/structured-data-authority.md`
 - `docs/contracts/capability-plane.md`
 - `docs/contracts/policy-decision.md`
 - `docs/contracts/discovery-report.md`
@@ -58,6 +60,7 @@ The following concerns already benefit from shared contracts and can later be ba
 - policy decision inputs/results
 - audit and replay metadata
 - plugin capability and surface registries
+- graph asset metadata, lineage, and template promotion metadata
 - collaboration discovery/session state
 - discovery reporting
 - world-state queries and world-action mutation contracts
@@ -108,16 +111,21 @@ The CEF layer has already started separating routing from implementation by extr
 
 Examples:
 
-- `src/app/cef/capability_registry_query.cc`
-- `src/app/cef/capability_registry_support.cc`
-- `src/app/cef/plugin_registry_query.cc`
-- `src/app/cef/plugin_registry_policy_projection.cc`
-- `src/app/cef/policy_runtime_support.cc`
-- `src/app/cef/plugin_invoke_capabilities.cc`
-- `src/app/cef/collab_invoke_capabilities.cc`
-- `src/app/cef/async_builtin_capability_queries.cc`
-- `src/app/cef/async_builtin_capability_invokes.cc`
-- `src/app/cef/agent_action_invoke_capability.cc`
+- `engine/app/capability_registry_query.cc`
+- `engine/app/capability_registry_support.cc`
+- `engine/app/plugin_registry_query.cc`
+- `engine/app/plugin_registry_policy_projection.cc`
+- `engine/app/policy_runtime_support.cc`
+- `engine/runtime/log_event_sink.h`
+- `engine/shell_api/task_runner.h`
+- `shells/cef-shell/plugin_invoke_capabilities.cc`
+- `engine/app/collab_invoke_capabilities.cc`
+- `engine/app/sync_capability_queries.cc`
+- `shells/cef-shell/async_builtin_capability_queries.cc`
+- `shells/cef-shell/async_builtin_capability_invokes.cc`
+- `shells/cef-shell/agent_action_invoke_capability.cc`
+- `shells/cef-shell/offline_cache_manager.cc`
+- `shells/cef-shell/snapshotter.cc`
 
 These are not the world service yet.
 They are the necessary decomposition step before any future service boundary can be taken seriously.
@@ -138,8 +146,9 @@ The correct evolution path is:
 1. normalize descriptors and runtime subjects
 2. unify transport
 3. unify policy and discovery contracts
-4. extract local runtime services behind those contracts
-5. only then decide which services may later be remote
+4. keep machine-canonical fields structured rather than hiding them in Markdown or shell-local notes
+5. extract local runtime services behind those contracts
+6. only then decide which services may later be remote
 
 ## 6. Candidate Future World-Service Responsibilities
 
@@ -151,6 +160,7 @@ Good candidates:
 - shared audit aggregation
 - organization policy distribution
 - capability/plugin/template global indexing
+- asset lineage and template promotion indexing
 - shared world-state replication
 - run coordination where the run is not inherently machine-local
 - cross-organization interface handoff
@@ -198,9 +208,10 @@ The right question is “which shared concerns already have stable enough contra
 The main blockers to credible service evolution are now narrower than before:
 
 - remaining Workbench orchestration concentration in `apps/ui/src/App.tsx`
-- remaining dispatch glue in `src/app/cef/ipc_capability_handler.cc`
-- remaining shell-projection handlers that still need structural cleanup
+- remaining dispatch glue in `shells/cef-shell/ipc_capability_handler.cc`
+- remaining browser-shell orchestration concentrated under `shells/cef-shell/*`
 - mixed-language or outdated docs that still describe earlier shell-owned behavior as if it were current truth
+- the shell-on runner entrypoint still remains a large validation/orchestration surface in `shells/cef-shell/runner_main.cc`
 
 These are concrete, bounded refactor targets.
 

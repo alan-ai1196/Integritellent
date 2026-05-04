@@ -2,52 +2,337 @@
   "version": 6,
   "cmakeMinimumRequired": {
     "major": 3,
-    "minor": 26,
+    "minor": 25,
     "patch": 0
   },
   "configurePresets": [
     {
-      "name": "vs-x64-debug",
-      "displayName": "Visual Studio x64 Debug",
-      "generator": "Visual Studio 18 2026",
-      "binaryDir": "${sourceDir}/out/build",
-      "architecture": {
-        "value": "x64",
-        "strategy": "set"
+      "name": "ninja-base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/out/${presetName}",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "environment": {
+        "VCPKG_OVERLAY_PORTS": "${sourceDir}/vcpkg-overlay-ports"
       },
       "cacheVariables": {
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "AW_BUILD_CEF_SHELL": "OFF",
+        "AW_BUILD_HEADLESS_SHELL": "ON",
+        "AW_BUILD_SWIFT_SHELL": "OFF"
+      }
+    },
+    {
+      "name": "ninja-debug",
+      "displayName": "Ninja Debug",
+      "inherits": "ninja-base",
+      "binaryDir": "${sourceDir}/out/ninja-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "ninja-release",
+      "displayName": "Ninja Release",
+      "inherits": "ninja-base",
+      "binaryDir": "${sourceDir}/out/build-core",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "ninja-debug-swift-shell",
+      "displayName": "Ninja Debug (Swift Shell)",
+      "inherits": "ninja-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "binaryDir": "${sourceDir}/out/ninja-debug-swift-shell",
+      "cacheVariables": {
+        "AW_BUILD_SWIFT_SHELL": "ON"
+      }
+    },
+    {
+      "name": "ninja-release-swift-shell",
+      "displayName": "Ninja Release (Swift Shell)",
+      "inherits": "ninja-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "binaryDir": "${sourceDir}/out/build-swift-shell",
+      "cacheVariables": {
+        "AW_BUILD_SWIFT_SHELL": "ON"
+      }
+    },
+    {
+      "name": "ninja-debug-cef",
+      "displayName": "Ninja Debug (CEF)",
+      "inherits": "ninja-debug",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "binaryDir": "${sourceDir}/out/ninja-debug-cef",
+      "cacheVariables": {
+        "AW_BUILD_CEF_SHELL": "ON",
         "AW_CEF_ROOT": "${sourceDir}/third_party/cef"
       }
     },
     {
-      "name": "ninja-x64-debug",
-      "displayName": "Ninja x64 Debug",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/out/build-ninja",
+      "name": "ninja-release-cef",
+      "displayName": "Ninja Release (CEF)",
+      "inherits": "ninja-release",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "binaryDir": "${sourceDir}/out/build-cef",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
-        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "AW_BUILD_CEF_SHELL": "ON",
         "AW_CEF_ROOT": "${sourceDir}/third_party/cef"
       }
     }
   ],
   "buildPresets": [
     {
-      "name": "build-debug",
-      "configurePreset": "vs-x64-debug",
-      "configuration": "Debug"
-    },
-    {
-      "name": "build-release",
-      "configurePreset": "vs-x64-debug",
-      "configuration": "Release"
-    },
-    {
       "name": "ninja-build-debug",
-      "configurePreset": "ninja-x64-debug"
+      "configurePreset": "ninja-debug"
+    },
+    {
+      "name": "ninja-build-release",
+      "configurePreset": "ninja-release"
+    },
+    {
+      "name": "ninja-build-debug-swift-shell",
+      "configurePreset": "ninja-debug-swift-shell",
+      "targets": [
+        "integri_swift_shell"
+      ]
+    },
+    {
+      "name": "ninja-build-release-swift-shell",
+      "configurePreset": "ninja-release-swift-shell",
+      "targets": [
+        "integri_swift_shell"
+      ]
+    },
+    {
+      "name": "ninja-build-debug-cef",
+      "configurePreset": "ninja-debug-cef"
+    },
+    {
+      "name": "ninja-build-release-cef",
+      "configurePreset": "ninja-release-cef"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "ninja-test-base",
+      "hidden": true,
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error",
+        "stopOnFailure": true
+      }
+    },
+    {
+      "name": "ninja-test-debug",
+      "inherits": "ninja-test-base",
+      "configurePreset": "ninja-debug"
+    },
+    {
+      "name": "ninja-test-release",
+      "inherits": "ninja-test-base",
+      "configurePreset": "ninja-release"
+    },
+    {
+      "name": "ninja-test-debug-cef",
+      "inherits": "ninja-test-base",
+      "configurePreset": "ninja-debug-cef"
+    },
+    {
+      "name": "ninja-test-release-cef",
+      "inherits": "ninja-test-base",
+      "configurePreset": "ninja-release-cef"
+    },
+    {
+      "name": "ninja-selfcheck-debug",
+      "inherits": "ninja-test-debug",
+      "filter": {
+        "include": {
+          "label": "selfcheck"
+        }
+      }
+    },
+    {
+      "name": "ninja-selfcheck-release",
+      "inherits": "ninja-test-release",
+      "filter": {
+        "include": {
+          "label": "selfcheck"
+        }
+      }
+    },
+    {
+      "name": "ninja-selfcheck-debug-cef",
+      "inherits": "ninja-test-debug-cef",
+      "filter": {
+        "include": {
+          "label": "selfcheck"
+        }
+      }
+    },
+    {
+      "name": "ninja-selfcheck-release-cef",
+      "inherits": "ninja-test-release-cef",
+      "filter": {
+        "include": {
+          "label": "selfcheck"
+        }
+      }
+    }
+  ],
+  "packagePresets": [
+    {
+      "name": "ninja-package-release-cef",
+      "configurePreset": "ninja-release-cef",
+      "generators": [
+        "ZIP"
+      ],
+      "variables": {
+        "CPACK_PACKAGE_DIRECTORY": "${sourceDir}/out/packages"
+      }
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "ninja-workflow-debug",
+      "displayName": "Ninja Workflow Debug",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-debug"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-debug"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-debug"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-release",
+      "displayName": "Ninja Workflow Release",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-release"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-release"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-release"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-debug-swift-shell",
+      "displayName": "Ninja Workflow Debug (Swift Shell)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-debug-swift-shell"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-debug-swift-shell"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-release-swift-shell",
+      "displayName": "Ninja Workflow Release (Swift Shell)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-release-swift-shell"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-release-swift-shell"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-debug-cef",
+      "displayName": "Ninja Workflow Debug (CEF)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-debug-cef"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-debug-cef"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-debug-cef"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-release-cef",
+      "displayName": "Ninja Workflow Release (CEF)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-release-cef"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-release-cef"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-release-cef"
+        }
+      ]
+    },
+    {
+      "name": "ninja-workflow-release-cef-package",
+      "displayName": "Ninja Workflow Release (CEF + Package)",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "ninja-release-cef"
+        },
+        {
+          "type": "build",
+          "name": "ninja-build-release-cef"
+        },
+        {
+          "type": "test",
+          "name": "ninja-test-release-cef"
+        },
+        {
+          "type": "package",
+          "name": "ninja-package-release-cef"
+        }
+      ]
     }
   ]
 }

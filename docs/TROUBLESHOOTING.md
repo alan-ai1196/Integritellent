@@ -13,9 +13,15 @@ If UI behavior is unexpected, export a support bundle from Settings -> Support.
 
 ### Build fails
 
-- Confirm CEF artifacts exist (`scripts/fetch_cef.ps1`)
-- Re-run configure + release build
-- Verify `VCPKG_ROOT` and toolchain setup
+- Confirm `VCPKG_ROOT` points to your vcpkg checkout.
+- Re-run `cmake --workflow --preset ninja-workflow-release`.
+- On Windows direct commands, ensure MSVC environment is loaded first. The convenience wrappers can bootstrap that automatically.
+
+### CEF shell lane fails
+
+- Confirm CEF artifacts exist with `./scripts/fetch_cef.ps1`.
+- Re-run `cmake --workflow --preset ninja-workflow-release-cef`.
+- Rebuild template archives before packaging with `python scripts/build_templates.py`.
 
 ### Dock/new pane flow looks wrong
 

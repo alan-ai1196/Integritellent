@@ -98,6 +98,14 @@ def write_template(root: pathlib.Path, spec):
         "name": spec["name"],
         "description": spec["description"],
         "workspace_name": spec["name"],
+        "template_kind": "template_release_projection",
+        "template_promotion_state": "published",
+        "source_workspace_ref": f"template.{spec['id']}",
+        "source_asset_ref": None,
+        "source_revision_ref": None,
+        "narrative_refs": ["README_share.md", "share_card.txt"],
+        "readme_ref": "README_share.md",
+        "share_card_ref": "share_card.txt",
         "tab_count": len(layout["tabs"]),
         "pane_count": len(layout["panes"]),
         "included": {
@@ -144,6 +152,8 @@ def write_template(root: pathlib.Path, spec):
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(manifest_path, "manifest.json")
         zf.write(layout_path, "layout.json")
+        zf.write(tmpl_dir / "README_share.md", "README_share.md")
+        zf.write(tmpl_dir / "share_card.txt", "share_card.txt")
 
 
 def main():

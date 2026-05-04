@@ -30,8 +30,8 @@ namespace aw::engine::contracts
     std::vector<std::string> sensitive_fields;
     std::vector<std::string> required_permissions_read;
     std::vector<std::string> required_permissions_write;
-    std::string audit_level_read = "basic";
-    std::string audit_level_write = "basic";
+    AuditLevel audit_level_read = AuditLevel::kBasic;
+    AuditLevel audit_level_write = AuditLevel::kBasic;
     CapabilityStorageProfile storage_profile;
     std::string export_policy = "manifest_only";
     std::vector<std::string> policy_tags;

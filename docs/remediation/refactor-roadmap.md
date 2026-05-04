@@ -10,7 +10,12 @@ The current authority set is:
 - `docs/architecture/world-kernel-and-shell-architecture.md`
 - `docs/architecture/world-service-evolution.md`
 - `docs/architecture/workflow-graph-domain-model.md`
+- `docs/architecture/graph-asset-lifecycle.md`
 - `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/structured-data-authority.md`
+- `docs/contracts/asset-manifest.md`
+- `docs/contracts/template-release-manifest.md`
+- `docs/contracts/template-registry-entry.md`
 - `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
 - `docs/architecture/build-graph-decoupling.md`
@@ -22,12 +27,20 @@ Historical audits and earlier remediation notes may remain for context, but they
 The current top priority is build-graph decoupling.
 This is not a pause in the AUTO refactor line; it is the current phase of that line.
 
+Supporting contract work may continue in parallel when it:
+
+- reinforces world-kernel-first semantics
+- reduces future shell ambiguity
+- does not interrupt the active swift-shell/bootstrap line
+- does not force a premature runtime rewrite
+
 The priority order is now:
 
 1. split core from CEF at configure/build/link/runtime boundaries
-2. introduce a real shell API and headless shell
-3. make core/headless validation the default CI path
-4. continue shell decomposition only after the build graph stops requiring CEF
+2. make the default path cross-platform, Ninja-only, and no-shell
+3. keep headless shell as the default validation host
+4. keep shell lanes explicit opt-in
+5. continue shell decomposition only after the build graph stops requiring CEF
 
 ## Non-Negotiable Rules
 
@@ -64,8 +77,8 @@ The priority order is now:
 - consolidate actual CEF shell code under `shells/cef-shell`
 - current landing:
   - `shells/cef-shell/cef_browser_surface.*` and `shells/cef-shell/cef_json.*` now exist
-  - `src/app/live_browser_manager.h` is now CEF-free
-  - `src/util/json.h` is now CEF-free
+  - `engine/app/live_browser_manager.h` is now CEF-free
+  - `engine/util/json.h` is now CEF-free
 
 ### AUTO-DECOUPLE-3
 
@@ -110,6 +123,55 @@ The priority order is now:
   - `.github/workflows/e2e.yml` is now a conditional CEF lane
   - optional CEF targets now link more shared core/support libraries instead of recompiling as much duplicated code
   - optional CEF app/runner now route more of their shared shell support through `integri_cef_shared`
+
+### AUTO-DECOUPLE-X1
+
+- formalize the official default path as:
+  - cross-platform
+  - Ninja-only
+  - no-shell by default
+  - headless/core first
+- keep shell lanes opt-in
+
+### AUTO-DECOUPLE-X2
+
+- remove Visual Studio generator as an official configure path
+- keep `CMakePresets.json` Ninja-only
+- standardize around:
+  - `ninja-debug`
+  - `ninja-release`
+  - `ninja-debug-cef`
+  - `ninja-release-cef`
+
+### AUTO-DECOUPLE-X3
+
+- keep `scripts/configure.ps1`, `scripts/build.ps1`, `scripts/test.ps1`, `scripts/selfcheck.ps1`, and `scripts/workflow.ps1` as thin wrappers over preset commands only
+- default to `out/build-core`
+- require explicit opt-in for shell builds such as `out/build-cef`
+
+### AUTO-DECOUPLE-X4
+
+- keep `.github/workflows/core-headless.yml` as the default lane
+- run it as a Windows / macOS / Linux matrix
+- keep `.github/workflows/e2e.yml` shell-specific and opt-in
+
+### AUTO-DECOUPLE-X5
+
+- land `shells/swift-shell/` as the Apple-native shell bootstrap
+- keep it opt-in, Apple-only, and subordinate to the world-kernel-first line
+- provide a real SwiftPM package, module skeleton, and build-lane entry point without making it default
+
+### AUTO-DECOUPLE-X6
+
+- remove old docs that still describe Visual Studio, default CEF, or single-platform defaults as official
+- keep build-graph and shell-boundary docs aligned with the actual code and workflows
+
+### AUTO-DECOUPLE-X7
+
+- add a source-of-truth path ownership contract
+- retire `src/*` as an active ownership root and remove it from fallback build-graph assumptions
+- move shell-specific code into `shells/*`
+- move kernel/business logic toward `engine/*`
 
 ## Existing Refactor Work That Remains Valid
 

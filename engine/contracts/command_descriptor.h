@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "contracts/capability_descriptor.h"
@@ -9,6 +10,26 @@
 
 namespace aw::engine::contracts
 {
+
+  enum class CommandRunMode
+  {
+    kManual,
+    kAuto,
+  };
+
+  enum class CommandKind
+  {
+    kOpenPane,
+    kShellAction,
+    kInvokeCapability,
+  };
+
+  std::string_view CommandRunModeToString(CommandRunMode mode);
+  CommandRunMode ParseCommandRunMode(std::string_view raw,
+                                     CommandRunMode fallback = CommandRunMode::kManual);
+  std::string_view CommandKindToString(CommandKind kind);
+  CommandKind ParseCommandKind(std::string_view raw,
+                               CommandKind fallback = CommandKind::kOpenPane);
 
   struct CommandDescriptor
   {
@@ -19,11 +40,11 @@ namespace aw::engine::contracts
     std::string category;
     std::string args_schema_ref;
     std::string result_schema_ref;
-    std::string run_mode = "manual";
+    CommandRunMode run_mode = CommandRunMode::kManual;
     std::vector<std::string> required_permissions;
-    std::string audit_level = "basic";
+    AuditLevel audit_level = AuditLevel::kBasic;
     std::vector<std::string> policy_tags;
-    std::string command_kind = "open_pane";
+    CommandKind command_kind = CommandKind::kOpenPane;
     std::string target_ref;
     std::vector<std::string> side_effect_profile;
     CapabilityStorageProfile storage_profile;

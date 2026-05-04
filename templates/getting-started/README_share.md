@@ -4,7 +4,7 @@ Name: Getting Started
 Description: Start here with the core workflow.
 
 Includes:
-- Desktop layout payload (legacy-compatible tabs/panes format)
+- Canvas layout payload (legacy tabs/panes format for compatibility)
 - URLs: no
 - Scroll: no
 - Screenshot: no

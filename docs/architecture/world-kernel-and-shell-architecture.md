@@ -4,8 +4,10 @@
 **Source of Truth**:
 - `docs/philosophy/design-philosophy.md`
 - `docs/architecture/workflow-graph-domain-model.md`
+- `docs/architecture/graph-asset-lifecycle.md`
 - `docs/architecture/build-graph-decoupling.md`
 - `docs/contracts/command-query-event-envelope.md`
+- `docs/contracts/structured-data-authority.md`
 - `docs/contracts/ipc-contract-vnext.md`
 - `docs/contracts/capability-plane.md`
 - `docs/architecture/plugin-runtime-and-manifest.md`
@@ -28,6 +30,20 @@ It is defined by a world-kernel-first contract stack:
 The current desktop application is the first official reference shell.
 It is important, but it is not the product truth.
 
+The official default development path is now:
+
+- cross-platform
+- Ninja-only
+- no-shell by default
+- shell lanes opt-in
+
+In concrete repository terms, that means:
+
+- default configure/build uses the `ninja-debug` / `ninja-release` preset family or the matching `scripts/configure.*` + `scripts/build.*` entry points
+- default builds target `out/build-core`
+- default validation runs `IntegritellentRunnerCore`
+- shell-specific lanes such as CEF move to explicit opt-in build directories such as `out/build-cef`
+
 ## 2. Architectural Split
 
 ### 2.1 World Kernel
@@ -35,7 +51,7 @@ It is important, but it is not the product truth.
 The world kernel owns product truth.
 It defines:
 
-- domain objects such as node, edge, interface, capability, run, artifact, audit record, and policy
+- domain objects such as workspace, graph asset, template, node, edge, interface, capability, run, artifact, audit record, and policy
 - authoritative state transitions
 - command, query, and event shapes
 - policy and governance rules
@@ -69,14 +85,27 @@ It must not:
 - invent shell-only capability semantics
 - create shell-specific discovery contracts when a shared registry contract exists
 - persist hidden product truth that cannot be reconstructed from world/kernel/runtime inputs
+- smuggle shell-specific delete semantics such as recycle-bin behavior into core storage governance
 
 In the current repository, the reference shell is primarily:
 
 - `apps/ui/src/*`
 - `shells/cef-shell/*`
 - `shells/headless-shell/*`
-- `src/app/cef/*`
-- `src/app/win/*`
+- `shells/swift-shell/*`
+
+Current planned shell set is:
+
+- `cef-shell`
+  - current reference shell
+  - explicit opt-in shell lane
+- `headless-shell`
+  - default validation shell
+- `swift-shell`
+  - active Apple-native opt-in shell bootstrap
+  - built through SwiftPM plus an Apple-only opt-in build lane
+- `web-shell` / `unity-shell`
+  - future shells, still placeholder-only
 
 ### 2.3 Distro
 
@@ -117,18 +146,22 @@ The current source-of-truth files are:
 The CEF layer is moving from a giant handler model to a service/discovery/invoke split.
 Current notable extraction points include:
 
-- `src/app/cef/capability_registry_query.cc`
-- `src/app/cef/capability_registry_support.cc`
-- `src/app/cef/plugin_registry_query.cc`
-- `src/app/cef/plugin_registry_policy_projection.cc`
-- `src/app/cef/policy_runtime_support.cc`
-- `src/app/cef/settings_update_capabilities.cc`
-- `src/app/cef/plugin_invoke_capabilities.cc`
-- `src/app/cef/collab_invoke_capabilities.cc`
-- `src/app/cef/sync_capability_queries.cc`
-- `src/app/cef/async_builtin_capability_queries.cc`
-- `src/app/cef/async_builtin_capability_invokes.cc`
-- `src/app/cef/agent_action_invoke_capability.cc`
+- `engine/app/capability_registry_query.cc`
+- `engine/app/capability_registry_support.cc`
+- `engine/app/plugin_registry_query.cc`
+- `engine/app/plugin_registry_policy_projection.cc`
+- `engine/app/policy_runtime_support.cc`
+- `engine/runtime/log_event_sink.h`
+- `engine/shell_api/task_runner.h`
+- `engine/app/settings_update_capabilities.cc`
+- `shells/cef-shell/plugin_invoke_capabilities.cc`
+- `engine/app/collab_invoke_capabilities.cc`
+- `engine/app/sync_capability_queries.cc`
+- `shells/cef-shell/async_builtin_capability_queries.cc`
+- `shells/cef-shell/async_builtin_capability_invokes.cc`
+- `shells/cef-shell/agent_action_invoke_capability.cc`
+- `shells/cef-shell/offline_cache_manager.cc`
+- `shells/cef-shell/snapshotter.cc`
 
 This means `ipc_capability_handler.cc` is now much closer to a dispatch shell than it was during the earlier audit phase.
 It still coordinates routing, envelope bridging, and final glue, but it no longer owns every capability implementation inline.
@@ -247,10 +280,12 @@ The following statements are true as of the current repository state:
 - UI helper modules now own most migrated command/query/capability client paths
 - `App.tsx` is materially smaller than the original audit snapshot, but Workbench orchestration is still concentrated there
 - `ipc_capability_handler.cc` is materially smaller than the original audit snapshot, but final dispatch glue still remains there
-- the semantic split is ahead of the build graph: CEF is still a hard configure/build dependency until the decoupling track lands
+- the build graph now has a real no-CEF default lane and an opt-in CEF lane; remaining decoupling work is concentrated in optional shell cleanup
 - `LiveBrowserManager` and generic JSON utilities no longer expose CEF types in their public headers
-- a real headless shell now exists, but it still rides inside the old monolithic targets rather than a standalone core/headless build lane
-- a standalone no-CEF runner now exists (`IntegritellentRunnerCore`), but CI still needs to adopt it as the default validation lane
+- most shell-free app support/query/service code now lives under `engine/app/*` instead of `src/app/*`
+- a real headless shell now exists and is linked into the standalone core/headless lane
+- the headless shell now also owns a concrete `ITaskRunner` implementation instead of validating only window/file/browser seams
+- a standalone no-CEF runner now exists (`IntegritellentRunnerCore`) and CI now uses it as the default validation lane via `core-headless.yml`
 
 ## 8. Active Technical Debt
 
@@ -258,13 +293,13 @@ The main shell-side debt is now concentrated in a few places rather than spread 
 
 - `apps/ui/src/App.tsx`
   - remaining Workbench orchestration cluster
-- `src/app/cef/ipc_capability_handler.cc`
+- `shells/cef-shell/ipc_capability_handler.cc`
   - remaining dispatch glue and registration shell for extracted services
-- `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/configure.ps1`, `.github/workflows/e2e.yml`
-  - build-graph level CEF hard dependency that still prevents core/headless development without fetched CEF
-- `src/app/cef/ipc_workspace_handler.cc`
+- `CMakeLists.txt`, `cmake/FindCEF.cmake`, `scripts/package.ps1`, `.github/workflows/e2e.yml`
+  - optional shell lane cleanup and packaging/release wiring still concentrate CEF-specific ownership
+- `shells/cef-shell/ipc_workspace_handler.cc`
   - shell projection commands still carry final shell-specific tab/pane controls
-- `src/app/cef/ipc_snapshot_handler.cc`
+- `shells/cef-shell/ipc_snapshot_handler.cc`
   - shell snapshot route remains a dedicated shell handler even though its contract surface is much cleaner than before
 
 That is a tractable problem set.
@@ -286,6 +321,7 @@ This file is the architectural source of truth for the world-kernel vs shell spl
 
 The following documents should reference it instead of re-explaining the same boundary in parallel prose:
 
+- `docs/architecture/path-ownership.md`
 - `docs/remediation/spec-to-code-mapping.md`
 - `docs/remediation/refactor-roadmap.md`
 - `docs/contracts/ipc-contract-vnext.md`

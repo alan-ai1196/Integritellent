@@ -14,10 +14,10 @@ namespace aw::engine::contracts
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = {"settings_state"};
-      profile.persistence_mode = "persistent";
+      profile.persistence_mode = PersistenceMode::kPersistent;
       profile.expected_side_effects = {"local_state_write"};
-      profile.quota_scope_hint = "app";
-      profile.gc_behavior = "protected";
+      profile.quota_scope_hint = QuotaScopeHint::kApp;
+      profile.gc_behavior = GcBehavior::kProtected;
       return profile;
     }
 
@@ -25,10 +25,10 @@ namespace aw::engine::contracts
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = {"snapshots_workspace", "snapshots_pane"};
-      profile.persistence_mode = "persistent";
+      profile.persistence_mode = PersistenceMode::kPersistent;
       profile.expected_side_effects = {"artifact_generation", "local_state_write"};
-      profile.quota_scope_hint = "workspace";
-      profile.gc_behavior = "protected";
+      profile.quota_scope_hint = QuotaScopeHint::kWorkspace;
+      profile.gc_behavior = GcBehavior::kProtected;
       return profile;
     }
 
@@ -36,29 +36,29 @@ namespace aw::engine::contracts
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = {"plugin_storage"};
-      profile.persistence_mode = "persistent";
+      profile.persistence_mode = PersistenceMode::kPersistent;
       profile.expected_side_effects = {"local_state_write"};
-      profile.quota_scope_hint = "plugin";
-      profile.gc_behavior = "protected";
+      profile.quota_scope_hint = QuotaScopeHint::kPlugin;
+      profile.gc_behavior = GcBehavior::kProtected;
       return profile;
     }
 
-    CapabilityStorageProfile CollabCacheProfile(const std::string &persistence_mode)
+    CapabilityStorageProfile CollabCacheProfile(PersistenceMode persistence_mode)
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = {"collab_cache"};
       profile.persistence_mode = persistence_mode;
       profile.expected_side_effects = {"local_state_write"};
-      profile.quota_scope_hint = "app";
-      profile.gc_behavior = "eligible";
+      profile.quota_scope_hint = QuotaScopeHint::kApp;
+      profile.gc_behavior = GcBehavior::kEligible;
       return profile;
     }
 
     CapabilityStorageProfile RuntimeCacheProfile(const std::vector<std::string> &allowed_classes,
-                                                 const std::string &persistence_mode,
+                                                 PersistenceMode persistence_mode,
                                                  const std::vector<std::string> &expected_side_effects,
-                                                 const std::string &quota_scope_hint,
-                                                 const std::string &gc_behavior)
+                                                 QuotaScopeHint quota_scope_hint,
+                                                 GcBehavior gc_behavior)
     {
       CapabilityStorageProfile profile;
       profile.allowed_classes = allowed_classes;
@@ -79,7 +79,7 @@ namespace aw::engine::contracts
         std::vector<std::string> side_effect_profile,
         std::vector<std::string> execution_modes,
         std::vector<std::string> required_permissions,
-        std::string audit_level,
+        AuditLevel audit_level,
         std::vector<std::string> policy_tags,
         std::vector<std::string> capability_refs,
         CapabilityStorageProfile storage_profile,
@@ -88,7 +88,7 @@ namespace aw::engine::contracts
     {
       BuiltinCapabilityMetadata metadata;
       metadata.descriptor.capability_id = std::move(capability_id);
-      metadata.descriptor.provider_kind = "builtin";
+      metadata.descriptor.provider_kind = ProviderKind::kBuiltin;
       metadata.descriptor.provider_id = "integritellent.core";
       metadata.descriptor.display_name = std::move(display_name);
       metadata.descriptor.description = std::move(description);
@@ -97,7 +97,7 @@ namespace aw::engine::contracts
       metadata.descriptor.input_schema_ref = std::move(input_schema_ref);
       metadata.descriptor.output_schema_ref = std::move(output_schema_ref);
       metadata.descriptor.required_permissions = std::move(required_permissions);
-      metadata.descriptor.audit_level = std::move(audit_level);
+      metadata.descriptor.audit_level = audit_level;
       metadata.descriptor.policy_tags = std::move(policy_tags);
       metadata.descriptor.capability_refs = std::move(capability_refs);
       metadata.descriptor.storage_profile = std::move(storage_profile);
@@ -108,7 +108,7 @@ namespace aw::engine::contracts
       metadata.descriptor.examples_ref = std::move(examples_ref);
       metadata.descriptor.source_builtin_metadata_ref =
           "engine/contracts/capability/builtin_capability_metadata.cc#" + metadata.descriptor.capability_id;
-      metadata.descriptor.deprecation_status = "active";
+      metadata.descriptor.deprecation_status = DeprecationStatus::kActive;
       return metadata;
     }
 
@@ -127,7 +127,7 @@ namespace aw::engine::contracts
             {"read_only"},
             {"manual", "assisted", "automated"},
             {"read_world_state"},
-            "basic",
+            AuditLevel::kBasic,
             {"world-kernel"},
             {},
             ReadOnlyStorageProfile(),
@@ -143,7 +143,7 @@ namespace aw::engine::contracts
             {"read_only"},
             {"manual", "assisted", "automated"},
             {"read_event_stream"},
-            "basic",
+            AuditLevel::kBasic,
             {"events", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -159,7 +159,7 @@ namespace aw::engine::contracts
             {"read_only"},
             {"manual", "assisted", "automated"},
             {"read_ui_settings"},
-            "basic",
+            AuditLevel::kBasic,
             {"settings", "ui", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -175,7 +175,7 @@ namespace aw::engine::contracts
             {"read_only"},
             {"manual", "assisted", "automated"},
             {"read_storage_governance"},
-            "basic",
+            AuditLevel::kBasic,
             {"storage", "governance", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -191,7 +191,7 @@ namespace aw::engine::contracts
             {"storage_write", "governance", "audit_sensitive"},
             {"manual", "assisted"},
             {"modify_storage_governance"},
-            "required",
+            AuditLevel::kRequired,
             {"storage", "gc", "capability-plane"},
             {},
             SettingsStorageProfile(),
@@ -207,7 +207,7 @@ namespace aw::engine::contracts
             {"workspace_write", "audit_sensitive"},
             {"assisted", "automated"},
             {"modify_workspace"},
-            "required",
+            AuditLevel::kRequired,
             {"agent", "replay", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -223,7 +223,7 @@ namespace aw::engine::contracts
             {"settings_write", "audit_sensitive"},
             {"manual", "assisted"},
             {"configure_agent_audit"},
-            "required",
+            AuditLevel::kRequired,
             {"agent", "audit", "capability-plane"},
             {},
             SettingsStorageProfile(),
@@ -239,7 +239,7 @@ namespace aw::engine::contracts
             {"read_only", "audit_optional"},
             {"assisted", "automated"},
             {"read_world_state"},
-            "basic",
+            AuditLevel::kBasic,
             {"agent", "world", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -255,7 +255,7 @@ namespace aw::engine::contracts
             {"workspace_write", "agent_action", "audit_sensitive"},
             {"assisted", "automated"},
             {"modify_workspace"},
-            "required",
+            AuditLevel::kRequired,
             {"agent", "world", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -271,7 +271,7 @@ namespace aw::engine::contracts
             {"read_only"},
             {"manual", "assisted"},
             {"read_collab_state"},
-            "basic",
+            AuditLevel::kBasic,
             {"collab", "query", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -287,7 +287,7 @@ namespace aw::engine::contracts
             {"read_only"},
             {"manual", "assisted"},
             {"read_collab_state"},
-            "basic",
+            AuditLevel::kBasic,
             {"collab", "query", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -303,10 +303,10 @@ namespace aw::engine::contracts
             {"collab_write", "audit_sensitive"},
             {"manual", "assisted"},
             {"start_collab_session"},
-            "required",
+            AuditLevel::kRequired,
             {"collab", "capability-plane"},
             {},
-            CollabCacheProfile("session"),
+            CollabCacheProfile(PersistenceMode::kSession),
             "docs/contracts/capability-plane.md",
             "docs/remediation/spec-to-code-mapping.md"),
         MakeBuiltinMetadata(
@@ -319,10 +319,10 @@ namespace aw::engine::contracts
             {"collab_write", "audit_sensitive"},
             {"manual", "assisted"},
             {"join_collab_session"},
-            "required",
+            AuditLevel::kRequired,
             {"collab", "capability-plane"},
             {},
-            CollabCacheProfile("session"),
+            CollabCacheProfile(PersistenceMode::kSession),
             "docs/contracts/capability-plane.md",
             "docs/remediation/spec-to-code-mapping.md"),
         MakeBuiltinMetadata(
@@ -335,10 +335,10 @@ namespace aw::engine::contracts
             {"collab_write", "policy_write", "audit_sensitive"},
             {"manual", "assisted"},
             {"modify_collab_policy"},
-            "required",
+            AuditLevel::kRequired,
             {"collab", "policy", "capability-plane"},
             {},
-            CollabCacheProfile("persistent"),
+            CollabCacheProfile(PersistenceMode::kPersistent),
             "docs/contracts/capability-plane.md",
             "docs/remediation/spec-to-code-mapping.md"),
         MakeBuiltinMetadata(
@@ -351,10 +351,10 @@ namespace aw::engine::contracts
             {"collab_write", "env_policy", "audit_sensitive"},
             {"manual", "assisted"},
             {"request_env_access"},
-            "required",
+            AuditLevel::kRequired,
             {"collab", "env", "capability-plane"},
             {},
-            CollabCacheProfile("session"),
+            CollabCacheProfile(PersistenceMode::kSession),
             "docs/contracts/capability-plane.md",
             "docs/remediation/spec-to-code-mapping.md"),
         MakeBuiltinMetadata(
@@ -367,10 +367,10 @@ namespace aw::engine::contracts
             {"collab_write", "audit_sensitive"},
             {"manual", "assisted"},
             {"push_collab_event"},
-            "required",
+            AuditLevel::kRequired,
             {"collab", "event", "capability-plane"},
             {},
-            CollabCacheProfile("session"),
+            CollabCacheProfile(PersistenceMode::kSession),
             "docs/contracts/capability-plane.md",
             "docs/remediation/spec-to-code-mapping.md"),
         MakeBuiltinMetadata(
@@ -383,7 +383,7 @@ namespace aw::engine::contracts
             {"settings_write", "governance"},
             {"manual", "assisted", "automated"},
             {"modify_ui_settings"},
-            "full",
+            AuditLevel::kFull,
             {"settings", "ui", "capability-plane"},
             {},
             SettingsStorageProfile(),
@@ -399,7 +399,7 @@ namespace aw::engine::contracts
             {"capability_dispatch", "shell_navigation"},
             {"manual", "assisted"},
             {"invoke_plugin_command"},
-            "basic",
+            AuditLevel::kBasic,
             {"plugin", "command", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -415,7 +415,7 @@ namespace aw::engine::contracts
             {"capability_dispatch", "shell_navigation"},
             {"manual", "assisted"},
             {"invoke_plugin_command"},
-            "basic",
+            AuditLevel::kBasic,
             {"plugin", "context-action", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -431,7 +431,7 @@ namespace aw::engine::contracts
             {"read_only"},
             {"manual", "assisted", "automated"},
             {"read_plugin_registry"},
-            "basic",
+            AuditLevel::kBasic,
             {"plugin", "registry", "capability-plane"},
             {},
             ReadOnlyStorageProfile(),
@@ -447,7 +447,7 @@ namespace aw::engine::contracts
             {"settings_write", "audit_sensitive"},
             {"manual", "assisted", "automated"},
             {"modify_plugin_settings"},
-            "required",
+            AuditLevel::kRequired,
             {"plugin", "settings", "capability-plane"},
             {},
             PluginStorageProfile(),
@@ -463,7 +463,7 @@ namespace aw::engine::contracts
             {"workspace_write", "artifact_generation", "audit_sensitive"},
             {"manual", "approval_required"},
             {"write_artifacts"},
-            "full",
+            AuditLevel::kFull,
             {"snapshot", "capability-plane"},
             {},
             SnapshotStorageProfile(),
@@ -479,7 +479,7 @@ namespace aw::engine::contracts
             {"workspace_write", "audit_sensitive"},
             {"manual", "approval_required"},
             {"modify_workspace"},
-            "full",
+            AuditLevel::kFull,
             {"snapshot", "capability-plane"},
             {},
             SnapshotStorageProfile(),

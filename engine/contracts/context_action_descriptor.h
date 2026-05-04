@@ -20,7 +20,7 @@ namespace aw::engine::contracts
     std::string when;
     std::string required_context;
     std::vector<std::string> required_permissions;
-    std::string audit_level = "basic";
+    AuditLevel audit_level = AuditLevel::kBasic;
     std::vector<std::string> policy_tags;
     std::string command_ref;
     std::string capability_ref;

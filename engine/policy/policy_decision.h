@@ -15,9 +15,9 @@ namespace aw::engine::policy
   {
     bool allow = true;
     std::vector<std::string> allowed_classes;
-    std::string persistence_mode = "none";
-    std::string quota_scope_hint = "app";
-    std::string gc_behavior = "none";
+    contracts::PersistenceMode persistence_mode = contracts::PersistenceMode::kNone;
+    contracts::QuotaScopeHint quota_scope_hint = contracts::QuotaScopeHint::kApp;
+    contracts::GcBehavior gc_behavior = contracts::GcBehavior::kNone;
   };
 
   struct PolicyRuntimeContext
@@ -42,7 +42,7 @@ namespace aw::engine::policy
     std::vector<std::string> denial_reasons;
     std::vector<std::string> required_confirmations;
     std::vector<std::string> effective_permissions;
-    std::string audit_mode = "basic";
+    contracts::AuditLevel audit_mode = contracts::AuditLevel::kBasic;
     PolicyStorageGrant storage_grant;
     std::vector<std::string> resolved_capability_refs;
     std::vector<std::string> policy_refs_used;

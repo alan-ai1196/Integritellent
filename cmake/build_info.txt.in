@@ -1,0 +1,9 @@
+app_version: @INTEGRITELLENT_VERSION_STR@
+commit: @INTEGRITELLENT_GIT_SHA_SHORT@
+build_timestamp_utc: @INTEGRITELLENT_BUILD_TIMESTAMP_UTC@
+build_config: @INTEGRITELLENT_BUILD_CONFIG@
+cef_version: @AW_CEF_VERSION@
+db_schema_version: @INTEGRITELLENT_DB_SCHEMA_VERSION@
+workspace_root: %APPDATA%\Integritellent\workspace
+workspace_db: %APPDATA%\Integritellent\workspace\integritellent.db
+logs_dir: %APPDATA%\Integritellent\logs

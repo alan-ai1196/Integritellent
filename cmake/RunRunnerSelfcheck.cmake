@@ -1,0 +1,24 @@
+if (NOT DEFINED SELFCHECK_EXECUTABLE OR SELFCHECK_EXECUTABLE STREQUAL "")
+  message(FATAL_ERROR "SELFCHECK_EXECUTABLE is required.")
+endif()
+
+if (NOT DEFINED SELFCHECK_FLAG OR SELFCHECK_FLAG STREQUAL "")
+  message(FATAL_ERROR "SELFCHECK_FLAG is required.")
+endif()
+
+if (NOT DEFINED SELFCHECK_OUTPUT_DIR OR SELFCHECK_OUTPUT_DIR STREQUAL "")
+  message(FATAL_ERROR "SELFCHECK_OUTPUT_DIR is required.")
+endif()
+
+file(MAKE_DIRECTORY "${SELFCHECK_OUTPUT_DIR}")
+message(STATUS "Running ${SELFCHECK_FLAG} with ${SELFCHECK_EXECUTABLE}")
+
+execute_process(
+  COMMAND "${SELFCHECK_EXECUTABLE}" "${SELFCHECK_FLAG}" "--out-dir=${SELFCHECK_OUTPUT_DIR}"
+  RESULT_VARIABLE selfcheck_result
+  COMMAND_ECHO STDOUT
+)
+
+if (NOT selfcheck_result EQUAL 0)
+  message(FATAL_ERROR "Selfcheck failed with exit code ${selfcheck_result}: ${SELFCHECK_FLAG}")
+endif()

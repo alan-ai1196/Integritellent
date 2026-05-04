@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "nlohmann/json.hpp"
@@ -9,10 +10,53 @@
 namespace aw::engine::contracts
 {
 
+  enum class DiscoverySubjectKind
+  {
+    kCapability,
+    kPlugin,
+  };
+
+  enum class DiscoverySummaryTag
+  {
+    kPolicyFiltered,
+    kSettingsReadDenied,
+    kSettingsNormalized,
+  };
+
+  enum class DiscoveryWarningCode
+  {
+    kCapabilityPolicyFiltered,
+    kPluginPermissionBlocked,
+    kPluginSettingsReadDenied,
+    kPluginSettingsNormalized,
+  };
+
+  std::string_view DiscoverySubjectKindToString(DiscoverySubjectKind kind);
+  bool TryParseDiscoverySubjectKind(std::string_view raw,
+                                    DiscoverySubjectKind *out);
+  std::string_view DiscoverySummaryTagToString(DiscoverySummaryTag tag);
+  bool TryParseDiscoverySummaryTag(std::string_view raw,
+                                   DiscoverySummaryTag *out);
+  std::string_view DiscoveryWarningCodeToString(DiscoveryWarningCode code);
+  bool TryParseDiscoveryWarningCode(std::string_view raw,
+                                    DiscoveryWarningCode *out);
+  std::string_view DiscoveryWarningDefaultMessage(DiscoveryWarningCode code);
+
+  enum class DiscoveryWarningSeverity
+  {
+    kInfo,
+    kWarning,
+    kError,
+  };
+
+  std::string_view DiscoveryWarningSeverityToString(DiscoveryWarningSeverity severity);
+  bool ParseDiscoveryWarningSeverity(std::string_view raw,
+                                     DiscoveryWarningSeverity *out);
+
   struct DiscoveryWarning
   {
     std::string code;
-    std::string severity = "info";
+    DiscoveryWarningSeverity severity = DiscoveryWarningSeverity::kInfo;
     std::string message;
     int count = 0;
     std::vector<std::string> subject_refs;
@@ -21,7 +65,7 @@ namespace aw::engine::contracts
 
   struct DiscoveryReport
   {
-    std::string subject_kind;
+    DiscoverySubjectKind subject_kind = DiscoverySubjectKind::kCapability;
     int total_count = 0;
     int returned_count = 0;
     int visible_count = 0;
@@ -38,6 +82,14 @@ namespace aw::engine::contracts
     std::vector<std::string> summary_tags;
     nlohmann::json subject_specific = nlohmann::json::object();
   };
+
+  void AddDiscoverySummaryTag(DiscoveryReport *report,
+                              DiscoverySummaryTag tag);
+  DiscoveryWarning BuildDiscoveryWarning(DiscoveryWarningCode code,
+                                         DiscoveryWarningSeverity severity,
+                                         int count,
+                                         std::vector<std::string> subject_refs = {},
+                                         std::optional<std::string> hint = std::nullopt);
 
   bool ValidateDiscoveryWarning(const DiscoveryWarning &warning, std::string *error);
   bool ValidateDiscoveryReport(const DiscoveryReport &report, std::string *error);

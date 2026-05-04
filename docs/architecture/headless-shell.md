@@ -25,10 +25,14 @@ The current implementation lives under `shells/headless-shell/*`:
 - `headless_live_browser_host.h/.cc`
   - `LiveBrowserHost` implementation for `LiveBrowserManager`
   - creates and tracks headless browser surfaces
+- `headless_task_runner.h/.cc`
+  - `ITaskRunner` implementation
+  - runs queued immediate and delayed work on a deterministic worker thread
 - `headless_shell_services.h/.cc`
   - `IWindowHost`
   - `IFilePicker`
   - `IExternalOpen`
+  - `ITaskRunner`
   - `IShellServices`
 
 ## 3. Current Behavior
@@ -37,6 +41,7 @@ The headless shell currently supports:
 
 - deterministic file picker results
 - deterministic external open/reveal/open-url recording
+- deterministic immediate and delayed task execution through `ITaskRunner`
 - deterministic live browser attachment/navigation/back/forward/reload/stop
 - deterministic devtools-style responses for:
   - `Runtime.evaluate`
@@ -48,13 +53,14 @@ This is enough to validate the shell-api seam and to support future migration of
 
 ## 4. Current Selfcheck
 
-`IntegritellentRunner` now exposes:
+`IntegritellentRunnerCore` now exposes:
 
 - `--headless-shell-selfcheck`
 
 The selfcheck validates:
 
 - `HeadlessShellServices` file picker / external open / window host behavior
+- `HeadlessTaskRunner` immediate and delayed dispatch behavior
 - `HeadlessLiveBrowserHost` integration with `LiveBrowserManager`
 - live browser attach, navigate, back, forward, reload, stop, detach
 - devtools-style responses from the headless browser surface
@@ -79,11 +85,19 @@ The current headless shell is intentionally minimal.
 It does not yet provide:
 
 - a separate event loop target
-- a dedicated no-CEF runner executable
-- a no-CEF default CI lane
 - a full replacement for CEF request-context/browser-lifecycle integration checks
 
 Those remain future decoupling steps.
+
+What already exists now:
+
+- a dedicated no-CEF runner executable: `IntegritellentRunnerCore`
+- a cross-platform default CI lane: `.github/workflows/core-headless.yml`
+- a Ninja-only shell-off configure/build path driven by:
+  - `cmake --workflow --preset ninja-workflow-release`
+  - `scripts/configure.ps1` / `scripts/build.ps1`
+  - `scripts/windows_msvc_bootstrap.ps1` on Windows when MSVC env is not preloaded
+  - `CMakePresets.json`
 
 ## 6. Boundary Rule
 

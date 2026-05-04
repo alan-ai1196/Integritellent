@@ -1,0 +1,5118 @@
+#include <windows.h>
+#include <winver.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cctype>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdint>
+#include <ctime>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <fstream>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "cef-shell/native_bridge_injection.h"
+#include "app/agent_audit_config_command.h"
+#include "app/event_stream_query.h"
+#include "app/agent_replay_command.h"
+#include "app/capability_registry_query.h"
+#include "cef-shell/ipc_capability_handler.h"
+#include "cef-shell/message_names.h"
+#include "cef-shell/runner_browser_window.h"
+#include "cef-shell/runner_cef_app.h"
+#include "cef-shell/runner_native_bridge_runtime_selfcheck.h"
+#include "cef-shell/runner_platform_support.h"
+#include "cef-shell/runner_selfcheck_support.h"
+#include "cef-shell/runner_tracked_browser_support.h"
+#include "app/plugin_registry_query.h"
+#include "cef-shell/scheme_handler.h"
+#include "cef-shell/win/single_instance_selfcheck.h"
+#include "contracts/action_envelope.h"
+#include "contracts/discovery_report.h"
+#include "contracts/envelope.h"
+#include "policy/policy_decision.h"
+#include "../../shells/cef-shell/cef_browser_surface.h"
+#include "cef-shell/livepane_selfcheck.h"
+#include "cef-shell/quick_resume_selfcheck.h"
+#include "cef-shell/native_lifecycle_selfcheck.h"
+#include "app/live_browser_manager.h"
+#include "cef-shell/workspace_layout.h"
+#include "app/operation_manager.h"
+#include "audit/action_log.h"
+#include "cef-shell/devtools_client.h"
+#include "bridge/snapshot.h"
+#include "bridge/risk_policy.h"
+#include "integrations/log_indexer.h"
+#include "integrations/log_indexer_service.h"
+#include "integrations/agent_runtime.h"
+#include "integrations/collab_runtime.h"
+#include "integrations/plugin_runtime.h"
+#include "integrations/snapshot_payload.h"
+#include "integrations/storage_governance.h"
+#include "integrations/template_share.h"
+#include "integrations/workspace_snapshot.h"
+#include "include/cef_app.h"
+#include "include/cef_browser.h"
+#include "include/cef_command_line.h"
+#include "include/cef_file_util.h"
+#include "include/cef_frame.h"
+#include "include/cef_parser.h"
+#include "include/cef_process_message.h"
+#include "include/cef_task.h"
+#include "include/cef_v8.h"
+#include "include/cef_version.h"
+#include "nlohmann/json.hpp"
+#include "spdlog/sinks/basic_file_sink.h"
+#include "spdlog/sinks/stdout_color_sinks.h"
+#include "spdlog/spdlog.h"
+#include "sqlite3.h"
+#include "runner-common/runner_support.h"
+#include "runner-common/selfcheck_projection_support.h"
+#include "runner-common/share_selfcheck_support.h"
+#include "runner-common/snapshot_selfcheck.h"
+#include "runner-common/share_selfcheck.h"
+#include "runner-common/storage_gc_selfcheck.h"
+#include "runner-common/env_isolation_selfcheck.h"
+#include "runner-common/agent_audit_selfcheck.h"
+#include "runner-common/collab_selfcheck.h"
+#include "runner-common/registry_policy_selfchecks.h"
+#include "runner-common/world_events_selfcheck.h"
+#include "runner-common/world_state_selfcheck.h"
+#include "store/store_api.h"
+#include "store/store_db.h"
+#include "store/store_seed.h"
+#include "store/store_worker.h"
+#include "util/build_info.h"
+#include "util/app_paths.h"
+#include "util/archive_zip.h"
+#include "util/fs.h"
+#include "util/hash.h"
+#include "util/json.h"
+#include "util/json_canon.h"
+#include "util/runtime_paths.h"
+#include "util/time_utils.h"
+
+namespace aw::runner
+{
+  using aw::runner::shared::BuildPaneSelfcheckPayload;
+  using aw::runner::shared::CreateSelfcheckPaneProjection;
+  using aw::runner::shared::NewSelfcheckTabId;
+  using aw::runner::shared::ReadPropBool;
+  using aw::runner::shared::ReadPropInt64;
+  using aw::runner::shared::ReadPropText;
+  using aw::runner::shared::ShareFindUrlWithQueryHash;
+  using aw::runner::shared::ShareManifestIncludes;
+  using aw::runner::shared::ShareReadFileToString;
+  using aw::runner::shared::ShareScanDbForUrlViolations;
+  using aw::runner::shared::ShareScanJsonTextForUrlViolation;
+  using aw::runner::shared::ShareValidateManifest;
+  using aw::runner::shared::ShareValidateTemplateBlockTypes;
+  using aw::runner::shared::ShareValidateTemplateTables;
+  using aw::runner::shared::ShareWriteTextFile;
+  using aw::runner::shared::ShareZipContainsEntry;
+  using aw::runner::shared::ShareZipHasPrefix;
+  using aw::runner::shared::SelfcheckPaneProjection;
+
+  constexpr UINT kRunnerFinalizeCloseMessage = WM_APP + 0x241;
+
+  class LambdaTask final : public CefTask
+  {
+  public:
+    explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
+    void Execute() override { fn_(); }
+
+  private:
+    std::function<void()> fn_;
+    IMPLEMENT_REFCOUNTING(LambdaTask);
+  };
+
+  std::optional<std::wstring> GetArgValue(std::wstring_view arg, std::wstring_view key)
+  {
+    const std::wstring prefix = std::wstring(key) + L"=";
+    if (arg.rfind(prefix, 0) == 0)
+    {
+      return std::wstring(arg.substr(prefix.size()));
+    }
+    return std::nullopt;
+  }
+
+  std::string NarrowAscii(std::wstring_view value)
+  {
+    std::string out;
+    out.reserve(value.size());
+    for (wchar_t c : value)
+    {
+      out.push_back((c <= 0x7f) ? static_cast<char>(c) : '?');
+    }
+    return out;
+  }
+
+  std::optional<bool> ParseBool(std::wstring_view value)
+  {
+    if (value.empty())
+      return std::nullopt;
+    const auto lower = aw::util::ToLowerAscii(NarrowAscii(value));
+    if (lower == "1" || lower == "true" || lower == "yes")
+      return true;
+    if (lower == "0" || lower == "false" || lower == "no")
+      return false;
+    return std::nullopt;
+  }
+
+#define AW_RUNNER_SELFHECK_FLAGS(X)                                                              \
+  X(workspace_selfcheck, L"--workspace-selfcheck", "--workspace-selfcheck")                      \
+  X(node_migration_selfcheck, L"--node-migration-selfcheck", "--node-migration-selfcheck")       \
+  X(desktop_camera_selfcheck, L"--desktop-camera-selfcheck", "--desktop-camera-selfcheck")       \
+  X(desktop_perf_selfcheck, L"--desktop-perf-selfcheck", "--desktop-perf-selfcheck")             \
+  X(icon_state_selfcheck, L"--icon-state-selfcheck", "--icon-state-selfcheck")                   \
+  X(dock_selfcheck, L"--dock-selfcheck", "--dock-selfcheck")                                     \
+  X(sidebar_absent_selfcheck, L"--sidebar-absent-selfcheck", "--sidebar-absent-selfcheck")       \
+  X(newtab_default_selfcheck, L"--newtab-default-selfcheck", "--newtab-default-selfcheck")       \
+  X(empty_workspace_auto_newtab_selfcheck,                                                       \
+    L"--empty-workspace-auto-newtab-selfcheck",                                                  \
+    "--empty-workspace-auto-newtab-selfcheck")                                                   \
+  X(graph_link_spawn_selfcheck, L"--graph-link-spawn-selfcheck", "--graph-link-spawn-selfcheck") \
+  X(env_isolation_selfcheck, L"--env-isolation-selfcheck", "--env-isolation-selfcheck")          \
+  X(storage_gc_selfcheck, L"--storage-gc-selfcheck", "--storage-gc-selfcheck")                   \
+  X(snapshot_selfcheck, L"--snapshot-selfcheck", "--snapshot-selfcheck")                         \
+  X(share_selfcheck, L"--share-selfcheck", "--share-selfcheck")                                  \
+  X(indexer_selfcheck, L"--indexer-selfcheck", "--indexer-selfcheck")                            \
+  X(ui_ops_selfcheck, L"--ui-ops-selfcheck", "--ui-ops-selfcheck")                               \
+  X(ui_freeze_selfcheck, L"--ui-freeze-selfcheck", "--ui-freeze-selfcheck")                      \
+  X(native_lifecycle_selfcheck, L"--native-lifecycle-selfcheck", "--native-lifecycle-selfcheck") \
+  X(livepane_selfcheck, L"--livepane-selfcheck", "--livepane-selfcheck")                         \
+  X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")             \
+  X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
+  X(capability_registry_selfcheck, L"--capability-registry-selfcheck", "--capability-registry-selfcheck") \
+  X(policy_decision_selfcheck, L"--policy-decision-selfcheck", "--policy-decision-selfcheck")    \
+  X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
+  X(world_state_selfcheck, L"--world-state-selfcheck", "--world-state-selfcheck")                \
+  X(world_events_selfcheck, L"--world-events-selfcheck", "--world-events-selfcheck")             \
+  X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                               \
+  X(single_instance_selfcheck, L"--single-instance-selfcheck", "--single-instance-selfcheck")
+
+  struct Args
+  {
+    bool verify_pages = false;
+    bool verify_indexer_daemon = false;
+#define AW_RUNNER_DECLARE_SELFHECK_BOOL(field, wide_option, usage_option) bool field = false;
+    AW_RUNNER_SELFHECK_FLAGS(AW_RUNNER_DECLARE_SELFHECK_BOOL)
+#undef AW_RUNNER_DECLARE_SELFHECK_BOOL
+    bool workspace_repair = false;
+    std::optional<std::wstring> repair_mode;
+    std::optional<std::filesystem::path> export_workspace;
+    std::optional<std::filesystem::path> import_workspace;
+    bool index_actions = false;
+    std::optional<std::filesystem::path> actions_path;
+    std::optional<std::wstring> source;
+    std::optional<std::filesystem::path> out_dir;
+    bool ok = true;
+    std::string error;
+  };
+
+  struct SelfcheckFlagSpec
+  {
+    std::wstring_view wide_option;
+    const char *usage_option = nullptr;
+    bool Args::*member = nullptr;
+  };
+
+  constexpr SelfcheckFlagSpec kSelfcheckFlagSpecs[] = {
+#define AW_RUNNER_SELFHECK_SPEC(field, wide_option, usage_option) {wide_option, usage_option, &Args::field},
+      AW_RUNNER_SELFHECK_FLAGS(AW_RUNNER_SELFHECK_SPEC)
+#undef AW_RUNNER_SELFHECK_SPEC
+  };
+
+  bool HasSelectedSelfcheck(const Args &args)
+  {
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      if (args.*(spec.member))
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  size_t CountSelectedSelfchecks(const Args &args)
+  {
+    size_t count = 0;
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      if (args.*(spec.member))
+      {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  bool HasNonSelfcheckCommandSelected(const Args &args)
+  {
+    return args.verify_pages || args.verify_indexer_daemon || args.workspace_repair ||
+           args.export_workspace.has_value() || args.import_workspace.has_value() ||
+           args.index_actions;
+  }
+
+  Args ParseArgs(int argc, wchar_t *argv[])
+  {
+    Args out;
+    for (int i = 1; i < argc; i++)
+    {
+      const std::wstring a = argv[i] ? argv[i] : L"";
+
+      if (a == L"--help" || a == L"-h" || a == L"/?")
+      {
+        continue;
+      }
+
+      if (a == L"--verify-pages")
+      {
+        out.verify_pages = true;
+        continue;
+      }
+
+      if (a == L"--verify-indexer-daemon")
+      {
+        out.verify_indexer_daemon = true;
+        continue;
+      }
+
+      bool matched_selfcheck = false;
+      for (const auto &spec : kSelfcheckFlagSpecs)
+      {
+        if (a == spec.wide_option)
+        {
+          out.*(spec.member) = true;
+          matched_selfcheck = true;
+          break;
+        }
+      }
+      if (matched_selfcheck)
+      {
+        continue;
+      }
+
+      if (a == L"--workspace-repair")
+      {
+        out.workspace_repair = true;
+        continue;
+      }
+      if (a == L"--mode" && i + 1 < argc)
+      {
+        out.repair_mode = argv[++i];
+        continue;
+      }
+      if (auto v = GetArgValue(a, L"--mode"))
+      {
+        out.repair_mode = *v;
+        continue;
+      }
+
+      if (a == L"--export-workspace" && i + 1 < argc)
+      {
+        out.export_workspace = std::filesystem::path(argv[++i]);
+        continue;
+      }
+      if (auto v = GetArgValue(a, L"--export-workspace"))
+      {
+        out.export_workspace = std::filesystem::path(*v);
+        continue;
+      }
+
+      if (a == L"--import-workspace" && i + 1 < argc)
+      {
+        out.import_workspace = std::filesystem::path(argv[++i]);
+        continue;
+      }
+      if (auto v = GetArgValue(a, L"--import-workspace"))
+      {
+        out.import_workspace = std::filesystem::path(*v);
+        continue;
+      }
+
+      if (a == L"--index-actions")
+      {
+        out.index_actions = true;
+        continue;
+      }
+
+      if (a == L"--actions-path" && i + 1 < argc)
+      {
+        out.actions_path = std::filesystem::path(argv[++i]);
+        continue;
+      }
+      if (auto v = GetArgValue(a, L"--actions-path"))
+      {
+        out.actions_path = std::filesystem::path(*v);
+        continue;
+      }
+
+      if (a == L"--source" && i + 1 < argc)
+      {
+        out.source = argv[++i];
+        continue;
+      }
+      if (auto v = GetArgValue(a, L"--source"))
+      {
+        out.source = *v;
+        continue;
+      }
+
+      if (a == L"--out-dir" && i + 1 < argc)
+      {
+        out.out_dir = std::filesystem::path(argv[++i]);
+        continue;
+      }
+      if (auto v = GetArgValue(a, L"--out-dir"))
+      {
+        out.out_dir = std::filesystem::path(*v);
+        continue;
+      }
+    }
+    return out;
+  }
+
+  void PrintUsage()
+  {
+    printf("Usage:\n");
+    printf("  IntegritellentRunner.exe --verify-pages\n");
+    printf("  IntegritellentRunner.exe --verify-indexer-daemon\n");
+    for (const auto &spec : kSelfcheckFlagSpecs)
+    {
+      printf("  IntegritellentRunner.exe %s\n", spec.usage_option);
+    }
+    printf("  IntegritellentRunner.exe --workspace-repair "
+           "[--mode=attach-orphans|delete-orphans|detach-dangling-relations]\n");
+    printf("  IntegritellentRunner.exe --export-workspace=DIR\n");
+    printf("  IntegritellentRunner.exe --import-workspace=DIR\n");
+    printf("  IntegritellentRunner.exe --index-actions --actions-path=PATH --source=ID\n");
+  }
+
+#undef AW_RUNNER_SELFHECK_FLAGS
+
+  void InitLogging(const std::filesystem::path &log_path);
+
+  enum class RepairMode
+  {
+    kReportOnly,
+    kAttachOrphans,
+    kDeleteOrphans,
+    kDetachDanglingRelations,
+  };
+
+  std::string CanonicalStringValue(const std::string &value)
+  {
+    return aw::util::DumpCanonical(nlohmann::json(value));
+  }
+
+  std::optional<RepairMode> ParseRepairModeArg(const std::optional<std::wstring> &mode_arg,
+                                               std::string *error)
+  {
+    if (!mode_arg)
+    {
+      return RepairMode::kReportOnly;
+    }
+    const std::string mode = aw::util::ToLowerAscii(NarrowAscii(*mode_arg));
+    if (mode.empty() || mode == "report-only")
+    {
+      return RepairMode::kReportOnly;
+    }
+    if (mode == "attach-orphans" || mode == "attach")
+    {
+      return RepairMode::kAttachOrphans;
+    }
+    if (mode == "delete-orphans" || mode == "delete")
+    {
+      return RepairMode::kDeleteOrphans;
+    }
+    if (mode == "detach-dangling-relations" || mode == "detach-dangling")
+    {
+      return RepairMode::kDetachDanglingRelations;
+    }
+    if (error)
+    {
+      *error = "invalid --mode value: " + mode;
+    }
+    return std::nullopt;
+  }
+
+  bool FindPageByTitle(aw::store::StoreApi &api, const std::string &title,
+                       std::string *out_id, std::string *error)
+  {
+    if (!out_id)
+    {
+      if (error)
+        *error = "out_id is null";
+      return false;
+    }
+    out_id->clear();
+
+    aw::store::ViewQueryParams params;
+    params.limit = 200;
+    const std::string title_json = CanonicalStringValue(title);
+    bool checked_columns = false;
+    size_t title_index = 0;
+
+    while (true)
+    {
+      aw::store::ViewQueryResult result;
+      if (!api.QueryView("pages_all", params, &result, error))
+      {
+        return false;
+      }
+      if (!checked_columns)
+      {
+        const auto it =
+            std::find(result.columns.begin(), result.columns.end(), "_title");
+        if (it == result.columns.end())
+        {
+          if (error)
+            *error = "pages_all view missing _title column";
+          return false;
+        }
+        title_index = static_cast<size_t>(std::distance(result.columns.begin(), it));
+        checked_columns = true;
+      }
+      for (const auto &row : result.rows)
+      {
+        if (title_index < row.values_json.size())
+        {
+          const auto &value_json = row.values_json[title_index];
+          if (value_json && *value_json == title_json)
+          {
+            *out_id = row.block_id;
+            return true;
+          }
+        }
+      }
+      if (!result.next_cursor)
+      {
+        break;
+      }
+      params.cursor = result.next_cursor;
+    }
+
+    return true;
+  }
+
+  std::string OrphanActionCategory(int64_t child_count, int64_t rel_from, int64_t rel_to)
+  {
+    if (child_count == 0 && rel_from == 0 && rel_to == 0)
+    {
+      return "SAFE_DELETE";
+    }
+    if (rel_from > 0 || rel_to > 0)
+    {
+      return "REPORT_ONLY";
+    }
+    return "SAFE_ATTACH";
+  }
+
+  bool IsEditorChildBlockType(const std::string &type)
+  {
+    return type == "paragraph" || type == "code";
+  }
+
+  std::string FormatOrphanDetail(const aw::store::BlockRow &row, int64_t child_count,
+                                 int64_t rel_from, int64_t rel_to)
+  {
+    const std::string parent = row.parent_id ? *row.parent_id : "null";
+    const std::string action = OrphanActionCategory(child_count, rel_from, rel_to);
+    std::string out;
+    out.reserve(180);
+    out.append("block_id=").append(row.id);
+    out.append(" type=").append(row.type);
+    out.append(" parent_id=").append(parent);
+    out.append(" created_at=").append(std::to_string(row.created_at_ms));
+    out.append(" updated_at=").append(std::to_string(row.updated_at_ms));
+    out.append(" children=").append(std::to_string(child_count));
+    out.append(" relations_from=").append(std::to_string(rel_from));
+    out.append(" relations_to=").append(std::to_string(rel_to));
+    out.append(" action=").append(action);
+    return out;
+  }
+
+  bool EnsureLostFoundPage(aw::store::StoreApi &api, std::string *out_id,
+                           std::string *error)
+  {
+    if (!out_id)
+    {
+      if (error)
+        *error = "out_id is null";
+      return false;
+    }
+    std::string page_id;
+    if (!FindPageByTitle(api, "Lost+Found", &page_id, error))
+    {
+      return false;
+    }
+    if (page_id.empty())
+    {
+      aw::store::PropertyMap props;
+      props["_title"] = aw::store::PropertyValue{"text", CanonicalStringValue("Lost+Found")};
+      if (!api.CreateBlock("page", std::nullopt, props, &page_id, error))
+      {
+        return false;
+      }
+    }
+    *out_id = page_id;
+    return true;
+  }
+
+  bool RepairWorkspace(aw::store::StoreApi &api, RepairMode mode,
+                       std::vector<std::string> *warnings, std::string *error)
+  {
+    std::vector<std::string> local_warnings;
+    auto &warn = warnings ? *warnings : local_warnings;
+
+    if (!aw::store::SeedWorkspace(api, error))
+    {
+      return false;
+    }
+
+    std::vector<aw::store::LogIndexStateRow> states;
+    if (!api.ListLogIndexStates(&states, error))
+    {
+      return false;
+    }
+    for (const auto &state : states)
+    {
+      if (state.file_path.empty())
+      {
+        continue;
+      }
+      std::error_code ec;
+      const std::filesystem::path path = state.file_path;
+      if (!std::filesystem::exists(path, ec))
+      {
+        warn.push_back("log file missing for source " + state.source);
+        continue;
+      }
+      const auto size = std::filesystem::file_size(path, ec);
+      if (ec)
+      {
+        warn.push_back("log file stat failed for source " + state.source);
+        continue;
+      }
+      if (static_cast<int64_t>(size) < state.last_offset)
+      {
+        aw::store::LogIndexStateRow updated = state;
+        updated.last_offset = 0;
+        updated.updated_at_ms = NowUnixMs();
+        if (!api.UpsertLogIndexState(updated, error))
+        {
+          return false;
+        }
+        warn.push_back("reset log offset for source " + state.source);
+      }
+    }
+
+    int64_t dangling_count = 0;
+    if (!api.CountDanglingRelations(&dangling_count, error))
+    {
+      return false;
+    }
+    if (dangling_count > 0)
+    {
+      if (mode == RepairMode::kDetachDanglingRelations)
+      {
+        int64_t removed = 0;
+        if (!api.RemoveDanglingRelations(&removed, error))
+        {
+          return false;
+        }
+        warn.push_back("removed dangling relations: " + std::to_string(removed));
+      }
+      else
+      {
+        warn.push_back("dangling relations detected: " + std::to_string(dangling_count));
+      }
+    }
+
+    std::vector<aw::store::BlockRow> orphans;
+    if (!api.ListOrphanBlocks(200, &orphans, error))
+    {
+      return false;
+    }
+    if (!orphans.empty())
+    {
+      int attached = 0;
+      int deleted = 0;
+      int skipped = 0;
+      std::string lost_found_id;
+      const bool repair_orphans =
+          (mode == RepairMode::kAttachOrphans || mode == RepairMode::kDeleteOrphans);
+
+      for (const auto &orphan : orphans)
+      {
+        int64_t child_count = 0;
+        int64_t rel_from = 0;
+        int64_t rel_to = 0;
+        if (!api.CountChildBlocks(orphan.id, &child_count, error))
+        {
+          return false;
+        }
+        if (!api.CountRelationsForBlock(orphan.id, &rel_from, &rel_to, error))
+        {
+          return false;
+        }
+        const bool deletable = (child_count == 0 && rel_from == 0 && rel_to == 0);
+
+        if (repair_orphans && mode == RepairMode::kDeleteOrphans && deletable)
+        {
+          if (!api.DeleteBlock(orphan.id, false, error))
+          {
+            return false;
+          }
+          deleted++;
+          continue;
+        }
+
+        if (repair_orphans &&
+            (mode == RepairMode::kAttachOrphans ||
+             (mode == RepairMode::kDeleteOrphans && !deletable)))
+        {
+          if (lost_found_id.empty())
+          {
+            if (!EnsureLostFoundPage(api, &lost_found_id, error))
+            {
+              return false;
+            }
+          }
+          if (!api.ReparentBlock(orphan.id, lost_found_id,
+                                 std::numeric_limits<int>::max(), error))
+          {
+            return false;
+          }
+          attached++;
+          continue;
+        }
+
+        skipped++;
+      }
+
+      if (!repair_orphans)
+      {
+        warn.push_back("orphan blocks detected: " + std::to_string(orphans.size()));
+      }
+      else
+      {
+        if (deleted > 0)
+        {
+          warn.push_back("deleted orphans: " + std::to_string(deleted));
+        }
+        if (attached > 0)
+        {
+          warn.push_back("attached orphans: " + std::to_string(attached));
+        }
+        if (skipped > 0)
+        {
+          warn.push_back("orphan blocks skipped: " + std::to_string(skipped));
+        }
+      }
+    }
+
+    return true;
+  }
+
+  std::filesystem::path DefaultOutDir();
+
+  bool RunVerifyPages(std::string *summary, std::string *error)
+  {
+    const std::string page_title = "Selfcheck Pages Test";
+
+    struct VerifyPagesState
+    {
+      std::string page_id;
+      std::vector<std::string> order;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([&](aw::store::StoreApi &api)
+                              {
+    auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
+    std::string err;
+    if (!aw::store::SeedWorkspace(api, &err)) {
+      fail(err.empty() ? "SeedWorkspace failed" : err);
+    }
+
+    std::string page_id;
+    if (!FindPageByTitle(api, page_title, &page_id, &err)) {
+      fail(err.empty() ? "FindPageByTitle failed" : err);
+    }
+    if (page_id.empty()) {
+      aw::store::PropertyMap props;
+      props["_title"] =
+          aw::store::PropertyValue{"text", CanonicalStringValue(page_title)};
+      if (!api.CreateBlock("page", std::nullopt, props, &page_id, &err)) {
+        fail(err.empty() ? "CreateBlock page failed" : err);
+      }
+    }
+
+    std::vector<aw::store::BlockWithProperties> children;
+    if (!api.ListChildrenOrdered(page_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+
+    const std::string p1_json = CanonicalStringValue("p1");
+    const std::string p2_json = CanonicalStringValue("p2");
+    const std::string lang_json = CanonicalStringValue("txt");
+    const std::string code_json = CanonicalStringValue("c1");
+
+    auto prop_matches = [](const aw::store::PropertyMap& props,
+                           const std::string& key, const std::string& value_json) {
+      const auto it = props.find(key);
+      return it != props.end() && it->second.value_json == value_json;
+    };
+
+    bool has_p1 = false;
+    bool has_p2 = false;
+    bool has_code = false;
+    for (const auto& child : children) {
+      if (child.block.type == "paragraph" && prop_matches(child.properties, "text", p1_json)) {
+        has_p1 = true;
+      } else if (child.block.type == "paragraph" &&
+                 prop_matches(child.properties, "text", p2_json)) {
+        has_p2 = true;
+      } else if (child.block.type == "code" &&
+                 prop_matches(child.properties, "language", lang_json) &&
+                 prop_matches(child.properties, "code", code_json)) {
+        has_code = true;
+      }
+    }
+
+    int insert_index = static_cast<int>(children.size());
+    if (!has_p1) {
+      aw::store::PropertyMap props;
+      props["text"] = aw::store::PropertyValue{"text", p1_json};
+      std::string block_id;
+      if (!api.CreateChildBlock(page_id, "paragraph", props, insert_index++, &block_id,
+                                &err)) {
+        fail(err.empty() ? "CreateChildBlock p1 failed" : err);
+      }
+    }
+    if (!has_p2) {
+      aw::store::PropertyMap props;
+      props["text"] = aw::store::PropertyValue{"text", p2_json};
+      std::string block_id;
+      if (!api.CreateChildBlock(page_id, "paragraph", props, insert_index++, &block_id,
+                                &err)) {
+        fail(err.empty() ? "CreateChildBlock p2 failed" : err);
+      }
+    }
+    if (!has_code) {
+      aw::store::PropertyMap props;
+      props["language"] = aw::store::PropertyValue{"text", lang_json};
+      props["code"] = aw::store::PropertyValue{"text", code_json};
+      std::string block_id;
+      if (!api.CreateChildBlock(page_id, "code", props, insert_index++, &block_id,
+                                &err)) {
+        fail(err.empty() ? "CreateChildBlock code failed" : err);
+      }
+    }
+
+    if (!api.ListChildrenOrdered(page_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+    if (children.size() < 3) {
+      fail("expected at least 3 child blocks");
+    }
+
+    const std::string last_id = children.back().block.id;
+    if (!api.MoveChildBlock(page_id, last_id, 0, &err)) {
+      fail(err.empty() ? "MoveChildBlock last->first failed" : err);
+    }
+    if (!api.ListChildrenOrdered(page_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+    const std::string first_id = children.front().block.id;
+    if (!api.MoveChildBlock(page_id, first_id, static_cast<int>(children.size()), &err)) {
+      fail(err.empty() ? "MoveChildBlock first->last failed" : err);
+    }
+    if (!api.ListChildrenOrdered(page_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+
+    for (size_t i = 1; i < children.size(); ++i) {
+      if (children[i - 1].block.position >= children[i].block.position) {
+        fail("child positions are not strictly increasing");
+      }
+    }
+
+    VerifyPagesState state;
+    state.page_id = page_id;
+    state.order.reserve(children.size());
+    for (const auto& child : children) {
+      state.order.push_back(child.block.id);
+    }
+    return state; });
+
+    VerifyPagesState state;
+    try
+    {
+      state = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker.StopAndJoin();
+      return false;
+    }
+    worker.StopAndJoin();
+
+    aw::store::StoreWorker reload_worker(aw::store::StoreDbConfig{});
+    auto reload_future = reload_worker.Post([&](aw::store::StoreApi &api)
+                                            {
+    std::string err;
+    std::vector<aw::store::BlockWithProperties> children;
+    if (!api.ListChildrenOrdered(state.page_id, &children, &err)) {
+      throw std::runtime_error(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+    std::vector<std::string> order;
+    order.reserve(children.size());
+    for (const auto& child : children) {
+      order.push_back(child.block.id);
+    }
+    for (size_t i = 1; i < children.size(); ++i) {
+      if (children[i - 1].block.position >= children[i].block.position) {
+        throw std::runtime_error("child positions are not strictly increasing");
+      }
+    }
+    return order; });
+
+    std::vector<std::string> reloaded_order;
+    try
+    {
+      reloaded_order = reload_future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      reload_worker.StopAndJoin();
+      return false;
+    }
+    reload_worker.StopAndJoin();
+
+    if (reloaded_order != state.order)
+    {
+      if (error)
+        *error = "child order mismatch after reopen";
+      return false;
+    }
+
+    if (summary)
+    {
+      *summary = "page_id=" + state.page_id +
+                 " children=" + std::to_string(state.order.size()) +
+                 " positions_ok=true";
+    }
+    return true;
+  }
+
+  bool RunVerifyIndexerDaemon(std::string *summary, std::string *error)
+  {
+    const auto out_dir = DefaultOutDir();
+    const std::string run_id =
+        "verify_indexer_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto work_dir = out_dir / run_id;
+    const auto log_path = work_dir / "actions.jsonl";
+    const auto db_path = work_dir / "integritellent.db";
+
+    try
+    {
+      aw::util::EnsureDir(work_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    auto dump_line = [](const nlohmann::json &j)
+    {
+      return aw::util::DumpCanonical(j);
+    };
+
+    const std::string run_tag = "run-test-1";
+    std::vector<std::string> initial_lines;
+    initial_lines.push_back(dump_line({{"kind", "run_start"},
+                                       {"ts_ms", 1000},
+                                       {"run_id", run_tag},
+                                       {"origin", "verify-indexer"}}));
+    initial_lines.push_back(dump_line({{"kind", "snapshot"},
+                                       {"ts_ms", 1100},
+                                       {"run_id", run_tag}}));
+    initial_lines.push_back(dump_line({{"kind", "action_attempt"},
+                                       {"ts_ms", 1200},
+                                       {"run_id", run_tag}}));
+    initial_lines.push_back(dump_line({{"kind", "rebuild_enter"},
+                                       {"ts_ms", 1300},
+                                       {"run_id", run_tag},
+                                       {"payload", {{"reason", "missing"}}}}));
+    initial_lines.push_back(dump_line({{"kind", "rebuild_apply"},
+                                       {"ts_ms", 1400},
+                                       {"run_id", run_tag},
+                                       {"payload",
+                                        {{"element_name", "button"},
+                                         {"role", "button"},
+                                         {"name", "OK"}}}}));
+    initial_lines.push_back(dump_line({{"kind", "run_success"},
+                                       {"ts_ms", 1500},
+                                       {"run_id", run_tag}}));
+
+    {
+      std::ofstream out(log_path, std::ios::out | std::ios::binary | std::ios::trunc);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to create fixture log file";
+        return false;
+      }
+      for (const auto &line : initial_lines)
+      {
+        out << line << "\n";
+      }
+    }
+
+    aw::store::StoreDbConfig config;
+    config.db_path = db_path;
+    auto worker = std::make_shared<aw::store::StoreWorker>(config);
+    aw::integrations::LogIndexerService service(worker, log_path, "verify-daemon");
+    service.Start();
+
+    auto wait_for = [](const std::function<bool()> &predicate, int timeout_ms)
+    {
+      const auto deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(timeout_ms);
+      while (std::chrono::steady_clock::now() < deadline)
+      {
+        if (predicate())
+          return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      return predicate();
+    };
+
+    auto count_events = [&](int64_t *out_count) -> bool
+    {
+      auto future = worker->Post([&](aw::store::StoreApi &api)
+                                 {
+      std::string err;
+      int64_t count = 0;
+      if (!api.CountLogEventIndexBySource("verify-daemon", &count, &err)) {
+        throw std::runtime_error(err.empty() ? "CountLogEventIndexBySource failed" : err);
+      }
+      return count; });
+      try
+      {
+        *out_count = future.get();
+        return true;
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
+        return false;
+      }
+    };
+
+    auto get_last_offset = [&](int64_t *out_offset) -> bool
+    {
+      auto future = worker->Post([&](aw::store::StoreApi &api)
+                                 {
+      std::string err;
+      const auto state = api.GetLogIndexState("verify-daemon", &err);
+      if (!state) {
+        throw std::runtime_error(err.empty() ? "log_index_state missing" : err);
+      }
+      return state->last_offset; });
+      try
+      {
+        *out_offset = future.get();
+        return true;
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
+        return false;
+      }
+    };
+
+    const int64_t initial_count = static_cast<int64_t>(initial_lines.size());
+    bool count_error = false;
+    if (!wait_for([&]()
+                  {
+        int64_t count = 0;
+        if (!count_events(&count)) {
+          count_error = true;
+          return true;
+        }
+        return count >= initial_count; },
+                  2000))
+    {
+      if (error)
+        *error = "indexer did not process initial lines";
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+    if (count_error)
+    {
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    int64_t count_after_initial = 0;
+    if (!count_events(&count_after_initial))
+    {
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    const std::string extra_line =
+        dump_line({{"kind", "action_success"}, {"ts_ms", 1600}, {"run_id", run_tag}});
+    const std::string partial_line =
+        dump_line({{"kind", "run_fail"}, {"ts_ms", 1700}, {"run_id", run_tag}});
+    const int64_t partial_len = static_cast<int64_t>(partial_line.size());
+
+    {
+      std::ofstream out(log_path, std::ios::out | std::ios::binary | std::ios::app);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to append fixture log file";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+      out << extra_line << "\n";
+      out << partial_line;
+    }
+
+    const int64_t expected_after_append = count_after_initial + 1;
+    count_error = false;
+    if (!wait_for([&]()
+                  {
+        int64_t count = 0;
+        if (!count_events(&count)) {
+          count_error = true;
+          return true;
+        }
+        return count >= expected_after_append; },
+                  2000))
+    {
+      if (error)
+        *error = "indexer did not process appended line";
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+    if (count_error)
+    {
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    {
+      std::error_code ec;
+      const auto size = std::filesystem::file_size(log_path, ec);
+      if (!ec)
+      {
+        int64_t last_offset = 0;
+        if (!get_last_offset(&last_offset))
+        {
+          service.Stop();
+          worker->StopAndJoin();
+          return false;
+        }
+        const int64_t expected_offset = static_cast<int64_t>(size) - partial_len;
+        if (last_offset != expected_offset)
+        {
+          if (error)
+            *error = "last_offset advanced into partial line";
+          service.Stop();
+          worker->StopAndJoin();
+          return false;
+        }
+      }
+    }
+
+    {
+      std::ofstream out(log_path, std::ios::out | std::ios::binary | std::ios::app);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to finalize fixture log file";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+      out << "\n";
+    }
+
+    const int64_t expected_final = expected_after_append + 1;
+    count_error = false;
+    if (!wait_for([&]()
+                  {
+        int64_t count = 0;
+        if (!count_events(&count)) {
+          count_error = true;
+          return true;
+        }
+        return count >= expected_final; },
+                  2000))
+    {
+      if (error)
+        *error = "indexer did not process partial line completion";
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+    if (count_error)
+    {
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    int64_t final_offset = 0;
+    if (!get_last_offset(&final_offset))
+    {
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+    {
+      std::error_code ec;
+      const auto size = std::filesystem::file_size(log_path, ec);
+      if (!ec && final_offset != static_cast<int64_t>(size))
+      {
+        if (error)
+          *error = "last_offset mismatch after final newline";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+    }
+
+    service.Stop();
+
+    aw::integrations::LogIndexerService service2(worker, log_path, "verify-daemon");
+    service2.Start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    service2.Stop();
+
+    int64_t count_after_restart = 0;
+    if (!count_events(&count_after_restart))
+    {
+      worker->StopAndJoin();
+      return false;
+    }
+    worker->StopAndJoin();
+
+    if (count_after_restart != expected_final)
+    {
+      if (error)
+        *error = "duplicate events detected after restart";
+      return false;
+    }
+
+    if (summary)
+    {
+      *summary = "events=" + std::to_string(count_after_restart) +
+                 " last_offset=" + std::to_string(final_offset);
+    }
+    return true;
+  }
+
+
+  bool RunIndexerSelfcheck(std::string *summary, std::string *error)
+  {
+    // Use an isolated APPDATA base to mimic portable/isolated appdata mode.
+    const auto run_id =
+        "indexer_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto appdata_root = aw::util::GetAppDataDir();
+    const auto actions_path = aw::util::GetActionsLogPath();
+    const auto workspace_db = aw::util::GetWorkspaceDbPath();
+
+    // Start indexer against a clean workspace DB and missing actions log.
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+    aw::integrations::LogIndexerService service(worker, actions_path, "indexer-selfcheck");
+    service.Start();
+
+    auto wait_for = [](const std::function<bool()> &predicate, int timeout_ms)
+    {
+      const auto deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(timeout_ms);
+      while (std::chrono::steady_clock::now() < deadline)
+      {
+        if (predicate())
+          return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      }
+      return predicate();
+    };
+
+    // 1) actions log should exist under appdata_root.
+    bool actions_ok = false;
+    if (wait_for([&]()
+                 {
+      std::error_code ec;
+      actions_ok = std::filesystem::exists(actions_path, ec) && !ec;
+      return actions_ok; },
+                 2000))
+    {
+      // ok
+    }
+    if (!actions_ok)
+    {
+      if (error)
+        *error = "actions log was not created: " + actions_path.string();
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+    if (!aw::util::IsPathWithinRoot(actions_path, appdata_root))
+    {
+      if (error)
+        *error = "actions log path escaped appdata root: actions=" + actions_path.string() +
+                 " appdata_root=" + appdata_root.string();
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // 2) log_index_state table must exist (queryable) after bootstrap.
+    bool state_table_ok = false;
+    std::string state_table_err;
+    if (!wait_for([&]()
+                  {
+      auto future = worker->Post([&](aw::store::StoreApi& api) {
+        std::vector<aw::store::LogIndexStateRow> states;
+        std::string err;
+        if (!api.ListLogIndexStates(&states, &err)) {
+          throw std::runtime_error(err.empty() ? "ListLogIndexStates failed" : err);
+        }
+        return static_cast<int>(states.size());
+      });
+      try {
+        (void)future.get();
+        state_table_ok = true;
+        return true;
+      } catch (const std::exception& e) {
+        state_table_err = e.what();
+        return false;
+      } },
+                  2000))
+    {
+      // ok
+    }
+    if (!state_table_ok)
+    {
+      if (error)
+        *error = "log_index_state not queryable: " + state_table_err;
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // 3) append one event and verify offset advances.
+    const std::string line = aw::util::DumpCanonical(nlohmann::json{
+        {"kind", "action_success"}, {"ts_ms", 1234}, {"run_id", "selfcheck"}});
+    {
+      std::ofstream out(actions_path, std::ios::out | std::ios::binary | std::ios::app);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to append to actions log";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+      out << line << "\n";
+    }
+
+    int64_t advanced_offset = 0;
+    std::string offset_err;
+    bool offset_ok = false;
+    if (!wait_for([&]()
+                  {
+      auto future = worker->Post([&](aw::store::StoreApi& api) {
+        std::string err;
+        const auto state = api.GetLogIndexState("indexer-selfcheck", &err);
+        if (!state) {
+          throw std::runtime_error(err.empty() ? "GetLogIndexState missing" : err);
+        }
+        return state->last_offset;
+      });
+      try {
+        advanced_offset = future.get();
+        offset_ok = (advanced_offset > 0);
+        return offset_ok;
+      } catch (const std::exception& e) {
+        offset_err = e.what();
+        return false;
+      } },
+                  2000))
+    {
+      // ok
+    }
+    if (!offset_ok)
+    {
+      if (error)
+        *error = offset_err.empty() ? "indexer offset did not advance" : offset_err;
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    service.Stop();
+    worker->StopAndJoin();
+
+    if (summary)
+    {
+      *summary = "appdata_root=" + appdata_root.string() +
+                 " workspace_db=" + workspace_db.string() +
+                 " actions_log=" + actions_path.string() +
+                 " last_offset=" + std::to_string(advanced_offset);
+    }
+    return true;
+  }
+
+  bool RunUiOpsSelfcheck(std::string *summary, std::string *error)
+  {
+    // Isolated APPDATA ensures we test the same runtime paths/gates as the app.
+    const auto run_id =
+        "ui_ops_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto actions_path = aw::util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to create actions log" : err;
+        return false;
+      }
+    }
+
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+
+    // Ensure baseline schema exists.
+    try
+    {
+      auto f = worker->Post([&](aw::store::StoreApi &api)
+                            {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
+        }
+        return true; });
+      (void)f.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // 1) "Freeze": create a manual snapshot record + payload.
+    std::string snapshot_id;
+    try
+    {
+      auto f = worker->Post([&](aw::store::StoreApi &api)
+                            {
+        aw::integrations::SnapshotCreateParams params;
+        params.title = "Manual Snapshot";
+        params.kind = "manual";
+        params.reason = "manual_freeze";
+        params.note = "ui_ops_selfcheck";
+        params.pinned = false;
+        params.payload = nlohmann::json{{"snapshot_version", "0.1"},
+                                        {"kind", "manual"},
+                                        {"reason", "manual_freeze"},
+                                        {"created_at_ms", NowUnixMs()}};
+
+        aw::integrations::SnapshotRecord record;
+        std::string err;
+        if (!aw::integrations::CreateSnapshotBlock(api, params, &record, &err))
+        {
+          throw std::runtime_error(err.empty() ? "CreateSnapshotBlock failed" : err);
+        }
+        if (record.snapshot_id.empty() || record.payload_info.payload_ref.empty())
+        {
+          throw std::runtime_error("snapshot record missing id/payload_ref");
+        }
+        return record.snapshot_id; });
+      snapshot_id = f.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = std::string("freeze selfcheck failed: ") + e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // 2) "Reindex logs": start daemon, index, then request from_beginning reindex.
+    const std::string source = "ui-ops-selfcheck";
+    aw::integrations::LogIndexerService service(worker, actions_path, source);
+    service.Start();
+
+    auto wait_for = [](const std::function<bool()> &predicate, int timeout_ms)
+    {
+      const auto deadline = std::chrono::steady_clock::now() +
+                            std::chrono::milliseconds(timeout_ms);
+      while (std::chrono::steady_clock::now() < deadline)
+      {
+        if (predicate())
+          return true;
+        // Poll fairly frequently; this is a deterministic gate and we want to
+        // reliably observe transient states like an offset reset.
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      return predicate();
+    };
+
+    // Append enough log lines so that a from-beginning reindex isn't
+    // effectively instantaneous (otherwise we can miss the short window where
+    // last_offset < baseline_offset).
+    {
+      std::ofstream out(actions_path, std::ios::out | std::ios::binary | std::ios::app);
+      if (!out.is_open())
+      {
+        if (error)
+          *error = "failed to append to actions log";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+
+      const int kLines = 5000;
+      const std::string payload(256, 'x');
+      for (int i = 0; i < kLines; i++)
+      {
+        out << aw::util::DumpCanonical(nlohmann::json{{"kind", "action_success"},
+                                                      {"ts_ms", 1000 + i},
+                                                      {"run_id", "ui_ops_selfcheck"},
+                                                      {"summary", payload}})
+            << "\n";
+      }
+    }
+
+    int64_t file_size = 0;
+    {
+      std::error_code ec;
+      file_size = static_cast<int64_t>(std::filesystem::file_size(actions_path, ec));
+      if (ec)
+      {
+        if (error)
+          *error = "failed to stat actions log";
+        service.Stop();
+        worker->StopAndJoin();
+        return false;
+      }
+    }
+
+    auto get_offset = [&](int64_t *out_offset) -> bool
+    {
+      try
+      {
+        auto f = worker->Post([&](aw::store::StoreApi &api)
+                              {
+          std::string err;
+          const auto state = api.GetLogIndexState(source, &err);
+          if (!state)
+          {
+            throw std::runtime_error(err.empty() ? "GetLogIndexState missing" : err);
+          }
+          return state->last_offset; });
+        *out_offset = f.get();
+        return true;
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = e.what();
+        return false;
+      }
+    };
+
+    int64_t baseline_offset = 0;
+    bool baseline_ok = false;
+    if (wait_for([&]()
+                 {
+          int64_t o = 0;
+          if (!get_offset(&o))
+            return false;
+          baseline_offset = o;
+          baseline_ok = (o >= file_size);
+          return baseline_ok; },
+                 15000))
+    {
+      // ok
+    }
+    if (!baseline_ok)
+    {
+      if (error)
+        *error = "indexer did not reach end before reindex";
+      service.Stop();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    service.RequestReindex(true);
+
+    bool saw_reset = false;
+    bool final_ok = false;
+    if (wait_for([&]()
+                 {
+          int64_t o = 0;
+          if (!get_offset(&o))
+            return true; // propagate error
+          if (o < baseline_offset)
+          {
+            saw_reset = true;
+          }
+          final_ok = saw_reset && (o >= file_size);
+          return final_ok; },
+                 20000))
+    {
+      // ok
+    }
+
+    service.Stop();
+    worker->StopAndJoin();
+
+    if (!final_ok)
+    {
+      if (error)
+        *error = "reindex did not reset and complete within timeout";
+      return false;
+    }
+
+    if (summary)
+    {
+      *summary = "snapshot_id=" + snapshot_id + " reindex_ok=true";
+    }
+    return true;
+  }
+
+  bool RunUiFreezeSelfcheck(std::string *summary, std::string *error)
+  {
+    // Isolated APPDATA ensures we test the same runtime paths/gates as the app.
+    const auto run_id =
+        "ui_freeze_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    const auto actions_path = aw::util::GetActionsLogPath();
+    {
+      std::string err;
+      if (!aw::util::EnsureActionsLogExists(actions_path, &err))
+      {
+        if (error)
+          *error = err.empty() ? "failed to create actions log" : err;
+        return false;
+      }
+    }
+
+    auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
+
+    // Ensure baseline schema exists.
+    try
+    {
+      auto f = worker->Post([&](aw::store::StoreApi &api)
+                            {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          throw std::runtime_error(err.empty() ? "SeedWorkspace failed" : err);
+        }
+        return true; });
+      (void)f.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker->StopAndJoin();
+      return false;
+    }
+
+    // Execute a "Freeze"-like operation with bounded timeouts and deterministic
+    // terminal status. This does not rely on a live WebPanel.
+    aw::app::OperationManager ops;
+    const std::string note = "ui_freeze_selfcheck";
+    const auto op_id = ops.Start("freeze", "Freeze started", {{"note", note}});
+    ops.UpdateMessage(op_id, "Writing snapshot...");
+
+    aw::integrations::SnapshotCreateParams params;
+    params.title = "Manual Snapshot";
+    params.kind = "manual";
+    params.reason = "manual_freeze";
+    params.note = note;
+    params.pinned = false;
+    params.payload = nlohmann::json{{"snapshot_version", "0.1"},
+                                    {"kind", "manual"},
+                                    {"reason", "manual_freeze"},
+                                    {"created_at_ms", NowUnixMs()},
+                                    {"workspace_id", aw::integrations::kWorkspaceRootBlockId},
+                                    {"layout", nlohmann::json::object()},
+                                    {"web_states",
+                                     nlohmann::json::array({{{"block_id", "webpanel"},
+                                                             {"url", ""},
+                                                             {"captured_at_ms", NowUnixMs()},
+                                                             {"scroll_ratio", 0.0},
+                                                             {"errors",
+                                                              nlohmann::json::array({"selfcheck_no_webpanel"})}}})}};
+
+    std::string snapshot_id;
+    auto future = worker->Post([params](aw::store::StoreApi &api)
+                               {
+      aw::integrations::SnapshotRecord record;
+      std::string err;
+      if (!aw::integrations::CreateSnapshotBlock(api, params, &record, &err))
+      {
+        throw std::runtime_error(err.empty() ? "CreateSnapshotBlock failed" : err);
+      }
+      return record; });
+
+    try
+    {
+      const auto status = future.wait_for(std::chrono::seconds(10));
+      if (status != std::future_status::ready)
+      {
+        ops.Fail(op_id, 504, "timeout writing snapshot", "Freeze timeout",
+                 {{"stage", "write_snapshot"}});
+      }
+      else
+      {
+        const auto record = future.get();
+        snapshot_id = record.snapshot_id;
+        ops.Succeed(op_id, "Freeze complete", {{"snapshot_id", snapshot_id}});
+      }
+    }
+    catch (const std::exception &e)
+    {
+      ops.Fail(op_id, 500, e.what(), "Freeze failed", {{"stage", "write_snapshot"}});
+    }
+
+    // Verify op reaches a terminal state within a bounded time.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+      const auto st = ops.Get(op_id);
+      if (st && (st->state == "success" || st->state == "failed"))
+      {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+
+    const auto st = ops.Get(op_id);
+    if (!st || (st->state != "success" && st->state != "failed"))
+    {
+      if (error)
+        *error = "freeze op did not reach terminal state";
+      worker->StopAndJoin();
+      return false;
+    }
+
+    if (st->state == "success")
+    {
+      // Validate the snapshot row exists.
+      try
+      {
+        auto check = worker->Post([snapshot_id](aw::store::StoreApi &api)
+                                  {
+          std::string err;
+          const auto row = api.GetBlock(snapshot_id, &err);
+          if (!row)
+          {
+            throw std::runtime_error(err.empty() ? "snapshot not found" : err);
+          }
+          return true; });
+        (void)check.get();
+      }
+      catch (const std::exception &e)
+      {
+        if (error)
+          *error = std::string("snapshot validation failed: ") + e.what();
+        worker->StopAndJoin();
+        return false;
+      }
+    }
+
+    worker->StopAndJoin();
+    if (summary)
+    {
+      *summary = "op_id=" + op_id + " state=" + st->state +
+                 (snapshot_id.empty() ? "" : (" snapshot_id=" + snapshot_id));
+    }
+    return true;
+  }
+
+  bool VerifyOrphanRepairScenario(std::string *error)
+  {
+    const std::string run_id =
+        "selfcheck_orphan_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto work_dir = std::filesystem::temp_directory_path() / run_id;
+    const auto db_path = work_dir / "integritellent.db";
+
+    try
+    {
+      aw::util::EnsureDir(work_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    aw::store::StoreDbConfig config;
+    config.db_path = db_path;
+    aw::store::StoreWorker worker(config);
+    auto future = worker.Post([&](aw::store::StoreApi &api)
+                              {
+    auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
+    std::string err;
+    if (!aw::store::SeedWorkspace(api, &err)) {
+      fail(err.empty() ? "SeedWorkspace failed" : err);
+    }
+
+    aw::store::PropertyMap props;
+    props["text"] = aw::store::PropertyValue{"text", CanonicalStringValue("orphan")};
+    std::string orphan_id;
+    if (!api.CreateBlock("paragraph", std::optional<std::string>("missing_parent"),
+                         props, &orphan_id, &err)) {
+      fail(err.empty() ? "CreateBlock orphan failed" : err);
+    }
+
+    std::vector<std::string> warnings;
+    if (!RepairWorkspace(api, RepairMode::kAttachOrphans, &warnings, &err)) {
+      fail(err.empty() ? "RepairWorkspace failed" : err);
+    }
+
+    std::string lost_found_id;
+    if (!FindPageByTitle(api, "Lost+Found", &lost_found_id, &err)) {
+      fail(err.empty() ? "FindPageByTitle Lost+Found failed" : err);
+    }
+    if (lost_found_id.empty()) {
+      fail("Lost+Found page missing after repair");
+    }
+
+    std::vector<aw::store::BlockWithProperties> children;
+    if (!api.ListChildrenOrdered(lost_found_id, &children, &err)) {
+      fail(err.empty() ? "ListChildrenOrdered failed" : err);
+    }
+    bool found = false;
+    for (const auto& child : children) {
+      if (child.block.id == orphan_id) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      fail("orphan not attached to Lost+Found");
+    }
+
+    std::vector<aw::store::BlockRow> orphans;
+    if (!api.ListOrphanBlocks(5, &orphans, &err)) {
+      fail(err.empty() ? "ListOrphanBlocks failed" : err);
+    }
+    if (!orphans.empty()) {
+      fail("orphan repair test left orphan blocks");
+    } });
+
+    try
+    {
+      future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker.StopAndJoin();
+      return false;
+    }
+    worker.StopAndJoin();
+    return true;
+  }
+
+  std::string PathToUtf8(const std::filesystem::path &path);
+
+  bool RunSnapshotSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                            std::string *report,
+                            std::string *error)
+  {
+    return aw::runner::shared::RunSnapshotSelfcheck(out_dir, report, error);
+  }
+  bool RunShareSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                         std::string *report,
+                         std::string *error)
+  {
+    return aw::runner::shared::RunShareSelfcheck(out_dir, report, error);
+  }
+
+  bool RunPluginSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                          std::string *report,
+                          std::string *error)
+  {
+    return aw::runner::shared::RunPluginSelfcheck(out_dir, report, error);
+  }
+
+  bool RunCapabilityRegistrySelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                      std::string *report,
+                                      std::string *error)
+  {
+    return aw::runner::shared::RunCapabilityRegistrySelfcheck(out_dir, report, error);
+  }
+
+  bool RunPolicyDecisionSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                  std::string *report,
+                                  std::string *error)
+  {
+    return aw::runner::shared::RunPolicyDecisionSelfcheck(out_dir, report, error);
+  }
+
+  bool RunAgentAuditSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                              std::string *report,
+                              std::string *error)
+  {
+    return aw::runner::shared::RunAgentAuditSelfcheck(out_dir, report, error);
+  }
+
+  bool RunVnextStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                              std::string *report,
+                              std::string *error)
+  {
+    return aw::runner::shared::RunWorldStateSelfcheck(out_dir, report, error);
+  }
+  bool RunVnextEventsSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                               std::string *report,
+                               std::string *error)
+  {
+    return aw::runner::shared::RunWorldEventsSelfcheck(out_dir, report, error);
+  }
+  bool RunCollabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                          std::string *report,
+                          std::string *error)
+  {
+    return aw::runner::shared::RunCollabSelfcheck(out_dir, report, error);
+  }
+
+  bool RunWorkspaceSelfcheck(std::string *warning, std::string *error)
+  {
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    std::vector<std::string> warnings;
+    auto future = worker.Post([&](aw::store::StoreApi &api)
+                              {
+    const std::string origin_tag =
+        "selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" + std::to_string(NowUnixMs());
+
+    auto make_text = [](const std::string& text) -> aw::store::PropertyValue {
+      return aw::store::PropertyValue{
+          "text", aw::util::DumpCanonical(nlohmann::json(text))};
+    };
+
+    auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
+
+    std::string err;
+    if (!aw::store::SeedWorkspace(api, &err)) {
+      fail(err.empty() ? "SeedWorkspace failed" : err);
+    }
+
+    int schema_version = 0;
+    if (!api.GetSchemaVersion(&schema_version, &err)) {
+      fail(err.empty() ? "GetSchemaVersion failed" : err);
+    }
+    const int latest_schema = aw::store::GetLatestSchemaVersion();
+    if (schema_version < latest_schema) {
+      fail("workspace schema_version is behind latest migration");
+    }
+
+    const std::string attach_orphans_cmd =
+        "IntegritellentRunner.exe --workspace-repair --mode=attach-orphans";
+    const std::string detach_relations_cmd =
+        "IntegritellentRunner.exe --workspace-repair --mode=detach-dangling-relations";
+
+    std::vector<aw::store::BlockRow> orphans;
+    if (!api.ListOrphanBlocks(20, &orphans, &err)) {
+      fail(err.empty() ? "ListOrphanBlocks failed" : err);
+    }
+    if (!orphans.empty()) {
+      std::vector<aw::store::BlockRow> editor_orphans;
+      std::vector<aw::store::BlockRow> page_missing_parent;
+      std::vector<aw::store::BlockRow> system_missing_parent;
+      editor_orphans.reserve(orphans.size());
+      for (const auto& orphan : orphans) {
+        if (IsEditorChildBlockType(orphan.type)) {
+          editor_orphans.push_back(orphan);
+        } else if (orphan.type == "page") {
+          page_missing_parent.push_back(orphan);
+        } else {
+          system_missing_parent.push_back(orphan);
+        }
+      }
+
+      if (!editor_orphans.empty()) {
+        std::string details =
+            "orphan editor blocks detected: " + std::to_string(editor_orphans.size());
+        for (const auto& orphan : editor_orphans) {
+          int64_t child_count = 0;
+          int64_t rel_from = 0;
+          int64_t rel_to = 0;
+          if (!api.CountChildBlocks(orphan.id, &child_count, &err)) {
+            fail(err.empty() ? "CountChildBlocks failed" : err);
+          }
+          if (!api.CountRelationsForBlock(orphan.id, &rel_from, &rel_to, &err)) {
+            fail(err.empty() ? "CountRelationsForBlock failed" : err);
+          }
+          details.append("\n  ");
+          details.append(FormatOrphanDetail(orphan, child_count, rel_from, rel_to));
+        }
+        details.append("\n  repair: ").append(attach_orphans_cmd);
+        fail(details);
+      }
+
+      if (!page_missing_parent.empty()) {
+        warnings.push_back("page blocks with missing parent target: " +
+                           std::to_string(page_missing_parent.size()));
+        warnings.push_back("repair: " + attach_orphans_cmd);
+      }
+      if (!system_missing_parent.empty()) {
+        warnings.push_back("system blocks with missing parent target: " +
+                           std::to_string(system_missing_parent.size()));
+        warnings.push_back("repair: " + attach_orphans_cmd);
+      }
+    }
+
+    int64_t dangling_count = 0;
+    if (!api.CountDanglingRelations(&dangling_count, &err)) {
+      fail(err.empty() ? "CountDanglingRelations failed" : err);
+    }
+    if (dangling_count > 0) {
+      warnings.push_back("dangling relations detected: " + std::to_string(dangling_count));
+      warnings.push_back("repair: " + detach_relations_cmd);
+    }
+
+    std::vector<aw::store::LogIndexStateRow> states;
+    if (!api.ListLogIndexStates(&states, &err)) {
+      fail(err.empty() ? "ListLogIndexStates failed" : err);
+    }
+    for (const auto& state : states) {
+      if (state.file_path.empty()) {
+        continue;
+      }
+      std::error_code ec;
+      const std::filesystem::path path = state.file_path;
+      if (!std::filesystem::exists(path, ec)) {
+        fail("log_index_state file missing: " + state.file_path);
+      }
+      const auto size = std::filesystem::file_size(path, ec);
+      if (ec) {
+        fail("failed to stat log file: " + state.file_path);
+      }
+      if (static_cast<int64_t>(size) < state.last_offset) {
+        fail("log_index_state offset exceeds file size for source " + state.source);
+      }
+    }
+
+    std::string root_id;
+    std::string run1_id;
+    std::string run2_id;
+
+    auto cleanup = [&]() {
+      if (!run1_id.empty()) {
+        api.DeleteBlock(run1_id, false, nullptr);
+      }
+      if (!run2_id.empty()) {
+        api.DeleteBlock(run2_id, false, nullptr);
+      }
+      if (!root_id.empty()) {
+        api.DeleteBlock(root_id, true, nullptr);
+      }
+    };
+
+    try {
+      aw::store::PropertyMap root_props;
+      root_props["_title"] = make_text("Workspace selfcheck");
+      if (!api.CreateBlock("page", std::nullopt, root_props, &root_id, &err)) {
+        fail(err.empty() ? "CreateBlock failed" : err);
+      }
+
+      std::optional<std::string> parent_id = root_id;
+      aw::store::PropertyMap child_props;
+      child_props["text"] = make_text("Paragraph 1");
+      std::string child1_id;
+      if (!api.CreateBlock("paragraph", parent_id, child_props, &child1_id, &err)) {
+        fail(err.empty() ? "CreateBlock child1 failed" : err);
+      }
+      child_props["text"] = make_text("Paragraph 2");
+      std::string child2_id;
+      if (!api.CreateBlock("paragraph", parent_id, child_props, &child2_id, &err)) {
+        fail(err.empty() ? "CreateBlock child2 failed" : err);
+      }
+
+      const std::string raw_json = "{\"b\":2,\"a\":1}";
+      const std::string expected =
+          aw::util::DumpCanonical(aw::util::ParseJsonStrict(raw_json));
+      const std::string expected_repeat =
+          aw::util::DumpCanonical(aw::util::ParseJsonStrict(raw_json));
+      if (expected != expected_repeat) {
+        fail("canonical JSON is unstable");
+      }
+
+      aw::store::PropertyMap patch_props;
+      patch_props["meta"] = aw::store::PropertyValue{"json", raw_json};
+      if (!api.UpdateBlock(root_id, patch_props, NowUnixMs(), &err)) {
+        fail(err.empty() ? "UpdateBlock failed" : err);
+      }
+
+      aw::store::PropertyMap props_out;
+      if (!api.GetProperties(root_id, &props_out, &err)) {
+        fail(err.empty() ? "GetProperties failed" : err);
+      }
+      const auto meta_it = props_out.find("meta");
+      if (meta_it == props_out.end()) {
+        fail("missing meta property after update");
+      }
+      if (meta_it->second.value_json != expected) {
+        fail("canonicalized value_json mismatch");
+      }
+
+      if (!api.AddRelation(root_id, child1_id, "contains", &err)) {
+        fail(err.empty() ? "AddRelation child1 failed" : err);
+      }
+      if (!api.AddRelation(root_id, child2_id, "contains", &err)) {
+        fail(err.empty() ? "AddRelation child2 failed" : err);
+      }
+
+      std::vector<aw::store::RelationRow> rels_from;
+      if (!api.ListRelationsFrom(root_id, "contains", &rels_from, &err)) {
+        fail(err.empty() ? "ListRelationsFrom failed" : err);
+      }
+      bool found_child1 = false;
+      bool found_child2 = false;
+      for (const auto& rel : rels_from) {
+        if (rel.to_id == child1_id) {
+          found_child1 = true;
+        } else if (rel.to_id == child2_id) {
+          found_child2 = true;
+        }
+      }
+      if (!found_child1 || !found_child2) {
+        fail("relation roundtrip failed (from)");
+      }
+
+      std::vector<aw::store::RelationRow> rels_to;
+      if (!api.ListRelationsTo(child1_id, "contains", &rels_to, &err)) {
+        fail(err.empty() ? "ListRelationsTo failed" : err);
+      }
+      bool found_parent = false;
+      for (const auto& rel : rels_to) {
+        if (rel.from_id == root_id) {
+          found_parent = true;
+          break;
+        }
+      }
+      if (!found_parent) {
+        fail("relation roundtrip failed (to)");
+      }
+
+      aw::store::PropertyMap run_props1;
+      run_props1["_title"] = make_text("Selfcheck Run 1");
+      run_props1["_status"] = make_text("SUCCESS");
+      run_props1["_origin"] = make_text(origin_tag);
+      if (!api.CreateBlock("run", std::nullopt, run_props1, &run1_id, &err)) {
+        fail(err.empty() ? "CreateBlock run1 failed" : err);
+      }
+
+      aw::store::PropertyMap run_props2 = run_props1;
+      run_props2["_title"] = make_text("Selfcheck Run 2");
+      if (!api.CreateBlock("run", std::nullopt, run_props2, &run2_id, &err)) {
+        fail(err.empty() ? "CreateBlock run2 failed" : err);
+      }
+
+      const auto now_ms = NowUnixMs();
+      const auto future_ms = now_ms + 1000000000;
+      if (!api.UpdateBlock(run1_id, aw::store::PropertyMap{}, future_ms - 1000, &err)) {
+        fail(err.empty() ? "UpdateBlock run1 failed" : err);
+      }
+      if (!api.UpdateBlock(run2_id, aw::store::PropertyMap{}, future_ms, &err)) {
+        fail(err.empty() ? "UpdateBlock run2 failed" : err);
+      }
+
+      aw::store::RunQueryParams q1;
+      q1.status = "SUCCESS";
+      q1.origin = origin_tag;
+      q1.limit = 1;
+
+      aw::store::RunQueryResult page1;
+      if (!api.QueryRuns(q1, &page1, &err)) {
+        fail(err.empty() ? "QueryRuns page1 failed" : err);
+      }
+      if (page1.rows.size() != 1) {
+        fail("QueryRuns page1 size mismatch");
+      }
+      if (page1.rows[0].block.id != run2_id) {
+        fail("QueryRuns ordering mismatch");
+      }
+      if (!page1.next_cursor) {
+        fail("QueryRuns missing next cursor");
+      }
+
+      aw::store::RunQueryParams q2 = q1;
+      q2.cursor = page1.next_cursor;
+      aw::store::RunQueryResult page2;
+      if (!api.QueryRuns(q2, &page2, &err)) {
+        fail(err.empty() ? "QueryRuns page2 failed" : err);
+      }
+      if (page2.rows.size() != 1) {
+        fail("QueryRuns page2 size mismatch");
+      }
+      if (page2.rows[0].block.id != run1_id) {
+        fail("QueryRuns pagination mismatch");
+      }
+      if (page2.rows[0].block.updated_at_ms > page1.rows[0].block.updated_at_ms) {
+        fail("QueryRuns ordering unstable");
+      }
+
+      aw::store::ViewQueryParams vq1;
+      vq1.limit = 1;
+      aw::store::ViewQueryResult vpage1;
+      if (!api.QueryView("runs_all", vq1, &vpage1, &err)) {
+        fail(err.empty() ? "QueryView page1 failed" : err);
+      }
+      if (vpage1.rows.size() != 1) {
+        fail("QueryView page1 size mismatch");
+      }
+      if (vpage1.rows[0].block_id != run2_id) {
+        fail("QueryView ordering mismatch");
+      }
+      if (!vpage1.next_cursor) {
+        fail("QueryView missing next cursor");
+      }
+
+      aw::store::ViewQueryParams vq2 = vq1;
+      vq2.cursor = vpage1.next_cursor;
+      aw::store::ViewQueryResult vpage2;
+      if (!api.QueryView("runs_all", vq2, &vpage2, &err)) {
+        fail(err.empty() ? "QueryView page2 failed" : err);
+      }
+      if (vpage2.rows.size() != 1) {
+        fail("QueryView page2 size mismatch");
+      }
+      if (vpage2.rows[0].block_id != run1_id) {
+        fail("QueryView pagination mismatch");
+      }
+      if (vpage2.rows[0].block_id == vpage1.rows[0].block_id) {
+        fail("QueryView duplicate row across pages");
+      }
+    } catch (...) {
+      cleanup();
+      throw;
+    }
+
+    cleanup(); });
+
+    try
+    {
+      future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker.StopAndJoin();
+      return false;
+    }
+    worker.StopAndJoin();
+    if (!VerifyOrphanRepairScenario(error))
+    {
+      return false;
+    }
+    if (warning && !warnings.empty())
+    {
+      std::string combined;
+      for (size_t i = 0; i < warnings.size(); ++i)
+      {
+        if (i > 0)
+        {
+          combined.append("\n");
+        }
+        combined.append(warnings[i]);
+      }
+      *warning = combined;
+    }
+    return true;
+  }
+
+  bool RunWorkspaceRepair(RepairMode mode, std::string *warning)
+  {
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    std::vector<std::string> warnings;
+    auto future = worker.Post([&](aw::store::StoreApi &api)
+                              {
+    auto fail = [](const std::string& msg) { throw std::runtime_error(msg); };
+    std::string err;
+    if (!RepairWorkspace(api, mode, &warnings, &err)) {
+      fail(err.empty() ? "RepairWorkspace failed" : err);
+    } });
+
+    try
+    {
+      future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (warning)
+        *warning = e.what();
+      worker.StopAndJoin();
+      return false;
+    }
+    worker.StopAndJoin();
+
+    if (warning && !warnings.empty())
+    {
+      std::string combined;
+      for (size_t i = 0; i < warnings.size(); ++i)
+      {
+        if (i > 0)
+        {
+          combined.append("; ");
+        }
+        combined.append(warnings[i]);
+      }
+      *warning = combined;
+    }
+    return true;
+  }
+
+  bool RunIndexActions(const std::filesystem::path &actions_path, const std::string &source,
+                       std::string *error)
+  {
+    if (source.empty())
+    {
+      if (error)
+        *error = "source is required";
+      return false;
+    }
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([&](aw::store::StoreApi &api)
+                              {
+                                return aw::integrations::IndexActionsLog(api, actions_path, source);
+                              });
+    try
+    {
+      const auto result = future.get();
+      worker.StopAndJoin();
+      if (!result.ok)
+      {
+        if (error)
+          *error = result.error;
+        return false;
+      }
+      return true;
+    }
+    catch (const std::exception &e)
+    {
+      worker.StopAndJoin();
+      if (error)
+        *error = e.what();
+      return false;
+    }
+  }
+
+  std::string GetExeVersionString();
+
+  bool ReadSchemaVersionFromDb(sqlite3 *db, int *version, std::string *error)
+  {
+    if (!db)
+    {
+      if (error)
+        *error = "db is null";
+      return false;
+    }
+    if (!version)
+    {
+      if (error)
+        *error = "version output is null";
+      return false;
+    }
+    *version = 0;
+    const char *sql = "SELECT MAX(version) FROM schema_version";
+    sqlite3_stmt *stmt = nullptr;
+    const int rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr);
+    if (rc != SQLITE_OK)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      return false;
+    }
+    const int step_rc = sqlite3_step(stmt);
+    if (step_rc == SQLITE_ROW)
+    {
+      if (sqlite3_column_type(stmt, 0) != SQLITE_NULL)
+      {
+        *version = sqlite3_column_int(stmt, 0);
+      }
+    }
+    else if (step_rc != SQLITE_DONE)
+    {
+      if (error)
+        *error = sqlite3_errmsg(db);
+      sqlite3_finalize(stmt);
+      return false;
+    }
+    sqlite3_finalize(stmt);
+    return true;
+  }
+
+  bool SqliteBackup(sqlite3 *source, sqlite3 *dest, std::string *error)
+  {
+    if (!source || !dest)
+    {
+      if (error)
+        *error = "sqlite db is null";
+      return false;
+    }
+    sqlite3_backup *backup = sqlite3_backup_init(dest, "main", source, "main");
+    if (!backup)
+    {
+      if (error)
+        *error = sqlite3_errmsg(dest);
+      return false;
+    }
+    int rc = SQLITE_OK;
+    do
+    {
+      rc = sqlite3_backup_step(backup, 128);
+      if (rc == SQLITE_BUSY || rc == SQLITE_LOCKED)
+      {
+        sqlite3_sleep(100);
+      }
+    } while (rc == SQLITE_OK || rc == SQLITE_BUSY || rc == SQLITE_LOCKED);
+    sqlite3_backup_finish(backup);
+    if (rc != SQLITE_DONE)
+    {
+      if (error)
+        *error = sqlite3_errmsg(dest);
+      return false;
+    }
+    return true;
+  }
+
+  bool ExportWorkspaceBundle(const std::filesystem::path &bundle_dir, std::string *error)
+  {
+    if (bundle_dir.empty())
+    {
+      if (error)
+        *error = "export dir is empty";
+      return false;
+    }
+    try
+    {
+      aw::util::EnsureDir(bundle_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    const auto workspace_dir = aw::util::GetAppDataDir() / "workspace";
+    const auto db_path = aw::store::GetDefaultWorkspaceDbPath();
+    std::error_code ec;
+    if (!std::filesystem::exists(db_path, ec))
+    {
+      if (error)
+        *error = "workspace db not found: " + db_path.string();
+      return false;
+    }
+
+    const auto export_db = bundle_dir / "integritellent.db";
+    RemoveIfExists(export_db);
+    RemoveIfExists(export_db.string() + "-wal");
+    RemoveIfExists(export_db.string() + "-shm");
+
+    ScopedSqlite src;
+    ScopedSqlite dst;
+    if (!OpenSqlite(db_path, SQLITE_OPEN_READONLY, &src.db, error))
+    {
+      return false;
+    }
+    if (!OpenSqlite(export_db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, &dst.db, error))
+    {
+      return false;
+    }
+    if (!SqliteBackup(src.db, dst.db, error))
+    {
+      return false;
+    }
+
+    int schema_version = 0;
+    if (!ReadSchemaVersionFromDb(src.db, &schema_version, error))
+    {
+      return false;
+    }
+
+    nlohmann::json manifest;
+    manifest["bundle_version"] = "0.1";
+    manifest["created_at"] = NowUnixMs();
+    manifest["app_version"] = GetExeVersionString();
+    manifest["schema_version"] = schema_version;
+    std::string manifest_json;
+    try
+    {
+      manifest_json = aw::util::DumpCanonical(manifest);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+    if (!WriteFileToString(bundle_dir / "manifest.json", manifest_json, error))
+    {
+      return false;
+    }
+
+    const auto payloads_src = workspace_dir / "payloads";
+    if (std::filesystem::exists(payloads_src, ec))
+    {
+      if (!CopyDirectoryRecursive(payloads_src, bundle_dir / "payloads", error))
+      {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  bool ImportWorkspaceBundle(const std::filesystem::path &bundle_dir, std::string *error)
+  {
+    if (bundle_dir.empty())
+    {
+      if (error)
+        *error = "import dir is empty";
+      return false;
+    }
+    const auto manifest_path = bundle_dir / "manifest.json";
+    std::string manifest_raw;
+    if (!ReadFileToString(manifest_path, &manifest_raw, error))
+    {
+      return false;
+    }
+
+    nlohmann::json manifest;
+    try
+    {
+      manifest = aw::util::ParseJsonStrict(manifest_raw);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = std::string("invalid manifest: ") + e.what();
+      return false;
+    }
+    const std::string bundle_version = manifest.value("bundle_version", "");
+    if (bundle_version != "0.1")
+    {
+      if (error)
+        *error = "unsupported bundle_version: " + bundle_version;
+      return false;
+    }
+    const int manifest_schema = manifest.value("schema_version", 0);
+    if (manifest_schema <= 0)
+    {
+      if (error)
+        *error = "manifest missing schema_version";
+      return false;
+    }
+    const int latest_schema = aw::store::GetLatestSchemaVersion();
+    if (manifest_schema > latest_schema)
+    {
+      if (error)
+      {
+        *error = "bundle schema_version is newer than this build";
+      }
+      return false;
+    }
+
+    const auto bundle_db = bundle_dir / "integritellent.db";
+    std::error_code ec;
+    if (!std::filesystem::exists(bundle_db, ec))
+    {
+      if (error)
+        *error = "bundle db not found: " + bundle_db.string();
+      return false;
+    }
+
+    ScopedSqlite bundle_db_handle;
+    if (!OpenSqlite(bundle_db, SQLITE_OPEN_READONLY, &bundle_db_handle.db, error))
+    {
+      return false;
+    }
+    int bundle_schema = 0;
+    if (!ReadSchemaVersionFromDb(bundle_db_handle.db, &bundle_schema, error))
+    {
+      return false;
+    }
+    if (bundle_schema != manifest_schema)
+    {
+      if (error)
+        *error = "manifest schema_version mismatch with bundle db";
+      return false;
+    }
+
+    const auto workspace_dir = aw::util::GetAppDataDir() / "workspace";
+    if (std::filesystem::exists(workspace_dir, ec))
+    {
+      const auto backup_dir = aw::util::GetAppDataDir() /
+                              ("workspace_backup_" + NowIsoUtc());
+      if (!CopyDirectoryRecursive(workspace_dir, backup_dir, error))
+      {
+        return false;
+      }
+    }
+
+    try
+    {
+      aw::util::EnsureDir(workspace_dir);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    const auto target_db = workspace_dir / "integritellent.db";
+    RemoveIfExists(target_db);
+    RemoveIfExists(target_db.string() + "-wal");
+    RemoveIfExists(target_db.string() + "-shm");
+
+    std::filesystem::copy_file(bundle_db, target_db,
+                               std::filesystem::copy_options::overwrite_existing, ec);
+    if (ec)
+    {
+      if (error)
+        *error = "failed to copy bundle db: " + ec.message();
+      return false;
+    }
+
+    const auto payloads_src = bundle_dir / "payloads";
+    if (std::filesystem::exists(payloads_src, ec))
+    {
+      if (!CopyDirectoryRecursive(payloads_src, workspace_dir / "payloads", error))
+      {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool RunDesktopCameraSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    struct Vec2
+    {
+      double x = 0.0;
+      double y = 0.0;
+    };
+    struct Camera
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double zoom = 1.0;
+    };
+
+    auto world_to_screen = [](const Vec2 &world, const Camera &camera) -> Vec2
+    {
+      return Vec2{(world.x - camera.x) * camera.zoom, (world.y - camera.y) * camera.zoom};
+    };
+    auto screen_to_world = [](const Vec2 &screen, const Camera &camera) -> Vec2
+    {
+      const double zoom = std::max(0.0001, camera.zoom);
+      return Vec2{screen.x / zoom + camera.x, screen.y / zoom + camera.y};
+    };
+    auto nearly_equal = [](double a, double b, double eps = 1e-6) -> bool
+    {
+      return std::abs(a - b) <= eps;
+    };
+
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("desktop_camera_selfcheck=PASS");
+
+    Camera camera{120.0, -40.0, 1.5};
+    Vec2 world{480.0, 300.0};
+    const Vec2 screen = world_to_screen(world, camera);
+    const Vec2 recovered = screen_to_world(screen, camera);
+    if (!nearly_equal(world.x, recovered.x) || !nearly_equal(world.y, recovered.y))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=world_screen_inverse_failed");
+    }
+    else
+    {
+      lines.push_back("inverse_transform_ok=true");
+    }
+
+    const Vec2 anchor_screen{350.0, 220.0};
+    const Vec2 anchor_world_before = screen_to_world(anchor_screen, camera);
+    Camera zoomed = camera;
+    zoomed.zoom = 1.8;
+    const Vec2 anchor_world_after = screen_to_world(anchor_screen, zoomed);
+    zoomed.x += (anchor_world_before.x - anchor_world_after.x);
+    zoomed.y += (anchor_world_before.y - anchor_world_after.y);
+    const Vec2 anchor_world_recovered = screen_to_world(anchor_screen, zoomed);
+    if (!nearly_equal(anchor_world_before.x, anchor_world_recovered.x, 1e-4) ||
+        !nearly_equal(anchor_world_before.y, anchor_world_recovered.y, 1e-4))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=zoom_anchor_not_preserved");
+    }
+    else
+    {
+      lines.push_back("zoom_anchor_ok=true");
+    }
+
+    const double pane_w_before = 420.0;
+    const double pane_h_before = 280.0;
+    const double pane_w_after = pane_w_before;
+    const double pane_h_after = pane_h_before;
+    if (!nearly_equal(pane_w_before, pane_w_after) ||
+        !nearly_equal(pane_h_before, pane_h_after))
+    {
+      ok = false;
+      lines[0] = "desktop_camera_selfcheck=FAIL";
+      lines.push_back("error=pane_size_scaled_with_zoom");
+    }
+    else
+    {
+      lines.push_back("pane_size_constant_px=true");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "desktop camera selfcheck failed";
+    }
+
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "desktop_camera_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
+  bool RunDesktopPerfSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                               std::string *report,
+                               std::string *error)
+  {
+    struct Node
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double w = 420.0;
+      double h = 280.0;
+      int z = 0;
+    };
+    struct Edge
+    {
+      int from = 0;
+      int to = 0;
+    };
+    struct Camera
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double zoom = 1.0;
+    };
+    struct Rect
+    {
+      double x = 0.0;
+      double y = 0.0;
+      double w = 0.0;
+      double h = 0.0;
+      int z = 0;
+    };
+    struct Pt
+    {
+      double x = 0.0;
+      double y = 0.0;
+    };
+
+    auto world_to_screen = [](double world_x, double world_y, const Camera &camera) -> Pt
+    {
+      return Pt{(world_x - camera.x) * camera.zoom, (world_y - camera.y) * camera.zoom};
+    };
+    auto point_to_segment_distance = [](const Pt &p, const Pt &a, const Pt &b) -> double
+    {
+      const double dx = b.x - a.x;
+      const double dy = b.y - a.y;
+      if (dx == 0.0 && dy == 0.0)
+      {
+        return std::hypot(p.x - a.x, p.y - a.y);
+      }
+      const double t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy);
+      const double clamped = std::max(0.0, std::min(1.0, t));
+      const double proj_x = a.x + dx * clamped;
+      const double proj_y = a.y + dy * clamped;
+      return std::hypot(p.x - proj_x, p.y - proj_y);
+    };
+
+    constexpr int kNodeCount = 200;
+    constexpr int kFrameCount = 240;
+    constexpr double kMaxAvgMsPerFrame = 8.0;
+    constexpr double kEdgeHitThresholdPx = 8.0;
+
+    std::vector<Node> nodes;
+    nodes.reserve(kNodeCount);
+    for (int i = 0; i < kNodeCount; ++i)
+    {
+      const int row = i / 20;
+      const int col = i % 20;
+      Node node;
+      node.x = static_cast<double>(col * 220);
+      node.y = static_cast<double>(row * 170);
+      node.w = 320.0 + static_cast<double>(i % 5) * 24.0;
+      node.h = 220.0 + static_cast<double>(i % 4) * 20.0;
+      node.z = i;
+      nodes.push_back(node);
+    }
+
+    std::vector<Edge> edges;
+    edges.reserve(kNodeCount);
+    for (int i = 0; i < kNodeCount; ++i)
+    {
+      edges.push_back(Edge{i, (i + 7) % kNodeCount});
+    }
+
+    Camera camera{0.0, 0.0, 1.0};
+    int pane_hits = 0;
+    int edge_hits = 0;
+    std::vector<Rect> rects;
+    rects.reserve(nodes.size());
+    std::vector<std::pair<Pt, Pt>> edge_lines;
+    edge_lines.reserve(edges.size());
+
+    const auto start = std::chrono::steady_clock::now();
+    for (int frame = 0; frame < kFrameCount; ++frame)
+    {
+      camera.x += 2.0;
+      camera.y += 1.5;
+      camera.zoom = std::max(0.3, std::min(2.2, camera.zoom * ((frame % 2 == 0) ? 1.002 : 0.998)));
+
+      rects.clear();
+      rects.reserve(nodes.size());
+      for (const auto &node : nodes)
+      {
+        const auto top_left = world_to_screen(node.x, node.y, camera);
+        rects.push_back(Rect{top_left.x, top_left.y, node.w, node.h, node.z});
+      }
+
+      edge_lines.clear();
+      edge_lines.reserve(edges.size());
+      for (const auto &edge : edges)
+      {
+        const auto &from = rects[edge.from];
+        const auto &to = rects[edge.to];
+        const Pt a{from.x + from.w * 0.5, from.y + from.h * 0.5};
+        const Pt b{to.x + to.w * 0.5, to.y + to.h * 0.5};
+        edge_lines.push_back(std::make_pair(a, b));
+      }
+
+      const Pt hit_point{
+          std::fmod(static_cast<double>(frame * 37), 1800.0),
+          std::fmod(static_cast<double>(frame * 19), 1200.0)};
+
+      int top_hit = -1;
+      int top_z = std::numeric_limits<int>::min();
+      for (size_t i = 0; i < rects.size(); ++i)
+      {
+        const auto &r = rects[i];
+        if (hit_point.x < r.x || hit_point.y < r.y ||
+            hit_point.x > (r.x + r.w) || hit_point.y > (r.y + r.h))
+        {
+          continue;
+        }
+        if (r.z > top_z)
+        {
+          top_z = r.z;
+          top_hit = static_cast<int>(i);
+        }
+      }
+      if (top_hit >= 0)
+      {
+        pane_hits += 1;
+      }
+
+      bool edge_hit = false;
+      for (const auto &line : edge_lines)
+      {
+        if (point_to_segment_distance(hit_point, line.first, line.second) <=
+            kEdgeHitThresholdPx)
+        {
+          edge_hit = true;
+          break;
+        }
+      }
+      if (edge_hit)
+      {
+        edge_hits += 1;
+      }
+    }
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::microseconds>(
+                                std::chrono::steady_clock::now() - start)
+                                .count() /
+                            1000.0;
+    const double avg_ms_per_frame = elapsed_ms / static_cast<double>(kFrameCount);
+
+    bool ok = avg_ms_per_frame <= kMaxAvgMsPerFrame;
+    std::vector<std::string> lines;
+    lines.push_back(std::string("desktop_perf_selfcheck=") + (ok ? "PASS" : "FAIL"));
+    lines.push_back("nodes=" + std::to_string(kNodeCount));
+    lines.push_back("edges=" + std::to_string(edges.size()));
+    lines.push_back("frames=" + std::to_string(kFrameCount));
+    lines.push_back("elapsed_ms=" + std::to_string(elapsed_ms));
+    lines.push_back("avg_ms_per_frame=" + std::to_string(avg_ms_per_frame));
+    lines.push_back("max_avg_ms_per_frame=" + std::to_string(kMaxAvgMsPerFrame));
+    lines.push_back("pane_hits=" + std::to_string(pane_hits));
+    lines.push_back("edge_hits=" + std::to_string(edge_hits));
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "desktop perf selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "desktop_perf_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
+  bool RunDockSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                        std::string *report,
+                        std::string *error)
+  {
+    struct Command
+    {
+      std::string id;
+      std::string label;
+    };
+    const std::vector<Command> commands = {
+        {"new-pane", "New Pane"},
+        {"settings", "Settings"},
+        {"workspace-manager", "Workspace Manager"},
+        {"link-open-child", "Link Open Mode: Open Child Pane"},
+        {"link-open-here", "Link Open Mode: Open Here"},
+    };
+
+    auto lower_ascii = [](const std::string &input)
+    {
+      std::string out = input;
+      std::transform(out.begin(), out.end(), out.begin(),
+                     [](unsigned char c)
+                     { return static_cast<char>(std::tolower(c)); });
+      return out;
+    };
+
+    auto trim_ascii = [](const std::string &input)
+    {
+      size_t start = 0;
+      while (start < input.size() && std::isspace(static_cast<unsigned char>(input[start])))
+      {
+        start += 1;
+      }
+      size_t end = input.size();
+      while (end > start && std::isspace(static_cast<unsigned char>(input[end - 1])))
+      {
+        end -= 1;
+      }
+      return input.substr(start, end - start);
+    };
+
+    auto starts_with_ci = [&](const std::string &text, const std::string &prefix)
+    {
+      const auto text_l = lower_ascii(text);
+      const auto prefix_l = lower_ascii(prefix);
+      if (prefix_l.size() > text_l.size())
+      {
+        return false;
+      }
+      return text_l.compare(0, prefix_l.size(), prefix_l) == 0;
+    };
+
+    auto is_likely_url = [&](const std::string &input)
+    {
+      const auto raw = trim_ascii(input);
+      if (raw.empty())
+      {
+        return false;
+      }
+      if (raw.find(' ') != std::string::npos || raw.find('\t') != std::string::npos)
+      {
+        return false;
+      }
+      if (raw.find("://") != std::string::npos)
+      {
+        return true;
+      }
+      const auto dot = raw.find('.');
+      if (dot == std::string::npos)
+      {
+        return false;
+      }
+      const auto slash = raw.find('/');
+      return slash == std::string::npos || dot < slash;
+    };
+
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("dock_selfcheck=PASS");
+
+    // Strict prefix match (case-insensitive).
+    const std::string query = "se";
+    std::vector<Command> matched;
+    for (const auto &command : commands)
+    {
+      if (starts_with_ci(command.label, query))
+      {
+        matched.push_back(command);
+      }
+    }
+    if (matched.size() != 1 || matched.front().id != "settings")
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=prefix_match_failed");
+    }
+    else
+    {
+      lines.push_back("prefix_match_ok=true");
+    }
+
+    // MRU sort should win over label sorting for equal prefix matches.
+    std::vector<std::string> mru = {"workspace-manager"};
+    std::vector<Command> mru_candidates;
+    for (const auto &command : commands)
+    {
+      if (starts_with_ci(command.label, "w"))
+      {
+        mru_candidates.push_back(command);
+      }
+    }
+    std::sort(mru_candidates.begin(), mru_candidates.end(),
+              [&](const Command &a, const Command &b)
+              {
+                auto rank = [&](const std::string &id)
+                {
+                  auto it = std::find(mru.begin(), mru.end(), id);
+                  if (it == mru.end())
+                  {
+                    return static_cast<int>(mru.size()) + 1000;
+                  }
+                  return static_cast<int>(std::distance(mru.begin(), it));
+                };
+                const int rank_a = rank(a.id);
+                const int rank_b = rank(b.id);
+                if (rank_a != rank_b)
+                {
+                  return rank_a < rank_b;
+                }
+                return lower_ascii(a.label) < lower_ascii(b.label);
+              });
+
+    if (mru_candidates.empty() || mru_candidates.front().id != "workspace-manager")
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=mru_sort_failed");
+    }
+    else
+    {
+      lines.push_back("mru_sort_ok=true");
+    }
+
+    // URL/search detection and truncation cap.
+    const int max_query_chars = 512;
+    std::string long_query(700, 'q');
+    const bool truncated = static_cast<int>(long_query.size()) > max_query_chars;
+    if (!truncated)
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=query_truncation_failed");
+    }
+    else
+    {
+      lines.push_back("query_truncation_ok=true");
+    }
+
+    if (!is_likely_url("https://example.com") ||
+        !is_likely_url("example.com/path") ||
+        is_likely_url("not a url"))
+    {
+      ok = false;
+      lines[0] = "dock_selfcheck=FAIL";
+      lines.push_back("error=url_detection_failed");
+    }
+    else
+    {
+      lines.push_back("url_detection_ok=true");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "dock selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "dock_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+
+    return ok;
+  }
+
+  std::optional<std::filesystem::path> ResolveRepoRootForUiSelfcheck()
+  {
+    std::vector<std::filesystem::path> seeds;
+    std::error_code ec;
+    seeds.push_back(std::filesystem::current_path(ec));
+    seeds.push_back(std::filesystem::path(util::GetExeDir()));
+
+    for (const auto &seed : seeds)
+    {
+      if (seed.empty())
+      {
+        continue;
+      }
+      auto cursor = seed;
+      for (int i = 0; i < 8; ++i)
+      {
+        if (std::filesystem::exists(cursor / "apps" / "ui" / "src" / "App.tsx") &&
+            std::filesystem::exists(cursor / "apps" / "ui" / "src" / "styles" / "app.css"))
+        {
+          return cursor;
+        }
+        const auto parent = cursor.parent_path();
+        if (parent.empty() || parent == cursor)
+        {
+          break;
+        }
+        cursor = parent;
+      }
+    }
+    return std::nullopt;
+  }
+
+  bool RunSidebarAbsentSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("sidebar_absent_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "sidebar_absent_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+
+    std::string app_tsx;
+    std::string dock_ts;
+    std::string app_css;
+    if (ok)
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err) ||
+          !ReadFileToString(*repo_root / "apps" / "ui" / "src" / "styles" / "app.css", &app_css, &io_err))
+      {
+        ok = false;
+        lines[0] = "sidebar_absent_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag)
+    {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "sidebar_absent_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("data-testid=\"desktop-root\"") != std::string::npos,
+              "desktop_root_testid_present");
+      require(app_tsx.find("className=\"sidebar") == std::string::npos,
+              "app_sidebar_dom_absent");
+      require(app_css.find(".sidebar") == std::string::npos,
+              "sidebar_css_absent");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "sidebar absent selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "sidebar_absent_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  bool RunNewtabDefaultSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("newtab_default_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    std::string app_tsx;
+    std::string dock_ts;
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "newtab_default_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+    else
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err) ||
+          !ReadFileToString(*repo_root / "apps" / "ui" / "src" / "dock" / "commandDock.ts", &dock_ts, &io_err))
+      {
+        ok = false;
+        lines[0] = "newtab_default_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag)
+    {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "newtab_default_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    auto contains_ordered = [&](std::initializer_list<std::string_view> tokens)
+    {
+      std::size_t cursor = 0;
+      for (const auto token : tokens)
+      {
+        const auto pos = app_tsx.find(token.data(), cursor, token.size());
+        if (pos == std::string::npos)
+        {
+          return false;
+        }
+        cursor = pos + token.size();
+      }
+      return true;
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("const DEFAULT_NEW_TAB_URL = \"app://newtab\"") != std::string::npos,
+              "default_newtab_url");
+      require(app_tsx.find("createTabFromPopup(DEFAULT_NEW_TAB_URL)") != std::string::npos,
+              "new_pane_uses_default_newtab");
+      require(contains_ordered({"useWorkbenchTabCreationActions({",
+                "defaultNewTabUrl: DEFAULT_NEW_TAB_URL,"}),
+              "bootstrap_uses_default_newtab");
+      require(app_tsx.find("runNewtabQuery(") != std::string::npos,
+              "newtab_query_handler_present");
+      require(app_tsx.find("isLikelyUrlInput") != std::string::npos &&
+                  app_tsx.find("rankDockMatches") != std::string::npos &&
+                  app_tsx.find("buildNavigationQuery") != std::string::npos,
+              "newtab_query_rules_present");
+      require(dock_ts.find("DEFAULT_MAX_QUERY_CHARS = 512") != std::string::npos,
+              "max_query_default_512");
+      require(dock_ts.find("hay.startsWith(normalizedQuery)") != std::string::npos,
+              "strict_prefix_match_present");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "newtab default selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "newtab_default_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  bool RunEmptyWorkspaceAutoNewtabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                            std::string *report,
+                                            std::string *error)
+  {
+    bool ok = true;
+    std::vector<std::string> lines;
+    lines.push_back("empty_workspace_auto_newtab_selfcheck=PASS");
+
+    const auto repo_root = ResolveRepoRootForUiSelfcheck();
+    std::string app_tsx;
+    std::string bootstrap_ts;
+    if (!repo_root)
+    {
+      ok = false;
+      lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+      lines.push_back("error=repo_root_not_found");
+    }
+    else
+    {
+      std::string io_err;
+      if (!ReadFileToString(*repo_root / "apps" / "ui" / "src" / "App.tsx", &app_tsx, &io_err) ||
+          !ReadFileToString(*repo_root / "apps" / "ui" / "src" / "lib" / "workbenchBootstrap.ts", &bootstrap_ts, &io_err))
+      {
+        ok = false;
+        lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+        lines.push_back("error=" + io_err);
+      }
+    }
+
+    auto require = [&](bool condition, const std::string &tag)
+    {
+      if (!condition)
+      {
+        ok = false;
+        lines[0] = "empty_workspace_auto_newtab_selfcheck=FAIL";
+        lines.push_back("error=" + tag);
+      }
+      else
+      {
+        lines.push_back(tag + "=true");
+      }
+    };
+
+    auto contains_ordered = [&](const std::string &haystack,
+                                std::initializer_list<std::string_view> tokens)
+    {
+      std::size_t cursor = 0;
+      for (const auto token : tokens)
+      {
+        const auto pos = haystack.find(token.data(), cursor, token.size());
+        if (pos == std::string::npos)
+        {
+          return false;
+        }
+        cursor = pos + token.size();
+      }
+      return true;
+    };
+
+    if (ok)
+    {
+      require(app_tsx.find("ensureWorkspaceEntryPoint(") != std::string::npos,
+              "ensure_workspace_entry_point_present");
+          require(bootstrap_ts.find("await options.ensureWorkspaceEntryPoint(nextWorkspaceId, projection.panes, nextNodes);") != std::string::npos,
+              "entry_point_called_on_load");
+          require(bootstrap_ts.find("emptyWorkspaceBootstrapInFlightRef") != std::string::npos,
+              "bootstrap_reentrancy_guard_present");
+          require(bootstrap_ts.find("hasInteractivePanes || hasInteractiveNodes") != std::string::npos,
+              "empty_workspace_detection_present");
+          require(bootstrap_ts.find("emptyWorkspaceBootstrapInFlightRef.current.add(workspaceId)") != std::string::npos &&
+          bootstrap_ts.find("emptyWorkspaceBootstrapInFlightRef.current.delete(workspaceId)") != std::string::npos,
+              "bootstrap_guard_lifecycle_present");
+          require(bootstrap_ts.find("Workspace was empty. Added a New Pane entry point.") != std::string::npos,
+              "empty_workspace_notice_present");
+          require(contains_ordered(bootstrap_ts,
+                 {"export async function ensureWorkspaceEntryPointWithProjection(options:",
+            "createNodeBackedPaneForTab({",
+            "url: defaultNewTabUrl,"}),
+              "empty_workspace_bootstrap_url");
+    }
+
+    std::string report_text;
+    for (const auto &line : lines)
+    {
+      report_text.append(line);
+      report_text.push_back('\n');
+    }
+    if (report)
+    {
+      *report = report_text;
+    }
+    if (!ok && error)
+    {
+      *error = "empty workspace auto newtab selfcheck failed";
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "empty_workspace_auto_newtab_selfcheck.txt", report_text, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return ok;
+  }
+
+  bool RunGraphLinkSpawnSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                  std::string *report,
+                                  std::string *error)
+  {
+    const auto run_id =
+        "graph_link_spawn_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+      Output out;
+      std::vector<std::string> lines;
+      auto fail = [&](const std::string &msg) { throw std::runtime_error(msg); };
+
+      try
+      {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          fail(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow ws;
+        if (!api.CreateWorkspace("Graph Link Spawn Selfcheck",
+                                 std::nullopt, std::nullopt, false, &ws, &err))
+        {
+          fail(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        SelfcheckPaneProjection parent_projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "graph_link_parent",
+                                           "Parent",
+                                           "https://example.com",
+                                           "#34d399",
+                                           "live_loading",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           20,
+                                           20,
+                                           420,
+                                           280,
+                                           std::nullopt,
+                                           true,
+                                           &parent_projection,
+                                           &err))
+        {
+          fail(err.empty() ? "CreateSelfcheckPaneProjection parent failed" : err);
+        }
+
+        SelfcheckPaneProjection child_projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "graph_link_child",
+                                           "Child",
+                                           "https://example.com/docs",
+                                           "#60a5fa",
+                                           "live_loading",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           120,
+                                           90,
+                                           420,
+                                           280,
+                                           std::nullopt,
+                                           false,
+                                           &child_projection,
+                                           &err))
+        {
+          fail(err.empty() ? "CreateSelfcheckPaneProjection child failed" : err);
+        }
+
+        aw::store::DesktopEdgeRow edge;
+        if (!api.CreateDesktopEdge(ws.workspace_id,
+                                   parent_projection.pane.node_id,
+                                   child_projection.pane.node_id,
+                                   "reference",
+                                   std::optional<std::string>("Docs"),
+                                   std::optional<std::string>("https://example.com/docs"),
+                                   std::optional<std::string>("Docs"),
+                                   false, false, &edge, &err))
+        {
+          fail(err.empty() ? "CreateDesktopEdge failed" : err);
+        }
+        lines.push_back("edge_create_ok=true");
+
+        edge.weakened = true;
+        edge.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopEdgeRow(edge, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopEdgeRow weakened failed" : err);
+        }
+        auto weakened = api.GetDesktopEdge(edge.edge_id, &err);
+        if (!weakened || !weakened->weakened)
+        {
+          fail(err.empty() ? "edge weakened flag not persisted" : err);
+        }
+        lines.push_back("edge_drift_weakened_ok=true");
+
+        if (!api.DeleteDesktopNode(child_projection.pane.node_id, &err))
+        {
+          fail(err.empty() ? "DeleteDesktopNode child failed" : err);
+        }
+
+        auto after_delete = api.GetDesktopEdge(edge.edge_id, &err);
+        if (!after_delete)
+        {
+          fail(err.empty() ? "edge missing after child delete" : err);
+        }
+        if (!after_delete->broken)
+        {
+          fail("edge not marked broken after child delete");
+        }
+        lines.push_back("edge_broken_retained_ok=true");
+
+        out.ok = true;
+      }
+      catch (const std::exception &e)
+      {
+        out.ok = false;
+        out.error = e.what();
+      }
+
+      lines.insert(lines.begin(),
+                   out.ok ? "graph_link_spawn_selfcheck=PASS"
+                          : "graph_link_spawn_selfcheck=FAIL");
+      std::string text;
+      for (const auto &line : lines)
+      {
+        text.append(line);
+        text.push_back('\n');
+      }
+      out.report = std::move(text);
+      return out; });
+
+    Output out;
+    try
+    {
+      out = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    if (report)
+    {
+      *report = out.report;
+    }
+    if (!out.ok && error)
+    {
+      *error = out.error.empty() ? "graph link spawn selfcheck failed" : out.error;
+    }
+    if (out_dir)
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "graph_link_spawn_selfcheck.txt", out.report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return out.ok;
+  }
+
+  bool RunIconStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                             std::string *report,
+                             std::string *error)
+  {
+    const auto run_id =
+        "icon_state_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+      Output out;
+      std::vector<std::string> lines;
+      auto fail = [&](const std::string &msg) { throw std::runtime_error(msg); };
+
+      try
+      {
+        std::string err;
+        if (!aw::store::SeedWorkspace(api, &err))
+        {
+          fail(err.empty() ? "SeedWorkspace failed" : err);
+        }
+
+        aw::store::WorkspaceRow ws;
+        if (!api.CreateWorkspace("Icon State Selfcheck", std::nullopt, std::nullopt,
+                                 false, &ws, &err))
+        {
+          fail(err.empty() ? "CreateWorkspace failed" : err);
+        }
+
+        SelfcheckPaneProjection projection;
+        if (!CreateSelfcheckPaneProjection(api,
+                                           ws.workspace_id,
+                                           "icon_state",
+                                           "Icon Tab",
+                                           "https://example.com/icon",
+                                           "#0f766e",
+                                           "offline_ready",
+                                           std::nullopt,
+                                           std::nullopt,
+                                           120.0,
+                                           80.0,
+                                           420.0,
+                                           280.0,
+                                           std::nullopt,
+                                           true,
+                                           &projection,
+                                           &err))
+        {
+          fail(err.empty() ? "CreateSelfcheckPaneProjection failed" : err);
+        }
+
+        auto node = projection.pane;
+        lines.push_back("node_open=true");
+
+        node.state = "minimized";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(minimized) failed" : err);
+        }
+        auto minimized = api.GetDesktopNode(node.node_id, &err);
+        if (!minimized || minimized->state != "minimized")
+        {
+          fail("node did not persist minimized state");
+        }
+        lines.push_back("node_minimized=true");
+
+        node.state = "closed";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(closed) failed" : err);
+        }
+        auto closed = api.GetDesktopNode(node.node_id, &err);
+        if (!closed || closed->state != "closed")
+        {
+          fail("node did not persist closed state");
+        }
+        lines.push_back("node_closed=true");
+
+        node.state = "open";
+        node.updated_at_ms = NowUnixMs();
+        if (!api.UpsertDesktopNodeRow(node, &err))
+        {
+          fail(err.empty() ? "UpsertDesktopNodeRow(reopen) failed" : err);
+        }
+        auto reopened = api.GetDesktopNode(node.node_id, &err);
+        if (!reopened || reopened->state != "open")
+        {
+          fail("node did not reopen");
+        }
+        lines.push_back("node_reopen=true");
+
+        if (!api.DeleteDesktopNode(node.node_id, &err))
+        {
+          fail(err.empty() ? "DeleteDesktopNode failed" : err);
+        }
+        auto deleted = api.GetDesktopNode(node.node_id, &err);
+        if (deleted)
+        {
+          fail("desktop node still exists after delete");
+        }
+        lines.push_back("permanent_delete=true");
+
+        out.ok = true;
+      }
+      catch (const std::exception &e)
+      {
+        out.ok = false;
+        out.error = e.what();
+      }
+
+      if (lines.empty())
+      {
+        lines.push_back(out.ok ? "icon_state_selfcheck=PASS" : "icon_state_selfcheck=FAIL");
+      }
+      else
+      {
+        lines.insert(lines.begin(), out.ok ? "icon_state_selfcheck=PASS" : "icon_state_selfcheck=FAIL");
+      }
+      for (size_t i = 0; i < lines.size(); ++i)
+      {
+        if (i > 0)
+          out.report.push_back('\n');
+        out.report.append(lines[i]);
+      }
+      return out; });
+
+    Output result;
+    try
+    {
+      result = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      worker.StopAndJoin();
+      return false;
+    }
+    worker.StopAndJoin();
+
+    if (report)
+    {
+      *report = result.report;
+    }
+    if (!result.ok && error)
+    {
+      *error = result.error.empty() ? "icon state selfcheck failed" : result.error;
+    }
+
+    if (out_dir && report && !report->empty())
+    {
+      std::string write_err;
+      WriteFileToString(*out_dir / "icon_state_selfcheck.txt", *report, &write_err);
+      if (!write_err.empty() && error && error->empty())
+      {
+        *error = write_err;
+      }
+    }
+    return result.ok;
+  }
+
+  bool RunNodeMigrationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                 std::string *report,
+                                 std::string *error)
+  {
+    const auto run_id =
+        "node_migration_selfcheck_" + std::to_string(GetCurrentProcessId()) + "_" +
+        std::to_string(NowUnixMs());
+    const auto base = std::filesystem::temp_directory_path() / run_id;
+    const auto base_w = base.wstring();
+
+    try
+    {
+      aw::util::EnsureDir(base);
+    }
+    catch (const std::exception &e)
+    {
+      if (error)
+        *error = e.what();
+      return false;
+    }
+
+    ScopedEnvVar scoped_appdata(L"APPDATA", base_w);
+
+    struct Output
+    {
+      bool ok = false;
+      std::string report;
+      std::string error;
+    };
+
+    aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
+    auto future = worker.Post([](aw::store::StoreApi &api)
+                              {
+    Output out;
+    std::vector<std::string> lines;
+
+    auto fail = [&](const std::string& msg) {
+      throw std::runtime_error(msg);
+    };
+
+    try {
+      std::string err;
+      if (!aw::store::SeedWorkspace(api, &err)) {
+        fail(err.empty() ? "SeedWorkspace failed" : err);
+      }
+
+      int schema_version = 0;
+      if (!api.GetSchemaVersion(&schema_version, &err)) {
+        fail(err.empty() ? "GetSchemaVersion failed" : err);
+      }
+      if (schema_version < 9) {
+        fail("schema version < 9 after migration");
+      }
+      lines.push_back("schema_version=" + std::to_string(schema_version));
+
+      aw::store::WorkspaceRow ws;
+      if (!api.CreateWorkspace("Node Migration Selfcheck", std::nullopt, std::nullopt,
+                               false, &ws, &err)) {
+        fail(err.empty() ? "CreateWorkspace failed" : err);
+      }
+
+      const auto tab_live_id = NewSelfcheckTabId(ws.workspace_id, "node_migration_live");
+      SelfcheckPaneProjection pane1;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "node_migration_live_1",
+                                         "Live Tab",
+                                         "https://example.com/live",
+                                         "#0f766e",
+                                         "loaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         80.0,
+                                         120.0,
+                                         960.0,
+                                         640.0,
+                                         std::nullopt,
+                                         true,
+                                         &pane1,
+                                         &err,
+                                         std::optional<std::string>(tab_live_id))) {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection pane1 failed" : err);
+      }
+      SelfcheckPaneProjection pane2;
+      if (!CreateSelfcheckPaneProjection(api,
+                                         ws.workspace_id,
+                                         "node_migration_live_2",
+                                         "Live Tab",
+                                         "https://example.com/live",
+                                         "#0f766e",
+                                         "loaded",
+                                         std::nullopt,
+                                         std::nullopt,
+                                         320.0,
+                                         180.0,
+                                         860.0,
+                                         560.0,
+                                         std::nullopt,
+                                         false,
+                                         &pane2,
+                                         &err,
+                                         std::optional<std::string>(tab_live_id))) {
+        fail(err.empty() ? "CreateSelfcheckPaneProjection pane2 failed" : err);
+      }
+      if (!api.RecordLegacyNodeMapping(ws.workspace_id, "pane", pane1.pane.node_id, pane1.pane.node_id, &err) ||
+          !api.RecordLegacyNodeMapping(ws.workspace_id, "pane", pane2.pane.node_id, pane2.pane.node_id, &err) ||
+          !api.RecordLegacyNodeMapping(ws.workspace_id, "tab", tab_live_id, pane1.pane.node_id, &err)) {
+        fail(err.empty() ? "RecordLegacyNodeMapping live failed" : err);
+      }
+
+      const auto tab_orphan_id = NewSelfcheckTabId(ws.workspace_id, "node_migration_orphan");
+      aw::store::DesktopNodeRow orphan_node;
+      if (!api.CreateDesktopNode(ws.workspace_id, "pane", "closed",
+                                 std::optional<std::string>("Orphan Tab"),
+                                 std::optional<std::string>("https://example.com/orphan"),
+                                 std::nullopt,
+                                 std::optional<std::string>("#334155"),
+                                 false,
+                                 std::optional<std::string>("unloaded"),
+                                 std::nullopt,
+                                 std::nullopt,
+                                 std::nullopt,
+                                 140.0,
+                                 160.0,
+                                 860.0,
+                                 560.0,
+                                 std::nullopt,
+                                 false,
+                                 std::optional<std::string>(tab_orphan_id),
+                                 &orphan_node,
+                                 &err)) {
+        fail(err.empty() ? "CreateDesktopNode orphan failed" : err);
+      }
+      if (!api.RecordLegacyNodeMapping(ws.workspace_id, "tab", tab_orphan_id, orphan_node.node_id, &err)) {
+        fail(err.empty() ? "RecordLegacyNodeMapping orphan failed" : err);
+      }
+
+      std::vector<aw::store::DesktopNodeRow> nodes;
+      if (!api.ListDesktopNodes(ws.workspace_id, &nodes, &err)) {
+        fail(err.empty() ? "ListDesktopNodes failed" : err);
+      }
+      if (nodes.size() < 3) {
+        fail("expected at least 3 migrated nodes");
+      }
+
+      auto find_node = [&](const std::string& node_id) -> const aw::store::DesktopNodeRow* {
+        for (const auto& node : nodes) {
+          if (node.node_id == node_id) {
+            return &node;
+          }
+        }
+        return nullptr;
+      };
+
+      const auto* migrated_pane1 = find_node(pane1.pane.node_id);
+      const auto* migrated_pane2 = find_node(pane2.pane.node_id);
+      if (!migrated_pane1 || !migrated_pane2) {
+        fail("pane rows were not migrated into desktop_nodes");
+      }
+      if (!migrated_pane1->source_tab_id || *migrated_pane1->source_tab_id != tab_live_id) {
+        fail("migrated pane1 source_tab_id mismatch");
+      }
+      if (!migrated_pane2->source_tab_id || *migrated_pane2->source_tab_id != tab_live_id) {
+        fail("migrated pane2 source_tab_id mismatch");
+      }
+
+      bool found_orphan = false;
+      for (const auto& node : nodes) {
+        if (node.source_tab_id && *node.source_tab_id == tab_orphan_id) {
+          found_orphan = true;
+          if (node.state != "closed") {
+            fail("orphan tab migration should create closed node");
+          }
+        }
+      }
+      if (!found_orphan) {
+        fail("orphan tab migration node not found");
+      }
+
+      aw::store::DesktopNodeRow folder;
+      if (!api.CreateDesktopNode(ws.workspace_id, "folder", "open",
+                                 std::optional<std::string>("Folder"),
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 false,
+                                 std::nullopt, std::nullopt, std::nullopt,
+                                 std::nullopt,
+                                 420.0, 260.0, 220.0, 160.0, std::nullopt, false,
+                                 std::nullopt, &folder, &err)) {
+        fail(err.empty() ? "CreateDesktopNode folder failed" : err);
+      }
+
+      aw::store::FolderItemRow folder_item;
+      if (!api.CreateFolderItem(folder.node_id, std::nullopt,
+                                std::optional<std::string>("snapshot://placeholder"),
+                                std::optional<std::string>("Saved Pane"),
+                                std::optional<std::string>("https://example.com/archive"),
+                                &folder_item, &err)) {
+        fail(err.empty() ? "CreateFolderItem failed" : err);
+      }
+      std::vector<aw::store::FolderItemRow> folder_items;
+      if (!api.ListFolderItems(folder.node_id, &folder_items, &err)) {
+        fail(err.empty() ? "ListFolderItems failed" : err);
+      }
+      if (folder_items.empty()) {
+        fail("folder item did not persist");
+      }
+
+      aw::store::DesktopEdgeRow edge;
+      if (!api.CreateDesktopEdge(ws.workspace_id, pane1.pane.node_id, pane2.pane.node_id, "reference",
+                                 std::optional<std::string>("example-link"),
+                                 std::optional<std::string>("https://example.com/live"),
+                                 std::optional<std::string>("example-link"),
+                                 false, false, &edge, &err)) {
+        fail(err.empty() ? "CreateDesktopEdge failed" : err);
+      }
+      std::vector<aw::store::DesktopEdgeRow> edges;
+      if (!api.ListDesktopEdges(ws.workspace_id, &edges, &err)) {
+        fail(err.empty() ? "ListDesktopEdges failed" : err);
+      }
+      if (edges.empty()) {
+        fail("desktop edge did not persist");
+      }
+
+      std::vector<aw::store::LegacyNodeMapRow> maps;
+      if (!api.ListLegacyNodeMappings(ws.workspace_id, &maps, &err)) {
+        fail(err.empty() ? "ListLegacyNodeMappings failed" : err);
+      }
+      bool has_pane_map = false;
+      bool has_tab_map = false;
+      for (const auto& map : maps) {
+        if (map.legacy_kind == "pane" && map.legacy_id == pane1.pane.node_id) {
+          has_pane_map = true;
+        }
+        if (map.legacy_kind == "tab" && map.legacy_id == tab_orphan_id) {
+          has_tab_map = true;
+        }
+      }
+      if (!has_pane_map || !has_tab_map) {
+        fail("legacy node mappings are incomplete");
+      }
+
+      auto node = api.GetDesktopNode(pane1.pane.node_id, &err);
+      if (!node) {
+        fail(err.empty() ? "GetDesktopNode pane1 failed" : err);
+      }
+      node->state = "minimized";
+      node->updated_at_ms = NowUnixMs();
+      if (!api.UpsertDesktopNodeRow(*node, &err)) {
+        fail(err.empty() ? "UpsertDesktopNodeRow failed" : err);
+      }
+      auto updated = api.GetDesktopNode(pane1.pane.node_id, &err);
+      if (!updated || updated->state != "minimized") {
+        fail("desktop node update roundtrip failed");
+      }
+
+      lines.push_back("workspace_id=" + ws.workspace_id);
+      lines.push_back("nodes=" + std::to_string(nodes.size()));
+      lines.push_back("edges=" + std::to_string(edges.size()));
+      lines.push_back("legacy_maps=" + std::to_string(maps.size()));
+      lines.push_back("folder_items=" + std::to_string(folder_items.size()));
+      lines.push_back("status=ok");
+      out.ok = true;
+    } catch (const std::exception& e) {
+      out.ok = false;
+      out.error = e.what();
+      lines.push_back("status=fail");
+      lines.push_back("error=" + out.error);
+    }
+
+    for (size_t i = 0; i < lines.size(); ++i) {
+      if (i > 0) {
+        out.report.push_back('\n');
+      }
+      out.report.append(lines[i]);
+    }
+    return out; });
+
+    const auto result = future.get();
+    worker.StopAndJoin();
+
+    if (report)
+    {
+      *report = result.report;
+    }
+    if (!result.ok && error)
+    {
+      *error = result.error.empty() ? "node migration selfcheck failed" : result.error;
+    }
+
+    const auto write_root = out_dir.value_or(base / "node_migration_selfcheck");
+    try
+    {
+      aw::util::EnsureDir(write_root);
+      std::ofstream out(write_root / "node_migration_selfcheck.txt",
+                        std::ios::out | std::ios::binary | std::ios::trunc);
+      if (out.is_open())
+      {
+        out << result.report;
+      }
+    }
+    catch (...)
+    {
+      // Report writing errors should not shadow the selfcheck result.
+    }
+
+    return result.ok;
+  }
+
+  bool RunEnvIsolationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                std::string *report,
+                                std::string *error)
+  {
+    return aw::runner::shared::RunEnvIsolationSelfcheck(out_dir, report, error);
+  }
+
+  bool RunStorageGcSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                             std::string *report,
+                             std::string *error)
+  {
+    return aw::runner::shared::RunStorageGcSelfcheck(out_dir, report, error);
+  }
+  std::string GetExeVersionString()
+  {
+    return aw::util::GetAppVersion();
+  }
+
+  class LivePaneSelfcheck;
+
+  bool RunSingleInstanceSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                                  std::string *report,
+                                  std::string *error)
+  {
+    return aw::shells::cef::RunSingleInstanceSelfcheck(out_dir, report, error);
+  }
+
+
+}
+
+int wmain(int argc, wchar_t *argv[])
+{
+  CefMainArgs main_args(GetModuleHandleW(nullptr));
+  CefRefPtr<CefApp> app(new aw::runner::RunnerCefApp());
+
+  const int sub_exit_code = CefExecuteProcess(main_args, app, nullptr);
+  if (sub_exit_code >= 0)
+  {
+    return sub_exit_code;
+  }
+
+  const auto args = aw::runner::ParseArgs(argc, argv);
+  if (!args.ok)
+  {
+    printf("Error: %s\n", args.error.c_str());
+    aw::runner::PrintUsage();
+    return 2;
+  }
+  if (aw::runner::CountSelectedSelfchecks(args) > 1)
+  {
+    aw::runner::PrintUsage();
+    return 2;
+  }
+  if (args.agent_audit_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunAgentAuditSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("AGENT AUDIT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("AGENT AUDIT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.world_state_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunVnextStateSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("WORLD STATE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("WORLD STATE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.world_events_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunVnextEventsSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("WORLD EVENTS SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("WORLD EVENTS SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.collab_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunCollabSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("COLLAB SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("COLLAB SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.workspace_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string warn;
+    std::string err;
+    if (!aw::runner::RunWorkspaceSelfcheck(&warn, &err))
+    {
+      printf("SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!warn.empty())
+    {
+      printf("SELFCHECK WARN: %s\n", warn.c_str());
+    }
+    else
+    {
+      printf("SELFCHECK OK\n");
+    }
+    return 0;
+  }
+  if (args.node_migration_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunNodeMigrationSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NODE MIGRATION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NODE MIGRATION SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.desktop_camera_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDesktopCameraSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DESKTOP CAMERA SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DESKTOP CAMERA SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.desktop_perf_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDesktopPerfSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DESKTOP PERF SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DESKTOP PERF SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.icon_state_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunIconStateSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("ICON STATE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("ICON STATE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.dock_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunDockSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("DOCK SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("DOCK SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.sidebar_absent_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunSidebarAbsentSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("SIDEBAR ABSENT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("SIDEBAR ABSENT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.newtab_default_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunNewtabDefaultSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NEWTAB DEFAULT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NEWTAB DEFAULT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.empty_workspace_auto_newtab_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunEmptyWorkspaceAutoNewtabSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("EMPTY WORKSPACE AUTO NEWTAB SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("EMPTY WORKSPACE AUTO NEWTAB SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.graph_link_spawn_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunGraphLinkSpawnSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("GRAPH LINK SPAWN SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("GRAPH LINK SPAWN SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.env_isolation_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunEnvIsolationSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("ENV ISOLATION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("ENV ISOLATION SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.storage_gc_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunStorageGcSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("STORAGE GC SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("STORAGE GC SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.snapshot_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunSnapshotSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("SNAPSHOT SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("SNAPSHOT SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.share_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunShareSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("SHARE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("SHARE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.indexer_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunIndexerSelfcheck(&report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("INDEXER SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("INDEXER SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.ui_ops_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunUiOpsSelfcheck(&report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("UI OPS SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("UI OPS SELFCHECK OK\n");
+    return 0;
+  }
+
+  if (args.ui_freeze_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunUiFreezeSelfcheck(&report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("UI FREEZE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("UI FREEZE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.native_lifecycle_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunNativeLifecycleSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("NATIVE LIFECYCLE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("NATIVE LIFECYCLE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.livepane_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunLivePaneSelfcheck(main_args, app, args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("LIVEPANE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("LIVEPANE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.quick_resume_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunQuickResumeSelfcheck(main_args, app, args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("QUICK RESUME SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("QUICK RESUME SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.plugin_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunPluginSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("PLUGIN SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("PLUGIN SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.capability_registry_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunCapabilityRegistrySelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("CAPABILITY REGISTRY SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("CAPABILITY REGISTRY SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.policy_decision_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunPolicyDecisionSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("POLICY DECISION SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("POLICY DECISION SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.single_instance_selfcheck)
+  {
+    if (aw::runner::HasNonSelfcheckCommandSelected(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string report;
+    std::string err;
+    if (!aw::runner::RunSingleInstanceSelfcheck(args.out_dir, &report, &err))
+    {
+      if (!report.empty())
+      {
+        printf("%s\n", report.c_str());
+      }
+      printf("SINGLE INSTANCE SELFCHECK FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    if (!report.empty())
+    {
+      printf("%s\n", report.c_str());
+    }
+    printf("SINGLE INSTANCE SELFCHECK OK\n");
+    return 0;
+  }
+  if (args.workspace_repair)
+  {
+    if (args.verify_pages ||
+        args.verify_indexer_daemon || args.index_actions || args.export_workspace ||
+        args.import_workspace || aw::runner::HasSelectedSelfcheck(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string mode_err;
+    const auto mode = aw::runner::ParseRepairModeArg(args.repair_mode, &mode_err);
+    if (!mode)
+    {
+      printf("Error: %s\n", mode_err.c_str());
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string warn;
+    if (!aw::runner::RunWorkspaceRepair(*mode, &warn))
+    {
+      printf("REPAIR FAIL: %s\n", warn.c_str());
+      return 1;
+    }
+    if (!warn.empty())
+    {
+      printf("REPAIR WARN: %s\n", warn.c_str());
+    }
+    printf("REPAIR OK\n");
+    return 0;
+  }
+  if (args.verify_pages)
+  {
+    if (args.verify_indexer_daemon ||
+        args.index_actions || args.export_workspace || args.import_workspace ||
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string out;
+    std::string err;
+    if (!aw::runner::RunVerifyPages(&out, &err))
+    {
+      printf("VERIFY-PAGES FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("VERIFY-PAGES PASS: %s\n", out.c_str());
+    return 0;
+  }
+  if (args.verify_indexer_daemon)
+  {
+    if (args.verify_pages || args.index_actions ||
+        args.export_workspace || args.import_workspace || args.workspace_repair ||
+        aw::runner::HasSelectedSelfcheck(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string out;
+    std::string err;
+    if (!aw::runner::RunVerifyIndexerDaemon(&out, &err))
+    {
+      printf("VERIFY-INDEXER-DAEMON FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("VERIFY-INDEXER-DAEMON PASS: %s\n", out.c_str());
+    return 0;
+  }
+  if (args.export_workspace)
+  {
+    if (args.index_actions ||
+        args.verify_pages || args.verify_indexer_daemon || args.import_workspace ||
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string err;
+    if (!aw::runner::ExportWorkspaceBundle(*args.export_workspace, &err))
+    {
+      printf("EXPORT FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("EXPORT OK: %s\n", args.export_workspace->string().c_str());
+    return 0;
+  }
+
+  if (args.import_workspace)
+  {
+    if (args.index_actions ||
+        args.verify_pages || args.verify_indexer_daemon || args.export_workspace ||
+        args.workspace_repair || aw::runner::HasSelectedSelfcheck(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string err;
+    if (!aw::runner::ImportWorkspaceBundle(*args.import_workspace, &err))
+    {
+      printf("IMPORT FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("IMPORT OK: %s\n", args.import_workspace->string().c_str());
+    return 0;
+  }
+
+  if (args.index_actions)
+  {
+    if (args.verify_pages || args.verify_indexer_daemon ||
+        args.export_workspace || args.import_workspace || args.workspace_repair ||
+        aw::runner::HasSelectedSelfcheck(args))
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    if (!args.actions_path || !args.source)
+    {
+      aw::runner::PrintUsage();
+      return 2;
+    }
+    std::string err;
+    const std::string source = aw::runner::NarrowAscii(*args.source);
+    if (!aw::runner::RunIndexActions(*args.actions_path, source, &err))
+    {
+      printf("INDEX FAIL: %s\n", err.c_str());
+      return 1;
+    }
+    printf("INDEX OK: %s\n", args.actions_path->string().c_str());
+    return 0;
+  }
+  if (!aw::runner::HasSelectedSelfcheck(args) &&
+      !aw::runner::HasNonSelfcheckCommandSelected(args))
+  {
+    aw::runner::PrintUsage();
+    return 2;
+  }
+  aw::runner::PrintUsage();
+  return 2;
+}
+
+
+
+

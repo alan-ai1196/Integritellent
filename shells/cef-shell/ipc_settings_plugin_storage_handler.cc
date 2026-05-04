@@ -1,0 +1,457 @@
+#include "cef-shell/ipc_settings_plugin_storage_handler.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "audit/action_log.h"
+#include "contracts/envelope.h"
+#include "integrations/storage_governance.h"
+#include "integrations/ui_settings_schema.h"
+#include "util/fs.h"
+#include "util/json_canon.h"
+#include "util/runtime_paths.h"
+
+namespace aw
+{
+  namespace
+  {
+
+    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
+    {
+      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
+      {
+        return std::nullopt;
+      }
+      return input.at(key).get<std::string>();
+    }
+
+    std::string UrlEncodeComponent(const std::string &value)
+    {
+      static constexpr char kHex[] = "0123456789ABCDEF";
+      std::string out;
+      out.reserve(value.size());
+      for (unsigned char ch : value)
+      {
+        const bool is_alpha = std::isalnum(ch) != 0;
+        const bool is_unreserved = ch == '-' || ch == '_' || ch == '.' || ch == '~';
+        if (is_alpha || is_unreserved)
+        {
+          out.push_back(static_cast<char>(ch));
+          continue;
+        }
+        out.push_back('%');
+        out.push_back(kHex[(ch >> 4) & 0xF]);
+        out.push_back(kHex[ch & 0xF]);
+      }
+      return out;
+    }
+
+    void SuccessEnvelope(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
+                         const std::string &message_type,
+                         const std::string &name,
+                         nlohmann::json payload,
+                         nlohmann::json context = nlohmann::json::object(),
+                         nlohmann::json target = nlohmann::json::object(),
+                         nlohmann::json meta = nlohmann::json::object(),
+                         std::optional<std::string> correlation_id = std::nullopt,
+                         std::optional<std::string> causation_id = std::nullopt,
+                         const std::string &message_id_prefix = "msg")
+    {
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          message_type,
+          name,
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::move(causation_id),
+          message_id_prefix);
+      callback->Success(util::DumpCanonical(aw::engine::contracts::EnvelopeToJson(envelope)));
+    }
+
+    void AppendCapabilityInvocationAudit(const std::string &capability_id,
+                                         const nlohmann::json &input,
+                                         const nlohmann::json &result,
+                                         bool ok,
+                                         std::optional<int> error_code,
+                                         std::optional<std::string> error,
+                                         std::optional<std::string> correlation_id,
+                                         std::optional<std::string> causation_id)
+    {
+      nlohmann::json payload = nlohmann::json::object();
+      payload["ok"] = ok;
+      payload["capability_id"] = capability_id;
+      payload["input"] = input;
+      payload["result"] = result;
+      if (error_code)
+      {
+        payload["error_code"] = *error_code;
+      }
+      if (error && !error->empty())
+      {
+        payload["error"] = *error;
+      }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "event",
+          "capability.invoked",
+          aw::engine::contracts::EnvelopeSource{"runtime", "capability-plane"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          nlohmann::json{{"capability_id", capability_id}},
+          nlohmann::json{{"entity_type", "capability"}, {"entity_id", capability_id}},
+          std::move(payload),
+          nlohmann::json{{"source_method", "capability.invoke"}},
+          std::move(correlation_id),
+          std::move(causation_id),
+          "evt");
+      audit::GlobalActionLog().Append(nlohmann::json{
+          {"ts", envelope.timestamp},
+          {"level", "audit"},
+          {"channel", "capability"},
+          {"kind", "capability.invoked"},
+          {"run_id", "capability_api"},
+          {"origin", ""},
+          {"url", ""},
+          {"adapter_id", ""},
+          {"state_id", ""},
+          {"payload", aw::engine::contracts::EnvelopeToJson(envelope)},
+      });
+    }
+
+    bool UpdatePluginSettingsCapability(const nlohmann::json &input,
+                                        const SettingsPluginStorageDeps &deps,
+                                        nlohmann::json *out,
+                                        std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "plugin settings result output is null";
+        }
+        return false;
+      }
+      const auto plugin_id = input.value("plugin_id", "");
+      if (plugin_id.empty())
+      {
+        if (error)
+        {
+          *error = "plugin_id is required";
+        }
+        return false;
+      }
+      if (!input.contains("values") || !input.at("values").is_object())
+      {
+        if (error)
+        {
+          *error = "values must be object";
+        }
+        return false;
+      }
+
+      return integrations::UpdatePluginSettingsFromManifest(
+          plugin_id,
+          input.at("values"),
+          deps.load_ui_settings,
+          deps.write_ui_settings,
+          deps.ensure_plugin_settings_values,
+          out,
+          error);
+    }
+
+    bool UpdateUiSettingsCapability(const nlohmann::json &input,
+                                    const SettingsPluginStorageDeps &deps,
+                                    nlohmann::json *out,
+                                    std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "ui settings result output is null";
+        }
+        return false;
+      }
+
+      const bool has_dev_mode = input.contains("developer_mode");
+      const bool has_cache_cap = input.contains("offline_cache_max_mhtml_mb");
+      const bool has_share_defaults = input.contains("share_defaults");
+      const bool has_share_ack = input.contains("share_sensitive_prompt_ack");
+      const bool has_render_backend = input.contains("render_backend");
+      const bool has_render_auto_fallback = input.contains("render_auto_fallback");
+      const bool has_search_engine_template = input.contains("search_engine_url_template");
+      const bool has_max_query_chars = input.contains("max_query_chars");
+      const bool has_link_open_mode = input.contains("link_open_mode");
+      const bool has_locale = input.contains("locale");
+      const bool has_dock_mru = input.contains("dock_mru");
+      const bool has_storage_governance = input.contains("storage_governance");
+
+      if (!has_dev_mode && !has_cache_cap && !has_share_defaults && !has_share_ack &&
+          !has_render_backend && !has_render_auto_fallback &&
+          !has_search_engine_template && !has_max_query_chars &&
+          !has_link_open_mode && !has_locale && !has_dock_mru &&
+          !has_storage_governance)
+      {
+        if (error)
+        {
+          *error = "no settings provided";
+        }
+        return false;
+      }
+
+      auto settings = deps.load_ui_settings(nullptr);
+
+      if (has_dev_mode)
+      {
+        settings["developer_mode"] = input.value("developer_mode", false);
+      }
+
+      if (has_cache_cap)
+      {
+        settings["offline_cache_max_mhtml_mb"] =
+            std::max(1, input.value("offline_cache_max_mhtml_mb", 50));
+      }
+
+      if (has_share_defaults)
+      {
+        if (!input.at("share_defaults").is_object())
+        {
+          if (error)
+          {
+            *error = "share_defaults must be object";
+          }
+          return false;
+        }
+        const auto &defaults = input.at("share_defaults");
+        settings["share_defaults"] = nlohmann::json{
+            {"include_urls", defaults.value("include_urls", false)},
+            {"include_scroll", defaults.value("include_scroll", false)},
+            {"include_screenshot", defaults.value("include_screenshot", false)},
+            {"include_mhtml", defaults.value("include_mhtml", false)},
+        };
+      }
+
+      if (has_share_ack)
+      {
+        settings["share_sensitive_prompt_ack"] =
+            input.value("share_sensitive_prompt_ack", false);
+      }
+
+      if (has_render_backend)
+      {
+        std::string backend =
+            deps.normalize_render_backend(input.value("render_backend", std::string("auto")));
+        if (!deps.is_valid_render_backend(backend))
+        {
+          if (error)
+          {
+            *error = "render_backend invalid";
+          }
+          return false;
+        }
+        settings["render_backend"] = backend;
+      }
+
+      if (has_render_auto_fallback)
+      {
+        settings["render_auto_fallback"] = input.value("render_auto_fallback", true);
+      }
+
+      if (has_search_engine_template)
+      {
+        if (!input.at("search_engine_url_template").is_string())
+        {
+          if (error)
+          {
+            *error = "search_engine_url_template must be string";
+          }
+          return false;
+        }
+        settings["search_engine_url_template"] =
+            input.at("search_engine_url_template").get<std::string>();
+      }
+
+      if (has_max_query_chars)
+      {
+        if (!input.at("max_query_chars").is_number_integer())
+        {
+          if (error)
+          {
+            *error = "max_query_chars must be integer";
+          }
+          return false;
+        }
+        const int cap = input.at("max_query_chars").get<int>();
+        settings["max_query_chars"] = std::clamp(cap, 64, 4096);
+      }
+
+      if (has_link_open_mode)
+      {
+        if (!input.at("link_open_mode").is_string())
+        {
+          if (error)
+          {
+            *error = "link_open_mode must be string";
+          }
+          return false;
+        }
+        const auto mode = input.at("link_open_mode").get<std::string>();
+        if (mode != "child" && mode != "here")
+        {
+          if (error)
+          {
+            *error = "link_open_mode invalid";
+          }
+          return false;
+        }
+        settings["link_open_mode"] = mode;
+      }
+
+      if (has_locale)
+      {
+        if (!input.at("locale").is_string())
+        {
+          if (error)
+          {
+            *error = "locale must be string";
+          }
+          return false;
+        }
+        settings["locale"] =
+            integrations::NormalizeLocale(input.at("locale").get<std::string>());
+      }
+
+      if (has_dock_mru)
+      {
+        if (!input.at("dock_mru").is_array())
+        {
+          if (error)
+          {
+            *error = "dock_mru must be array";
+          }
+          return false;
+        }
+        nlohmann::json stored = nlohmann::json::array();
+        for (const auto &entry : input.at("dock_mru"))
+        {
+          if (entry.is_string())
+          {
+            stored.push_back(entry.get<std::string>());
+          }
+        }
+        settings["dock_mru"] = stored;
+      }
+
+      if (has_storage_governance)
+      {
+        if (!input.at("storage_governance").is_object())
+        {
+          if (error)
+          {
+            *error = "storage_governance must be object";
+          }
+          return false;
+        }
+        auto storage = input.at("storage_governance");
+        std::string hierarchy_err;
+        if (storage.contains("scopes") &&
+            !integrations::ValidateStorageQuotaHierarchy(storage.at("scopes"), &hierarchy_err))
+        {
+          if (error)
+          {
+            *error = hierarchy_err.empty() ? "invalid storage scopes" : hierarchy_err;
+          }
+          return false;
+        }
+        settings["storage_governance"] = storage;
+        settings["storage_governance"] = deps.build_storage_governance_json(settings);
+      }
+
+      bool normalized_changed = false;
+      std::string normalize_err;
+      if (!integrations::NormalizeUiSettings(&settings, &normalized_changed, &normalize_err))
+      {
+        if (error)
+        {
+          *error = normalize_err.empty() ? "failed to normalize ui settings" : normalize_err;
+        }
+        return false;
+      }
+      std::string write_err;
+      if (!deps.write_ui_settings(settings, &write_err))
+      {
+        if (error)
+        {
+          *error = write_err.empty() ? "failed to write ui settings" : write_err;
+        }
+        return false;
+      }
+
+      nlohmann::json resp;
+      resp["developer_mode"] = settings.value("developer_mode", false);
+      resp["offline_cache_max_mhtml_mb"] = settings.value("offline_cache_max_mhtml_mb", 50);
+      resp["share_defaults"] = settings.value("share_defaults", nlohmann::json::object());
+      resp["share_sensitive_prompt_ack"] = settings.value("share_sensitive_prompt_ack", false);
+      resp["settings_schema_version"] =
+          settings.value("settings_schema_version", integrations::kUiSettingsSchemaVersion);
+      resp["locale"] = settings.value("locale", std::string(integrations::kDefaultLocale));
+      resp["render_backend"] = settings.value("render_backend", "auto");
+      resp["render_auto_fallback"] = settings.value("render_auto_fallback", true);
+      resp["search_engine_url_template"] = settings.value("search_engine_url_template", "");
+      resp["max_query_chars"] = settings.value("max_query_chars", 512);
+      resp["link_open_mode"] = settings.value("link_open_mode", "child");
+      resp["dock_mru"] = settings.value("dock_mru", nlohmann::json::array());
+      resp["storage_governance"] = deps.build_storage_governance_json(settings);
+      resp["normalized_changed"] = normalized_changed;
+      return true;
+    }
+
+    bool InvokePluginCommandCapability(const nlohmann::json &input,
+                                       nlohmann::json *out,
+                                       std::string *error)
+    {
+      if (!out)
+      {
+        if (error)
+        {
+          *error = "plugin command result output is null";
+        }
+        return false;
+      }
+      const auto plugin_id = input.value("plugin_id", "");
+      const auto command_id = input.value("command_id", "");
+      if (plugin_id.empty() || command_id.empty())
+      {
+        if (error)
+        {
+          *error = "plugin_id and command_id are required";
+        }
+        return false;
+      }
+
+      return integrations::ResolvePluginCommandInvocation(
+          plugin_id,
+          command_id,
+          input,
+          out,
+          error);
+    }
+
+  } // namespace
+
+  bool HandleSettingsPluginStorageQuery(
+      const std::string &,
+      const nlohmann::json &,
+      CefRefPtr<CefMessageRouterBrowserSide::Callback>,
+      const SettingsPluginStorageDeps &)
+  {
+    return false;
+  }
+
+} // namespace aw
