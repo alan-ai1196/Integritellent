@@ -1635,7 +1635,7 @@ namespace aw::integrations
       }
 
       store::StoreDbConfig cfg;
-      cfg.db_path = appdata_dir / "workspace" / "integritellent.db";
+      cfg.db_path = params.workspace_db_path.value_or(appdata_dir / "workspace" / "integritellent.db");
       store::StoreDb db(cfg);
       auto open = db.Open();
       if (!open.ok)

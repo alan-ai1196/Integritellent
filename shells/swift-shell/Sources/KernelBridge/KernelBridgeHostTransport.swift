@@ -14,18 +14,26 @@ public struct KernelBridgeHostLocator: Sendable {
 
         let currentDirectory = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         for root in candidateRoots(from: currentDirectory) {
-            let candidate = root
-                .appending(path: "out", directoryHint: .isDirectory)
-                .appending(path: "build-swift-shell", directoryHint: .isDirectory)
-                .appending(path: "bin", directoryHint: .isDirectory)
-                .appending(path: "Release", directoryHint: .isDirectory)
-                .appending(path: "IntegritellentSwiftShellBridgeHost")
-            if FileManager.default.isExecutableFile(atPath: candidate.path) {
-                return candidate
+            for relativePath in candidateHostRelativePaths {
+                let candidate = relativePath.reduce(root) { partial, component in
+                    partial.appending(path: component, directoryHint: .notDirectory)
+                }
+                if FileManager.default.isExecutableFile(atPath: candidate.path) {
+                    return candidate
+                }
             }
         }
 
         return nil
+    }
+
+    private var candidateHostRelativePaths: [[String]] {
+        [
+            ["out", "build-swift-shell", "bin", "Release", "IntegritellentSwiftShellBridgeHost"],
+            ["out", "build-swift-shell", "bin", "Debug", "IntegritellentSwiftShellBridgeHost"],
+            ["out", "ninja-debug-swift-shell", "bin", "Debug", "IntegritellentSwiftShellBridgeHost"],
+            ["out", "ninja-debug-swift-shell", "bin", "Release", "IntegritellentSwiftShellBridgeHost"],
+        ]
     }
 
     private func candidateRoots(from start: URL) -> [URL] {
@@ -394,7 +402,7 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
             BridgeHostRequest(
                 operation: "import-template-safe",
                 workspaceID: nil,
-                dbPath: nil,
+                dbPath: configuration.effectiveWorkspaceDatabasePath,
                 params: [
                     "zip_path": .string(request.zipPath),
                     "selected_content_types": .array(request.selectedContentTypes.map(JSONValue.string)),
@@ -437,11 +445,31 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
         process.executableURL = hostURL
 
         let stdinPipe = Pipe()
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
+        let outputDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("swift-shell-bridge-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outputDirectory) }
+
+        let stdoutURL = outputDirectory.appendingPathComponent("stdout.json")
+        let stderrURL = outputDirectory.appendingPathComponent("stderr.txt")
+        _ = FileManager.default.createFile(atPath: stdoutURL.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: stderrURL.path, contents: nil)
+        let stdoutFile = try FileHandle(forWritingTo: stdoutURL)
+        let stderrFile = try FileHandle(forWritingTo: stderrURL)
+        var stdoutFileClosed = false
+        var stderrFileClosed = false
+        defer {
+            if !stdoutFileClosed {
+                try? stdoutFile.close()
+            }
+            if !stderrFileClosed {
+                try? stderrFile.close()
+            }
+        }
+
         process.standardInput = stdinPipe
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
+        process.standardOutput = stdoutFile
+        process.standardError = stderrFile
 
         try process.run()
         let requestData = try encoder.encode(request)
@@ -450,8 +478,13 @@ public struct ProcessBackedKernelTransport: FlatKernelBridgeTransport {
 
         process.waitUntilExit()
 
-        let stdoutData = try stdoutPipe.fileHandleForReading.readToEnd() ?? Data()
-        let stderrData = try stderrPipe.fileHandleForReading.readToEnd() ?? Data()
+        try stdoutFile.close()
+        stdoutFileClosed = true
+        try stderrFile.close()
+        stderrFileClosed = true
+
+        let stdoutData = try Data(contentsOf: stdoutURL)
+        let stderrData = try Data(contentsOf: stderrURL)
 
         guard process.terminationStatus == 0 else {
             let stderrText = String(data: stderrData, encoding: .utf8) ?? "bridge host failed"

@@ -1188,6 +1188,119 @@ func hostBackedBridgeImportsTemplateIntoIsolatedRuntimeRootsWhenBridgeHostIsAvai
 }
 
 @Test
+func hostBackedBridgeRejectsTemplateOperationFailuresWhenBridgeHostIsAvailable() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-template-failure-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let appDataDirectory = tempRoot.appendingPathComponent("appdata", isDirectory: true)
+    try fileManager.createDirectory(at: appDataDirectory, withIntermediateDirectories: true)
+
+    let bridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(appDataDirectory: appDataDirectory.path)
+        )
+    )
+
+    do {
+        _ = try await bridge.exportTemplate(
+            TemplateExportRequest(
+                workspaceID: "workspace.missing",
+                name: "Missing Workspace Export",
+                description: "This export should be rejected."
+            )
+        )
+        Issue.record("Expected missing-workspace template export to be rejected.")
+    } catch let error as ProcessTransportError {
+        guard case .hostRejected = error else {
+            Issue.record("Expected hostRejected, got \(error)")
+            return
+        }
+    } catch {
+        Issue.record("Expected ProcessTransportError, got \(error)")
+    }
+
+    do {
+        _ = try await bridge.importTemplate(
+            TemplateImportRequest(zipPath: tempRoot.appendingPathComponent("missing.zip").path)
+        )
+        Issue.record("Expected missing-zip template import to be rejected.")
+    } catch let error as ProcessTransportError {
+        guard case .hostRejected = error else {
+            Issue.record("Expected hostRejected, got \(error)")
+            return
+        }
+    } catch {
+        Issue.record("Expected ProcessTransportError, got \(error)")
+    }
+}
+
+@Test
+func hostBackedBridgeImportsTemplateIntoConfiguredWorkspaceDatabaseWhenAppDataIsMissing() async throws {
+    guard let hostURL = KernelBridgeHostLocator().locate() else {
+        return
+    }
+
+    let fileManager = FileManager.default
+    let tempRoot = fileManager.temporaryDirectory.appendingPathComponent(
+        "swift-shell-host-import-db-smoke-\(UUID().uuidString)",
+        isDirectory: true
+    )
+    try fileManager.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+    defer { try? fileManager.removeItem(at: tempRoot) }
+
+    let sourceAppDataDirectory = tempRoot.appendingPathComponent("source-appdata", isDirectory: true)
+    try fileManager.createDirectory(at: sourceAppDataDirectory, withIntermediateDirectories: true)
+
+    let sourceBridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(appDataDirectory: sourceAppDataDirectory.path)
+        )
+    )
+
+    let sourceWorkspace = try await sourceBridge.queryWorkspaceGraph(workspaceID: nil)
+    let exportResult = try await sourceBridge.exportTemplate(
+        TemplateExportRequest(
+            workspaceID: sourceWorkspace.workspaceID,
+            name: "Configured DB Import Template",
+            description: "Host-backed template import with only a workspace DB override."
+        )
+    )
+
+    let targetAppDataDirectory = tempRoot.appendingPathComponent("target-appdata", isDirectory: true)
+    let targetDatabasePath = targetAppDataDirectory
+        .appendingPathComponent("workspace", isDirectory: true)
+        .appendingPathComponent("integritellent.db")
+    let targetBridge = ShellKernelBridgeClient(
+        transport: ProcessBackedKernelTransport(
+            hostURL: hostURL,
+            fallback: PreviewKernelTransport(),
+            configuration: ProcessTransportConfiguration(workspaceDatabasePath: targetDatabasePath.path)
+        )
+    )
+
+    let importResult = try await targetBridge.importTemplate(
+        TemplateImportRequest(zipPath: exportResult.zipPath)
+    )
+    let importedWorkspace = try await targetBridge.queryWorkspaceGraph(workspaceID: importResult.workspaceID)
+
+    #expect(importedWorkspace.workspaceID == importResult.workspaceID)
+    #expect(importResult.workspaceRoot.contains(targetAppDataDirectory.path))
+}
+
+@Test
 func hostBackedBridgeDispatchesNodeCreateIntoIsolatedRuntimeRootsWhenBridgeHostIsAvailable() async throws {
     guard let hostURL = KernelBridgeHostLocator().locate() else {
         return
@@ -1321,6 +1434,10 @@ func hostBackedBridgeDispatchesNodeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
     #expect(dispatchResult.accepted)
     #expect(dispatchResult.emittedEvents.first?.messageName == "node.updated")
     #expect(dispatchResult.emittedEvents.first?.correlationID == correlationID)
+    #expect(
+        (dispatchResult.emittedEvents.first?
+            .payload["result"]?.objectValue?["node"]?.objectValue?["updated_at_ms"]?.numberValue ?? 0) > 1_000_000_000_000
+    )
     #expect(
         updatedWorkspace.nodes.contains {
             $0.id == node.id &&
@@ -1695,6 +1812,10 @@ func hostBackedBridgeDispatchesEdgeUpdateIntoIsolatedRuntimeRootsWhenBridgeHostI
     #expect(dispatchResult.accepted)
     #expect(dispatchResult.emittedEvents.first?.messageName == "edge.updated")
     #expect(dispatchResult.emittedEvents.first?.correlationID == correlationID)
+    #expect(
+        (dispatchResult.emittedEvents.first?
+            .payload["result"]?.objectValue?["edge"]?.objectValue?["updated_at_ms"]?.numberValue ?? 0) > 1_000_000_000_000
+    )
     #expect(updatedWorkspace.edges.count == initialEdgeCount + 1)
     #expect(
         updatedWorkspace.edges.contains {

@@ -70,6 +70,7 @@ std::vector<nlohmann::json> CollectTemplateRegistryEntries(const std::filesystem
 
 struct TemplateImportParams {
   std::filesystem::path zip_path;
+  std::optional<std::filesystem::path> workspace_db_path;
   std::filesystem::path appdata_dir;
   std::vector<std::string> selected_content_types;
   std::string workspace_conflict_policy = "copy";  // copy | overwrite

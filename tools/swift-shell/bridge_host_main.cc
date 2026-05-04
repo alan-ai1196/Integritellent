@@ -46,6 +46,12 @@ namespace
     return buffer;
   }
 
+  int64_t NowUnixMs()
+  {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+  }
+
   nlohmann::json ErrorJson(int error_code, const std::string &message)
   {
     return nlohmann::json{
@@ -128,6 +134,25 @@ namespace
         {"ok", true},
         {"operation", operation},
         {"payload", aw::util::ParseJsonStrict(response.payload)},
+    };
+  }
+
+  nlohmann::json JsonPayloadResponse(const std::string &operation, nlohmann::json payload)
+  {
+    if (payload.is_object() && payload.value("ok", true) == false)
+    {
+      return nlohmann::json{
+          {"ok", false},
+          {"operation", operation},
+          {"error_code", payload.value("error_code", 500)},
+          {"error", payload.value("error", std::string("bridge host operation failed"))},
+      };
+    }
+
+    return nlohmann::json{
+        {"ok", true},
+        {"operation", operation},
+        {"payload", std::move(payload)},
     };
   }
 
@@ -289,7 +314,7 @@ namespace
     deps.get_recommended_render_backend = []()
     { return std::string("none"); };
     deps.now_unix_ms = []()
-    { return int64_t{0}; };
+    { return NowUnixMs(); };
     deps.get_store_worker = []()
     { return std::shared_ptr<aw::store::StoreWorker>(); };
     deps.build_world_state_response = [](aw::store::StoreApi &api, const std::string &workspace_id)
@@ -358,7 +383,7 @@ namespace
             .load_ui_settings = []()
             { return nlohmann::json::object(); },
             .now_unix_ms = []()
-            { return int64_t{0}; },
+            { return NowUnixMs(); },
         });
 
     nlohmann::json response_payload = nlohmann::json::object();
@@ -616,9 +641,25 @@ namespace
 
     aw::integrations::TemplateImportParams import_params;
     import_params.zip_path = std::filesystem::path(zip_path);
+    if (request.contains("db_path") && request.at("db_path").is_string())
+    {
+      import_params.workspace_db_path = std::filesystem::path(request.at("db_path").get<std::string>());
+    }
     if (params.contains("appdata_dir") && params.at("appdata_dir").is_string())
     {
       import_params.appdata_dir = std::filesystem::path(params.at("appdata_dir").get<std::string>());
+    }
+    else if (import_params.workspace_db_path)
+    {
+      const auto workspace_dir = import_params.workspace_db_path->parent_path();
+      if (!workspace_dir.empty() && workspace_dir.filename() == "workspace")
+      {
+        import_params.appdata_dir = workspace_dir.parent_path();
+      }
+      else
+      {
+        import_params.appdata_dir = workspace_dir;
+      }
     }
     else
     {
@@ -762,11 +803,7 @@ int main()
     if (operation == "export-template-safe")
     {
       std::cout << aw::util::DumpCanonical(
-                       nlohmann::json{
-                           {"ok", true},
-                           {"operation", operation},
-                           {"payload", ExportTemplate(request)},
-                       })
+                       JsonPayloadResponse(operation, ExportTemplate(request)))
                 << std::endl;
       return 0;
     }
@@ -774,11 +811,7 @@ int main()
     if (operation == "import-template-safe")
     {
       std::cout << aw::util::DumpCanonical(
-                       nlohmann::json{
-                           {"ok", true},
-                           {"operation", operation},
-                           {"payload", ImportTemplate(request)},
-                       })
+                       JsonPayloadResponse(operation, ImportTemplate(request)))
                 << std::endl;
       return 0;
     }

@@ -65,39 +65,6 @@ namespace aw::util
       return out;
     }
 
-    bool CopyArchiveData(struct archive *reader,
-                         struct archive *writer,
-                         std::string *error)
-    {
-      const void *buff = nullptr;
-      size_t size = 0;
-      la_int64_t offset = 0;
-      while (true)
-      {
-        const auto read_status = archive_read_data_block(reader, &buff, &size, &offset);
-        if (read_status == ARCHIVE_EOF)
-        {
-          return true;
-        }
-        if (read_status != ARCHIVE_OK)
-        {
-          if (error)
-          {
-            *error = archive_error_string(reader);
-          }
-          return false;
-        }
-        const auto write_status = archive_write_data_block(writer, buff, size, offset);
-        if (write_status != ARCHIVE_OK)
-        {
-          if (error)
-          {
-            *error = archive_error_string(writer);
-          }
-          return false;
-        }
-      }
-    }
   } // namespace
 
   bool ExtractZipArchive(const std::filesystem::path &zip_path,
@@ -130,7 +97,8 @@ namespace aw::util
 
     bool ok = true;
     archive_entry *entry = nullptr;
-    while (archive_read_next_header(reader, &entry) == ARCHIVE_OK)
+    int header_status = ARCHIVE_OK;
+    while ((header_status = archive_read_next_header(reader, &entry)) == ARCHIVE_OK)
     {
       const char *name = archive_entry_pathname(entry);
       if (!name || *name == '\0')
@@ -223,6 +191,16 @@ namespace aw::util
         ok = false;
         break;
       }
+    }
+
+    if (ok && header_status != ARCHIVE_EOF)
+    {
+      if (error)
+      {
+        const char *archive_error = archive_error_string(reader);
+        *error = archive_error ? archive_error : "failed to read zip entry header";
+      }
+      ok = false;
     }
 
     archive_read_free(reader);
