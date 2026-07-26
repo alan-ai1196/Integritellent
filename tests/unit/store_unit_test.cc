@@ -15,7 +15,24 @@
 namespace
 {
 
-  /// RAII helper that removes the test database file on destruction.
+  /// Root directory unique to this test-run process. Fixed file names under a
+  /// per-run directory keep parallel build trees and killed runs from
+  /// colliding on the same database paths.
+  const std::filesystem::path &TestRunRoot()
+  {
+    static const std::filesystem::path root = []
+    {
+      auto path = std::filesystem::temp_directory_path() /
+                  ("integri_store_unit_" + std::to_string(aw::util::NowUnixMs()));
+      std::error_code ec;
+      std::filesystem::create_directories(path, ec);
+      return path;
+    }();
+    return root;
+  }
+
+  /// RAII helper that removes the test database (and its WAL/SHM siblings) on
+  /// destruction.
   struct TestDbCleanup
   {
     std::filesystem::path path;
@@ -23,6 +40,8 @@ namespace
     {
       std::error_code ec;
       std::filesystem::remove(path, ec);
+      std::filesystem::remove(path.string() + "-wal", ec);
+      std::filesystem::remove(path.string() + "-shm", ec);
     }
   };
 
@@ -39,7 +58,7 @@ namespace
   bool TestOpenClose()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_open_close.db";
+        TestRunRoot() / "integri_test_open_close.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -69,7 +88,7 @@ namespace
   bool TestGetBlockColumnOrder()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_getblock_cols.db";
+        TestRunRoot() / "integri_test_getblock_cols.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -160,7 +179,7 @@ namespace
   bool TestCreateAndDeleteBlock()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_crud.db";
+        TestRunRoot() / "integri_test_crud.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -213,7 +232,7 @@ namespace
   bool TestPropertyOps()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_props.db";
+        TestRunRoot() / "integri_test_props.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -285,7 +304,7 @@ namespace
   bool TestChildBlockOrdering()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_child_order.db";
+        TestRunRoot() / "integri_test_child_order.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -367,7 +386,7 @@ namespace
   bool TestDanglingRelations()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_dangling.db";
+        TestRunRoot() / "integri_test_dangling.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -502,7 +521,7 @@ namespace
   bool TestCreateBlockUnderParentPosition()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_create_parent_pos.db";
+        TestRunRoot() / "integri_test_create_parent_pos.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -585,7 +604,7 @@ namespace
   bool TestReparentBlockRejectsCycles()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_reparent_cycle.db";
+        TestRunRoot() / "integri_test_reparent_cycle.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -656,7 +675,7 @@ namespace
   bool TestDeleteBlockCascadeTerminatesOnCycle()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_delete_cycle.db";
+        TestRunRoot() / "integri_test_delete_cycle.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -717,7 +736,7 @@ namespace
   bool TestValueSizeCap()
   {
     const auto db_path =
-        std::filesystem::temp_directory_path() / "integri_test_size_cap.db";
+        TestRunRoot() / "integri_test_size_cap.db";
     TestDbCleanup cleanup{db_path};
 
     aw::store::StoreDb db(MakeTempDbConfig(db_path));
@@ -750,6 +769,22 @@ namespace
     return true;
   }
 
+  // ── Schema version consistency ────────────────────────────────────
+
+  bool TestSchemaVersionMatchesBuildConfig()
+  {
+    const int latest = aw::store::GetLatestSchemaVersion();
+    if (latest != AW_EXPECTED_DB_SCHEMA_VERSION)
+    {
+      std::fprintf(stderr,
+                   "FAIL TestSchemaVersionMatchesBuildConfig: kMigrations[] latest=%d but the "
+                   "configure-time parse produced %d; fix the parse in CMakeLists.txt\n",
+                   latest, static_cast<int>(AW_EXPECTED_DB_SCHEMA_VERSION));
+      return false;
+    }
+    return true;
+  }
+
 } // namespace
 
 int main()
@@ -771,6 +806,7 @@ int main()
       {"DeleteBlockCascadeTerminatesOnCycle", TestDeleteBlockCascadeTerminatesOnCycle},
       {"DanglingRelations", TestDanglingRelations},
       {"ValueSizeCap", TestValueSizeCap},
+      {"SchemaVersionMatchesBuildConfig", TestSchemaVersionMatchesBuildConfig},
   };
 
   int passed = 0;
@@ -794,5 +830,9 @@ int main()
   std::fprintf(stderr, "\n%d passed, %d failed, %zu total\n",
                passed, failed, sizeof(tests) / sizeof(tests[0]));
 
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(TestRunRoot(), ec);
+  }
   return failed > 0 ? 1 : 0;
 }

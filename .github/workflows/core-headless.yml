@@ -65,8 +65,8 @@ jobs:
           pnpm -C apps/ui install --frozen-lockfile
           pnpm -C apps/ui build
 
-      - name: Run UI native bridge tests
-        run: pnpm -C apps/ui test:native-bridge
+      - name: Run UI test suites
+        run: pnpm -C apps/ui test
 
       - name: Setup vcpkg (macOS overlay, attempt 1)
         id: setup_vcpkg_macos

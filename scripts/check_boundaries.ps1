@@ -463,6 +463,27 @@ switch ($selectedModes[0]) {
             }
         }
 
+        # Structural ownership: CEF source lists must not absorb engine/*
+        # (kernel code silently vanishing from the cross-platform core lane),
+        # and core source lists must not absorb shells/*.
+        $sourceListPattern = [regex]'set\((INTEGRI_[A-Z_]+_SOURCES)\s*(?<body>[^)]*)\)'
+        foreach ($match in $sourceListPattern.Matches($cmakeText)) {
+            $listName = $match.Groups[1].Value
+            $body = $match.Groups['body'].Value
+            $entries = $body -split '\s+' | Where-Object { $_ }
+            foreach ($entry in $entries) {
+                $normalized = $entry -replace '"', '' -replace '\$\{AW_ROOT_DIR\}/', ''
+                if ($listName -like 'INTEGRI_CEF_*' -and $normalized -like 'engine/*') {
+                    Write-Host "Build graph consistency check failed: $listName owns engine source: $normalized"
+                    exit 1
+                }
+                if ($listName -notlike 'INTEGRI_CEF_*' -and $normalized -like 'shells/cef-shell/*') {
+                    Write-Host "Build graph consistency check failed: core list $listName owns CEF shell source: $normalized"
+                    exit 1
+                }
+            }
+        }
+
         Write-Host 'Build graph consistency check passed.'
     }
 }

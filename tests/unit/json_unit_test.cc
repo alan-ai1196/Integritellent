@@ -22,7 +22,7 @@ namespace
     oversized[0] = '1'; // valid JSON — just a single number padded with spaces
     try
     {
-      auto result = aw::util::ParseJsonOrThrow(oversized, cap);
+      (void)aw::util::ParseJsonOrThrow(oversized, cap);
       std::fprintf(stderr,
                    "FAIL TestParseJsonSizeLimitRejectsOversized: "
                    "should have thrown, but returned a value\n");
@@ -79,6 +79,13 @@ namespace
     {
       return true;
     }
+    catch (const std::exception &e)
+    {
+      std::fprintf(stderr,
+                   "FAIL TestParseJsonSizeLimitZeroRejectsEverything: wrong exception type: %s\n",
+                   e.what());
+      return false;
+    }
   }
 
   // ── Canonicalization ──────────────────────────────────────────────
@@ -87,7 +94,6 @@ namespace
   {
     const std::string input = R"({"z":1,"a":2,"m":3})";
     auto parsed = aw::util::ParseJsonStrict(input);
-    auto canon = aw::util::CanonicalizeJson(parsed);
     std::string dumped = aw::util::DumpCanonical(parsed);
 
     // Keys should be sorted: a, m, z
@@ -118,6 +124,13 @@ namespace
     catch (const std::invalid_argument &)
     {
       return true;
+    }
+    catch (const std::exception &e)
+    {
+      std::fprintf(stderr,
+                   "FAIL TestCanonicalizeRejectsNonFiniteNumbers: wrong exception type: %s\n",
+                   e.what());
+      return false;
     }
   }
 

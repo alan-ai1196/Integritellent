@@ -37,23 +37,26 @@ if (INTEGRITELLENT_VERSION_STR STREQUAL "")
   set(INTEGRITELLENT_VERSION_STR "0.0.0")
 endif()
 
+# The migration authority is the kMigrations[] table in store_db.cc; parse the
+# highest version out of it so the configure-time schema version cannot drift
+# from the code the way the retired engine/store/migrations/*.sql mirror did.
 set(INTEGRITELLENT_DB_SCHEMA_VERSION 0)
-file(GLOB AW_MIGRATION_FILES LIST_DIRECTORIES FALSE
-  "${AW_ROOT_DIR}/engine/store/migrations/*.sql"
+set(AW_STORE_DB_SOURCE "${AW_ROOT_DIR}/engine/store/store_db.cc")
+file(STRINGS "${AW_STORE_DB_SOURCE}" AW_MIGRATION_TABLE_LINES
+  REGEX "^ +\\{[0-9]+, \"[0-9][0-9][0-9]_"
 )
-foreach(migration_file IN LISTS AW_MIGRATION_FILES)
-  get_filename_component(migration_name "${migration_file}" NAME_WE)
-  if (migration_name MATCHES "^([0-9]+)")
+foreach(migration_line IN LISTS AW_MIGRATION_TABLE_LINES)
+  if (migration_line MATCHES "\\{([0-9]+),")
     set(migration_version "${CMAKE_MATCH_1}")
-    string(REGEX REPLACE "^0+" "" migration_version "${migration_version}")
-    if (migration_version STREQUAL "")
-      set(migration_version 0)
-    endif()
     if (migration_version GREATER INTEGRITELLENT_DB_SCHEMA_VERSION)
       set(INTEGRITELLENT_DB_SCHEMA_VERSION "${migration_version}")
     endif()
   endif()
 endforeach()
+if (INTEGRITELLENT_DB_SCHEMA_VERSION EQUAL 0)
+  message(FATAL_ERROR "Failed to parse kMigrations[] from ${AW_STORE_DB_SOURCE}")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${AW_STORE_DB_SOURCE}")
 
 find_package(Git QUIET)
 set(INTEGRITELLENT_GIT_SHA_SHORT "unknown")
@@ -196,10 +199,8 @@ function(aw_apply_common_includes target)
 endfunction()
 
 if (BUILD_TESTING)
+  # REQUIRED already aborts configure when pwsh is missing.
   find_program(AW_PWSH_EXECUTABLE NAMES pwsh REQUIRED)
-  if (NOT AW_PWSH_EXECUTABLE)
-    message(FATAL_ERROR "PowerShell 7 (pwsh) is required when BUILD_TESTING=ON.")
-  endif()
 
   function(aw_add_boundary_test test_name switch_name)
     add_test(
@@ -212,6 +213,11 @@ if (BUILD_TESTING)
   endfunction()
 
   function(aw_add_runner_selfcheck_test test_name target_name flag_name)
+    # Optional 4th argument: the lane label (defaults to core-selfcheck).
+    set(lane_label "core-selfcheck")
+    if (ARGC GREATER 3)
+      set(lane_label "${ARGV3}")
+    endif()
     set(output_dir "${CMAKE_BINARY_DIR}/ctest-selfchecks/${test_name}")
     add_test(
       NAME "selfcheck.${test_name}"
@@ -221,7 +227,20 @@ if (BUILD_TESTING)
               "-DSELFCHECK_OUTPUT_DIR=${output_dir}"
               "-P" "${AW_ROOT_DIR}/cmake/RunRunnerSelfcheck.cmake"
     )
-    set_tests_properties("selfcheck.${test_name}" PROPERTIES LABELS "selfcheck;core-selfcheck")
+    set_tests_properties("selfcheck.${test_name}" PROPERTIES LABELS "selfcheck;${lane_label}")
+  endfunction()
+
+  # Unit tests link only shell-independent core libraries, so they register
+  # regardless of which shell lanes are enabled. `test_label` names the ctest
+  # entry (unit.<label>); remaining arguments are the libraries to link.
+  function(aw_add_unit_test test_label source_file)
+    set(target_name "integri_unit_${test_label}")
+    add_executable("${target_name}" "${source_file}")
+    aw_apply_common_target_defaults("${target_name}" PRIVATE)
+    target_include_directories("${target_name}" PRIVATE "${AW_ROOT_DIR}/engine")
+    target_link_libraries("${target_name}" PRIVATE ${ARGN})
+    add_test(NAME "unit.${test_label}" COMMAND "${target_name}")
+    set_tests_properties("unit.${test_label}" PROPERTIES LABELS "unit;${test_label}")
   endfunction()
 endif()
 
@@ -350,6 +369,8 @@ set(INTEGRI_APP_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/engine/app/world_state_service.h"
   "${AW_ROOT_DIR}/engine/app/agent_state_query.cc"
   "${AW_ROOT_DIR}/engine/app/agent_state_query.h"
+  "${AW_ROOT_DIR}/engine/app/agent_action_command.cc"
+  "${AW_ROOT_DIR}/engine/app/agent_action_command.h"
   "${AW_ROOT_DIR}/engine/app/agent_replay_command.cc"
   "${AW_ROOT_DIR}/engine/app/agent_replay_command.h"
   "${AW_ROOT_DIR}/engine/app/agent_audit_config_command.cc"
@@ -435,56 +456,6 @@ if (AW_BUILD_HEADLESS_SHELL)
     aw_add_runner_selfcheck_test(snapshot IntegritellentRunnerCore --snapshot-selfcheck)
     aw_add_runner_selfcheck_test(contract_semantics IntegritellentRunnerCore --contract-semantics-selfcheck)
 
-    # ── Unit tests ──────────────────────────────────────────────
-    add_executable(IntegritellentStoreUnitTest
-      tests/unit/store_unit_test.cc
-    )
-    aw_apply_common_target_defaults(IntegritellentStoreUnitTest PRIVATE)
-    target_include_directories(IntegritellentStoreUnitTest PRIVATE
-      "${AW_ROOT_DIR}/engine"
-    )
-    target_link_libraries(IntegritellentStoreUnitTest PRIVATE
-      integri_storage
-      integri_util
-    )
-    add_test(
-      NAME unit.store
-      COMMAND IntegritellentStoreUnitTest
-    )
-    set_tests_properties(unit.store PROPERTIES LABELS "unit;store")
-
-    add_executable(IntegritellentJsonUnitTest
-      tests/unit/json_unit_test.cc
-    )
-    aw_apply_common_target_defaults(IntegritellentJsonUnitTest PRIVATE)
-    target_include_directories(IntegritellentJsonUnitTest PRIVATE
-      "${AW_ROOT_DIR}/engine"
-    )
-    target_link_libraries(IntegritellentJsonUnitTest PRIVATE
-      integri_util
-      nlohmann_json::nlohmann_json
-    )
-    add_test(
-      NAME unit.json
-      COMMAND IntegritellentJsonUnitTest
-    )
-    set_tests_properties(unit.json PROPERTIES LABELS "unit;json")
-
-    add_executable(IntegritellentArchiveZipUnitTest
-      tests/unit/archive_zip_unit_test.cc
-    )
-    aw_apply_common_target_defaults(IntegritellentArchiveZipUnitTest PRIVATE)
-    target_include_directories(IntegritellentArchiveZipUnitTest PRIVATE
-      "${AW_ROOT_DIR}/engine"
-    )
-    target_link_libraries(IntegritellentArchiveZipUnitTest PRIVATE
-      integri_util
-    )
-    add_test(
-      NAME unit.archive_zip
-      COMMAND IntegritellentArchiveZipUnitTest
-    )
-    set_tests_properties(unit.archive_zip PROPERTIES LABELS "unit;archive_zip")
   endif()
 endif()
 
@@ -599,8 +570,6 @@ set(INTEGRI_CEF_SHARED_SOURCES
   shells/cef-shell/runner_native_bridge_runtime_selfcheck.h
   shells/cef-shell/runner_platform_support.cc
   shells/cef-shell/runner_platform_support.h
-  engine/app/agent_action_command.cc
-  engine/app/agent_action_command.h
   shells/cef-shell/agent_action_invoke_capability.cc
   shells/cef-shell/agent_action_invoke_capability.h
   shells/cef-shell/async_builtin_capability_queries.cc
@@ -736,6 +705,30 @@ target_link_libraries(IntegritellentRunner PRIVATE
   Version
 )
 
+if (BUILD_TESTING)
+  # CEF-lane selfchecks, registered as ctest entries so the shell lane runs
+  # through presets like the core lane instead of hand-rolled CI steps.
+  aw_add_runner_selfcheck_test(workspace IntegritellentRunner --workspace-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(node_migration IntegritellentRunner --node-migration-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(desktop_camera IntegritellentRunner --desktop-camera-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(desktop_perf IntegritellentRunner --desktop-perf-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(native_lifecycle IntegritellentRunner --native-lifecycle-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(icon_state IntegritellentRunner --icon-state-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(dock IntegritellentRunner --dock-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(sidebar_absent IntegritellentRunner --sidebar-absent-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(newtab_default IntegritellentRunner --newtab-default-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(empty_workspace_auto_newtab IntegritellentRunner --empty-workspace-auto-newtab-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(graph_link_spawn IntegritellentRunner --graph-link-spawn-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(livepane IntegritellentRunner --livepane-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(quick_resume IntegritellentRunner --quick-resume-selfcheck cef-selfcheck)
+  aw_add_runner_selfcheck_test(single_instance IntegritellentRunner --single-instance-selfcheck cef-selfcheck)
+  # RunWorkspaceSelfcheck opens the workspace DB from ambient APPDATA; give it
+  # an isolated root so the test cannot touch (or depend on) the user profile.
+  set_tests_properties(selfcheck.workspace PROPERTIES
+    ENVIRONMENT "APPDATA=${CMAKE_BINARY_DIR}/ctest-selfchecks/workspace-appdata"
+  )
+endif()
+
 # =========================
 # Debugger working directory
 # =========================
@@ -859,4 +852,13 @@ if (BUILD_TESTING)
   aw_add_boundary_test(core_runner_cross_platform_paths -EnforceCoreRunnerCrossPlatformPaths)
   aw_add_boundary_test(build_graph_consistency -EnforceBuildGraphConsistency)
   aw_add_boundary_test(cross_platform_delete_semantics -EnforceCrossPlatformDeleteSemantics)
+
+  # ── Unit tests (shell-independent) ─────────────────────────────
+  aw_add_unit_test(store tests/unit/store_unit_test.cc integri_storage integri_util)
+  # Keep the configure-time schema version honest against kMigrations[].
+  target_compile_definitions(integri_unit_store PRIVATE
+    AW_EXPECTED_DB_SCHEMA_VERSION=${INTEGRITELLENT_DB_SCHEMA_VERSION}
+  )
+  aw_add_unit_test(json tests/unit/json_unit_test.cc integri_util nlohmann_json::nlohmann_json)
+  aw_add_unit_test(archive_zip tests/unit/archive_zip_unit_test.cc integri_util)
 endif()
