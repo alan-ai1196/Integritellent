@@ -14,6 +14,8 @@
 #include "store/store_api.h"
 #include "store/store_db.h"
 
+struct sqlite3;
+
 namespace aw::store {
 
 class StoreWorker {
@@ -58,6 +60,10 @@ class StoreWorker {
  private:
   void ThreadMain(std::stop_token stop_token);
 
+  // Interrupts the in-flight sqlite3 statement, if any, so the worker thread can
+  // observe the stop request instead of blocking on a long query or a busy lock.
+  void InterruptActiveDb();
+
   StoreDbConfig config_;
   std::jthread thread_;
   std::mutex mu_;
@@ -65,6 +71,13 @@ class StoreWorker {
   bool stopping_ = false;
   std::deque<std::function<void(StoreApi&)>> tasks_;
   std::string init_error_;
+
+  // Guards `active_db_`. The worker thread closes the connection while holding
+  // this mutex, so a concurrent InterruptActiveDb() can never touch a closed
+  // handle. sqlite3_interrupt() does not block, so holding the mutex across the
+  // call is safe.
+  std::mutex db_mu_;
+  sqlite3* active_db_ = nullptr;
 };
 
 }  // namespace aw::store
