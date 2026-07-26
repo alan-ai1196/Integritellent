@@ -1,5 +1,7 @@
 #include "app/sync_capability_queries.h"
 
+#include <optional>
+
 #include "app/capability_registry_support.h"
 #include "app/plugin_registry_query.h"
 #include "app/policy_runtime_support.h"
@@ -24,29 +26,34 @@ namespace aw
       return ResolveCapabilityDescriptor(capability_id, descriptor, error);
     };
 
-    auto enforce_policy = [&](const aw::engine::contracts::CapabilityDescriptor &descriptor,
-                              std::string *error)
+    // Returns an error response when policy evaluation fails (500) or denies
+    // access (403); std::nullopt means the capability is allowed.
+    auto enforce_policy = [&](const aw::engine::contracts::CapabilityDescriptor &descriptor)
+        -> std::optional<IpcResponse>
     {
+      std::string decision_err;
       aw::engine::policy::PolicyDecision decision;
       if (!TryEvaluatePolicySubject(
               aw::engine::policy::MakePolicySubjectDescriptor(descriptor),
               params,
               deps,
               &decision,
-              error))
+              &decision_err))
       {
-        return false;
+        return ErrorResponse(
+            500,
+            decision_err.empty() ? "failed to evaluate capability policy" : decision_err);
       }
       if (!decision.allow)
       {
-        if (error)
+        std::string denial = "policy denied";
+        if (!decision.denial_reasons.empty())
         {
-          *error = decision.denial_reasons.empty() ? "policy denied"
-                                                   : "policy denied: " + decision.denial_reasons.front();
+          denial += ": " + decision.denial_reasons.front();
         }
-        return false;
+        return ErrorResponse(403, denial);
       }
-      return true;
+      return std::nullopt;
     };
 
     if (capability_id == "builtin.ui.settings.query")
@@ -59,9 +66,9 @@ namespace aw
         output.response = ErrorResponse(404, err.empty() ? "capability not found" : err);
         return output;
       }
-      if (!enforce_policy(descriptor, &err))
+      if (auto policy_response = enforce_policy(descriptor))
       {
-        output.response = ErrorResponse(403, err.empty() ? "policy denied" : err);
+        output.response = *policy_response;
         return output;
       }
       UiSettingsQueryDeps query_deps;
@@ -88,9 +95,9 @@ namespace aw
         output.response = ErrorResponse(404, err.empty() ? "capability not found" : err);
         return output;
       }
-      if (!enforce_policy(descriptor, &err))
+      if (auto policy_response = enforce_policy(descriptor))
       {
-        output.response = ErrorResponse(403, err.empty() ? "policy denied" : err);
+        output.response = *policy_response;
         return output;
       }
       StorageGovernanceQueryDeps query_deps;
@@ -110,9 +117,9 @@ namespace aw
         output.response = ErrorResponse(404, err.empty() ? "capability not found" : err);
         return output;
       }
-      if (!enforce_policy(descriptor, &err))
+      if (auto policy_response = enforce_policy(descriptor))
       {
-        output.response = ErrorResponse(403, err.empty() ? "policy denied" : err);
+        output.response = *policy_response;
         return output;
       }
       PluginRegistryQueryDeps query_deps;
@@ -133,9 +140,9 @@ namespace aw
         output.response = ErrorResponse(404, err.empty() ? "capability not found" : err);
         return output;
       }
-      if (!enforce_policy(descriptor, &err))
+      if (auto policy_response = enforce_policy(descriptor))
       {
-        output.response = ErrorResponse(403, err.empty() ? "policy denied" : err);
+        output.response = *policy_response;
         return output;
       }
       output.response = OkResponse(integrations::BuildCollabPeerDiscoveryPayload());
@@ -152,9 +159,9 @@ namespace aw
         output.response = ErrorResponse(404, err.empty() ? "capability not found" : err);
         return output;
       }
-      if (!enforce_policy(descriptor, &err))
+      if (auto policy_response = enforce_policy(descriptor))
       {
-        output.response = ErrorResponse(403, err.empty() ? "policy denied" : err);
+        output.response = *policy_response;
         return output;
       }
       const auto input = params.value("input", nlohmann::json::object());

@@ -1,5 +1,7 @@
 #include "contracts/plugin_manifest.h"
 
+#include "util/fs.h"
+
 namespace aw::engine::contracts
 {
 
@@ -133,7 +135,7 @@ namespace aw::engine::contracts
     out["license"] = manifest.license;
     out["homepage"] = manifest.homepage;
     out["repository"] = manifest.repository;
-    out["manifest_path"] = manifest.manifest_path.string();
+    out["manifest_path"] = aw::util::PathToUtf8(manifest.manifest_path);
     out["entrypoints"] = nlohmann::json{
         {"commands", manifest.entrypoints.commands},
         {"panes", manifest.entrypoints.panes},

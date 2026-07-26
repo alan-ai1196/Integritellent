@@ -183,13 +183,21 @@ namespace aw
             continue;
           }
           aw::engine::policy::PolicyDecision decision;
-          if (TryEvaluatePolicySubject(
+          if (!TryEvaluatePolicySubject(
                   aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
                   params,
                   deps,
                   &decision,
-                  &descriptor_err) &&
-              decision.allow)
+                  &descriptor_err))
+          {
+            if (error)
+            {
+              *error = descriptor_err.empty() ? "failed to evaluate plugin command policy"
+                                              : descriptor_err;
+            }
+            return false;
+          }
+          if (decision.allow)
           {
             filtered.push_back(command_row);
             continue;
@@ -216,13 +224,22 @@ namespace aw
             continue;
           }
           aw::engine::policy::PolicyDecision decision;
-          if (TryEvaluatePolicySubject(
+          if (!TryEvaluatePolicySubject(
                   aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
                   params,
                   deps,
                   &decision,
-                  &descriptor_err) &&
-              decision.allow)
+                  &descriptor_err))
+          {
+            if (error)
+            {
+              *error = descriptor_err.empty()
+                           ? "failed to evaluate plugin context action policy"
+                           : descriptor_err;
+            }
+            return false;
+          }
+          if (decision.allow)
           {
             filtered.push_back(action_row);
             continue;
@@ -261,13 +278,22 @@ namespace aw
             continue;
           }
           aw::engine::policy::PolicyDecision decision;
-          if (TryEvaluatePolicySubject(
+          if (!TryEvaluatePolicySubject(
                   aw::engine::policy::MakePolicySubjectDescriptor(descriptor_row),
                   params,
                   deps,
                   &decision,
-                  &descriptor_err) &&
-              decision.allow)
+                  &descriptor_err))
+          {
+            if (error)
+            {
+              *error = descriptor_err.empty()
+                           ? "failed to evaluate plugin capability policy"
+                           : descriptor_err;
+            }
+            return false;
+          }
+          if (decision.allow)
           {
             filtered.push_back(capability_row);
             continue;

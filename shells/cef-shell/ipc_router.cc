@@ -518,6 +518,11 @@ namespace aw
       {
         return main_window ? main_window->store_worker() : std::shared_ptr<store::StoreWorker>();
       };
+      deps.build_world_state_response = [](aw::store::StoreApi &api,
+                                           const std::string &requested_workspace_id)
+      {
+        return BuildWorldStateResponse(api, requested_workspace_id);
+      };
       deps.apply_world_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
       {
         return ApplyWorldAction(api, action);

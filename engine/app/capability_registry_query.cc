@@ -49,8 +49,14 @@ namespace aw
               params,
               deps,
               &decision,
-              &decision_err) ||
-          !decision.allow)
+              &decision_err))
+      {
+        return ErrorResponse(
+            500,
+            decision_err.empty() ? "failed to evaluate capability discovery policy"
+                                 : decision_err);
+      }
+      if (!decision.allow)
       {
         ++hidden_count;
         continue;

@@ -30,7 +30,6 @@ namespace aw::engine::policy
     bool audit_sink_available = true;
     bool persistent_write_requested = false;
     std::vector<std::string> requested_storage_classes;
-    bool storage_governance_writable = true;
     bool storage_degraded_mode = false;
     std::vector<std::string> required_confirmations;
     std::vector<std::string> policy_refs_used;

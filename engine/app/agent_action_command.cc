@@ -21,6 +21,31 @@ namespace aw
       }
       return false;
     }
+    const char *missing_dep = nullptr;
+    if (!deps.apply_world_action)
+    {
+      missing_dep = "apply_world_action";
+    }
+    else if (!deps.append_world_audit)
+    {
+      missing_dep = "append_world_audit";
+    }
+    else if (!deps.append_agent_audit)
+    {
+      missing_dep = "append_agent_audit";
+    }
+    else if (!deps.detach_deleted_pane)
+    {
+      missing_dep = "detach_deleted_pane";
+    }
+    if (missing_dep)
+    {
+      if (error)
+      {
+        *error = std::string(missing_dep) + " dependency not configured";
+      }
+      return false;
+    }
 
     auto response = deps.apply_world_action(api, action);
     nlohmann::json response_payload = nlohmann::json::object();

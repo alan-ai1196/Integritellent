@@ -25,7 +25,7 @@ namespace aw
     {
       resp["candidates"].push_back(nlohmann::json{
           {"category", candidate.category},
-          {"path", candidate.path.string()},
+          {"path", util::PathToUtf8(candidate.path)},
           {"bytes", static_cast<int64_t>(candidate.bytes)},
       });
     }

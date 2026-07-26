@@ -1,6 +1,7 @@
 #include "app/policy_runtime_support.h"
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "integrations/plugin_runtime.h"
@@ -30,14 +31,27 @@ namespace aw
 
   } // namespace
 
-  aw::engine::policy::PolicyRuntimeContext BuildPolicyRuntimeContext(
+  bool BuildPolicyRuntimeContext(
       aw::engine::contracts::ProviderKind provider_kind,
       const std::string &provider_id,
       const nlohmann::json &params,
       const aw::engine::contracts::CapabilityStorageProfile &storage_profile,
       const CapabilityHandlerDeps &deps,
+      aw::engine::policy::PolicyRuntimeContext *out,
       std::string *error)
   {
+    if (error)
+    {
+      error->clear();
+    }
+    if (!out)
+    {
+      if (error)
+      {
+        *error = "policy runtime context output is null";
+      }
+      return false;
+    }
     aw::engine::policy::PolicyRuntimeContext context;
     context.actor = params.value(
         "actor",
@@ -69,7 +83,7 @@ namespace aw
         {
           *error = permission_err.empty() ? "policy failed to resolve plugin permissions" : permission_err;
         }
-        return context;
+        return false;
       }
       context.declared_permissions = declared_permissions;
       if (!context.actor_grants.has_value() &&
@@ -108,7 +122,8 @@ namespace aw
     const auto settings = deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object();
     context.storage_degraded_mode = integrations::ShouldBlockNewPersistentAssets(
         integrations::ParseStorageQuotaConfig(settings));
-    return context;
+    *out = std::move(context);
+    return true;
   }
 
   bool TryEvaluatePolicySubject(const aw::engine::policy::PolicySubjectDescriptor &subject,
@@ -125,14 +140,15 @@ namespace aw
       }
       return false;
     }
-    auto context = BuildPolicyRuntimeContext(
-        subject.provider_kind,
-        subject.provider_id,
-        params,
-        subject.storage_profile,
-        deps,
-        error);
-    if (error && !error->empty())
+    aw::engine::policy::PolicyRuntimeContext context;
+    if (!BuildPolicyRuntimeContext(
+            subject.provider_kind,
+            subject.provider_id,
+            params,
+            subject.storage_profile,
+            deps,
+            &context,
+            error))
     {
       return false;
     }

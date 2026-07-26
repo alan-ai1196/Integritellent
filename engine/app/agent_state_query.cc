@@ -13,6 +13,14 @@ namespace aw
                                            bool requested_audit_read,
                                            const AgentStateQueryDeps &deps)
   {
+    if (!deps.build_world_state_response)
+    {
+      return ErrorResponse(500, "build_world_state_response dependency not configured");
+    }
+    if (!deps.append_agent_audit)
+    {
+      return ErrorResponse(500, "append_agent_audit dependency not configured");
+    }
     auto response = deps.build_world_state_response(api, requested_workspace_id);
     if (!response.ok)
     {

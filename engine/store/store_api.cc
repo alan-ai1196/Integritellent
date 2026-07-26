@@ -4,6 +4,7 @@
 #include <atomic>
 #include <chrono>
 #include <exception>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -1289,60 +1290,39 @@ WHERE t.workspace_id = ?1;
       return prev + (next - prev) / 2;
     }
 
-  } // namespace
-
-  StoreApi::StoreApi(StoreDb *db) : db_(db) {}
-
-  bool StoreApi::CreateBlock(const std::string &type, const std::optional<std::string> &parent_id,
-                             const PropertyMap &props, std::string *out_block_id,
-                             std::string *error)
-  {
-    sqlite3 *db = DbOrError(db_, error);
-    if (!db)
-      return false;
-    if (!out_block_id)
+    /// Computes the position for a block inserted under `parent_id` at
+    /// `insert_index`, normalizing sibling positions when the gap is exhausted.
+    /// Must be called inside an open write transaction.
+    bool ComputeChildInsertPosition(sqlite3 *db, const std::string &parent_id,
+                                    int insert_index, int64_t *out_position,
+                                    std::string *error)
     {
-      if (error)
-        *error = "out_block_id is null";
-      return false;
-    }
-
-    const auto now_ms = aw::util::NowUnixMs();
-    const std::string block_id = NewBlockId();
-
-    Transaction txn(db, error);
-    if (!txn.ok())
-    {
-      return false;
-    }
-
-    {
-      const char *sql =
-          "INSERT INTO blocks (id, type, parent_id, created_at, updated_at) "
-          "VALUES (?, ?, ?, ?, ?)";
-      ScopedStmt stmt;
-      if (!Prepare(db, sql, &stmt.stmt, error))
+      std::vector<ChildEntry> siblings;
+      if (!LoadChildEntries(db, parent_id, &siblings, error))
       {
         return false;
       }
-      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_text(stmt.stmt, 2, type.c_str(), -1, SQLITE_TRANSIENT);
-      if (!BindOptionalText(stmt.stmt, 3, parent_id))
+      bool needs_normalize = false;
+      int64_t position = ComputeInsertPosition(siblings, insert_index, &needs_normalize);
+      if (needs_normalize)
       {
-        if (error)
-          *error = sqlite3_errmsg(db);
-        return false;
+        if (!NormalizeChildPositions(db, &siblings, error))
+        {
+          return false;
+        }
+        position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
       }
-      sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(now_ms));
-      sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(now_ms));
-      if (!StepDone(db, stmt.stmt, error))
-      {
-        return false;
-      }
+      *out_position = position;
+      return true;
     }
 
-    if (!props.empty())
+    bool InsertBlockProperties(sqlite3 *db, const std::string &block_id,
+                               const PropertyMap &props, std::string *error)
     {
+      if (props.empty())
+      {
+        return true;
+      }
       const char *sql =
           "INSERT INTO properties (block_id, key, value_type, value_json) "
           "VALUES (?, ?, ?, ?)";
@@ -1373,6 +1353,140 @@ WHERE t.workspace_id = ?1;
           return false;
         }
       }
+      return true;
+    }
+
+    /// Walks the ancestor chain of `new_parent_id` looking for `block_id`.
+    /// Depth-bounded and cycle-guarded so an already-corrupt parent chain
+    /// cannot spin the walk forever.
+    bool WouldCreateParentCycle(sqlite3 *db, const std::string &block_id,
+                                const std::string &new_parent_id, bool *out_cycle,
+                                std::string *error)
+    {
+      *out_cycle = false;
+      const char *sql = "SELECT parent_id FROM blocks WHERE id=?";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      std::unordered_set<std::string> visited;
+      std::string current = new_parent_id;
+      constexpr int kMaxAncestorDepth = 10000;
+      for (int depth = 0; depth < kMaxAncestorDepth; ++depth)
+      {
+        if (current == block_id)
+        {
+          *out_cycle = true;
+          return true;
+        }
+        if (!visited.insert(current).second)
+        {
+          // Pre-existing cycle above the new parent; it does not include
+          // block_id, so the reparent itself is safe.
+          return true;
+        }
+        sqlite3_reset(stmt.stmt);
+        sqlite3_clear_bindings(stmt.stmt);
+        sqlite3_bind_text(stmt.stmt, 1, current.c_str(), -1, SQLITE_TRANSIENT);
+        const int rc = sqlite3_step(stmt.stmt);
+        if (rc == SQLITE_DONE)
+        {
+          return true;
+        }
+        if (rc != SQLITE_ROW)
+        {
+          if (error)
+          {
+            *error = sqlite3_errmsg(db);
+          }
+          return false;
+        }
+        if (sqlite3_column_type(stmt.stmt, 0) == SQLITE_NULL)
+        {
+          return true;
+        }
+        current = ColumnText(stmt.stmt, 0);
+        if (current.empty())
+        {
+          return true;
+        }
+      }
+      if (error)
+      {
+        *error = "ancestor walk exceeded depth limit";
+      }
+      return false;
+    }
+
+  } // namespace
+
+  StoreApi::StoreApi(StoreDb *db) : db_(db) {}
+
+  bool StoreApi::CreateBlock(const std::string &type, const std::optional<std::string> &parent_id,
+                             const PropertyMap &props, std::string *out_block_id,
+                             std::string *error)
+  {
+    sqlite3 *db = DbOrError(db_, error);
+    if (!db)
+      return false;
+    if (!out_block_id)
+    {
+      if (error)
+        *error = "out_block_id is null";
+      return false;
+    }
+
+    const auto now_ms = aw::util::NowUnixMs();
+    const std::string block_id = NewBlockId();
+
+    Transaction txn(db, error);
+    if (!txn.ok())
+    {
+      return false;
+    }
+
+    // Append after the existing siblings so the new block does not land at
+    // position 0 ahead of all real content under the parent.
+    int64_t position = 0;
+    if (parent_id && !parent_id->empty())
+    {
+      if (!ComputeChildInsertPosition(db, *parent_id, std::numeric_limits<int>::max(),
+                                      &position, error))
+      {
+        return false;
+      }
+    }
+
+    {
+      const char *sql =
+          "INSERT INTO blocks (id, type, parent_id, position, created_at, updated_at) "
+          "VALUES (?, ?, ?, ?, ?, ?)";
+      ScopedStmt stmt;
+      if (!Prepare(db, sql, &stmt.stmt, error))
+      {
+        return false;
+      }
+      sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt.stmt, 2, type.c_str(), -1, SQLITE_TRANSIENT);
+      if (!BindOptionalText(stmt.stmt, 3, parent_id))
+      {
+        if (error)
+          *error = sqlite3_errmsg(db);
+        return false;
+      }
+      sqlite3_bind_int64(stmt.stmt, 4, static_cast<sqlite3_int64>(position));
+      sqlite3_bind_int64(stmt.stmt, 5, static_cast<sqlite3_int64>(now_ms));
+      sqlite3_bind_int64(stmt.stmt, 6, static_cast<sqlite3_int64>(now_ms));
+      if (!StepDone(db, stmt.stmt, error))
+      {
+        return false;
+      }
+    }
+
+    if (!InsertBlockProperties(db, block_id, props, error))
+    {
+      return false;
     }
 
     if (!txn.Commit(error))
@@ -1423,20 +1537,10 @@ WHERE t.workspace_id = ?1;
       return false;
     }
 
-    std::vector<ChildEntry> siblings;
-    if (!LoadChildEntries(db, parent_id, &siblings, error))
+    int64_t position = 0;
+    if (!ComputeChildInsertPosition(db, parent_id, insert_index, &position, error))
     {
       return false;
-    }
-    bool needs_normalize = false;
-    int64_t position = ComputeInsertPosition(siblings, insert_index, &needs_normalize);
-    if (needs_normalize)
-    {
-      if (!NormalizeChildPositions(db, &siblings, error))
-      {
-        return false;
-      }
-      position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
     }
 
     const auto now_ms = aw::util::NowUnixMs();
@@ -1463,38 +1567,9 @@ WHERE t.workspace_id = ?1;
       }
     }
 
-    if (!props.empty())
+    if (!InsertBlockProperties(db, block_id, props, error))
     {
-      const char *sql =
-          "INSERT INTO properties (block_id, key, value_type, value_json) "
-          "VALUES (?, ?, ?, ?)";
-      ScopedStmt stmt;
-      if (!Prepare(db, sql, &stmt.stmt, error))
-      {
-        return false;
-      }
-      for (const auto &[key, value] : props)
-      {
-        std::string canon_json;
-        if (!CanonicalizeJsonString(value.value_json, &canon_json, error))
-        {
-          return false;
-        }
-        if (!ValidateValueSize(canon_json, error))
-        {
-          return false;
-        }
-        sqlite3_reset(stmt.stmt);
-        sqlite3_clear_bindings(stmt.stmt);
-        sqlite3_bind_text(stmt.stmt, 1, block_id.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt.stmt, 2, key.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt.stmt, 3, value.value_type.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt.stmt, 4, canon_json.c_str(), -1, SQLITE_TRANSIENT);
-        if (!StepDone(db, stmt.stmt, error))
-        {
-          return false;
-        }
-      }
+      return false;
     }
 
     if (!txn.Commit(error))
@@ -1692,6 +1767,11 @@ WHERE t.workspace_id = ?1;
 
     if (cascade_children)
     {
+      // Guard against already-cyclic parent chains in the DB so the
+      // breadth-first collection below cannot spin unbounded inside the
+      // open write transaction.
+      std::unordered_set<std::string> visited;
+      visited.insert(block_id);
       const char *sql = "SELECT id FROM blocks WHERE parent_id=?";
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
@@ -1709,7 +1789,11 @@ WHERE t.workspace_id = ?1;
           const int rc = sqlite3_step(stmt.stmt);
           if (rc == SQLITE_ROW)
           {
-            to_delete.emplace_back(ColumnText(stmt.stmt, 0));
+            auto child = ColumnText(stmt.stmt, 0);
+            if (visited.insert(child).second)
+            {
+              to_delete.emplace_back(std::move(child));
+            }
             continue;
           }
           if (rc == SQLITE_DONE)
@@ -2016,6 +2100,23 @@ WHERE t.workspace_id = ?1;
       {
         *error = "parent block not found";
       }
+      return false;
+    }
+    if (block_id == new_parent_id)
+    {
+      if (error)
+        *error = "cannot reparent a block into itself";
+      return false;
+    }
+    bool cycle = false;
+    if (!WouldCreateParentCycle(db, block_id, new_parent_id, &cycle, error))
+    {
+      return false;
+    }
+    if (cycle)
+    {
+      if (error)
+        *error = "reparent would create a cycle";
       return false;
     }
 

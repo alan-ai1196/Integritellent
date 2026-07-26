@@ -497,6 +497,221 @@ namespace
     return true;
   }
 
+  // ── CreateBlock under a parent gets a real position ───────────────
+
+  bool TestCreateBlockUnderParentPosition()
+  {
+    const auto db_path =
+        std::filesystem::temp_directory_path() / "integri_test_create_parent_pos.db";
+    TestDbCleanup cleanup{db_path};
+
+    aw::store::StoreDb db(MakeTempDbConfig(db_path));
+    if (!db.Open().ok)
+    {
+      std::fprintf(stderr, "FAIL TestCreateBlockUnderParentPosition: Open failed\n");
+      return false;
+    }
+
+    aw::store::StoreApi api(&db);
+
+    std::string parent_id;
+    std::string err;
+    if (!api.CreateBlock("folder", std::nullopt, {}, &parent_id, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestCreateBlockUnderParentPosition: CreateBlock parent: %s\n",
+                   err.c_str());
+      return false;
+    }
+
+    // A block created via CreateBlock with a parent must not land at
+    // position 0 ahead of the parent's other children.
+    std::string child_id;
+    if (!api.CreateBlock("item", parent_id, {}, &child_id, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestCreateBlockUnderParentPosition: CreateBlock child: %s\n",
+                   err.c_str());
+      return false;
+    }
+    auto child = api.GetBlock(child_id, &err);
+    if (!child.has_value())
+    {
+      std::fprintf(stderr,
+                   "FAIL TestCreateBlockUnderParentPosition: GetBlock child: %s\n",
+                   err.c_str());
+      return false;
+    }
+    if (child->block.position == 0)
+    {
+      std::fprintf(stderr,
+                   "FAIL TestCreateBlockUnderParentPosition: child position is 0; "
+                   "CreateBlock dropped the position computation\n");
+      return false;
+    }
+
+    // A second child must sort after the first.
+    std::string child2_id;
+    if (!api.CreateBlock("item", parent_id, {}, &child2_id, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestCreateBlockUnderParentPosition: CreateBlock child #2: %s\n",
+                   err.c_str());
+      return false;
+    }
+    auto child2 = api.GetBlock(child2_id, &err);
+    if (!child2.has_value())
+    {
+      std::fprintf(stderr,
+                   "FAIL TestCreateBlockUnderParentPosition: GetBlock child #2: %s\n",
+                   err.c_str());
+      return false;
+    }
+    if (child2->block.position <= child->block.position)
+    {
+      std::fprintf(stderr,
+                   "FAIL TestCreateBlockUnderParentPosition: second child position %lld "
+                   "does not append after first child position %lld\n",
+                   static_cast<long long>(child2->block.position),
+                   static_cast<long long>(child->block.position));
+      return false;
+    }
+
+    return true;
+  }
+
+  // ── ReparentBlock cycle rejection ─────────────────────────────────
+
+  bool TestReparentBlockRejectsCycles()
+  {
+    const auto db_path =
+        std::filesystem::temp_directory_path() / "integri_test_reparent_cycle.db";
+    TestDbCleanup cleanup{db_path};
+
+    aw::store::StoreDb db(MakeTempDbConfig(db_path));
+    if (!db.Open().ok)
+    {
+      std::fprintf(stderr, "FAIL TestReparentBlockRejectsCycles: Open failed\n");
+      return false;
+    }
+
+    aw::store::StoreApi api(&db);
+
+    std::string parent_id;
+    std::string err;
+    if (!api.CreateBlock("folder", std::nullopt, {}, &parent_id, &err))
+    {
+      std::fprintf(stderr, "FAIL TestReparentBlockRejectsCycles: CreateBlock parent: %s\n",
+                   err.c_str());
+      return false;
+    }
+    std::string child_id;
+    if (!api.CreateChildBlock(parent_id, "item", {}, 0, &child_id, &err))
+    {
+      std::fprintf(stderr, "FAIL TestReparentBlockRejectsCycles: CreateChildBlock: %s\n",
+                   err.c_str());
+      return false;
+    }
+
+    // Self-parenting must fail.
+    err.clear();
+    if (api.ReparentBlock(parent_id, parent_id, 0, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestReparentBlockRejectsCycles: ReparentBlock(x, x) succeeded\n");
+      return false;
+    }
+
+    // Reparenting an ancestor under its own descendant must fail.
+    err.clear();
+    if (api.ReparentBlock(parent_id, child_id, 0, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestReparentBlockRejectsCycles: ReparentBlock(parent, child) "
+                   "created a cycle\n");
+      return false;
+    }
+
+    // A legitimate reparent must still work.
+    std::string other_id;
+    if (!api.CreateBlock("folder", std::nullopt, {}, &other_id, &err))
+    {
+      std::fprintf(stderr, "FAIL TestReparentBlockRejectsCycles: CreateBlock other: %s\n",
+                   err.c_str());
+      return false;
+    }
+    if (!api.ReparentBlock(child_id, other_id, 0, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestReparentBlockRejectsCycles: legitimate reparent failed: %s\n",
+                   err.c_str());
+      return false;
+    }
+
+    return true;
+  }
+
+  // ── DeleteBlock cascade terminates on a cyclic DB ─────────────────
+
+  bool TestDeleteBlockCascadeTerminatesOnCycle()
+  {
+    const auto db_path =
+        std::filesystem::temp_directory_path() / "integri_test_delete_cycle.db";
+    TestDbCleanup cleanup{db_path};
+
+    aw::store::StoreDb db(MakeTempDbConfig(db_path));
+    if (!db.Open().ok)
+    {
+      std::fprintf(stderr, "FAIL TestDeleteBlockCascadeTerminatesOnCycle: Open failed\n");
+      return false;
+    }
+
+    aw::store::StoreApi api(&db);
+
+    std::string block_id;
+    std::string err;
+    if (!api.CreateBlock("test", std::nullopt, {}, &block_id, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestDeleteBlockCascadeTerminatesOnCycle: CreateBlock: %s\n",
+                   err.c_str());
+      return false;
+    }
+
+    // blocks.parent_id has no FK and UpsertBlockRow does not validate, so a
+    // corrupted/imported DB can contain a self-parent row. The cascade
+    // collection loop must not spin on it.
+    aw::store::BlockRow row;
+    row.id = block_id;
+    row.type = "test";
+    row.parent_id = block_id;
+    if (!api.UpsertBlockRow(row, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestDeleteBlockCascadeTerminatesOnCycle: UpsertBlockRow: %s\n",
+                   err.c_str());
+      return false;
+    }
+
+    if (!api.DeleteBlock(block_id, true, &err))
+    {
+      std::fprintf(stderr,
+                   "FAIL TestDeleteBlockCascadeTerminatesOnCycle: DeleteBlock: %s\n",
+                   err.c_str());
+      return false;
+    }
+
+    auto gone = api.GetBlock(block_id, &err);
+    if (gone.has_value())
+    {
+      std::fprintf(stderr,
+                   "FAIL TestDeleteBlockCascadeTerminatesOnCycle: block still exists\n");
+      return false;
+    }
+
+    return true;
+  }
+
   // ── 64KB JSON value cap ───────────────────────────────────────────
 
   bool TestValueSizeCap()
@@ -551,6 +766,9 @@ int main()
       {"CreateAndDeleteBlock", TestCreateAndDeleteBlock},
       {"PropertyOps", TestPropertyOps},
       {"ChildBlockOrdering", TestChildBlockOrdering},
+      {"CreateBlockUnderParentPosition", TestCreateBlockUnderParentPosition},
+      {"ReparentBlockRejectsCycles", TestReparentBlockRejectsCycles},
+      {"DeleteBlockCascadeTerminatesOnCycle", TestDeleteBlockCascadeTerminatesOnCycle},
       {"DanglingRelations", TestDanglingRelations},
       {"ValueSizeCap", TestValueSizeCap},
   };

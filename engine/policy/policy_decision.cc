@@ -173,12 +173,6 @@ namespace aw::engine::policy
         decision.storage_grant.allow = false;
         decision.denial_reasons.push_back("persistent write requested without storage_profile grant");
       }
-      if (!context.storage_governance_writable)
-      {
-        decision.allow = false;
-        decision.storage_grant.allow = false;
-        decision.denial_reasons.push_back("storage governance denied write");
-      }
     }
 
     if (!context.requested_storage_classes.empty())

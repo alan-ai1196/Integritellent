@@ -341,6 +341,21 @@ namespace aw
       {
         return ErrorResponse(400, "node.create: workspace_id is required");
       }
+      std::string last_scroll_err;
+      const auto last_scroll_json =
+          opt_json_string(action, "last_scroll", &last_scroll_err);
+      if (!last_scroll_err.empty())
+      {
+        return ErrorResponse(400, "node.create: last_scroll " + last_scroll_err);
+      }
+      std::string offline_artifacts_err;
+      const auto offline_artifacts_json =
+          opt_json_string(action, "offline_artifacts", &offline_artifacts_err);
+      if (!offline_artifacts_err.empty())
+      {
+        return ErrorResponse(400,
+                             "node.create: offline_artifacts " + offline_artifacts_err);
+      }
       aw::store::DesktopNodeRow row;
       if (!api.CreateDesktopNode(
               workspace_id, node_type, state,
@@ -350,8 +365,8 @@ namespace aw
               opt_string(action, "color"),
               action.value("quick_resume_enabled", false),
               opt_string(action, "resume_state"),
-              opt_json_string(action, "last_scroll", &err),
-              opt_json_string(action, "offline_artifacts", &err),
+              last_scroll_json,
+              offline_artifacts_json,
               opt_string(action, "parent_node_id"),
               action.value("x", 0.0),
               action.value("y", 0.0),
@@ -433,11 +448,26 @@ namespace aw
       }
       if (action.contains("last_scroll"))
       {
-        row->last_scroll_json = opt_json_string(action, "last_scroll", &err);
+        std::string last_scroll_err;
+        const auto last_scroll_json =
+            opt_json_string(action, "last_scroll", &last_scroll_err);
+        if (!last_scroll_err.empty())
+        {
+          return ErrorResponse(400, "node.update: last_scroll " + last_scroll_err);
+        }
+        row->last_scroll_json = last_scroll_json;
       }
       if (action.contains("offline_artifacts"))
       {
-        row->offline_artifacts_json = opt_json_string(action, "offline_artifacts", &err);
+        std::string offline_artifacts_err;
+        const auto offline_artifacts_json =
+            opt_json_string(action, "offline_artifacts", &offline_artifacts_err);
+        if (!offline_artifacts_err.empty())
+        {
+          return ErrorResponse(400,
+                               "node.update: offline_artifacts " + offline_artifacts_err);
+        }
+        row->offline_artifacts_json = offline_artifacts_json;
       }
       if (action.contains("parent_node_id"))
       {

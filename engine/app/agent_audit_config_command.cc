@@ -91,7 +91,7 @@ namespace aw
             {"capability_id", "builtin.agent.audit.configure"},
             {"input", input},
             {"result", nlohmann::json{
-                {"audit_log_path", config.log_path.string()},
+                {"audit_log_path", util::PathToUtf8(config.log_path)},
                 {"audit_log_user_managed", config.user_managed_path},
                 {"audit_state_reads", config.audit_state_reads},
                 {"audit_user_events", config.audit_user_events},
