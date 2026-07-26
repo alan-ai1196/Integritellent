@@ -508,9 +508,14 @@ namespace aw
 
   CefRefPtr<CefRequestContext> MainWindow::GetOrCreateEnvRequestContext(const std::string &env_id)
   {
+    // CefRequestContext::CreateContext is UI-thread only, and env_request_contexts_
+    // is guarded by nothing but that thread affinity. Warning and continuing would
+    // race the map, so refuse; callers must treat nullptr as a hard failure rather
+    // than fall back to the global request context.
     if (!IsUiThread())
     {
-      spdlog::warn("GetOrCreateEnvRequestContext called off UI thread env_id={}", env_id);
+      spdlog::error("GetOrCreateEnvRequestContext refused off UI thread env_id={}", env_id);
+      return nullptr;
     }
     const std::string effective_env = env_id.empty() ? "env_default" : env_id;
     auto it = env_request_contexts_.find(effective_env);
@@ -566,15 +571,33 @@ namespace aw
     web_info.SetAsChild(hwnd_, cef_bounds);
 
     CefBrowserSettings web_settings;
+    auto request_context = GetOrCreateEnvRequestContext(env_id);
+    if (!request_context)
+    {
+      // Passing a null context makes CEF fall back to the global one, which would
+      // silently drop the per-environment isolation this pane was asked for.
+      if (error)
+      {
+        *error = "failed to create request context for env " +
+                 (env_id.empty() ? std::string("env_default") : env_id);
+      }
+      return nullptr;
+    }
+
     auto handler = new ClientHandler(BrowserRole::kWeb, this, nullptr, pane_id);
     live_handlers_[pane_id] = handler;
-    auto request_context = GetOrCreateEnvRequestContext(env_id);
     auto browser =
         CefBrowserHost::CreateBrowserSync(web_info, handler, "about:blank",
                                           web_settings, nullptr, request_context);
-    if (!browser && error)
+    if (!browser)
     {
-      *error = "CreateBrowserSync failed";
+      // Otherwise the handler stays registered for a pane that has no browser and
+      // later close/detach bookkeeping resolves against a stale entry.
+      live_handlers_.erase(pane_id);
+      if (error)
+      {
+        *error = "CreateBrowserSync failed";
+      }
     }
     return AsBrowserSurface(browser);
   }
