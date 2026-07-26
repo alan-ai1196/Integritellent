@@ -12,10 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cctype>
 #include <cmath>
-#include <cstdio>
-#include <ctime>
 #include <fstream>
 #include <functional>
 #include <future>
@@ -28,6 +25,9 @@
 #include <unordered_map>
 #include <vector>
 
+#include "cef-shell/cef_task_runner.h"
+#include "cef-shell/live_pane_support.h"
+#include "cef-shell/runner_tracked_browser_support.h"
 #include "cef-shell/win/main_window.h"
 #include "cef-shell/workspace_layout.h"
 #include "audit/action_log.h"
@@ -35,7 +35,6 @@
 #include "contracts/envelope.h"
 #include "shell_api/browser_surface.h"
 #include "shell_api/devtools_host.h"
-#include "include/cef_task.h"
 #include "include/cef_command_line.h"
 #include "integrations/log_indexer.h"
 #include "integrations/log_indexer_service.h"
@@ -56,63 +55,26 @@
 #include "util/json_canon.h"
 #include "util/time_utils.h"
 #include <atomic>
-#include <unordered_set>
 
 namespace aw
 {
   namespace
   {
 
-    std::string NowIsoUtc()
-    {
-      using namespace std::chrono;
-      const auto now = system_clock::now();
-      const auto now_t = system_clock::to_time_t(now);
-
-      std::tm tm{};
-      aw::util::UtcTime(now_t, &tm);
-
-      char buf[32];
-      strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
-
-      const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
-      char out[40];
-      snprintf(out, sizeof(out), "%s.%03lldZ", buf, static_cast<long long>(ms));
-      return out;
-    }
-
-    int64_t NowUnixMs()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
-    class LambdaTask final : public CefTask
-    {
-    public:
-      explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(LambdaTask);
-    };
+    using aw::util::NowIsoUtc;
+    using aw::util::NowUnixMs;
 
     void PostToUi(std::function<void()> fn)
     {
-      CefPostTask(TID_UI, new LambdaTask(std::move(fn)));
+      shells::cef::CefTaskRunner().Post(std::move(fn));
     }
 
     void PostDelayedToUi(int delay_ms, std::function<void()> fn)
     {
-      CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
+      shells::cef::CefTaskRunner().PostDelayed(std::chrono::milliseconds(delay_ms),
+                                               std::move(fn));
     }
 
-    std::string SelectLivePaneId(MainWindow *main_window, const nlohmann::json &params);
-    std::shared_ptr<shell_api::IBrowserSurface> GetLiveBrowser(MainWindow *main_window,
-                                                               const std::string &pane_id);
-    std::shared_ptr<shell_api::IDevtoolsHost> GetLiveDevTools(MainWindow *main_window,
-                                                              const std::string &pane_id);
     IpcResponse BuildWorldStateResponse(aw::store::StoreApi &api,
                                         const std::string &requested_workspace_id);
     IpcResponse ApplyWorldAction(aw::store::StoreApi &api, const nlohmann::json &action);
@@ -143,48 +105,9 @@ namespace aw
     nlohmann::json EnvironmentRowToJson(const aw::store::EnvironmentRow &row);
     nlohmann::json PaneEnvBindingRowToJson(const aw::store::PaneEnvBindingRow &row);
 
-    bool IsHttpUrl(const std::string &url)
-    {
-      std::string lower = url;
-      for (auto &c : lower)
-      {
-        if (c >= 'A' && c <= 'Z')
-        {
-          c = static_cast<char>(c - 'A' + 'a');
-        }
-      }
-      return lower.rfind("http://", 0) == 0 || lower.rfind("https://", 0) == 0;
-    }
-
-    std::string ExtractOriginFromUrl(const std::string &url)
-    {
-      const auto scheme_pos = url.find("://");
-      if (scheme_pos == std::string::npos)
-      {
-        return "";
-      }
-      const auto rest = url.substr(scheme_pos + 3);
-      const auto slash_pos = rest.find('/');
-      const auto hostport = (slash_pos == std::string::npos) ? rest : rest.substr(0, slash_pos);
-      return url.substr(0, scheme_pos + 3) + hostport;
-    }
-
-    std::string TrimWhitespace(std::string value)
-    {
-      auto is_space = [](unsigned char c)
-      { return std::isspace(c) != 0; };
-      size_t start = 0;
-      while (start < value.size() && is_space(static_cast<unsigned char>(value[start])))
-      {
-        start++;
-      }
-      size_t end = value.size();
-      while (end > start && is_space(static_cast<unsigned char>(value[end - 1])))
-      {
-        end--;
-      }
-      return value.substr(start, end - start);
-    }
+    using aw::runner::IsHttpUrl;
+    using aw::bridge::ExtractOriginFromUrl;
+    using aw::util::TrimWhitespace;
 
     std::optional<std::string> ReadTextFile(const std::filesystem::path &path)
     {
@@ -2290,84 +2213,6 @@ namespace aw
       return out;
     }
 
-    nlohmann::json DesktopNodeRowToJson(const aw::store::DesktopNodeRow &row)
-    {
-      nlohmann::json out;
-      out["node_id"] = row.node_id;
-      out["workspace_id"] = row.workspace_id;
-      out["node_type"] = row.node_type;
-      out["state"] = row.state;
-      out["title"] = row.title ? nlohmann::json(*row.title) : nlohmann::json(nullptr);
-      out["url"] = row.url ? nlohmann::json(*row.url) : nlohmann::json(nullptr);
-      out["note"] = row.note ? nlohmann::json(*row.note) : nlohmann::json(nullptr);
-      out["color"] = row.color ? nlohmann::json(*row.color) : nlohmann::json(nullptr);
-      out["quick_resume_enabled"] = row.quick_resume_enabled;
-      out["resume_state"] =
-          row.resume_state ? nlohmann::json(*row.resume_state) : nlohmann::json(nullptr);
-      out["last_scroll"] = ParseJsonOrNull(row.last_scroll_json);
-      out["offline_artifacts"] = ParseJsonOrNull(row.offline_artifacts_json);
-      out["parent_node_id"] =
-          row.parent_node_id ? nlohmann::json(*row.parent_node_id) : nlohmann::json(nullptr);
-      out["x"] = row.x;
-      out["y"] = row.y;
-      out["w"] = row.w;
-      out["h"] = row.h;
-      out["z_index"] = row.z_index;
-      out["is_focused"] = row.is_focused;
-      out["source_tab_id"] =
-          row.source_tab_id ? nlohmann::json(*row.source_tab_id) : nlohmann::json(nullptr);
-      out["created_at_ms"] = row.created_at_ms;
-      out["updated_at_ms"] = row.updated_at_ms;
-      return out;
-    }
-
-    nlohmann::json DesktopEdgeRowToJson(const aw::store::DesktopEdgeRow &row)
-    {
-      nlohmann::json out;
-      out["edge_id"] = row.edge_id;
-      out["workspace_id"] = row.workspace_id;
-      out["from_node_id"] = row.from_node_id;
-      out["to_node_id"] = row.to_node_id;
-      out["relation_type"] = row.relation_type;
-      out["label"] = row.label ? nlohmann::json(*row.label) : nlohmann::json(nullptr);
-      out["source_url"] =
-          row.source_url ? nlohmann::json(*row.source_url) : nlohmann::json(nullptr);
-      out["source_anchor_text"] = row.source_anchor_text
-                                      ? nlohmann::json(*row.source_anchor_text)
-                                      : nlohmann::json(nullptr);
-      out["weakened"] = row.weakened;
-      out["broken"] = row.broken;
-      out["created_at_ms"] = row.created_at_ms;
-      out["updated_at_ms"] = row.updated_at_ms;
-      return out;
-    }
-
-    nlohmann::json FolderItemRowToJson(const aw::store::FolderItemRow &row)
-    {
-      nlohmann::json out;
-      out["folder_id"] = row.folder_id;
-      out["item_id"] = row.item_id;
-      out["item_order"] = row.item_order;
-      out["snapshot_ref"] =
-          row.snapshot_ref ? nlohmann::json(*row.snapshot_ref) : nlohmann::json(nullptr);
-      out["title"] = row.title ? nlohmann::json(*row.title) : nlohmann::json(nullptr);
-      out["url"] = row.url ? nlohmann::json(*row.url) : nlohmann::json(nullptr);
-      out["created_at_ms"] = row.created_at_ms;
-      out["updated_at_ms"] = row.updated_at_ms;
-      return out;
-    }
-
-    nlohmann::json LegacyNodeMapRowToJson(const aw::store::LegacyNodeMapRow &row)
-    {
-      nlohmann::json out;
-      out["workspace_id"] = row.workspace_id;
-      out["legacy_kind"] = row.legacy_kind;
-      out["legacy_id"] = row.legacy_id;
-      out["node_id"] = row.node_id;
-      out["migrated_at_ms"] = row.migrated_at_ms;
-      return out;
-    }
-
     nlohmann::json EnvironmentRowToJson(const aw::store::EnvironmentRow &row)
     {
       nlohmann::json out;
@@ -2454,116 +2299,6 @@ namespace aw
       {
         spdlog::warn("agent audit append failed: {}", ignored);
       }
-    }
-
-    nlohmann::json LivePaneStateToJson(const aw::LivePaneState &state)
-    {
-      nlohmann::json out;
-      out["attached"] = state.attached;
-      out["pane_id"] = state.pane_id.empty() ? nullptr : nlohmann::json(state.pane_id);
-      out["tab_id"] = state.tab_id.empty() ? nullptr : nlohmann::json(state.tab_id);
-      out["url"] = state.url.empty() ? nullptr : nlohmann::json(state.url);
-      out["title"] = state.title.empty() ? nullptr : nlohmann::json(state.title);
-      out["can_back"] = state.can_back;
-      out["can_forward"] = state.can_forward;
-      out["loading"] = state.loading;
-      out["attached_count"] = state.attached_count;
-      out["attach_generation"] = state.attach_generation;
-      return out;
-    }
-
-    bool ParseLiveBounds(const nlohmann::json &params, shell_api::Rect *out, std::string *error)
-    {
-      const nlohmann::json *source = &params;
-      if (params.contains("bounds"))
-      {
-        if (!params.at("bounds").is_object())
-        {
-          if (error)
-            *error = "bounds must be an object";
-          return false;
-        }
-        source = &params.at("bounds");
-      }
-      auto read_number = [&](const char *key, bool required) -> std::optional<double>
-      {
-        if (!source->contains(key))
-        {
-          return required ? std::optional<double>() : std::optional<double>(0.0);
-        }
-        const auto &value = source->at(key);
-        if (!value.is_number())
-        {
-          return std::nullopt;
-        }
-        return value.get<double>();
-      };
-
-      const auto x = read_number("x", true);
-      const auto y = read_number("y", true);
-      auto w = read_number("w", true);
-      auto h = read_number("h", true);
-      if (!w)
-        w = read_number("width", true);
-      if (!h)
-        h = read_number("height", true);
-
-      if (!x || !y || !w || !h)
-      {
-        if (error)
-          *error = "bounds must include x, y, w, h";
-        return false;
-      }
-
-      *out = shell_api::Rect{static_cast<int>(std::round(*x)),
-                             static_cast<int>(std::round(*y)),
-                             static_cast<int>(std::round(*w)),
-                             static_cast<int>(std::round(*h))};
-      return true;
-    }
-
-    std::string SelectLivePaneId(MainWindow *main_window, const nlohmann::json &params)
-    {
-      if (!main_window || !main_window->live_manager())
-      {
-        return "";
-      }
-      const auto requested = params.value("pane_id", "");
-      if (!requested.empty())
-      {
-        return requested;
-      }
-      auto focused = main_window->live_manager()->focused_pane_id();
-      if (!focused.empty())
-      {
-        return focused;
-      }
-      const auto states = main_window->live_manager()->GetStates();
-      if (!states.empty())
-      {
-        return states.front().pane_id;
-      }
-      return "";
-    }
-
-    std::shared_ptr<shell_api::IBrowserSurface> GetLiveBrowser(MainWindow *main_window,
-                                                               const std::string &pane_id)
-    {
-      if (!main_window || !main_window->live_manager())
-      {
-        return nullptr;
-      }
-      return main_window->live_manager()->GetBrowserSurface(pane_id);
-    }
-
-    std::shared_ptr<shell_api::IDevtoolsHost> GetLiveDevTools(MainWindow *main_window,
-                                                              const std::string &pane_id)
-    {
-      if (!main_window || !main_window->live_manager())
-      {
-        return nullptr;
-      }
-      return main_window->live_manager()->GetDevTools(pane_id);
     }
 
     nlohmann::json SchemaRowToJson(const aw::store::SchemaRow &row)
@@ -2672,37 +2407,6 @@ namespace aw
       static const nlohmann::json kEmptyParams = nlohmann::json::object();
       const auto params_it = req.find("params");
       const nlohmann::json &params = params_it != req.end() ? *params_it : kEmptyParams;
-
-      using Clock = std::chrono::steady_clock;
-
-      // permanent storage for deleted panes/tabs
-      static std::unordered_set<std::string> g_deleted_panes;
-      static std::unordered_set<std::string> g_deleted_tabs;
-
-      // temporary storage for recently detached panes
-      static std::unordered_map<std::string, Clock::time_point> g_detach_block_until;
-
-      auto Now = []()
-      { return Clock::now(); };
-
-      auto CleanupDetachBlocks = [&](Clock::time_point now)
-      {
-        for (auto it = g_detach_block_until.begin(); it != g_detach_block_until.end();)
-        {
-          if (it->second <= now)
-            it = g_detach_block_until.erase(it);
-          else
-            ++it;
-        }
-      };
-
-      auto IsDetachBlocked = [&](const std::string &pane_id) -> bool
-      {
-        auto it = g_detach_block_until.find(pane_id);
-        return it != g_detach_block_until.end() && it->second > Now();
-      };
-
-      CleanupDetachBlocks(Now());
 
       static std::atomic<uint64_t> g_ipc_seq{0};
       const uint64_t ipc_seq = ++g_ipc_seq;

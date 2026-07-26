@@ -160,21 +160,9 @@ namespace aw::runner
     SetEnvironmentVariableW(name_.c_str(), nullptr);
   }
 
-  std::string PathToUtf8(const std::filesystem::path &path)
-  {
-    const auto u8 = path.u8string();
-    std::string out;
-    out.reserve(u8.size());
-    for (char8_t c : u8)
-    {
-      out.push_back(static_cast<char>(c));
-    }
-    return out;
-  }
-
   std::string PathToFileUrl(const std::filesystem::path &path)
   {
-    std::string out = PathToUtf8(path);
+    std::string out = aw::util::PathToUtf8(path);
     for (auto &c : out)
     {
       if (c == '\\')

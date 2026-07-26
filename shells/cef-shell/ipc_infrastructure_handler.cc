@@ -36,52 +36,9 @@ namespace aw
   namespace
   {
 
-    std::string NowIsoUtc()
-    {
-      using namespace std::chrono;
-      const auto now = system_clock::now();
-      const auto now_t = system_clock::to_time_t(now);
-
-      std::tm tm{};
-      aw::util::UtcTime(now_t, &tm);
-
-      char buf[32];
-      strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
-
-      const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
-      char out[40];
-      snprintf(out, sizeof(out), "%s.%03lldZ", buf, static_cast<long long>(ms));
-      return out;
-    }
-
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t c : u8)
-      {
-        out.push_back(static_cast<char>(c));
-      }
-      return out;
-    }
-
-    std::string TrimWhitespace(std::string value)
-    {
-      auto is_space = [](unsigned char c)
-      { return std::isspace(c) != 0; };
-      size_t start = 0;
-      while (start < value.size() && is_space(static_cast<unsigned char>(value[start])))
-      {
-        start++;
-      }
-      size_t end = value.size();
-      while (end > start && is_space(static_cast<unsigned char>(value[end - 1])))
-      {
-        end--;
-      }
-      return value.substr(start, end - start);
-    }
+    using aw::util::NowIsoUtc;
+    using aw::util::PathToUtf8;
+    using aw::util::TrimWhitespace;
 
     std::optional<std::string> ReadTextFile(const std::filesystem::path &path)
     {

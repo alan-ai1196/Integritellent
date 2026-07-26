@@ -17,6 +17,7 @@
 #include "nlohmann/json.hpp"
 #include "sqlite3.h"
 #include "store/store_db.h"
+#include "util/hash.h"
 #include "util/json_canon.h"
 #include "util/time_utils.h"
 
@@ -24,13 +25,6 @@ namespace aw::store
 {
   namespace
   {
-
-    bool EnsureSodiumReady()
-    {
-      static const bool ready = []()
-      { return sodium_init() >= 0; }();
-      return ready;
-    }
 
     constexpr size_t kMaxValueJsonBytes = 64 * 1024;
     std::atomic<uint64_t> g_savepoint_id{1};
@@ -348,7 +342,7 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
     std::string NewUuidV4()
     {
       unsigned char bytes[16] = {};
-      if (!EnsureSodiumReady())
+      if (!util::EnsureSodiumReady())
       {
         static std::atomic<uint64_t> counter{1};
         return "uuid_" + std::to_string(aw::util::NowUnixMs()) + "_" +

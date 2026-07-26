@@ -2,18 +2,14 @@
 
 #include <unordered_set>
 
+#include "util/fs.h"
 #include "util/hash.h"
 
 namespace aw::bridge {
 namespace {
 
 std::string NormalizeRole(std::string role) {
-  for (auto& c : role) {
-    if (c >= 'A' && c <= 'Z') {
-      c = static_cast<char>(c - 'A' + 'a');
-    }
-  }
-  return role;
+  return util::ToLowerAscii(std::move(role));
 }
 
 bool IsInteractableRole(const std::string& role) {
@@ -34,10 +30,7 @@ std::string KindFromRole(const std::string& role) {
 }
 
 std::vector<std::string> RiskTagsFromName(const std::string& name) {
-  std::string lower = name;
-  for (auto& c : lower) {
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-  }
+  const std::string lower = util::ToLowerAscii(name);
 
   std::vector<std::string> tags;
   if (lower.find("pay") != std::string::npos || lower.find("checkout") != std::string::npos ||

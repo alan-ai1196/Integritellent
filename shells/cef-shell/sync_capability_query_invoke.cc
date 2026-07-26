@@ -1,6 +1,7 @@
 #include "cef-shell/sync_capability_query_invoke.h"
 
 #include "app/capability_registry_support.h"
+#include "app/ipc_infrastructure_envelope.h"
 #include "cef-shell/ipc_handler_support.h"
 #include "app/sync_capability_queries.h"
 #include "contracts/envelope.h"
@@ -11,15 +12,6 @@ namespace aw
 {
   namespace
   {
-
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
 
     void SuccessEnvelope(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
                          const std::string &message_type,
@@ -67,8 +59,8 @@ namespace aw
       return false;
     }
 
-    const auto correlation_id = OptionalString(params, "correlation_id");
-    const auto trace_id = OptionalString(params, "trace_id");
+    const auto correlation_id = OptionalStringParam(params, "correlation_id");
+    const auto trace_id = OptionalStringParam(params, "trace_id");
     if (!sync_query_result.response || !sync_query_result.response->ok)
     {
       callback->Failure(

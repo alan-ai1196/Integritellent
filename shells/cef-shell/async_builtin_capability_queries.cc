@@ -6,6 +6,7 @@
 #include "app/agent_state_query.h"
 #include "app/capability_registry_support.h"
 #include "app/event_stream_query.h"
+#include "app/ipc_infrastructure_envelope.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/envelope.h"
 #include "store/store_worker.h"
@@ -14,20 +15,6 @@
 
 namespace aw
 {
-  namespace
-  {
-
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
-
-  } // namespace
-
   bool TryHandleAsyncBuiltinCapabilityQuery(
       const std::string &capability_id,
       const nlohmann::json &params,
@@ -36,8 +23,8 @@ namespace aw
       const CapabilityHandlerDeps &deps,
       const AsyncBuiltinCapabilityQueryDeps &query_deps)
   {
-    const auto correlation_id = OptionalString(params, "correlation_id");
-    const auto trace_id = OptionalString(params, "trace_id");
+    const auto correlation_id = OptionalStringParam(params, "correlation_id");
+    const auto trace_id = OptionalStringParam(params, "trace_id");
 
     if (capability_id == "builtin.event.stream.query")
     {

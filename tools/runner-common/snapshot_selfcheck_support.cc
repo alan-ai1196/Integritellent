@@ -36,18 +36,6 @@ namespace aw::runner::shared
       return workspace_id + ":" + event_key + ":" + reason;
     }
 
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t c : u8)
-      {
-        out.push_back(static_cast<char>(c));
-      }
-      return out;
-    }
-
     nlohmann::json BuildSelfcheckLayoutState()
     {
       constexpr double kDefaultRatio = 0.35;
@@ -107,7 +95,7 @@ namespace aw::runner::shared
     std::error_code ec;
     const auto abs_path = std::filesystem::absolute(actions_path, ec);
     const auto normalized = ec ? actions_path : abs_path;
-    const std::string path_utf8 = PathToUtf8(normalized);
+    const std::string path_utf8 = aw::util::PathToUtf8(normalized);
 
     const auto file_size = std::filesystem::file_size(normalized, ec);
     if (ec)

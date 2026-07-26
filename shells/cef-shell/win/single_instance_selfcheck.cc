@@ -15,17 +15,12 @@
 #include "util/app_paths.h"
 #include "util/fs.h"
 #include "util/runtime_paths.h"
+#include "util/time_utils.h"
 
 namespace aw::shells::cef
 {
   namespace
   {
-    int64_t NowUnixMsLocal()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
     struct ScopedEnvVar
     {
       ScopedEnvVar(const wchar_t *name, const std::wstring &value) : name_(name)
@@ -80,7 +75,7 @@ namespace aw::shells::cef
   {
     const auto run_id =
         "single_instance_selfcheck_" + std::to_string(::GetCurrentProcessId()) + "_" +
-        std::to_string(NowUnixMsLocal());
+        std::to_string(util::NowUnixMs());
     const auto base = std::filesystem::temp_directory_path() / run_id;
     const auto base_w = base.wstring();
 
@@ -301,8 +296,8 @@ namespace aw::shells::cef
 
     bool url_seen = false;
     auto worker = std::make_shared<aw::store::StoreWorker>(aw::store::StoreDbConfig{});
-    const auto deadline = NowUnixMsLocal() + 5000;
-    while (NowUnixMsLocal() < deadline)
+    const auto deadline = util::NowUnixMs() + 5000;
+    while (util::NowUnixMs() < deadline)
     {
       auto future = worker->Post([&target_url](aw::store::StoreApi &api)
                                  {

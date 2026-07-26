@@ -24,6 +24,7 @@ inline std::string PathToUtf8(const std::filesystem::path &path)
 
 std::filesystem::path Utf8ToPath(std::string_view s);
 std::string ToLowerAscii(std::string s);
+std::string TrimWhitespace(std::string s);
 
 std::filesystem::path GetAppDataDir();  // %APPDATA%/Integritellent (migrates from AgenticWorkspace)
 void EnsureDir(const std::filesystem::path& dir);

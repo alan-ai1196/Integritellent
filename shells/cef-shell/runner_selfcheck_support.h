@@ -30,7 +30,6 @@ private:
   bool had_old_ = false;
 };
 
-std::string PathToUtf8(const std::filesystem::path &path);
 std::string PathToFileUrl(const std::filesystem::path &path);
 
 bool ReadFileToString(const std::filesystem::path &path,

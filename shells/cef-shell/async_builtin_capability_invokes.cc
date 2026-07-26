@@ -3,6 +3,7 @@
 #include "app/agent_audit_config_command.h"
 #include "app/agent_replay_command.h"
 #include "app/capability_registry_support.h"
+#include "app/ipc_infrastructure_envelope.h"
 #include "app/storage_gc_command.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/envelope.h"
@@ -12,20 +13,6 @@
 
 namespace aw
 {
-  namespace
-  {
-
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
-
-  } // namespace
-
   bool TryHandleAsyncBuiltinCapabilityInvoke(
       const std::string &capability_id,
       const nlohmann::json &params,
@@ -57,8 +44,8 @@ namespace aw
         return true;
       }
       const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
-      const auto correlation_id = OptionalString(params, "correlation_id");
-      const auto trace_id = OptionalString(params, "trace_id");
+      const auto correlation_id = OptionalStringParam(params, "correlation_id");
+      const auto trace_id = OptionalStringParam(params, "trace_id");
       AgentReplayCommandDeps replay_deps;
       replay_deps.load_ui_settings = [deps]()
       { return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object(); };
@@ -90,8 +77,8 @@ namespace aw
       command_deps.load_ui_settings = [deps]()
       { return deps.load_ui_settings ? deps.load_ui_settings(nullptr) : nlohmann::json::object(); };
       command_deps.write_ui_settings = deps.write_ui_settings;
-      const auto correlation_id = OptionalString(params, "correlation_id");
-      const auto trace_id = OptionalString(params, "trace_id");
+      const auto correlation_id = OptionalStringParam(params, "correlation_id");
+      const auto trace_id = OptionalStringParam(params, "trace_id");
       const auto response = BuildAgentAuditConfigureCommandResponse(
           input,
           aw::engine::contracts::CapabilityDescriptorToJson(descriptor),
@@ -127,8 +114,8 @@ namespace aw
       command_deps.write_ui_settings = deps.write_ui_settings;
       command_deps.build_storage_usage_json = deps.build_storage_usage_json;
       const auto input = params.value("input", nlohmann::json::object());
-      const auto correlation_id = OptionalString(params, "correlation_id");
-      const auto trace_id = OptionalString(params, "trace_id");
+      const auto correlation_id = OptionalStringParam(params, "correlation_id");
+      const auto trace_id = OptionalStringParam(params, "trace_id");
       const auto response = BuildStorageGcCommandResponse(input, command_deps);
       if (!response.ok)
       {

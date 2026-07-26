@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "cef-shell/cef_task_runner.h"
 #include "cef-shell/runner_browser_window.h"
 #include "cef-shell/runner_platform_support.h"
 #include "cef-shell/runner_selfcheck_support.h"
@@ -36,20 +37,6 @@ namespace aw::runner
 {
   using aw::runner::shared::CreateSelfcheckPaneProjection;
   using aw::runner::shared::SelfcheckPaneProjection;
-
-  namespace
-  {
-    class QuickResumeLambdaTask final : public CefTask
-    {
-    public:
-      explicit QuickResumeLambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(QuickResumeLambdaTask);
-    };
-  } // namespace
 
   bool RunQuickResumeSelfcheck(const CefMainArgs &main_args,
                                CefRefPtr<CefApp> app,
@@ -289,9 +276,9 @@ namespace aw::runner
 
     auto request_quick_resume_exit = [&]()
     {
-      CefPostDelayedTask(TID_UI, new QuickResumeLambdaTask([]()
-                                                           { CefQuitMessageLoop(); }),
-                         500);
+      shells::cef::CefTaskRunner().PostDelayed(std::chrono::milliseconds(500),
+                                               []()
+                                               { CefQuitMessageLoop(); });
     };
 
     auto request_intermediate_close = [&](CefRefPtr<CefBrowser> browser)
@@ -530,14 +517,14 @@ namespace aw::runner
       spdlog::info("QuickResume: tab updated");
 
       live.ResetLoad();
-      CefPostTask(TID_UI, new QuickResumeLambdaTask([&]()
-                                                    {
+      shells::cef::CefTaskRunner().Post([&]()
+                                        {
         auto browser = live.browser_copy();
         if (browser)
         {
           browser->GetMainFrame()->LoadURL(large_url);
         }
-      }));
+      });
       if (!live.WaitForLoaded(15000))
       {
         failure = "large page failed to load";
@@ -712,14 +699,14 @@ namespace aw::runner
       spdlog::info("QuickResume: preview mhtml served");
 
       preview_client->ResetBlocked();
-      CefPostTask(TID_UI, new QuickResumeLambdaTask([&]()
-                                                    {
+      shells::cef::CefTaskRunner().Post([&]()
+                                        {
         auto browser = preview.browser_copy();
         if (browser)
         {
           browser->GetMainFrame()->LoadURL("http://example.com/blocked");
         }
-      }));
+      });
       const auto block_deadline = NowUnixMs() + 2000;
       while (NowUnixMs() < block_deadline)
       {

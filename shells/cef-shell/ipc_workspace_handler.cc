@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "app/ipc_infrastructure_envelope.h"
 #include "cef-shell/win/main_window.h"
 #include "audit/action_log.h"
 #include "contracts/envelope.h"
@@ -19,15 +20,6 @@ namespace aw
 {
   namespace
   {
-
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
 
     IpcResponse BuildWorkspaceQueryEnvelopeResponse(const std::string &query_name,
                                                     nlohmann::json payload,
@@ -159,8 +151,8 @@ namespace aw
   {
     auto *main_window = deps.main_window;
     auto worker = main_window ? main_window->store_worker() : nullptr;
-    const auto correlation_id = OptionalString(params, "correlation_id");
-    const auto trace_id = OptionalString(params, "trace_id");
+    const auto correlation_id = OptionalStringParam(params, "correlation_id");
+    const auto trace_id = OptionalStringParam(params, "trace_id");
 
     if (method == "workspace.list")
     {

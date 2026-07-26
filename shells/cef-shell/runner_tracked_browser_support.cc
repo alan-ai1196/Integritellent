@@ -6,24 +6,11 @@
 #include <string>
 #include <utility>
 
-#include "include/cef_task.h"
+#include "cef-shell/cef_task_runner.h"
 #include "spdlog/spdlog.h"
 
 namespace aw::runner
 {
-  namespace
-  {
-    class LambdaTask final : public CefTask
-    {
-    public:
-      explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(LambdaTask);
-    };
-  } // namespace
 
 BrowserTracker::BrowserTracker(bool enable_devtools_client)
     : enable_devtools(enable_devtools_client)
@@ -385,24 +372,24 @@ DevToolsResponse RunDevTools(CefRefPtr<aw::bridge::DevToolsClient> devtools,
   };
 
   auto state = std::make_shared<WaitState>();
-  CefPostTask(TID_UI, new LambdaTask([devtools, method, params, state]()
-                                     {
-                                       devtools->Execute(method, params,
-                                                         [state](bool ok, const nlohmann::json &payload,
-                                                                 const std::string &error)
-                                                         {
-                                                           std::lock_guard<std::mutex> lock(state->mu);
-                                                           if (state->done)
-                                                           {
-                                                             return;
-                                                           }
-                                                           state->result.ok = ok;
-                                                           state->result.payload = payload;
-                                                           state->result.error = error;
-                                                           state->done = true;
-                                                           state->cv.notify_all();
-                                                         });
-                                     }));
+  shells::cef::CefTaskRunner().Post([devtools, method, params, state]()
+                                    {
+                                      devtools->Execute(method, params,
+                                                        [state](bool ok, const nlohmann::json &payload,
+                                                                const std::string &error)
+                                                        {
+                                                          std::lock_guard<std::mutex> lock(state->mu);
+                                                          if (state->done)
+                                                          {
+                                                            return;
+                                                          }
+                                                          state->result.ok = ok;
+                                                          state->result.payload = payload;
+                                                          state->result.error = error;
+                                                          state->done = true;
+                                                          state->cv.notify_all();
+                                                        });
+                                    });
 
   std::unique_lock<std::mutex> lock(state->mu);
   if (!state->cv.wait_for(lock, std::chrono::milliseconds(timeout_ms),

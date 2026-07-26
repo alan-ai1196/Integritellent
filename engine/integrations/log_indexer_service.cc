@@ -7,6 +7,7 @@
 #include "integrations/log_indexer.h"
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
+#include "util/time_utils.h"
 
 namespace aw::integrations
 {
@@ -17,13 +18,6 @@ namespace aw::integrations
     constexpr int64_t kMaxBytesPerTick = 2 * 1024 * 1024;
     constexpr int kBackoffMinMs = 250;
     constexpr int kBackoffMaxMs = 2000;
-
-    int64_t NowUnixMs()
-    {
-      return std::chrono::duration_cast<std::chrono::milliseconds>(
-                 std::chrono::system_clock::now().time_since_epoch())
-          .count();
-    }
 
   } // namespace
 
@@ -208,7 +202,7 @@ namespace aw::integrations
 
       {
         std::lock_guard<std::mutex> lock(mu_);
-        status_.last_index_time_ms = NowUnixMs();
+        status_.last_index_time_ms = util::NowUnixMs();
         status_.last_offset = result.stats.last_offset;
         status_.last_error.clear();
         status_.state = (result.stats.lines_read > 0) ? "running" : "idle";

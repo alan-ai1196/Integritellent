@@ -33,7 +33,6 @@
 #include "app/event_stream_query.h"
 #include "app/agent_replay_command.h"
 #include "app/capability_registry_query.h"
-#include "cef-shell/ipc_capability_handler.h"
 #include "cef-shell/message_names.h"
 #include "cef-shell/runner_browser_window.h"
 #include "cef-shell/runner_cef_app.h"
@@ -48,7 +47,6 @@
 #include "contracts/discovery_report.h"
 #include "contracts/envelope.h"
 #include "policy/policy_decision.h"
-#include "../../shells/cef-shell/cef_browser_surface.h"
 #include "cef-shell/livepane_selfcheck.h"
 #include "cef-shell/quick_resume_selfcheck.h"
 #include "cef-shell/native_lifecycle_selfcheck.h"
@@ -74,9 +72,6 @@
 #include "include/cef_file_util.h"
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"
-#include "include/cef_process_message.h"
-#include "include/cef_task.h"
-#include "include/cef_v8.h"
 #include "include/cef_version.h"
 #include "nlohmann/json.hpp"
 #include "spdlog/sinks/basic_file_sink.h"
@@ -111,37 +106,9 @@
 
 namespace aw::runner
 {
-  using aw::runner::shared::BuildPaneSelfcheckPayload;
   using aw::runner::shared::CreateSelfcheckPaneProjection;
   using aw::runner::shared::NewSelfcheckTabId;
-  using aw::runner::shared::ReadPropBool;
-  using aw::runner::shared::ReadPropInt64;
-  using aw::runner::shared::ReadPropText;
-  using aw::runner::shared::ShareFindUrlWithQueryHash;
-  using aw::runner::shared::ShareManifestIncludes;
-  using aw::runner::shared::ShareReadFileToString;
-  using aw::runner::shared::ShareScanDbForUrlViolations;
-  using aw::runner::shared::ShareScanJsonTextForUrlViolation;
-  using aw::runner::shared::ShareValidateManifest;
-  using aw::runner::shared::ShareValidateTemplateBlockTypes;
-  using aw::runner::shared::ShareValidateTemplateTables;
-  using aw::runner::shared::ShareWriteTextFile;
-  using aw::runner::shared::ShareZipContainsEntry;
-  using aw::runner::shared::ShareZipHasPrefix;
   using aw::runner::shared::SelfcheckPaneProjection;
-
-  constexpr UINT kRunnerFinalizeCloseMessage = WM_APP + 0x241;
-
-  class LambdaTask final : public CefTask
-  {
-  public:
-    explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-    void Execute() override { fn_(); }
-
-  private:
-    std::function<void()> fn_;
-    IMPLEMENT_REFCOUNTING(LambdaTask);
-  };
 
   std::optional<std::wstring> GetArgValue(std::wstring_view arg, std::wstring_view key)
   {
@@ -162,18 +129,6 @@ namespace aw::runner
       out.push_back((c <= 0x7f) ? static_cast<char>(c) : '?');
     }
     return out;
-  }
-
-  std::optional<bool> ParseBool(std::wstring_view value)
-  {
-    if (value.empty())
-      return std::nullopt;
-    const auto lower = aw::util::ToLowerAscii(NarrowAscii(value));
-    if (lower == "1" || lower == "true" || lower == "yes")
-      return true;
-    if (lower == "0" || lower == "false" || lower == "no")
-      return false;
-    return std::nullopt;
   }
 
 #define AW_RUNNER_SELFHECK_FLAGS(X)                                                              \
@@ -408,8 +363,6 @@ namespace aw::runner
   }
 
 #undef AW_RUNNER_SELFHECK_FLAGS
-
-  void InitLogging(const std::filesystem::path &log_path);
 
   enum class RepairMode
   {
@@ -1919,8 +1872,6 @@ namespace aw::runner
     return true;
   }
 
-  std::string PathToUtf8(const std::filesystem::path &path);
-
   bool RunSnapshotSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                             std::string *report,
                             std::string *error)
@@ -3030,11 +2981,7 @@ namespace aw::runner
 
     auto lower_ascii = [](const std::string &input)
     {
-      std::string out = input;
-      std::transform(out.begin(), out.end(), out.begin(),
-                     [](unsigned char c)
-                     { return static_cast<char>(std::tolower(c)); });
-      return out;
+      return aw::util::ToLowerAscii(input);
     };
 
     auto trim_ascii = [](const std::string &input)
@@ -4237,8 +4184,6 @@ namespace aw::runner
   {
     return aw::util::GetAppVersion();
   }
-
-  class LivePaneSelfcheck;
 
   bool RunSingleInstanceSelfcheck(const std::optional<std::filesystem::path> &out_dir,
                                   std::string *report,

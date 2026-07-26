@@ -2,32 +2,15 @@
 
 #include <algorithm>
 #include <atomic>
-#include <filesystem>
 #include <string>
 #include <vector>
 
 #include "contracts/envelope.h"
 #include "integrations/agent_runtime.h"
+#include "util/fs.h"
 
 namespace aw
 {
-  namespace
-  {
-
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t c : u8)
-      {
-        out.push_back(static_cast<char>(c));
-      }
-      return out;
-    }
-
-  } // namespace
-
   IpcResponse BuildEventStreamQueryResponse(const nlohmann::json &input,
                                             const EventStreamQueryDeps &deps)
   {
@@ -75,7 +58,7 @@ namespace aw
           {"entry", event.entry},
       });
     }
-    resp["audit_log_path"] = PathToUtf8(config.log_path);
+    resp["audit_log_path"] = util::PathToUtf8(config.log_path);
     resp["audit_log_user_managed"] = config.user_managed_path;
 
     const auto envelope = aw::engine::contracts::MakeEnvelope(

@@ -28,26 +28,8 @@ namespace aw::app
 {
   namespace
   {
-    int64_t NowUnixMs()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
-    std::string NowIsoUtc()
-    {
-      using namespace std::chrono;
-      const auto now = system_clock::now();
-      const auto now_t = system_clock::to_time_t(now);
-      std::tm tm{};
-      aw::util::UtcTime(now_t, &tm);
-      char buf[32];
-      strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
-      const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
-      char out[40];
-      snprintf(out, sizeof(out), "%s.%03lldZ", buf, static_cast<long long>(ms));
-      return out;
-    }
+    using aw::util::NowIsoUtc;
+    using aw::util::NowUnixMs;
 
     void PostToUi(const std::shared_ptr<shell_api::ITaskRunner> &task_runner,
                   std::function<void()> fn)

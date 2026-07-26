@@ -23,24 +23,6 @@ namespace aw::integrations
     constexpr size_t kMaxPayloadBytes = 256 * 1024;
     constexpr int kBatchSize = 200;
 
-    int64_t NowUnixMs()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t c : u8)
-      {
-        out.push_back(static_cast<char>(c));
-      }
-      return out;
-    }
-
     bool ParseInt(const std::string &s, size_t pos, size_t len, int *out)
     {
       if (pos + len > s.size())
@@ -191,7 +173,7 @@ namespace aw::integrations
     std::error_code ec;
     const auto abs_path = std::filesystem::absolute(actions_path, ec);
     const auto normalized = ec ? actions_path : abs_path;
-    const std::string path_utf8 = PathToUtf8(normalized);
+    const std::string path_utf8 = util::PathToUtf8(normalized);
 
     int64_t last_offset = 0;
     if (!from_beginning)
@@ -541,7 +523,7 @@ namespace aw::integrations
         state.source = source;
         state.file_path = path_utf8;
         state.last_offset = last_complete_offset;
-        state.updated_at_ms = NowUnixMs();
+        state.updated_at_ms = util::NowUnixMs();
         if (!api.UpsertLogIndexState(state, &result.error))
         {
           return result;
@@ -561,7 +543,7 @@ namespace aw::integrations
     state.source = source;
     state.file_path = path_utf8;
     state.last_offset = last_complete_offset;
-    state.updated_at_ms = NowUnixMs();
+    state.updated_at_ms = util::NowUnixMs();
     if (!api.UpsertLogIndexState(state, &result.error))
     {
       return result;

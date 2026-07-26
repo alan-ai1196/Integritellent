@@ -15,18 +15,6 @@ namespace aw::integrations
   namespace
   {
 
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t ch : u8)
-      {
-        out.push_back(static_cast<char>(ch));
-      }
-      return out;
-    }
-
     bool IsEventByChannelOrKind(const nlohmann::json &entry,
                                 const char *channel_name,
                                 const char *kind_prefix)
@@ -121,7 +109,7 @@ namespace aw::integrations
     nlohmann::json agent_settings = nlohmann::json::object();
     if (config.user_managed_path)
     {
-      agent_settings[kAgentAuditLogPathKey] = PathToUtf8(config.log_path);
+      agent_settings[kAgentAuditLogPathKey] = util::PathToUtf8(config.log_path);
     }
     agent_settings[kAgentAuditStateReadsKey] = config.audit_state_reads;
     agent_settings[kAgentAuditUserEventsKey] = config.audit_user_events;

@@ -4,6 +4,7 @@
 
 #include "cef-shell/ipc_router.h"
 #include "cef-shell/message_names.h"
+#include "cef-shell/runner_tracked_browser_support.h"
 #include "cef-shell/win/main_window.h"
 #include "include/cef_frame.h"
 #include "include/cef_parser.h"
@@ -16,20 +17,7 @@ namespace aw
 {
   namespace
   {
-    bool IsHttpUrl(const std::string &url)
-    {
-      if (url.empty())
-      {
-        return false;
-      }
-      CefURLParts parts;
-      if (!CefParseURL(url, parts))
-      {
-        return false;
-      }
-      const auto scheme = CefString(&parts.scheme).ToString();
-      return scheme == "http" || scheme == "https";
-    }
+    using aw::runner::IsHttpUrl;
 
     bool IsOfflineUrl(const std::string &url)
     {

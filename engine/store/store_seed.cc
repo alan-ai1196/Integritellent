@@ -9,14 +9,10 @@
 #include "nlohmann/json.hpp"
 #include "store/store_api.h"
 #include "util/json_canon.h"
+#include "util/time_utils.h"
 
 namespace aw::store {
 namespace {
-
-int64_t NowUnixMs() {
-  using namespace std::chrono;
-  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-}
 
 struct SchemaSeed {
   std::string schema_id;
@@ -109,7 +105,7 @@ bool EnsureHomePage(StoreApi& api, std::string* error) {
     return true;
   }
 
-  const int64_t now_ms = NowUnixMs();
+  const int64_t now_ms = util::NowUnixMs();
   BlockRow home;
   home.id = home_id;
   home.type = "page";

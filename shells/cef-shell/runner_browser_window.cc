@@ -1,7 +1,9 @@
 #include "cef-shell/runner_browser_window.h"
 
+#include <chrono>
+
+#include "cef-shell/cef_task_runner.h"
 #include "include/cef_app.h"
-#include "include/cef_task.h"
 
 namespace aw::runner
 {
@@ -11,17 +13,6 @@ namespace aw::runner
   namespace
   {
     constexpr UINT kRunnerFinalizeCloseMessage = WM_APP + 0x241;
-
-    class LambdaTask final : public CefTask
-    {
-    public:
-      explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(LambdaTask);
-    };
 
     HWND CreateHiddenWindow(int width, int height,
                             RunnerHostWindowLifecycle *lifecycle = nullptr)
@@ -45,7 +36,8 @@ namespace aw::runner
 
   void PostDelayed(int delay_ms, std::function<void()> fn)
   {
-    CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
+    shells::cef::CefTaskRunner().PostDelayed(std::chrono::milliseconds(delay_ms),
+                                             std::move(fn));
   }
 
   HWND RunnerHostWindowLifecycle::Create(int width, int height)
@@ -225,8 +217,8 @@ namespace aw::runner
     }
 
     close_state_ = CloseState::kMessageLoopQuit;
-    CefPostTask(TID_UI, new LambdaTask([]()
-                                       { CefQuitMessageLoop(); }));
+    shells::cef::CefTaskRunner().Post([]()
+                                      { CefQuitMessageLoop(); });
   }
 
   void RunnerHostWindowLifecycle::MaybeQuitMessageLoop()
@@ -305,14 +297,14 @@ namespace aw::runner
 
   void RunnerBrowserHarness::RequestShutdownAsync(CefRefPtr<CefBrowser> browser)
   {
-    CefPostTask(TID_UI, new LambdaTask([this, browser]()
-                                       { lifecycle_.RequestShutdown(browser); }));
+    shells::cef::CefTaskRunner().Post([this, browser]()
+                                      { lifecycle_.RequestShutdown(browser); });
   }
 
   void RunnerBrowserHarness::RequestBrowserCloseAsync(CefRefPtr<CefBrowser> browser)
   {
-    CefPostTask(TID_UI, new LambdaTask([this, browser]()
-                                       { lifecycle_.RequestBrowserClose(browser); }));
+    shells::cef::CefTaskRunner().Post([this, browser]()
+                                      { lifecycle_.RequestBrowserClose(browser); });
   }
 
   bool RunnerBrowserHarness::CreateBrowserAsync(const CefRect &bounds,
@@ -323,14 +315,14 @@ namespace aw::runner
     {
       return false;
     }
-    CefPostTask(TID_UI, new LambdaTask([hwnd = hwnd_, bounds, client, url]()
-                                       {
-                                         CefWindowInfo info;
-                                         info.SetAsChild(hwnd, bounds);
-                                         CefBrowserSettings browser_settings;
-                                         CefBrowserHost::CreateBrowser(info, client, url,
-                                                                       browser_settings, nullptr, nullptr);
-                                       }));
+    shells::cef::CefTaskRunner().Post([hwnd = hwnd_, bounds, client, url]()
+                                      {
+                                        CefWindowInfo info;
+                                        info.SetAsChild(hwnd, bounds);
+                                        CefBrowserSettings browser_settings;
+                                        CefBrowserHost::CreateBrowser(info, client, url,
+                                                                      browser_settings, nullptr, nullptr);
+                                      });
     return true;
   }
 

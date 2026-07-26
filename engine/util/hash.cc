@@ -32,14 +32,14 @@ std::string StableHashHex(std::string_view s) {
   return Hex64(Fnv1a64(s));
 }
 
-namespace {
-
 bool EnsureSodiumReady() {
   static const bool ready = []() {
     return sodium_init() >= 0;
   }();
   return ready;
 }
+
+namespace {
 
 std::string BytesToHex(const uint8_t* data, size_t len) {
   static constexpr char kHex[] = "0123456789abcdef";

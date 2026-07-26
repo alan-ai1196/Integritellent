@@ -6,7 +6,6 @@
 #include "util/hash.h"
 
 namespace aw::bridge {
-namespace {
 
 std::string ExtractOriginFromUrl(const std::string& url) {
   const auto scheme_pos = url.find("://");
@@ -18,6 +17,8 @@ std::string ExtractOriginFromUrl(const std::string& url) {
   const auto hostport = (slash_pos == std::string::npos) ? rest : rest.substr(0, slash_pos);
   return url.substr(0, scheme_pos + 3) + hostport;
 }
+
+namespace {
 
 std::string ComputeAxTreeHash(const nlohmann::json& nodes) {
   if (!nodes.is_array()) {

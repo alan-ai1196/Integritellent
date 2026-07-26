@@ -1,27 +1,17 @@
 #include "app/operation_manager.h"
 
-#include <chrono>
 #include <utility>
+
+#include "util/time_utils.h"
 
 namespace aw::app
 {
-    namespace
-    {
-        int64_t NowUnixMsImpl()
-        {
-            using namespace std::chrono;
-            return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-        }
-    } // namespace
-
     OperationManager::OperationManager() = default;
-
-    int64_t OperationManager::NowUnixMs() { return NowUnixMsImpl(); }
 
     std::string OperationManager::NextId(const std::string &kind)
     {
         const uint64_t n = ++seq_;
-        return kind + "-" + std::to_string(NowUnixMs()) + "-" + std::to_string(n);
+        return kind + "-" + std::to_string(util::NowUnixMs()) + "-" + std::to_string(n);
     }
 
     void OperationManager::PruneIfNeededLocked()
@@ -46,7 +36,7 @@ namespace aw::app
         st.kind = std::move(kind);
         st.op_id = NextId(st.kind);
         st.state = "running";
-        st.started_at_ms = NowUnixMs();
+        st.started_at_ms = util::NowUnixMs();
         st.updated_at_ms = st.started_at_ms;
         st.message = std::move(message);
         st.details = std::move(details);
@@ -67,7 +57,7 @@ namespace aw::app
             return;
         }
         it->second.message = std::move(message);
-        it->second.updated_at_ms = NowUnixMs();
+        it->second.updated_at_ms = util::NowUnixMs();
     }
 
     void OperationManager::UpdateDetails(const std::string &op_id, nlohmann::json details_patch)
@@ -89,7 +79,7 @@ namespace aw::app
                 it->second.details[kv.key()] = kv.value();
             }
         }
-        it->second.updated_at_ms = NowUnixMs();
+        it->second.updated_at_ms = util::NowUnixMs();
     }
 
     void OperationManager::Succeed(const std::string &op_id,
@@ -103,7 +93,7 @@ namespace aw::app
             return;
         }
         it->second.state = "success";
-        it->second.ended_at_ms = NowUnixMs();
+        it->second.ended_at_ms = util::NowUnixMs();
         it->second.updated_at_ms = it->second.ended_at_ms;
         if (!message.empty())
         {
@@ -133,7 +123,7 @@ namespace aw::app
         it->second.state = "failed";
         it->second.error_code = error_code;
         it->second.error = std::move(error);
-        it->second.ended_at_ms = NowUnixMs();
+        it->second.ended_at_ms = util::NowUnixMs();
         it->second.updated_at_ms = it->second.ended_at_ms;
         if (!message.empty())
         {

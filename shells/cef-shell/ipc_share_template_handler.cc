@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 
+#include "app/ipc_infrastructure_envelope.h"
 #include "cef-shell/ipc_envelope_callback.h"
 #include "cef-shell/ipc_handler_support.h"
 #include "cef-shell/win/main_window.h"
@@ -26,18 +27,6 @@ namespace aw
   namespace
   {
 
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t c : u8)
-      {
-        out.push_back(static_cast<char>(c));
-      }
-      return out;
-    }
-
     bool EndsWith(const std::string &value, const std::string &suffix)
     {
       if (value.size() < suffix.size())
@@ -45,15 +34,6 @@ namespace aw
         return false;
       }
       return std::equal(suffix.rbegin(), suffix.rend(), value.rbegin());
-    }
-
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
     }
 
     constexpr IpcEnvelopeSpec kShareCommandSpec{
@@ -112,8 +92,8 @@ namespace aw
                                 CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
                                 const ShareTemplateHandlerDeps &deps)
   {
-    const auto correlation_id = OptionalString(params, "correlation_id");
-    const auto trace_id = OptionalString(params, "trace_id");
+    const auto correlation_id = OptionalStringParam(params, "correlation_id");
+    const auto trace_id = OptionalStringParam(params, "trace_id");
 
     if (method == "share.exportTemplateSafe")
     {

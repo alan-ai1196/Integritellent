@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "app/ipc_infrastructure_envelope.h"
 #include "audit/action_log.h"
 #include "contracts/envelope.h"
 #include "store/store_worker.h"
@@ -16,15 +17,6 @@ namespace aw
 {
   namespace
   {
-
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
 
     IpcResponse BuildEnvCommandEnvelopeResponse(const std::string &command_name,
                                                 nlohmann::json payload,
@@ -112,8 +104,8 @@ namespace aw
     // "404 unknown method" for env.* calls while the store worker is
     // stopped, instead of the 409 every sibling handler returns.
     auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
-    const auto correlation_id = OptionalString(params, "correlation_id");
-    const auto trace_id = OptionalString(params, "trace_id");
+    const auto correlation_id = OptionalStringParam(params, "correlation_id");
+    const auto trace_id = OptionalStringParam(params, "trace_id");
 
     if (method == "env.list")
     {

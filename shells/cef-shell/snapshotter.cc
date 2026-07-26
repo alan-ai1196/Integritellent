@@ -5,6 +5,7 @@
 #include <functional>
 #include <utility>
 
+#include "cef-shell/runner_tracked_browser_support.h"
 #include "cef-shell/win/main_window.h"
 #include "cef-shell/workspace_layout.h"
 #include "integrations/workspace_snapshot.h"
@@ -13,9 +14,13 @@
 #include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 #include "util/json_canon.h"
+#include "util/time_utils.h"
 
 namespace aw::integrations {
 namespace {
+
+using aw::runner::IsHttpUrl;
+using aw::util::NowUnixMs;
 
 void PostDelayedToUi(const std::shared_ptr<shell_api::ITaskRunner>& task_runner,
                      int delay_ms,
@@ -23,21 +28,6 @@ void PostDelayedToUi(const std::shared_ptr<shell_api::ITaskRunner>& task_runner,
   if (task_runner) {
     task_runner->PostDelayed(std::chrono::milliseconds(delay_ms), std::move(fn));
   }
-}
-
-int64_t NowUnixMs() {
-  using namespace std::chrono;
-  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-}
-
-bool IsHttpUrl(const std::string& url) {
-  std::string lower = url;
-  for (auto& c : lower) {
-    if (c >= 'A' && c <= 'Z') {
-      c = static_cast<char>(c - 'A' + 'a');
-    }
-  }
-  return lower.rfind("http://", 0) == 0 || lower.rfind("https://", 0) == 0;
 }
 
 int ReasonPriority(const std::string& reason) {

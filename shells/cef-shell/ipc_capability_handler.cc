@@ -11,6 +11,7 @@
 #include "app/capability_registry_support.h"
 #include "app/collab_invoke_capabilities.h"
 #include "app/event_stream_query.h"
+#include "app/ipc_infrastructure_envelope.h"
 #include "app/plugin_registry_query.h"
 #include "cef-shell/plugin_invoke_capabilities.h"
 #include "app/policy_runtime_support.h"
@@ -49,53 +50,7 @@ namespace aw
   namespace
   {
 
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
-
-    std::string NowIsoUtc()
-    {
-      using namespace std::chrono;
-      const auto now = system_clock::now();
-      const auto now_t = system_clock::to_time_t(now);
-
-      std::tm tm{};
-      aw::util::UtcTime(now_t, &tm);
-
-      char buf[32];
-      strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%S", &tm);
-
-      const auto ms = duration_cast<milliseconds>(now.time_since_epoch()).count() % 1000;
-      char out[40];
-      snprintf(out, sizeof(out), "%s.%03lldZ", buf, static_cast<long long>(ms));
-      return out;
-    }
-
-    std::string UrlEncodeComponent(const std::string &value)
-    {
-      static constexpr char kHex[] = "0123456789ABCDEF";
-      std::string out;
-      out.reserve(value.size());
-      for (unsigned char ch : value)
-      {
-        const bool is_alpha = std::isalnum(ch) != 0;
-        const bool is_unreserved = ch == '-' || ch == '_' || ch == '.' || ch == '~';
-        if (is_alpha || is_unreserved)
-        {
-          out.push_back(static_cast<char>(ch));
-          continue;
-        }
-        out.push_back('%');
-        out.push_back(kHex[(ch >> 4) & 0xF]);
-        out.push_back(kHex[ch & 0xF]);
-      }
-      return out;
-    }
+    using aw::util::NowIsoUtc;
 
     void SuccessEnvelope(CefRefPtr<CefMessageRouterBrowserSide::Callback> callback,
                          const std::string &message_type,
@@ -253,8 +208,8 @@ namespace aw
       }
 
       const auto input = params.value("input", nlohmann::json::object());
-      const auto correlation_id = OptionalString(params, "correlation_id");
-      const auto trace_id = OptionalString(params, "trace_id");
+      const auto correlation_id = OptionalStringParam(params, "correlation_id");
+      const auto trace_id = OptionalStringParam(params, "trace_id");
       bool ok = false;
       nlohmann::json result = nlohmann::json::object();
       std::optional<int> error_code = std::nullopt;
@@ -347,8 +302,8 @@ namespace aw
                                      IpcAsyncDeps async_deps,
                                      const CapabilityHandlerDeps &deps)
     {
-      const auto correlation_id = OptionalString(params, "correlation_id");
-      const auto trace_id = OptionalString(params, "trace_id");
+      const auto correlation_id = OptionalStringParam(params, "correlation_id");
+      const auto trace_id = OptionalStringParam(params, "trace_id");
       AsyncBuiltinCapabilityQueryDeps async_builtin_query_deps;
       async_builtin_query_deps.enforce_policy_decision =
           [&](const std::string &source_method,
@@ -384,8 +339,8 @@ namespace aw
   {
     if (method == "registry.listCapabilities")
     {
-      const auto correlation_id = OptionalString(params, "correlation_id");
-      const auto trace_id = OptionalString(params, "trace_id");
+      const auto correlation_id = OptionalStringParam(params, "correlation_id");
+      const auto trace_id = OptionalStringParam(params, "trace_id");
       const auto response = BuildCapabilityRegistryListResponse(params, deps);
       if (!response.ok)
       {
@@ -418,8 +373,8 @@ namespace aw
 
     if (method == "registry.getCapability")
     {
-      const auto correlation_id = OptionalString(params, "correlation_id");
-      const auto trace_id = OptionalString(params, "trace_id");
+      const auto correlation_id = OptionalStringParam(params, "correlation_id");
+      const auto trace_id = OptionalStringParam(params, "trace_id");
       const auto capability_id = params.value("capability_id", "");
       if (capability_id.empty())
       {

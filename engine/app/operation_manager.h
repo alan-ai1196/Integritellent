@@ -60,7 +60,6 @@ namespace aw::app
         std::optional<Status> Get(const std::string &op_id) const;
 
     private:
-        static int64_t NowUnixMs();
         std::string NextId(const std::string &kind);
         void PruneIfNeededLocked();
 

@@ -8,6 +8,7 @@
 #include "cef-shell/cef_task_runner.h"
 #include "cef-shell/ipc_router.h"
 #include "cef-shell/message_names.h"
+#include "cef-shell/runner_tracked_browser_support.h"
 #include "include/cef_app.h"
 #include "include/cef_browser.h"
 #include "include/cef_parser.h"
@@ -53,36 +54,20 @@ namespace aw
       return out;
     }
 
-    class LambdaTask final : public CefTask
+    void PostToUi(std::function<void()> fn)
     {
-    public:
-      explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(LambdaTask);
-    };
+      shells::cef::CefTaskRunner().Post(std::move(fn));
+    }
 
     void PostDelayedToUi(int delay_ms, std::function<void()> fn)
     {
-      CefPostDelayedTask(TID_UI, new LambdaTask(std::move(fn)), delay_ms);
+      shells::cef::CefTaskRunner().PostDelayed(std::chrono::milliseconds(delay_ms),
+                                               std::move(fn));
     }
 
     bool IsUiThread()
     {
       return CefCurrentlyOn(TID_UI);
-    }
-
-    bool IsHttpOrHttpsUrl(const CefString &url)
-    {
-      CefURLParts parts;
-      if (!CefParseURL(url, parts))
-      {
-        return false;
-      }
-      const auto scheme = CefString(&parts.scheme).ToString();
-      return scheme == "http" || scheme == "https";
     }
 
     CefRect ToCefRect(const shell_api::Rect &bounds)
@@ -273,8 +258,8 @@ namespace aw
     exit_cache_pending_ = false;
     if (!IsUiThread())
     {
-      CefPostTask(TID_UI, new LambdaTask([this]()
-                                         { RequestClose(); }));
+      PostToUi([this]()
+               { RequestClose(); });
       return;
     }
     RequestAppClose();
@@ -614,8 +599,8 @@ namespace aw
     }
     if (!IsUiThread())
     {
-      CefPostTask(TID_UI, new LambdaTask([this, browser]()
-                                         { CloseLiveBrowser(browser); }));
+      PostToUi([this, browser]()
+               { CloseLiveBrowser(browser); });
       return;
     }
     cef_browser->GetHost()->CloseBrowser(false);
@@ -632,8 +617,8 @@ namespace aw
     }
     if (!IsUiThread())
     {
-      CefPostTask(TID_UI, new LambdaTask([this, browser, bounds, visible]()
-                                         { SetLiveBrowserBounds(browser, bounds, visible); }));
+      PostToUi([this, browser, bounds, visible]()
+               { SetLiveBrowserBounds(browser, bounds, visible); });
       return;
     }
     const auto hwnd = cef_browser->GetHost()->GetWindowHandle();
@@ -665,8 +650,8 @@ namespace aw
     }
     if (!IsUiThread())
     {
-      CefPostTask(TID_UI, new LambdaTask([this, browser]()
-                                         { FocusLiveBrowser(browser); }));
+      PostToUi([this, browser]()
+               { FocusLiveBrowser(browser); });
       return;
     }
     const auto hwnd = cef_browser->GetHost()->GetWindowHandle();
@@ -914,7 +899,7 @@ namespace aw
     {
       return;
     }
-    if (!IsHttpOrHttpsUrl(frame->GetURL()))
+    if (!runner::IsHttpUrl(frame->GetURL().ToString()))
     {
       return;
     }
@@ -1286,8 +1271,8 @@ namespace aw
   {
     if (!IsUiThread())
     {
-      CefPostTask(TID_UI, new LambdaTask([this]()
-                                         { RequestAppClose(); }));
+      PostToUi([this]()
+               { RequestAppClose(); });
       return;
     }
 

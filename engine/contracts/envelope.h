@@ -52,8 +52,6 @@ namespace aw::engine::contracts
                         std::optional<std::string> correlation_id = std::nullopt,
                         std::optional<std::string> causation_id = std::nullopt,
                         const std::string &message_id_prefix = "msg");
-  bool ValidateEnvelope(const Envelope &envelope, std::string *error);
-  bool ParseEnvelope(const nlohmann::json &input, Envelope *out, std::string *error);
   nlohmann::json EnvelopeToJson(const Envelope &envelope);
 
 } // namespace aw::engine::contracts

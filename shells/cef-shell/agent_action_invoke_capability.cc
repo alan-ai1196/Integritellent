@@ -4,26 +4,13 @@
 
 #include "app/agent_action_command.h"
 #include "app/capability_registry_support.h"
+#include "app/ipc_infrastructure_envelope.h"
 #include "contracts/capability_descriptor.h"
 #include "contracts/envelope.h"
 #include "store/store_worker.h"
 
 namespace aw
 {
-  namespace
-  {
-
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
-
-  } // namespace
-
   bool TryHandleAgentActionInvokeCapability(
       const std::string &capability_id,
       const nlohmann::json &params,
@@ -65,8 +52,8 @@ namespace aw
     const auto descriptor_json = aw::engine::contracts::CapabilityDescriptorToJson(descriptor);
     const auto action = input.at("action");
     const auto agent_id = input.value("agent_id", std::string("default-agent"));
-    const auto correlation_id = OptionalString(params, "correlation_id");
-    const auto trace_id = OptionalString(params, "trace_id");
+    const auto correlation_id = OptionalStringParam(params, "correlation_id");
+    const auto trace_id = OptionalStringParam(params, "trace_id");
     auto future = worker->Post([deps,
                                 input,
                                 action,

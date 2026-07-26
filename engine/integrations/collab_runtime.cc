@@ -5,13 +5,10 @@
 #include <random>
 #include <sstream>
 
+#include "util/time_utils.h"
+
 namespace aw::integrations {
 namespace {
-
-int64_t NowUnixMs() {
-  using namespace std::chrono;
-  return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-}
 
 std::string SanitizeScope(const std::string& scope) {
   if (scope == "persist") {
@@ -88,7 +85,7 @@ std::string GenerateSessionId() {
   std::mt19937_64 rng(rd());
   std::uniform_int_distribution<uint64_t> dist;
   std::ostringstream ss;
-  ss << "collab_" << std::hex << static_cast<uint64_t>(NowUnixMs()) << "_"
+  ss << "collab_" << std::hex << static_cast<uint64_t>(util::NowUnixMs()) << "_"
      << dist(rng);
   return ss.str();
 }
@@ -276,7 +273,7 @@ bool ApplyHostAuthoritativeEvent(CollabSessionState* state,
     }
     return false;
   }
-  pane.updated_at_ms = event.ts_ms > 0 ? event.ts_ms : NowUnixMs();
+  pane.updated_at_ms = event.ts_ms > 0 ? event.ts_ms : util::NowUnixMs();
   state->updated_at_ms = pane.updated_at_ms;
   return true;
 }

@@ -13,6 +13,7 @@
 
 #include "cef-shell/native_bridge_injection.h"
 #include "cef-shell/message_names.h"
+#include "cef-shell/runner_tracked_browser_support.h"
 #include "include/cef_command_line.h"
 #include "util/fs.h"
 #include "util/json_canon.h"
@@ -38,17 +39,6 @@ namespace aw
         return false;
       }
       return true;
-    }
-
-    bool IsHttpOrHttpsUrl(const CefString &url)
-    {
-      CefURLParts parts;
-      if (!CefParseURL(url, parts))
-      {
-        return false;
-      }
-      const auto scheme = CefString(&parts.scheme).ToString();
-      return scheme == "http" || scheme == "https";
     }
 
     void InjectNativeBridge(CefRefPtr<CefV8Context> context)
@@ -321,7 +311,7 @@ namespace aw
     const auto url = frame->GetURL();
     if (!IsUiAppUrl(url))
     {
-      if (frame && frame->IsMain() && IsHttpOrHttpsUrl(url))
+      if (frame && frame->IsMain() && runner::IsHttpUrl(url.ToString()))
       {
         InjectLinkCaptureReporter(frame, context);
       }

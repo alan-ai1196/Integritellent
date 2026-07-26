@@ -13,17 +13,12 @@
 #include "spdlog/spdlog.h"
 #include "util/fs.h"
 #include "util/runtime_paths.h"
+#include "util/time_utils.h"
 
 namespace aw::runner
 {
   namespace
   {
-    int64_t NowUnixMsLocal()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
     bool ReadTextFile(const std::filesystem::path &path, std::string *out, std::string *error)
     {
       if (!out)
@@ -194,9 +189,9 @@ namespace aw::runner
                           int timeout_ms,
                           int *out_count)
   {
-    const auto deadline = NowUnixMsLocal() + timeout_ms;
+    const auto deadline = util::NowUnixMs() + timeout_ms;
     int count = 0;
-    while (NowUnixMsLocal() < deadline)
+    while (util::NowUnixMs() < deadline)
     {
       count = CountWindowsByClassName(class_name);
       if (count >= min_count)
@@ -220,9 +215,9 @@ namespace aw::runner
                            const std::string &needle,
                            int timeout_ms)
   {
-    const auto deadline = NowUnixMsLocal() + timeout_ms;
+    const auto deadline = util::NowUnixMs() + timeout_ms;
     std::string text;
-    while (NowUnixMsLocal() < deadline)
+    while (util::NowUnixMs() < deadline)
     {
       std::string err;
       if (ReadTextFile(path, &text, &err))

@@ -1,24 +1,10 @@
 #include "integrations/ui_settings_schema.h"
 
-#include <algorithm>
-#include <cctype>
-
 namespace aw::integrations {
-namespace {
-
-std::string ToLowerAscii(std::string value) {
-  std::transform(value.begin(), value.end(), value.begin(),
-                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-  return value;
-}
-
-}  // namespace
 
 std::string NormalizeLocale(const std::string& value) {
-  const auto lower = ToLowerAscii(value);
-  if (lower == "en-us" || lower == "en_us" || lower == "en") {
-    return kDefaultLocale;
-  }
+  // English is the only supported locale; every input normalizes to it.
+  (void)value;
   return kDefaultLocale;
 }
 

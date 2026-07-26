@@ -8,31 +8,17 @@
 #include <thread>
 #include <utility>
 
+#include "cef-shell/cef_task_runner.h"
 #include "cef-shell/message_names.h"
 #include "cef-shell/runner_browser_window.h"
 #include "cef-shell/runner_cef_app.h"
 #include "cef-shell/runner_selfcheck_support.h"
 #include "cef-shell/runner_tracked_browser_support.h"
 #include "include/cef_process_message.h"
-#include "include/cef_task.h"
 #include "util/fs.h"
 
 namespace aw::runner
 {
-  namespace
-  {
-    class NativeBridgeLambdaTask final : public CefTask
-    {
-    public:
-      explicit NativeBridgeLambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(NativeBridgeLambdaTask);
-    };
-  } // namespace
-
   bool RunNativeBridgeDispatchRuntimeSelfcheck(std::vector<std::string> *lines)
   {
     if (!lines)
@@ -156,8 +142,8 @@ namespace aw::runner
         return;
       }
 
-      CefPostTask(TID_UI, new NativeBridgeLambdaTask([browser]()
-                                                     {
+      shells::cef::CefTaskRunner().Post([browser]()
+                                        {
         auto frame = browser->GetMainFrame();
         if (!frame)
         {
@@ -168,7 +154,7 @@ namespace aw::runner
         args->SetString(0, "native-selfcheck");
         args->SetString(1, R"({"value":42})");
         frame->SendProcessMessage(PID_RENDERER, message);
-      }));
+      });
 
       if (!tracker.WaitForTitle("native-bridge-ok:42", 10000))
       {

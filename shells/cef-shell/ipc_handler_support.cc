@@ -5,27 +5,16 @@
 #include <utility>
 
 #include "app/ipc_response.h"
-#include "include/cef_task.h"
+#include "cef-shell/cef_task_runner.h"
 
 namespace aw
 {
   namespace
   {
 
-    class LambdaTask final : public CefTask
-    {
-    public:
-      explicit LambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(LambdaTask);
-    };
-
     void PostToUi(std::function<void()> fn)
     {
-      CefPostTask(TID_UI, new LambdaTask(std::move(fn)));
+      shells::cef::CefTaskRunner().Post(std::move(fn));
     }
 
   } // namespace

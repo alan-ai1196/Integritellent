@@ -77,18 +77,6 @@ namespace
     }
   }
 
-  std::string PathToUtf8(const std::filesystem::path &path)
-  {
-    const auto u8 = path.u8string();
-    std::string out;
-    out.reserve(u8.size());
-    for (auto c : u8)
-    {
-      out.push_back(static_cast<char>(c));
-    }
-    return out;
-  }
-
   struct SingleInstanceConfig
   {
     std::wstring mutex_name;
@@ -289,7 +277,7 @@ namespace
       Sleep(50);
     }
     spdlog::warn("SingleInstance forward failed pipe={}",
-                 PathToUtf8(std::filesystem::path(cfg.pipe_name)));
+                 aw::util::PathToUtf8(std::filesystem::path(cfg.pipe_name)));
     return false;
   }
 
@@ -371,8 +359,8 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
   cfg.ui_dist_dir = ui_dist_dir;
   cfg.initial_url = initial_url;
 
-  spdlog::info("Repo root: {}", PathToUtf8(repo_root));
-  spdlog::info("UI root: path={} priority={} portable_ui={}", PathToUtf8(ui_dist_dir),
+  spdlog::info("Repo root: {}", aw::util::PathToUtf8(repo_root));
+  spdlog::info("UI root: path={} priority={} portable_ui={}", aw::util::PathToUtf8(ui_dist_dir),
                aw::util::UiRootPriorityLabel(ui_resolution.priority),
                ui_resolution.portable_ui ? "true" : "false");
   spdlog::info("Web URL:   {}", initial_url);
@@ -406,7 +394,7 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
       single_instance_server->SetTarget(&main_window);
       single_instance_server->Start();
       spdlog::info("SingleInstance server listening pipe={}",
-                   PathToUtf8(std::filesystem::path(instance_cfg.pipe_name)));
+                   aw::util::PathToUtf8(std::filesystem::path(instance_cfg.pipe_name)));
 
       CefRunMessageLoop();
       spdlog::info("SHUTDOWN_SEQUENCE_START");

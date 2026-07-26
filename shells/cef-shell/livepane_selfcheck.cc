@@ -18,6 +18,7 @@
 
 #include "app/live_browser_manager.h"
 #include "cef-shell/cef_browser_surface.h"
+#include "cef-shell/cef_task_runner.h"
 #include "cef-shell/runner_browser_window.h"
 #include "cef-shell/runner_platform_support.h"
 #include "cef-shell/runner_selfcheck_support.h"
@@ -43,20 +44,6 @@ namespace aw::runner
   using aw::runner::shared::SelfcheckPaneProjection;
 
   class LivePaneSelfcheck;
-
-  namespace
-  {
-    class LivePaneLambdaTask final : public CefTask
-    {
-    public:
-      explicit LivePaneLambdaTask(std::function<void()> fn) : fn_(std::move(fn)) {}
-      void Execute() override { fn_(); }
-
-    private:
-      std::function<void()> fn_;
-      IMPLEMENT_REFCOUNTING(LivePaneLambdaTask);
-    };
-  } // namespace
 
   class LivePaneSelfcheckClient final : public CefClient,
                                         public CefLifeSpanHandler,
@@ -153,8 +140,8 @@ namespace aw::runner
     void RequestShutdownAsync()
     {
       auto self = shared_from_this();
-      CefPostTask(TID_UI, new LivePaneLambdaTask([self]()
-                                                 { self->RequestShutdown(); }));
+      shells::cef::CefTaskRunner().Post([self]()
+                                        { self->RequestShutdown(); });
     }
 
     std::shared_ptr<shell_api::IBrowserSurface> CreateLiveBrowser(const std::string &pane_id,
@@ -823,11 +810,12 @@ namespace aw::runner
           } });
     selfcheck_weak = selfcheck;
 
-    CefPostTask(TID_UI, new LivePaneLambdaTask([selfcheck]()
-                                               { selfcheck->Start(); }));
-    CefPostDelayedTask(TID_UI, new LivePaneLambdaTask([selfcheck]()
-                                                      { selfcheck->Abort("livepane selfcheck timed out"); }),
-                       30000);
+    shells::cef::CefTaskRunner().Post([selfcheck]()
+                                      { selfcheck->Start(); });
+    shells::cef::CefTaskRunner().PostDelayed(
+        std::chrono::milliseconds(30000),
+        [selfcheck]()
+        { selfcheck->Abort("livepane selfcheck timed out"); });
     CefRunMessageLoop();
     selfcheck->DestroyHostWindowIfNeeded();
     selfcheck = nullptr;

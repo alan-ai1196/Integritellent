@@ -664,6 +664,7 @@ set(INTEGRI_CEF_APP_SOURCES
   shells/cef-shell/ipc_live_browser_handler.cc
   shells/cef-shell/ipc_live_browser_handler.h
   shells/cef-shell/ipc_envelope_callback.h
+  shells/cef-shell/live_pane_support.h
   shells/cef-shell/ipc_share_template_handler.cc
   shells/cef-shell/ipc_share_template_handler.h
   shells/cef-shell/ipc_snapshot_handler.cc

@@ -37,12 +37,6 @@ namespace aw::integrations
     constexpr const char *kShareSchemaVersion = "integrishare.v1";
     constexpr const char *kLayoutVersion = "workbench_v0";
 
-    int64_t NowUnixMs()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
     std::string NowIsoUtcForPath()
     {
       const auto now = std::chrono::system_clock::now();
@@ -764,7 +758,7 @@ namespace aw::integrations
 
       json layout = json::object();
       layout["layout_version"] = kLayoutVersion;
-      layout["exported_at_ms"] = NowUnixMs();
+      layout["exported_at_ms"] = util::NowUnixMs();
 
       json workspace_json = json::object();
       workspace_json["name"] = workspace->name;
@@ -905,7 +899,7 @@ namespace aw::integrations
       manifest["template_version"] = kTemplateVersion;
       manifest["schema_version"] = kShareSchemaVersion;
       manifest["layout_version"] = kLayoutVersion;
-      manifest["created_at_ms"] = NowUnixMs();
+      manifest["created_at_ms"] = util::NowUnixMs();
       manifest["created_at"] = NowIsoUtcForLog();
       manifest["app_version"] = util::GetAppVersion();
       manifest["commit"] = util::GetGitCommitShort();
@@ -1780,7 +1774,7 @@ namespace aw::integrations
               upsert.name = src_env.name;
               upsert.metadata_json = src_env.metadata_json;
               upsert.is_default = false;
-              upsert.updated_at_ms = NowUnixMs();
+              upsert.updated_at_ms = util::NowUnixMs();
               if (!api.UpsertEnvironmentRow(upsert, &env_err))
               {
                 result.error = env_err.empty() ? "failed to update environment" : env_err;
@@ -1805,7 +1799,7 @@ namespace aw::integrations
             if (src_env.metadata_json)
             {
               created_env.metadata_json = src_env.metadata_json;
-              created_env.updated_at_ms = NowUnixMs();
+              created_env.updated_at_ms = util::NowUnixMs();
               if (!api.UpsertEnvironmentRow(created_env, &env_err))
               {
                 result.error = env_err.empty() ? "failed to update environment metadata"

@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 
+#include "app/ipc_infrastructure_envelope.h"
 #include "cef-shell/ipc_envelope_callback.h"
 #include "util/json.h"
 
@@ -15,15 +16,6 @@ namespace aw
         "command", "snapshot-domain", "snapshot", "snapshot.command", "snapshot_command_api"};
     constexpr IpcEnvelopeSpec kSnapshotQuerySpec{
         "query", "snapshot-domain", "snapshot", "snapshot.query", "snapshot_query_api"};
-
-    std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
-    {
-      if (!input.contains(key) || input.at(key).is_null() || !input.at(key).is_string())
-      {
-        return std::nullopt;
-      }
-      return input.at(key).get<std::string>();
-    }
 
     std::string BuildSnapshotCommandEnvelopeJson(const std::string &command_name,
                                                  nlohmann::json payload,
@@ -50,8 +42,8 @@ namespace aw
                            const SnapshotHandlerDeps &deps)
   {
     const auto settings = deps.load_ui_settings ? deps.load_ui_settings() : nlohmann::json::object();
-    const auto correlation_id = OptionalString(params, "correlation_id");
-    const auto trace_id = OptionalString(params, "trace_id");
+    const auto correlation_id = OptionalStringParam(params, "correlation_id");
+    const auto trace_id = OptionalStringParam(params, "trace_id");
 
     if (method == "snapshot.workspace.create")
     {
