@@ -40,6 +40,9 @@ export function useWorkbenchPaneHeaderEdit({
     paneHeaderEditRef.current = paneHeaderEdit;
   }, [paneHeaderEdit]);
 
+  // Depend on the edit-session identity only (kind + pane), not the whole
+  // object: updatePaneHeaderEditValue returns a new object per keystroke, and
+  // re-running select() would make each character replace the previous value.
   React.useEffect(() => {
     if (paneHeaderEdit.kind === "none") return;
     const input = paneHeaderEditInputRef.current;
@@ -47,7 +50,7 @@ export function useWorkbenchPaneHeaderEdit({
       input.focus();
       input.select();
     }
-  }, [paneHeaderEdit]);
+  }, [paneHeaderEdit.kind, paneHeaderEdit.kind === "none" ? "" : paneHeaderEdit.pane_id]);
 
   function clearPaneHeaderClickTimer() {
     if (paneHeaderClickTimerRef.current !== null) {

@@ -276,6 +276,7 @@ const DEFAULT_PANE_W = 420;
 const DEFAULT_PANE_H = 280;
 const TAB_DRAG_MIME = "application/x-integritellent-tab";
 const POPUP_PANE_CASCADE_OFFSET = 30;
+const DOCK_VISIBLE_LIMIT = 8;
 
 function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
@@ -1076,6 +1077,7 @@ export function App() {
     ...pluginDockCommands,
   ];
   const rankedDockCommands = rankDockMatches(dockCommands, dockQuery, dockMru);
+  const visibleDockCommands = rankedDockCommands.slice(0, DOCK_VISIBLE_LIMIT);
   const liveTabIds = new Set(
     Object.values(liveStates)
       .filter((state) => state.attached && state.tab_id)
@@ -1319,16 +1321,16 @@ export function App() {
   }, [dockOpen]);
 
   useEffect(() => {
-    if (!rankedDockCommands.length) {
+    if (!visibleDockCommands.length) {
       setDockActiveIndex(0);
       return;
     }
     setDockActiveIndex((prev) => {
       if (prev < 0) return 0;
-      if (prev >= rankedDockCommands.length) return rankedDockCommands.length - 1;
+      if (prev >= visibleDockCommands.length) return visibleDockCommands.length - 1;
       return prev;
     });
-  }, [rankedDockCommands.length, dockQuery]);
+  }, [visibleDockCommands.length, dockQuery]);
 
   useEffect(() => {
     const handleDockHotkey = (event: KeyboardEvent) => {
@@ -1347,9 +1349,9 @@ export function App() {
       }
       if (event.key === "ArrowDown") {
         event.preventDefault();
-        if (!rankedDockCommands.length) return;
+        if (!visibleDockCommands.length) return;
         setDockActiveIndex((prev) =>
-          Math.min(rankedDockCommands.length - 1, prev + 1)
+          Math.min(visibleDockCommands.length - 1, prev + 1)
         );
         return;
       }
@@ -1360,7 +1362,7 @@ export function App() {
     };
     window.addEventListener("keydown", handleDockHotkey);
     return () => window.removeEventListener("keydown", handleDockHotkey);
-  }, [dockOpen, rankedDockCommands.length]);
+  }, [dockOpen, visibleDockCommands.length]);
 
   useEffect(() => {
     if (!desktopNodes.length || !workbenchPanes.length) return;
@@ -3419,8 +3421,8 @@ export function App() {
 
   async function submitDockQuery() {
     setDockNotice("");
-    if (rankedDockCommands.length) {
-      const candidate = rankedDockCommands[dockActiveIndex] ?? rankedDockCommands[0];
+    if (visibleDockCommands.length) {
+      const candidate = visibleDockCommands[dockActiveIndex] ?? visibleDockCommands[0];
       await runDockCommand(candidate);
       return;
     }
@@ -3866,12 +3868,14 @@ export function App() {
       <button
         className="command-dock-fab"
         title="Open Command Dock (Ctrl/Cmd+K)"
+        aria-label="Open Command Dock"
+        aria-expanded={dockOpen}
         onClick={() => {
-          setDockOpen(true);
+          setDockOpen((prev) => !prev);
           setDockNotice("");
         }}
       >
-        SD
+        Ctrl K
       </button>
       {dockOpen ? (
         <div
@@ -3903,8 +3907,8 @@ export function App() {
               spellCheck={false}
             />
             <div className="command-dock-list">
-              {rankedDockCommands.length ? (
-                rankedDockCommands.slice(0, 8).map((command, index) => (
+              {visibleDockCommands.length ? (
+                visibleDockCommands.map((command, index) => (
                   <button
                     key={command.id}
                     className={`command-dock-item ${index === dockActiveIndex ? "active" : ""}`}

@@ -136,7 +136,6 @@ export function useWorkbenchCanvasInteractions({
       if (!point) return;
       const zoomDelta = event.deltaY < 0 ? 1.08 : 0.92;
       queueDesktopCameraUpdate((prev) => zoomDesktopCameraAt(prev, zoomDelta, point));
-      event.preventDefault();
     },
     [queueDesktopCameraUpdate, toCanvasLocalPoint]
   );
