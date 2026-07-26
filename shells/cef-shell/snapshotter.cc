@@ -10,6 +10,7 @@
 #include "integrations/workspace_snapshot.h"
 #include "shell_api/browser_surface.h"
 #include "shell_api/devtools_host.h"
+#include "spdlog/spdlog.h"
 #include "store/store_worker.h"
 #include "util/json_canon.h"
 
@@ -95,11 +96,18 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
   bool finished = false;
   bool panel_pending = false;
 
+  // Invoked exactly once when the capture completes (or is abandoned); the
+  // owning Snapshotter uses it to drop its strong reference to this context.
+  std::function<void()> on_finished;
+
   nlohmann::json payload = nlohmann::json::object();
   nlohmann::json web_state = nlohmann::json::object();
 
   void Start() {
     if (!main_window || !worker || !task_runner) {
+      if (on_finished) {
+        on_finished();
+      }
       return;
     }
     payload["snapshot_version"] = "0.1";
@@ -263,6 +271,8 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
       std::string err;
       if (!SnapshotIdemExists(api, kWorkspaceRootBlockId, params.idem.value_or(""),
                               &exists, &err)) {
+        spdlog::warn("AutoSnapshot idem check failed reason={} error={}",
+                     params.reason, err.empty() ? "unknown" : err);
         return;
       }
       if (exists) {
@@ -270,13 +280,27 @@ struct AutoSnapshotCaptureContext : public std::enable_shared_from_this<AutoSnap
       }
       SnapshotRecord record;
       if (!CreateSnapshotBlock(api, params, &record, &err)) {
+        spdlog::warn("AutoSnapshot create failed reason={} error={}",
+                     params.reason, err.empty() ? "unknown" : err);
         return;
       }
       int deleted = 0;
       EnforceAutoSnapshotRetention(api, kWorkspaceRootBlockId,
                                    kAutoSnapshotRetentionMax, &deleted, nullptr);
     });
-    (void)future;
+    // A stopped/failed-to-init store worker rejects the task synchronously, so
+    // a ready future here can only mean failure worth logging.
+    if (future.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      try {
+        future.get();
+      } catch (const std::exception& e) {
+        spdlog::warn("AutoSnapshot store post failed reason={} error={}",
+                     event.reason, e.what());
+      }
+    }
+    if (on_finished) {
+      on_finished();
+    }
   }
 };
 
@@ -288,6 +312,11 @@ Snapshotter::Snapshotter(std::shared_ptr<store::StoreWorker> worker,
     : worker_(std::move(worker)),
       task_runner_(std::move(task_runner)),
       main_window_(main_window) {}
+
+Snapshotter::~Snapshotter() {
+  alive_->store(false);
+  active_capture_.reset();
+}
 
 void Snapshotter::OnLogEvent(const store::LogEventIndexRow& row) {
   const auto reason = MapEventTypeToReason(row.event_type);
@@ -311,7 +340,12 @@ void Snapshotter::OnLogEvent(const store::LogEventIndexRow& row) {
   }
 
   const auto gen = ++generation_;
-  PostDelayedToUi(task_runner_, 2000, [this, gen]() { FlushIfDue(gen); });
+  PostDelayedToUi(task_runner_, 2000, [this, gen, alive = alive_]() {
+    if (!alive->load()) {
+      return;
+    }
+    FlushIfDue(gen);
+  });
 }
 
 void Snapshotter::FlushIfDue(uint64_t generation) {
@@ -338,6 +372,16 @@ void Snapshotter::FlushIfDue(uint64_t generation) {
   ctx->event = pending;
   ctx->idem_key =
       BuildIdemKey(kWorkspaceRootBlockId, pending.event_key, pending.reason);
+  ctx->on_finished = [this, alive = alive_]() {
+    if (alive->load()) {
+      active_capture_.reset();
+    }
+  };
+  // The context's own callbacks hold only weak references, so this member is
+  // the strong owner: without it the healthy async DevTools path would destroy
+  // the context before Finish() and never persist the snapshot. The total
+  // budget timeout guarantees Finish() runs and releases it.
+  active_capture_ = ctx;
   ctx->Start();
 }
 

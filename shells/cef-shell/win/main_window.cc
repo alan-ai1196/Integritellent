@@ -188,20 +188,23 @@ namespace aw
       log_indexer_->Stop();
       log_indexer_.reset();
     }
-    if (snapshotter_)
-    {
-      snapshotter_.reset();
-    }
     if (offline_cache_manager_)
     {
       offline_cache_manager_.reset();
     }
-    if (!store_worker_)
+    // Join the store worker before destroying the snapshotter: a timed-out
+    // LogIndexerService::Stop() detaches its thread with a store task still in
+    // flight, and that task calls OnLogEvent on the sink. Only after the worker
+    // thread is joined is it safe to free the sink.
+    if (store_worker_)
     {
-      return;
+      store_worker_->StopAndJoin();
+      store_worker_.reset();
     }
-    store_worker_->StopAndJoin();
-    store_worker_.reset();
+    if (snapshotter_)
+    {
+      snapshotter_.reset();
+    }
   }
 
   void MainWindow::RestartStoreWorker()
@@ -936,8 +939,8 @@ namespace aw
         "if(!href){return;}"
         "let text=(node.textContent||'').trim();"
         "if(text.length>240){text=text.slice(0,240);}"
-        "event.preventDefault();"
         "if(typeof globalThis.__integritellentReportLinkClick!=='function'){return;}"
+        "event.preventDefault();"
         "globalThis.__integritellentReportLinkClick(JSON.stringify({pane_id:paneId,href,text}));"
         "}, true);"
         "}catch(_err){}"

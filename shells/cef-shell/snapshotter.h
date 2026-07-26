@@ -31,6 +31,7 @@ class Snapshotter final : public runtime::ILogEventSink {
   Snapshotter(std::shared_ptr<store::StoreWorker> worker,
               std::shared_ptr<shell_api::ITaskRunner> task_runner,
               MainWindow* main_window);
+  ~Snapshotter() override;
 
   Snapshotter(const Snapshotter&) = delete;
   Snapshotter& operator=(const Snapshotter&) = delete;
@@ -46,6 +47,15 @@ class Snapshotter final : public runtime::ILogEventSink {
   std::mutex mu_;
   std::optional<PendingEvent> pending_;
   std::atomic<uint64_t> generation_{0};
+  // Owns the in-flight auto-snapshot capture context. Capture callbacks only
+  // hold weak references, so this member is what keeps the capture alive until
+  // Finish() (or one of its timeouts) releases it; resetting it on destruction
+  // turns any still-pending capture callbacks into no-ops.
+  std::shared_ptr<void> active_capture_;
+  // Cleared on destruction so delayed FlushIfDue tasks posted with a raw `this`
+  // capture cannot run against a destroyed Snapshotter.
+  std::shared_ptr<std::atomic<bool>> alive_ =
+      std::make_shared<std::atomic<bool>>(true);
 };
 
 }  // namespace integrations

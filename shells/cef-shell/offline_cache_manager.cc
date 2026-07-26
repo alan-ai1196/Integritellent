@@ -73,6 +73,16 @@ namespace aw::app
       return std::string("offline/") + tab_id + ext;
     }
 
+    // Value snapshot passed between the UI thread and the detached artifact
+    // writer thread so the writer never mutates Task state directly.
+    struct WriteArtifactsResult
+    {
+      bool screenshot_ok = false;
+      bool mhtml_ok = false;
+      std::string error_code;
+      std::string error_message;
+    };
+
   } // namespace
 
   struct OfflineCacheManager::Task : public std::enable_shared_from_this<Task>
@@ -86,6 +96,9 @@ namespace aw::app
 
     std::atomic<bool> canceled{false};
     std::atomic<bool> finished{false};
+    // Owned by OfflineCacheManager; set on Shutdown(). Detached threads check it
+    // before posting continuations so no CefPostTask fires after CefShutdown().
+    std::shared_ptr<std::atomic<bool>> stop_flag;
 
     int64_t started_at_ms = 0;
     int total_timeout_ms = 30000;
@@ -416,47 +429,59 @@ namespace aw::app
       const auto mhtml_path = workspace_root / util::Utf8ToPath(mhtml_rel);
       const auto screenshot_path = workspace_root / util::Utf8ToPath(screenshot_rel);
 
+      // Snapshot everything the writer needs by value on the UI thread: the
+      // detached thread must not touch Task fields that Fail() (reached from
+      // Cancel()/Shutdown() on the UI thread) also writes.
+      WriteArtifactsResult input;
+      input.screenshot_ok = screenshot_ok;
+      input.mhtml_ok = mhtml_ok;
+      input.error_code = error_code;
+      input.error_message = error_message;
+
       std::thread([weak = weak_from_this(),
-                   workspace_root,
+                   input,
+                   stop = stop_flag,
+                   ui_runner = task_runner,
+                   task_op_id = op_id,
+                   screenshot_data = std::move(screenshot_bytes),
+                   mhtml_copy = mhtml_data,
+                   max_mhtml_mb = params.max_mhtml_mb,
                    offline_dir,
                    mhtml_rel,
                    screenshot_rel,
                    mhtml_path,
                    screenshot_path]() mutable
                   {
-        auto self = weak.lock();
-        if (!self || self->finished.load() || self->canceled.load()) {
-          return;
-        }
+        WriteArtifactsResult result = input;
         std::string write_err;
         try {
           util::EnsureDir(offline_dir);
         } catch (const std::exception& e) {
           write_err = e.what();
         }
-        if (write_err.empty() && self->screenshot_ok) {
-          if (!util::WriteFileAtomic(screenshot_path, self->screenshot_bytes, &write_err)) {
-            self->screenshot_ok = false;
-            if (self->error_code.empty()) {
-              self->error_code = "SCREENSHOT_WRITE_FAILED";
-              self->error_message = write_err;
+        if (write_err.empty() && result.screenshot_ok) {
+          if (!util::WriteFileAtomic(screenshot_path, screenshot_data, &write_err)) {
+            result.screenshot_ok = false;
+            if (result.error_code.empty()) {
+              result.error_code = "SCREENSHOT_WRITE_FAILED";
+              result.error_message = write_err;
             }
           }
         }
-        if (write_err.empty() && self->mhtml_ok) {
+        if (write_err.empty() && result.mhtml_ok) {
           const size_t max_bytes =
-              static_cast<size_t>(std::max(1, self->params.max_mhtml_mb)) * 1024 * 1024;
-          if (self->mhtml_data.size() > max_bytes) {
-            self->mhtml_ok = false;
-            self->error_code = "TOO_LARGE";
-            self->error_message = "mhtml exceeds size cap";
+              static_cast<size_t>(std::max(1, max_mhtml_mb)) * 1024 * 1024;
+          if (mhtml_copy.size() > max_bytes) {
+            result.mhtml_ok = false;
+            result.error_code = "TOO_LARGE";
+            result.error_message = "mhtml exceeds size cap";
             spdlog::warn("OfflineCache mhtml too large op_id={} size_bytes={} cap_bytes={}",
-                         self->op_id, self->mhtml_data.size(), max_bytes);
-          } else if (!util::WriteFileAtomic(mhtml_path, self->mhtml_data, &write_err)) {
-            self->mhtml_ok = false;
-            if (self->error_code.empty()) {
-              self->error_code = "MHTML_WRITE_FAILED";
-              self->error_message = write_err;
+                         task_op_id, mhtml_copy.size(), max_bytes);
+          } else if (!util::WriteFileAtomic(mhtml_path, mhtml_copy, &write_err)) {
+            result.mhtml_ok = false;
+            if (result.error_code.empty()) {
+              result.error_code = "MHTML_WRITE_FAILED";
+              result.error_message = write_err;
             }
           }
         }
@@ -464,28 +489,29 @@ namespace aw::app
         spdlog::info(
             "OfflineCache artifacts op_id={} mhtml_rel={} screenshot_rel={} mhtml_ok={} "
             "screenshot_ok={}",
-            self->op_id, mhtml_rel, screenshot_rel, self->mhtml_ok ? "true" : "false",
-            self->screenshot_ok ? "true" : "false");
+            task_op_id, mhtml_rel, screenshot_rel, result.mhtml_ok ? "true" : "false",
+            result.screenshot_ok ? "true" : "false");
 
-        if (auto self2 = weak.lock())
+        if (stop && stop->load())
         {
-          PostToUi(self2->task_runner,
-                   [weak,
-                    workspace_root,
-                    offline_dir,
-                    mhtml_rel,
-                    screenshot_rel,
-                    mhtml_path,
-                    screenshot_path]() mutable
-                   {
-                     auto self3 = weak.lock();
-                     if (!self3 || self3->finished.load())
-                     {
-                       return;
-                     }
-                     self3->UpdateDb(mhtml_rel, screenshot_rel);
-                   });
+          return;
         }
+        PostToUi(ui_runner,
+                 [weak, result, mhtml_rel, screenshot_rel]()
+                 {
+                   auto self = weak.lock();
+                   if (!self || self->finished.load())
+                   {
+                     return;
+                   }
+                   // Sole writer of these fields after capture: applies the
+                   // writer thread's result on the UI thread.
+                   self->screenshot_ok = result.screenshot_ok;
+                   self->mhtml_ok = result.mhtml_ok;
+                   self->error_code = result.error_code;
+                   self->error_message = result.error_message;
+                   self->UpdateDb(mhtml_rel, screenshot_rel);
+                 });
       }).detach();
     }
 
@@ -533,7 +559,9 @@ namespace aw::app
       const auto pane_id = params.pane_id;
       auto worker_copy = worker;
       auto weak = weak_from_this();
+      auto stop = stop_flag;
       std::thread([weak,
+                   stop,
                    worker_copy,
                    pane_id,
                    resume_state,
@@ -589,6 +617,10 @@ namespace aw::app
           err_msg = e.what();
         }
 
+        if (stop && stop->load())
+        {
+          return;
+        }
         if (auto self = weak.lock())
         {
           PostToUi(self->task_runner, [weak, ok, err_msg, resume_state]()
@@ -729,6 +761,7 @@ namespace aw::app
     task->task_runner = task_runner_;
     task->params = req;
     task->op_id = op_id;
+    task->stop_flag = stop_flag_;
 
     {
       std::lock_guard<std::mutex> lock(mu_);
@@ -782,6 +815,7 @@ namespace aw::app
         return;
       }
       shutting_down_ = true;
+      stop_flag_->store(true);
       if (active_)
       {
         pending.push_back(active_);

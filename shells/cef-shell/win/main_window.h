@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -183,7 +184,9 @@ namespace aw
     static constexpr UINT kMsgExternalCommand = WM_APP + 41;
 
     AppStartupConfig config_;
-    HWND hwnd_ = nullptr;
+    // Written on the UI thread (WndProc), read from the single-instance pipe
+    // thread in Enqueue* — atomic keeps that cross-thread read defined.
+    std::atomic<HWND> hwnd_{nullptr};
     CloseState close_state_ = CloseState::kRunning;
     bool host_window_destroyed_ = false;
     std::unordered_map<int, BrowserEntry> browser_entries_;

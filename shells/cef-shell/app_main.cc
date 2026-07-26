@@ -1,7 +1,9 @@
 #include <windows.h>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <memory>
 #include <system_error>
 #include <string>
 #include <thread>
@@ -131,6 +133,11 @@ namespace
     explicit SingleInstanceServer(std::wstring pipe_name)
         : pipe_name_(std::move(pipe_name)) {}
 
+    ~SingleInstanceServer() { Stop(); }
+
+    SingleInstanceServer(const SingleInstanceServer &) = delete;
+    SingleInstanceServer &operator=(const SingleInstanceServer &) = delete;
+
     void SetTarget(aw::MainWindow *target) { target_.store(target); }
 
     void Start()
@@ -138,7 +145,25 @@ namespace
       running_.store(true);
       thread_ = std::thread([this]()
                             { Run(); });
-      thread_.detach();
+    }
+
+    void Stop()
+    {
+      if (running_.exchange(false))
+      {
+        // Self-connect so a Run() blocked in ConnectNamedPipe wakes up and
+        // observes the cleared running_ flag.
+        HANDLE pipe = CreateFileW(pipe_name_.c_str(), GENERIC_WRITE, 0, nullptr,
+                                  OPEN_EXISTING, 0, nullptr);
+        if (pipe != INVALID_HANDLE_VALUE)
+        {
+          CloseHandle(pipe);
+        }
+      }
+      if (thread_.joinable())
+      {
+        thread_.join();
+      }
     }
 
   private:
@@ -209,7 +234,7 @@ namespace
     }
 
     std::wstring pipe_name_;
-    std::atomic<bool> running_{true};
+    std::atomic<bool> running_{false};
     std::atomic<aw::MainWindow *> target_{nullptr};
     std::thread thread_;
   };
@@ -362,51 +387,60 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
     spdlog::warn("PORTABLE_UI_LEAKAGE_DETECTED");
   }
 
-  aw::MainWindow main_window(cfg);
-  if (!main_window.CreateAndShow())
+  int app_result = 0;
   {
-    spdlog::error("MainWindow::CreateAndShow failed");
-    CefShutdown();
-    return 1;
-  }
-
-  auto *single_instance_server = new SingleInstanceServer(instance_cfg.pipe_name);
-  single_instance_server->SetTarget(&main_window);
-  single_instance_server->Start();
-  spdlog::info("SingleInstance server listening pipe={}",
-               PathToUtf8(std::filesystem::path(instance_cfg.pipe_name)));
-
-  CefRunMessageLoop();
-  spdlog::info("SHUTDOWN_SEQUENCE_START");
-  single_instance_server->SetTarget(nullptr);
-
-  // Bounded shutdown: stop services with timeout
-  const auto shutdown_start = std::chrono::steady_clock::now();
-  const auto shutdown_timeout = std::chrono::seconds(5);
-
-  auto check_timeout = [&](const char *stage)
-  {
-    const auto elapsed = std::chrono::steady_clock::now() - shutdown_start;
-    if (elapsed > shutdown_timeout)
+    // MainWindow (and the single-instance server that points at it) must be
+    // destroyed before CefShutdown(): the window still holds CEF references
+    // (env_request_contexts_, ui_handler_ -> IpcRouter -> message router) that
+    // may not outlive CEF.
+    aw::MainWindow main_window(cfg);
+    if (!main_window.CreateAndShow())
     {
-      spdlog::warn("SHUTDOWN_TIMEOUT stage={} elapsed_ms={}",
-                   stage,
-                   std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
-      return true;
+      spdlog::error("MainWindow::CreateAndShow failed");
+      app_result = 1;
     }
-    return false;
-  };
+    else
+    {
+      auto single_instance_server =
+          std::make_unique<SingleInstanceServer>(instance_cfg.pipe_name);
+      single_instance_server->SetTarget(&main_window);
+      single_instance_server->Start();
+      spdlog::info("SingleInstance server listening pipe={}",
+                   PathToUtf8(std::filesystem::path(instance_cfg.pipe_name)));
 
-  if (!check_timeout("store_worker"))
-  {
-    main_window.StopStoreWorker();
-  }
-  spdlog::info("SHUTDOWN_STORE_WORKER_DONE");
+      CefRunMessageLoop();
+      spdlog::info("SHUTDOWN_SEQUENCE_START");
+      single_instance_server->SetTarget(nullptr);
+      single_instance_server->Stop();
 
-  if (!check_timeout("cef_shutdown"))
-  {
-    CefShutdown();
+      // Bounded shutdown: stop services with timeout
+      const auto shutdown_start = std::chrono::steady_clock::now();
+      const auto shutdown_timeout = std::chrono::seconds(5);
+
+      auto check_timeout = [&](const char *stage)
+      {
+        const auto elapsed = std::chrono::steady_clock::now() - shutdown_start;
+        if (elapsed > shutdown_timeout)
+        {
+          spdlog::warn("SHUTDOWN_TIMEOUT stage={} elapsed_ms={}",
+                       stage,
+                       std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+          return true;
+        }
+        return false;
+      };
+
+      if (!check_timeout("store_worker"))
+      {
+        main_window.StopStoreWorker();
+      }
+      spdlog::info("SHUTDOWN_STORE_WORKER_DONE");
+    }
   }
+
+  // Unconditional: skipping CefShutdown leaks the browser process machinery, and
+  // logging success without calling it hid exactly that.
+  CefShutdown();
   spdlog::info("SHUTDOWN_CEF_DONE");
 
   if (instance_mutex)
@@ -414,5 +448,5 @@ int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int)
     CloseHandle(instance_mutex);
   }
   spdlog::info("SHUTDOWN_SEQUENCE_COMPLETE");
-  return 0;
+  return app_result;
 }

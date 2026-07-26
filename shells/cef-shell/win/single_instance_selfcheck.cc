@@ -135,6 +135,14 @@ namespace aw::shells::cef
       HANDLE job = nullptr;
       DWORD pid = 0;
 
+      ProcessHandle() = default;
+      ProcessHandle(const ProcessHandle &) = delete;
+      ProcessHandle &operator=(const ProcessHandle &) = delete;
+
+      // Guarantees process/job handles are released on every exit path
+      // (including throws); the manual Stop() calls become harmless no-ops.
+      ~ProcessHandle() { Stop(); }
+
       bool Start(const std::filesystem::path &exe,
                  const std::vector<std::wstring> &args,
                  const std::filesystem::path &workdir,
@@ -358,17 +366,38 @@ namespace aw::shells::cef
     {
       *report = report_text;
     }
+    std::string write_err;
     if (out_dir)
     {
-      std::string write_err;
-      aw::util::EnsureDir(*out_dir);
-      WriteTextFile(*out_dir / "single_instance_selfcheck.txt", report_text, &write_err);
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+      }
+      catch (const std::exception &e)
+      {
+        write_err = e.what();
+      }
+      if (write_err.empty() &&
+          !WriteTextFile(*out_dir / "single_instance_selfcheck.txt", report_text,
+                         &write_err) &&
+          write_err.empty())
+      {
+        write_err = "failed to write report file";
+      }
     }
     if (!url_seen)
     {
       if (error)
       {
         *error = "url not recorded in workspace";
+      }
+      return false;
+    }
+    if (!write_err.empty())
+    {
+      if (error)
+      {
+        *error = "report write failed: " + write_err;
       }
       return false;
     }

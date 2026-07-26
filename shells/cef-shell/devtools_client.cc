@@ -50,7 +50,19 @@ namespace aw::bridge
 
   void DevToolsClient::Detach()
   {
+    // Fail every pending callback before dropping the observer registration.
+    // Callers such as diagnostics.getSnapshot hold router callbacks that must be
+    // completed exactly once; silently dropping them trips DCHECK(!router_) in
+    // debug builds and leaks permanently-pending router queries in release.
+    auto pending = std::move(pending_);
     pending_.clear();
+    for (auto &entry : pending)
+    {
+      if (entry.second)
+      {
+        entry.second(false, {}, "devtools detached");
+      }
+    }
     // Registration automatically unregisters when destroyed.
     registration_ = nullptr;
     browser_ = nullptr;

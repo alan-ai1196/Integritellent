@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -62,6 +63,11 @@ namespace aw
       std::unordered_map<std::string, std::weak_ptr<Task>> tasks_;
       std::shared_ptr<Task> active_;
       bool shutting_down_ = false;
+      // Shared with each Task's detached writer threads; once set, no further
+      // work may be posted to the UI task runner (CefPostTask after
+      // CefShutdown() is undefined behaviour).
+      std::shared_ptr<std::atomic<bool>> stop_flag_ =
+          std::make_shared<std::atomic<bool>>(false);
     };
 
   } // namespace app
