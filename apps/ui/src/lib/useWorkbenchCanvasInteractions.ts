@@ -1,7 +1,7 @@
 import React from "react";
 
 import { isBlankDesktopPress, type HitEdge, type HitIcon, type HitPane } from "../desktop/hitTest";
-import { zoomDesktopCameraAt, type DesktopCameraState } from "../desktop/camera";
+import { screenToWorld, zoomDesktopCameraAt, type DesktopCameraState } from "../desktop/camera";
 
 type UseWorkbenchCanvasInteractionsOptions = {
   canvasRef: React.RefObject<HTMLDivElement | null>;
@@ -74,10 +74,8 @@ export function useWorkbenchCanvasInteractions({
       let y = event.clientY - bounds.top - defaultPaneHeight / 2;
       x = Math.max(0, Math.min(x, bounds.width - defaultPaneWidth));
       y = Math.max(0, Math.min(y, bounds.height - defaultPaneHeight));
-      const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
-      const worldX = x / zoom + desktopCameraRef.current.x;
-      const worldY = y / zoom + desktopCameraRef.current.y;
-      await createPaneForTab(tabId, worldX, worldY);
+      const world = screenToWorld({ x, y }, desktopCameraRef.current);
+      await createPaneForTab(tabId, world.x, world.y);
     },
     [
       canvasRef,

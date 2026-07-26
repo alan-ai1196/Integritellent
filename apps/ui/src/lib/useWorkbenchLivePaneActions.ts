@@ -24,13 +24,11 @@ type UseWorkbenchLivePaneActionsOptions = {
   liveStates: Record<string, LivePaneState>;
   liveStatesRef: React.MutableRefObject<Record<string, LivePaneState>>;
   closingPanesRef: React.MutableRefObject<Set<string>>;
-  closingTabsRef: React.MutableRefObject<Set<string>>;
   liveAttachPendingRef: React.MutableRefObject<Set<string>>;
   liveBoundsPendingRef: React.MutableRefObject<Set<string>>;
   liveBoundsInFlightRef: React.MutableRefObject<Set<string>>;
   liveBoundsLastSentKeyRef: React.MutableRefObject<Record<string, string>>;
   liveBoundsRafRef: React.MutableRefObject<number | null>;
-  panesRef: React.MutableRefObject<WorkbenchPane[]>;
   setLiveError: (message: string) => void;
   setPanePreviewModes: SetState<Record<string, "screenshot" | "offline">>;
   setPaneAutoLiveDisabled: SetState<Record<string, boolean>>;
@@ -55,13 +53,11 @@ export function useWorkbenchLivePaneActions({
   liveStates,
   liveStatesRef,
   closingPanesRef,
-  closingTabsRef,
   liveAttachPendingRef,
   liveBoundsPendingRef,
   liveBoundsInFlightRef,
   liveBoundsLastSentKeyRef,
   liveBoundsRafRef,
-  panesRef,
   setLiveError,
   setPanePreviewModes,
   setPaneAutoLiveDisabled,
@@ -234,13 +230,11 @@ export function useWorkbenchLivePaneActions({
     async (pane: WorkbenchPane, opts?: { url?: string; silent?: boolean }) => {
       if (!pane?.pane_id || !pane?.tab_id) return;
       if (closingPanesRef.current.has(pane.pane_id)) return;
-      if (closingTabsRef.current.has(pane.tab_id)) return;
       if (!opts?.silent) {
         setLiveError("");
       }
       const bounds = await waitForPaneBounds(pane.pane_id);
       if (closingPanesRef.current.has(pane.pane_id)) return;
-      if (closingTabsRef.current.has(pane.tab_id)) return;
       if (!bounds) {
         if (!opts?.silent) {
           setLiveError("Live attach failed: pane bounds unavailable.");
@@ -298,7 +292,6 @@ export function useWorkbenchLivePaneActions({
     [
       activeTabId,
       closingPanesRef,
-      closingTabsRef,
       detachLive,
       liveStatesRef,
       parseNavigablePaneRoute,

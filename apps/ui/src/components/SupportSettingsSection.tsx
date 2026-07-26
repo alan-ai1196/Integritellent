@@ -75,10 +75,10 @@ export function SupportSettingsSection({
           <span>Redact URLs</span>
         </label>
       </div>
-      {supportError ? <div className="muted">{supportError}</div> : null}
+      {supportError ? <div className="error-text">{supportError}</div> : null}
       {supportPath ? (
         <div className="support-result">
-          <span className="mono support-path">{supportPath}</span>
+          <span className="mono">{supportPath}</span>
           <button onClick={onOpenFolder}>Open Folder</button>
         </div>
       ) : null}

@@ -44,7 +44,7 @@ export function WorkspaceSection({ state, actions }: WorkspaceSectionProps) {
     <div className="workspace-shell">
       <div className="card workspace-nav-panel">
         <div className="section-title">Schemas</div>
-        {state.workspaceError ? <div className="muted">{state.workspaceError}</div> : null}
+        {state.workspaceError ? <div className="error-text">{state.workspaceError}</div> : null}
         <div className="workspace-nav-list">
           {state.workspaceSchemas.map((schema) => (
             <button
@@ -122,7 +122,7 @@ export function WorkspaceSection({ state, actions }: WorkspaceSectionProps) {
             ) : null}
           </div>
           {state.workspaceLoading ? <div className="muted">loading...</div> : null}
-          {state.workspaceError ? <div className="muted">{state.workspaceError}</div> : null}
+          {state.workspaceError ? <div className="error-text">{state.workspaceError}</div> : null}
           {state.workspaceSchemaId === "runs" ? (
             <div className="muted" style={{ marginTop: 6 }}>
               <div>
@@ -165,7 +165,15 @@ export function WorkspaceSection({ state, actions }: WorkspaceSectionProps) {
                 key={row.block_id}
                 className={`runs-row ${state.selectedRowId === row.block_id ? "active" : ""}`}
                 style={rowGridStyle}
+                role="button"
+                tabIndex={0}
                 onClick={() => actions.selectRow(row.block_id, state.workspaceSchemaId)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    actions.selectRow(row.block_id, state.workspaceSchemaId);
+                  }
+                }}
               >
                 {rowColumns.map((column) => {
                   const rawValue = row.values?.[column];
@@ -204,7 +212,7 @@ export function WorkspaceSection({ state, actions }: WorkspaceSectionProps) {
           {state.selectedRowId && state.workspaceSchemaId === "runs" ? (
             <>
               {state.runDetailLoading ? <div className="muted">loading...</div> : null}
-              {state.runDetailError ? <div className="muted">{state.runDetailError}</div> : null}
+              {state.runDetailError ? <div className="error-text">{state.runDetailError}</div> : null}
               {state.runDetail ? (
                 <>
                   <div className="detail-section">
@@ -282,7 +290,15 @@ export function WorkspaceSection({ state, actions }: WorkspaceSectionProps) {
                           className={`events-row ${
                             state.selectedEventId === event.event_id ? "active" : ""
                           }`}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => actions.loadEventPayload(event.event_id)}
+                          onKeyDown={(event2) => {
+                            if (event2.key === "Enter" || event2.key === " ") {
+                              event2.preventDefault();
+                              actions.loadEventPayload(event.event_id);
+                            }
+                          }}
                         >
                           <div className="cell">{formatTs(event.ts_ms)}</div>
                           <div className="cell">{event.event_type}</div>
@@ -307,7 +323,7 @@ export function WorkspaceSection({ state, actions }: WorkspaceSectionProps) {
                     <div className="section-title">Payload</div>
                     {state.eventPayloadLoading ? <div className="muted">loading...</div> : null}
                     {state.eventPayloadError ? (
-                      <div className="muted">{state.eventPayloadError}</div>
+                      <div className="error-text">{state.eventPayloadError}</div>
                     ) : null}
                     {state.eventPayload ? (
                       <pre className="mono payload-box">
@@ -339,7 +355,7 @@ export function WorkspaceSection({ state, actions }: WorkspaceSectionProps) {
                     placeholder="Untitled"
                   />
                   {state.pageChildrenError ? (
-                    <div className="muted">{state.pageChildrenError}</div>
+                    <div className="error-text">{state.pageChildrenError}</div>
                   ) : null}
                   {state.pageChildrenLoading ? <div className="muted">loading...</div> : null}
                   <div className="page-blocks">

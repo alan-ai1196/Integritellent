@@ -11,7 +11,6 @@ import {
     type AppLocale,
 } from "../i18n";
 import { invokeCapability, queryCapability } from "./capabilityContracts";
-import { nativeCall } from "./nativeBridge";
 
 export type RenderBackend = "auto" | "gl" | "d3d11" | "d3d11on12";
 

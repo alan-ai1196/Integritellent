@@ -9,12 +9,11 @@ import {
 import {
   createDesktopCamera,
   panDesktopCamera,
+  screenToWorld,
   worldToScreen,
-  zoomDesktopCameraAt,
   type DesktopCameraState,
 } from "./desktop/camera";
 import {
-  isBlankDesktopPress,
   type HitEdge,
   type HitIcon,
   type HitPane,
@@ -24,35 +23,17 @@ import {
   type NativeLiveStateChangedMessage,
 } from "./lib/nativeBridge";
 import {
-  bindPaneEnvironmentCommand,
-  copyWorkspaceCommand,
-  createEnvironmentCommand,
   createPaneSnapshotCommand,
   createWorkspaceCommand,
-  createNodeCommand,
-  deleteEnvironmentCommand,
-  deleteNodeCommand,
-  deleteWorkspaceCommand,
   deleteWorkspaceSnapshotCommand,
-  exportShareTemplateCommand,
   focusShellPaneCommand,
   freezeWorkspaceSnapshotCommand,
-  importShareTemplateCommand,
   pinWorkspaceSnapshotCommand,
-  reindexAuditCommand,
-  reorderShellTabsCommand,
   restorePaneSnapshotCommand,
   restoreWorkspaceSnapshotCommand,
-  setActiveShellTabCommand,
-  setNodeContentCommand,
-  setNodeMetaCommand,
-  setDefaultEnvironmentCommand,
-  setDefaultWorkspaceCommand,
   switchWorkspaceCommand,
-  updateWorkspaceCommand,
-  moveNodeCommand,
 } from "./lib/domainCommandContracts";
-import { listEnvironments, listPaneSnapshots } from "./lib/domainQueryContracts";
+import { listPaneSnapshots } from "./lib/domainQueryContracts";
 import {
   cancelRuntimeCache,
   openShellPath,
@@ -61,75 +42,40 @@ import {
   startRuntimeCache,
 } from "./lib/infrastructureCommandContracts";
 import {
-  attachRuntimePane,
-  detachRuntimePane,
   goBackRuntimePane,
   goForwardRuntimePane,
-  navigateRuntimePane,
   reloadRuntimePane,
   restoreRuntimeScroll,
-  setRuntimePaneBounds,
 } from "./lib/liveRuntimeContracts";
 import {
   getDiagnosticsSnapshot,
   getDiagnosticsTailLogs,
-  getRuntimeLiveState,
   listDiagnosticsInteractables,
   pingSystem,
 } from "./lib/infrastructureQueryContracts";
-import { invokeCapability } from "./lib/capabilityContracts";
 import { buildInternalPaneContext } from "./lib/internalPaneContextBuilder";
 import { resolvePluginAction } from "./lib/pluginActionResolution";
 import { usePluginRegistryState } from "./lib/pluginRegistryState";
-import { callWorldStateQuery } from "./lib/worldContracts";
 import {
   createWorldPaneNode,
-  createWorldReferenceEdge,
   deleteWorldNode,
-  updateWorldEdge,
   updateWorldNode,
 } from "./lib/worldActionContracts";
 import {
-  getWorkspaceBlock,
-  getWorkspaceIndexerStatus,
-  getWorkspaceLogEventPayload,
   getWorkspaceOpStatus,
-  getWorkspaceRunDetail,
-  listWorkspaceChildren,
-  listWorkspaceSchemas,
-  listWorkspaceViews,
   queryWorkspaceView,
 } from "./lib/workspaceQueryContracts";
 import {
-  buildPreviewEntries,
-  columnLabel,
   formatTs,
-  formatViewValue,
-  makeTextProp,
-  parseSchemaJson,
-  propNumber,
-  propString,
   shortText,
-  type BlockDetailResponse,
-  type BlockWithProperties,
-  type IndexerStatusResponse,
-  type ListSchemasResponse,
-  type ListViewsResponse,
-  type LogEventPayloadResponse,
   type OpStatusResponse,
-  type PropertyValue,
   type QueryViewResponse,
   type QueryViewRow,
-  type RunDetailResponse,
-  type SchemaRow,
-  type ViewCursor,
-  type ViewRow,
 } from "./lib/workspaceData";
 import {
   createDesktopReferenceEdgeAction,
   ensureDesktopNodeForPaneAction,
   markNodeEdgesBrokenAction,
-  persistPaneLayoutAction,
   reconcileEdgeDriftForTabAction,
   setPaneLifecycleStateAction,
   updateDesktopEdgeAction,
@@ -143,38 +89,24 @@ import {
   sleep,
   waitForOp as pollWorkspaceOp,
 } from "./lib/operationPolling";
-import { useUiSettingsState, type RenderBackend } from "./lib/uiSettingsState";
+import { useUiSettingsState } from "./lib/uiSettingsState";
 import { runUrlOpenAction } from "./lib/urlOpenActions";
 import { buildWorkbenchPaneViewModel } from "./lib/workbenchPaneViewModel";
 import {
-  buildPaneAutoLiveDisabledFromNodes,
-  buildWorkbenchProjection,
   getOfflineArtifacts,
   hasOfflineMhtml,
   offlinePreviewUrl,
-  offlineUnavailableReason,
   workbenchPaneFromDesktopNode,
   workbenchTabFromDesktopNode,
   type DesktopEdge,
   type DesktopNode,
-  type EnvironmentRow,
-  type EnvStateResponse,
   type LivePaneState,
-  type LiveStateResponse,
-  type PaneEnvironmentBinding,
-  type VNextStateResponse,
   type WorkbenchPane,
   type WorkbenchTab,
   type WorkbenchWorkspace,
 } from "./lib/workbenchShell";
-import { renderInternalPane } from "./routing/internalPages";
 import { isWebPaneRoute, parsePaneUrl } from "./routing/paneUrl";
-import {
-  buildPluginPaneUrl,
-  renderPluginPane,
-  type PluginManifestMeta,
-  type PluginContextActionMeta,
-} from "./routing/pluginRegistry";
+import { buildPluginPaneUrl } from "./routing/pluginRegistry";
 import {
   buildPluginCatalog,
   buildPluginContextItems,
@@ -194,10 +126,7 @@ import { WorkbenchPaneHeader } from "./components/WorkbenchPaneHeader";
 import { WorkbenchPaneIconMenu } from "./components/WorkbenchPaneIconMenu";
 import { WorkbenchSection } from "./components/WorkbenchSection";
 import { WorkspaceSection } from "./components/WorkspaceSection";
-import {
-  type ShareExportResponse,
-  useShareTemplatesState,
-} from "./lib/shareTemplatesState";
+import { useShareTemplatesState } from "./lib/shareTemplatesState";
 import {
   ensureWorkspaceEntryPointWithProjection,
   loadWorkbenchStateWithProjection,
@@ -208,7 +137,7 @@ import { useWorkbenchLivePaneActions } from "./lib/useWorkbenchLivePaneActions";
 import { useWorkbenchPaneMutationActions } from "./lib/useWorkbenchPaneMutationActions";
 import { useWorkbenchTabDragDrop } from "./lib/useWorkbenchTabDragDrop";
 import { useWorkbenchPaneLifecycleActions } from "./lib/useWorkbenchPaneLifecycleActions";
-import { useWorkbenchPaneHeaderEdit, type PaneHeaderEdit } from "./lib/useWorkbenchPaneHeaderEdit";
+import { useWorkbenchPaneHeaderEdit } from "./lib/useWorkbenchPaneHeaderEdit";
 import { useWorkbenchTabActions } from "./lib/useWorkbenchTabActions";
 import { useWorkbenchTabCreationActions } from "./lib/useWorkbenchTabCreationActions";
 import { useWorkbenchWorkspaceActions } from "./lib/useWorkbenchWorkspaceActions";
@@ -220,8 +149,6 @@ import {
 import "./styles/app.css";
 
 type SectionKey = "Workbench" | "Home" | "Workspace" | "Timeline" | "Templates" | "Settings";
-
-type PickPathResponse = { ok: boolean; path?: string; canceled?: boolean };
 
 type SettingsSection =
   | "About"
@@ -274,6 +201,9 @@ type OfflineCacheUiState = {
 const DEFAULT_NEW_TAB_URL = "app://newtab";
 const DEFAULT_PANE_W = 420;
 const DEFAULT_PANE_H = 280;
+// Rendered size of a minimized/closed pane icon; must track the .pane-icon CSS.
+const PANE_ICON_W = 188;
+const PANE_ICON_H = 34;
 const TAB_DRAG_MIME = "application/x-integritellent-tab";
 const POPUP_PANE_CASCADE_OFFSET = 30;
 const DOCK_VISIBLE_LIMIT = 8;
@@ -353,42 +283,7 @@ export function App() {
     activeSection,
     copyDiagnostics,
   });
-  const {
-    workspaceError,
-    workspaceSchemas,
-    workspaceViews,
-    workspaceViewId,
-    workspaceViewName,
-    workspaceColumns,
-    workspaceRows,
-    workspaceNextCursor,
-    workspacePropTypes,
-    workspaceLoading,
-    workspaceSchemaId,
-    workspaceSchemaName,
-    reindexFromBeginning,
-    reindexBusy,
-    reindexOp,
-    reindexTimedOut,
-    reindexLastOpId,
-    indexerStatus,
-    indexerStatusError,
-    selectedPageId,
-    pageTitle,
-    pageChildren,
-    pageChildrenLoading,
-    pageChildrenError,
-    systemBlockExpanded,
-    systemBlockDetails,
-    selectedRowId,
-    runDetail,
-    runDetailLoading,
-    runDetailError,
-    selectedEventId,
-    eventPayload,
-    eventPayloadLoading,
-    eventPayloadError,
-  } = workspaceSectionState;
+  const { indexerStatus, indexerStatusError } = workspaceSectionState;
   const {
     buildInfo,
     buildInfoLoading,
@@ -401,7 +296,6 @@ export function App() {
     supportExporting,
     supportError,
     supportPath,
-    supportDir,
     setSupportIncludeDb,
     setSupportIncludeFullActions,
     setSupportIncludeSnapshots,
@@ -417,10 +311,7 @@ export function App() {
     shareDescription,
     setShareDescription,
     shareOutDir,
-    shareExportDir,
     shareZipPath,
-    shareReadmePath,
-    shareShareCardPath,
     shareCardText,
     shareExporting,
     shareExportError,
@@ -504,7 +395,6 @@ export function App() {
     pluginWarning,
     loadPluginRegistry,
     updatePluginSetting,
-    setPluginWarning,
   } = usePluginRegistryState();
 
   const {
@@ -519,12 +409,7 @@ export function App() {
     offlineCacheMaxMbDraft,
     setOfflineCacheMaxMbDraft,
     renderBackend,
-    renderAutoFallback,
     renderEffective,
-    renderRecommended,
-    renderDx12Available,
-    renderFallbackApplied,
-    renderFallbackReason,
     renderRestartNeeded,
     settingsSchemaVersion,
     uiLocale,
@@ -556,7 +441,6 @@ export function App() {
     runStorageGc,
     updateOfflineCacheMaxMb,
     updateRenderBackend,
-    updateRenderAutoFallback,
     requestShareToggle,
     confirmShareSensitivePrompt,
     developerMode,
@@ -636,57 +520,75 @@ export function App() {
     "#4f46e5",
     "#16a34a"
   ];
-  const storagePieSegments: string[] = [];
-  let storagePieCursor = 0;
-  storageCategoryEntries.forEach(([_, bytes], idx) => {
-    if (storageTotalBytes <= 0) return;
-    const pct = Math.max(0, (bytes / storageTotalBytes) * 100);
-    if (pct <= 0) return;
-    const start = storagePieCursor;
-    const end = Math.min(100, storagePieCursor + pct);
-    storagePieCursor = end;
-    storagePieSegments.push(
-      `${storagePieColors[idx % storagePieColors.length]} ${start}% ${end}%`
-    );
-  });
-  const storagePieBackground = storagePieSegments.length
-    ? `conic-gradient(${storagePieSegments.join(", ")})`
-    : "conic-gradient(#d1d5db 0% 100%)";
+  const storagePieBackground = useMemo(() => {
+    const segments: string[] = [];
+    let cursor = 0;
+    storageCategoryEntries.forEach(([_, bytes], idx) => {
+      if (storageTotalBytes <= 0) return;
+      const pct = Math.max(0, (bytes / storageTotalBytes) * 100);
+      if (pct <= 0) return;
+      const start = cursor;
+      const end = Math.min(100, cursor + pct);
+      cursor = end;
+      segments.push(`${storagePieColors[idx % storagePieColors.length]} ${start}% ${end}%`);
+    });
+    return segments.length
+      ? `conic-gradient(${segments.join(", ")})`
+      : "conic-gradient(#d1d5db 0% 100%)";
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageUsage]);
   const activeWorkspace = workspaces.find(
     (workspace) => workspace.workspace_id === activeWorkspaceId
   );
-  const sortedWorkbenchTabs = [...workbenchTabs].sort((a, b) => a.position - b.position);
-  const sortedWorkbenchPanes = [...workbenchPanes].sort((a, b) => a.z_index - b.z_index);
-  const paneLifecycleStateById = new Map<string, "open" | "minimized" | "closed">();
-  for (const node of desktopNodes) {
-    if (node.node_type !== "pane") continue;
-    const normalizedState =
-      node.state === "minimized" || node.state === "closed" ? node.state : "open";
-    paneLifecycleStateById.set(node.node_id, normalizedState);
-    if (node.source_tab_id) {
-      paneLifecycleStateById.set(node.source_tab_id, normalizedState);
+  const sortedWorkbenchTabs = useMemo(
+    () => [...workbenchTabs].sort((a, b) => a.position - b.position),
+    [workbenchTabs]
+  );
+  const sortedWorkbenchPanes = useMemo(
+    () => [...workbenchPanes].sort((a, b) => a.z_index - b.z_index),
+    [workbenchPanes]
+  );
+  const paneLifecycleStateById = useMemo(() => {
+    const byId = new Map<string, "open" | "minimized" | "closed">();
+    for (const node of desktopNodes) {
+      if (node.node_type !== "pane") continue;
+      const normalizedState =
+        node.state === "minimized" || node.state === "closed" ? node.state : "open";
+      byId.set(node.node_id, normalizedState);
+      if (node.source_tab_id) {
+        byId.set(node.source_tab_id, normalizedState);
+      }
     }
-  }
-  const openWorkbenchPanes = sortedWorkbenchPanes.filter((pane) => {
-    const state =
-      paneLifecycleStateById.get(pane.pane_id) ||
-      paneLifecycleStateById.get(pane.tab_id) ||
-      "open";
-    return state === "open";
-  });
-  const iconWorkbenchPanes = sortedWorkbenchPanes
-    .map((pane) => {
-      const state =
-        paneLifecycleStateById.get(pane.pane_id) ||
-        paneLifecycleStateById.get(pane.tab_id) ||
-        "open";
-      if (state === "open") return null;
-      return { pane, state };
-    })
-    .filter(
-      (row): row is { pane: WorkbenchPane; state: "minimized" | "closed" } =>
-        Boolean(row)
-    );
+    return byId;
+  }, [desktopNodes]);
+  const openWorkbenchPanes = useMemo(
+    () =>
+      sortedWorkbenchPanes.filter((pane) => {
+        const state =
+          paneLifecycleStateById.get(pane.pane_id) ||
+          paneLifecycleStateById.get(pane.tab_id) ||
+          "open";
+        return state === "open";
+      }),
+    [sortedWorkbenchPanes, paneLifecycleStateById]
+  );
+  const iconWorkbenchPanes = useMemo(
+    () =>
+      sortedWorkbenchPanes
+        .map((pane) => {
+          const state =
+            paneLifecycleStateById.get(pane.pane_id) ||
+            paneLifecycleStateById.get(pane.tab_id) ||
+            "open";
+          if (state === "open") return null;
+          return { pane, state };
+        })
+        .filter(
+          (row): row is { pane: WorkbenchPane; state: "minimized" | "closed" } =>
+            Boolean(row)
+        ),
+    [sortedWorkbenchPanes, paneLifecycleStateById]
+  );
   const workbenchIconItems = useMemo(
     () =>
       iconWorkbenchPanes.map(({ pane, state }) => {
@@ -730,8 +632,8 @@ export function App() {
           id: pane.pane_id,
           x: screen.x,
           y: screen.y,
-          w: 188,
-          h: 34,
+          w: PANE_ICON_W,
+          h: PANE_ICON_H,
         };
       }),
     [iconWorkbenchPanes, desktopCamera]
@@ -815,15 +717,7 @@ export function App() {
   );
   const focusedPane = openWorkbenchPanes.find((pane) => pane.is_focused) ?? null;
   const activeTabPanes = openWorkbenchPanes.filter((pane) => pane.tab_id === activeTabId);
-  const activeTab = workbenchTabs.find((tab) => tab.tab_id === activeTabId) ?? null;
   const activePane = focusedPane ?? activeTabPanes[0] ?? null;
-  const activeLiveState = activePane ? liveStates[activePane.pane_id] ?? null : null;
-  const liveAttachedToActive = Boolean(activeLiveState?.attached);
-  const activePanePreviewMode = activePane
-    ? panePreviewModes[activePane.pane_id]
-    : undefined;
-  const activePaneIsOfflinePreview =
-    Boolean(activePanePreviewMode === "offline") && !liveAttachedToActive;
   const pluginCatalog = buildPluginCatalog(plugins, pluginSettingsById);
   const pluginToolbarItems = buildPluginToolbarItems(plugins);
   const pluginContextItems = buildPluginContextItems(plugins);
@@ -1098,9 +992,8 @@ export function App() {
   const offlineCacheRunRef = React.useRef<number>(0);
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
   const emptyWorkspaceBootstrapInFlightRef = React.useRef<Set<string>>(new Set());
-  // Guardrails against ghost re-attachment during pane/tab deletion.
+  // Guardrail against ghost re-attachment during pane deletion.
   const closingPanesRef = React.useRef<Set<string>>(new Set());
-  const closingTabsRef = React.useRef<Set<string>>(new Set());
   const queueDesktopCameraUpdate = React.useCallback(
     (updater: (prev: DesktopCameraState) => DesktopCameraState) => {
       const base = desktopCameraPendingRef.current ?? desktopCameraRef.current;
@@ -1393,9 +1286,8 @@ export function App() {
       if (panePreviewModes[pane.pane_id] === "offline") continue;
       if (paneAutoLiveDisabled[pane.pane_id]) continue;
 
-      // prevent attach during pane/tab closing
+      // prevent attach during pane closing
       if (closingPanesRef.current.has(pane.pane_id)) continue;
-      if (pane.tab_id && closingTabsRef.current.has(pane.tab_id)) continue;
 
       // prevent attach if tab doesn't exist (avoid window where tab is deleted but pane is not yet removed from array)
       const tab = workbenchTabs.find((row) => row.tab_id === pane.tab_id);
@@ -2038,13 +1930,11 @@ export function App() {
     liveStates,
     liveStatesRef,
     closingPanesRef,
-    closingTabsRef,
     liveAttachPendingRef,
     liveBoundsPendingRef,
     liveBoundsInFlightRef,
     liveBoundsLastSentKeyRef,
     liveBoundsRafRef,
-    panesRef,
     setLiveError,
     setPanePreviewModes,
     setPaneAutoLiveDisabled,
@@ -2135,12 +2025,7 @@ export function App() {
   });
   const {
     draggingTabId,
-    tabDropTargetId,
     getDraggedTabId,
-    handleTabDragStart,
-    handleTabDragOver,
-    handleTabDrop,
-    handleTabDragEnd,
     clearTabDragState,
   } = useWorkbenchTabDragDrop({
     activeWorkspaceId,
@@ -2179,7 +2064,6 @@ export function App() {
   const {
     openPopupInCurrentPane,
     createTabFromPopup,
-    createWorkbenchTab,
     createPaneForTab,
   } = useWorkbenchTabCreationActions({
     activeWorkspaceId,
@@ -2317,11 +2201,7 @@ export function App() {
   }
 
   function screenToWorldPosition(screenX: number, screenY: number) {
-    const zoom = Math.max(0.0001, desktopCameraRef.current.zoom || 1);
-    return {
-      x: screenX / zoom + desktopCameraRef.current.x,
-      y: screenY / zoom + desktopCameraRef.current.y,
-    };
+    return screenToWorld({ x: screenX, y: screenY }, desktopCameraRef.current);
   }
 
   function centeredPaneWorldPosition() {
@@ -2337,101 +2217,10 @@ export function App() {
     return screenToWorldPosition(screenX, screenY);
   }
 
-  async function deleteTab(tabId: string) {
-    if (!tabId) return;
-
-    const target = workbenchTabs.find((t) => t.tab_id === tabId);
-    if (target && !window.confirm(`Close tab "${target.title_last || "Untitled"}"?`)) return;
-
-    setWorkspaceActionError("");
-
-    const wasActive = activeTabId === tabId;
-    const panesToDelete = workbenchPanes.filter((p) => p.tab_id === tabId);
-    const tabNodesToDelete = findDesktopNodesForTab(tabId);
-    const tabNodeIdsToDelete = tabNodesToDelete.map((node) => node.node_id);
-
-    // choose next active tab if needed
-    const nextTab = workbenchTabs.find((t) => t.tab_id !== tabId);
-    const nextTabId = wasActive ? (nextTab?.tab_id ?? "") : activeTabId;
-
-    // 1) first, mark tab and panes as closing
-    closingTabsRef.current.add(tabId);
-    for (const p of panesToDelete) {
-      closingPanesRef.current.add(p.pane_id);
-      liveAttachPendingRef.current.delete(p.pane_id);
-      liveBoundsPendingRef.current.delete(p.pane_id);
-      liveBoundsInFlightRef.current.delete(p.pane_id);
-      delete liveBoundsLastSentKeyRef.current[p.pane_id];
-    }
-
-    // 2) remove from UI state immediately
-    setWorkbenchPanes((prev) => prev.filter((p) => p.tab_id !== tabId));
-    setWorkbenchTabs((prev) => prev.filter((t) => t.tab_id !== tabId));
-
-    setPanePreviewModes((prev) => {
-      if (panesToDelete.length === 0) return prev;
-      const next = { ...prev };
-      for (const p of panesToDelete) delete next[p.pane_id];
-      return next;
-    });
-
-    setLiveStates((prev) => {
-      if (panesToDelete.length === 0) return prev;
-      const next = { ...prev };
-      for (const p of panesToDelete) delete next[p.pane_id];
-      return next;
-    });
-
-    setMaximizedPanes((prev) => {
-      if (panesToDelete.length === 0) return prev;
-      const next = { ...prev };
-      for (const p of panesToDelete) delete next[p.pane_id];
-      return next;
-    });
-    setPaneAutoLiveDisabled((prev) => {
-      if (panesToDelete.length === 0) return prev;
-      const next = { ...prev };
-      for (const p of panesToDelete) delete next[p.pane_id];
-      return next;
-    });
-    setDesktopNodes((prev) =>
-      prev.filter((row) => !tabNodeIdsToDelete.includes(row.node_id))
-    );
-
-    if (wasActive) {
-      setActiveTabId(nextTabId);
-      // switch active tab in native as well
-      if (nextTabId && activeWorkspaceId) {
-          void setActiveShellTabCommand(activeWorkspaceId, nextTabId).catch(
-            () => { }
-          );
-      }
-    }
-
-    // 3) finally, call native to delete panes and tab
-    try {
-      await Promise.all(
-        panesToDelete.map((pane) =>
-          liveStatesRef.current[pane.pane_id]?.attached
-            ? runLiveCommand(detachRuntimePane(pane.pane_id, { timeoutMs: 2000 }), { silent: true }).catch(() => null)
-            : Promise.resolve(null)
-        )
-      );
-      for (const nodeId of tabNodeIdsToDelete) {
-        await markNodeEdgesBroken(nodeId);
-      }
-      await Promise.all(
-        tabNodeIdsToDelete.map((nodeId) => deleteDesktopNode(nodeId).catch(() => { }))
-      );
-    } catch (e) {
-      setWorkspaceActionError((e as Error).message);
-    }
-  }
-
 
   function isInteractiveTarget(target: EventTarget | null) {
     if (!(target instanceof HTMLElement)) return false;
-    return Boolean(target.closest("button, input, textarea, select, .pane-title, .tab-title"));
+    return Boolean(target.closest("button, input, textarea, select, .pane-title"));
   }
 
   function handlePaneHeaderMouseDown(event: React.MouseEvent, pane: WorkbenchPane) {
@@ -2474,6 +2263,8 @@ export function App() {
             workbenchLoading={workbenchLoading}
             workbenchError={workbenchError}
             liveError={liveError}
+            offlineCacheState={offlineCacheState}
+            onCancelOfflineCache={() => void cancelOfflineCache()}
             hasWorkspace={hasWorkspace}
             workspaceCreating={workspaceCreating}
             workspaceActionError={workspaceActionError}
@@ -2855,8 +2646,8 @@ export function App() {
                     {restoreBusy ? "Restoring..." : "Restore Latest"}
                   </button>
                 </div>
-                {snapshotError ? <div className="muted">{snapshotError}</div> : null}
-                {restoreError ? <div className="muted">{restoreError}</div> : null}
+                {snapshotError ? <div className="error-text">{snapshotError}</div> : null}
+                {restoreError ? <div className="error-text">{restoreError}</div> : null}
               </div>
             </div>
             <div className="card home-card">
@@ -2967,7 +2758,7 @@ export function App() {
             ) : (
               <div className="muted">Capture layout + url + scroll for the WebPanel.</div>
             )}
-            {snapshotError ? <div className="muted">{snapshotError}</div> : null}
+            {snapshotError ? <div className="error-text">{snapshotError}</div> : null}
             {freezeOp ? (
               <div className="muted" style={{ marginTop: 6 }}>
                 <div>
@@ -2988,7 +2779,7 @@ export function App() {
                 </button>
               </div>
             ) : null}
-            {restoreError ? <div className="muted">{restoreError}</div> : null}
+            {restoreError ? <div className="error-text">{restoreError}</div> : null}
             {restoreResult ? (
               <div className="muted" style={{ marginTop: 6 }}>
                 <div>Restore: {restoreResult.overall_ok ? "ok" : "check failures"}</div>
@@ -3003,7 +2794,7 @@ export function App() {
               </div>
             ) : null}
             {snapshotLoading ? <div className="muted">loading...</div> : null}
-            {snapshotListError ? <div className="muted">{snapshotListError}</div> : null}
+            {snapshotListError ? <div className="error-text">{snapshotListError}</div> : null}
             <div className="snapshots-table">
               <div className="snapshots-row snapshots-header">
                 <div className="cell">Created</div>
@@ -3301,7 +3092,7 @@ export function App() {
                         {storageCandidates.length > 4 ? "..." : ""}
                       </div>
                     ) : null}
-                    {storageError ? <div className="muted" style={{ marginTop: 8 }}>{storageError}</div> : null}
+                    {storageError ? <div className="error-text" style={{ marginTop: 8 }}>{storageError}</div> : null}
                   </div>
                 </div>
               ) : null}

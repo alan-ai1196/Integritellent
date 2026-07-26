@@ -52,7 +52,7 @@ export function AboutSettingsSection({
           Refresh
         </button>
       </div>
-      {buildInfoError ? <div className="muted">{buildInfoError}</div> : null}
+      {buildInfoError ? <div className="error-text">{buildInfoError}</div> : null}
       {buildInfoLoading ? <div className="muted">loading...</div> : null}
       {portableUiLeakage ? (
         <div className="warning-banner">

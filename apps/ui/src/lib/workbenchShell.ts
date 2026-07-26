@@ -1,3 +1,5 @@
+import { buildPaneAutoLiveDisabled } from "./desktopGraphState";
+
 export type WorkbenchWorkspace = {
   workspace_id: string;
   name: string;
@@ -155,17 +157,7 @@ export function workbenchPaneFromDesktopNode(node: DesktopNode): WorkbenchPane {
 }
 
 export function buildPaneAutoLiveDisabledFromNodes(nodes: DesktopNode[]) {
-  const disabled: Record<string, boolean> = {};
-  for (const node of nodes) {
-    if (node.node_type !== "pane") continue;
-    if (node.state === "closed" || node.quick_resume_enabled) {
-      disabled[node.node_id] = true;
-      if (node.source_tab_id) {
-        disabled[node.source_tab_id] = true;
-      }
-    }
-  }
-  return disabled;
+  return buildPaneAutoLiveDisabled(nodes);
 }
 
 export function buildWorkbenchProjection(

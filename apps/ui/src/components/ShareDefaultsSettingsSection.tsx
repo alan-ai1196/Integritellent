@@ -118,15 +118,15 @@ export function ShareDefaultsSettingsSection({
       <div className="share-actions">
         <button onClick={onPickFolder}>Choose Folder</button>
         {shareOutDir ? (
-          <span className="mono share-path">{shareOutDir}</span>
+          <span className="mono">{shareOutDir}</span>
         ) : (
           <span className="muted">Using default output folder.</span>
         )}
       </div>
-      {shareExportError ? <div className="muted">{shareExportError}</div> : null}
+      {shareExportError ? <div className="error-text">{shareExportError}</div> : null}
       {shareZipPath ? (
         <div className="share-result">
-          <span className="mono share-path">{shareZipPath}</span>
+          <span className="mono">{shareZipPath}</span>
           <button onClick={onOpenFolder}>Open Folder</button>
           <button onClick={onCopyShareMessage} disabled={!shareCardText}>
             Copy Share Message
@@ -139,7 +139,7 @@ export function ShareDefaultsSettingsSection({
         <button onClick={onImport} disabled={shareImporting}>
           {shareImporting ? "Importing..." : "Import Template..."}
         </button>
-        {shareImportError ? <div className="muted">{shareImportError}</div> : null}
+        {shareImportError ? <div className="error-text">{shareImportError}</div> : null}
       </div>
     </div>
   );

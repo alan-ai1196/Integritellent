@@ -28,10 +28,18 @@ type WorkbenchIconView = {
   onContextMenu: React.MouseEventHandler<HTMLButtonElement>;
 };
 
+type WorkbenchOfflineCacheView = {
+  state: "running" | "success" | "failed" | "canceled" | "timeout";
+  reason: string;
+  error?: string;
+};
+
 type WorkbenchSectionProps = {
   workbenchLoading: boolean;
   workbenchError: string;
   liveError: string;
+  offlineCacheState: WorkbenchOfflineCacheView | null;
+  onCancelOfflineCache: () => void;
   hasWorkspace: boolean;
   workspaceCreating: boolean;
   workspaceActionError: string;
@@ -53,6 +61,8 @@ export function WorkbenchSection({
   workbenchLoading,
   workbenchError,
   liveError,
+  offlineCacheState,
+  onCancelOfflineCache,
   hasWorkspace,
   workspaceCreating,
   workspaceActionError,
@@ -74,6 +84,20 @@ export function WorkbenchSection({
       {workbenchLoading ? <div className="workbench-banner">Loading workbench...</div> : null}
       {workbenchError ? <div className="workbench-banner error">{workbenchError}</div> : null}
       {liveError ? <div className="workbench-banner error">{liveError}</div> : null}
+      {offlineCacheState?.state === "running" ? (
+        <div className="workbench-banner">
+          Caching for offline use ({offlineCacheState.reason})…
+          <button className="workbench-banner-action" onClick={onCancelOfflineCache}>
+            Cancel
+          </button>
+        </div>
+      ) : null}
+      {offlineCacheState?.state === "failed" || offlineCacheState?.state === "timeout" ? (
+        <div className="workbench-banner error">
+          Offline cache {offlineCacheState.state}
+          {offlineCacheState.error ? `: ${offlineCacheState.error}` : ""}
+        </div>
+      ) : null}
       {!hasWorkspace ? (
         <div className="workbench-empty">
           <div className="workbench-empty-title">Create your first workspace</div>
@@ -82,7 +106,7 @@ export function WorkbenchSection({
             {workspaceCreating ? "Creating..." : "Create workspace"}
           </button>
           {workspaceActionError ? (
-            <div className="muted" style={{ marginTop: 8, color: "#ef4444" }}>
+            <div className="error-text" style={{ marginTop: 8 }}>
               {workspaceActionError}
             </div>
           ) : null}

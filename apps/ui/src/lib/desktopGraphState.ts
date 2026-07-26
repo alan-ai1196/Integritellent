@@ -29,7 +29,7 @@ export type VNextStateResponseLike<TNode extends DesktopNodeLike, TEdge extends 
     edges?: TEdge[];
 };
 
-function buildPaneAutoLiveDisabled<TNode extends DesktopNodeLike>(nodes: TNode[]) {
+export function buildPaneAutoLiveDisabled<TNode extends DesktopNodeLike>(nodes: TNode[]) {
     const disabled: Record<string, boolean> = {};
     for (const node of nodes) {
         if (node.node_type !== "pane") continue;
