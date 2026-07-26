@@ -1567,8 +1567,9 @@ WHERE t.workspace_id = ?1;
     out.block.id = ColumnText(stmt.stmt, 0);
     out.block.type = ColumnText(stmt.stmt, 1);
     out.block.parent_id = ColumnTextOptional(stmt.stmt, 2);
-    out.block.created_at_ms = ColumnInt64(stmt.stmt, 3);
-    out.block.updated_at_ms = ColumnInt64(stmt.stmt, 4);
+    out.block.position = ColumnInt64(stmt.stmt, 3);
+    out.block.created_at_ms = ColumnInt64(stmt.stmt, 4);
+    out.block.updated_at_ms = ColumnInt64(stmt.stmt, 5);
 
     PropertyMap props;
     if (!GetProperties(block_id, &props, error))
