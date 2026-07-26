@@ -1295,7 +1295,24 @@ export function App() {
 
       const route = parseNavigablePaneRoute(tab.url_last || "");
       if (!isWebPaneRoute(route)) {
-        if (liveStatesRef.current[pane.pane_id]?.attached) {
+        const liveState = liveStatesRef.current[pane.pane_id];
+        // tab.url_last and the live-state mirror both lag an in-flight
+        // attach+navigate: committing a URL in a newtab pane attaches (url
+        // "about:blank", loading) and navigates before this effect re-runs, and
+        // detaching on that stale snapshot tears down the browser that was just
+        // created (observed as attach -> navigate -> detach within ~30ms).
+        // Only detach once the live side has settled on a non-web URL.
+        const liveUrl = liveState?.url || "";
+        const liveSettledNonWeb =
+          liveUrl !== "" &&
+          liveUrl !== "about:blank" &&
+          !liveState?.loading &&
+          !isWebPaneRoute(parseNavigablePaneRoute(liveUrl));
+        if (
+          liveState?.attached &&
+          liveSettledNonWeb &&
+          !liveAttachPendingRef.current.has(pane.pane_id)
+        ) {
           void detachLive(pane.pane_id, { skipCache: true });
         }
         continue;

@@ -217,8 +217,9 @@ export function WorkbenchPaneHeader({
                 onPluginToolbarAction();
               }}
             >
+              {/* U+2699 gear: plugin action entry, replacing the cryptic "PLG" label. */}
               <span className="pane-control-icon" aria-hidden="true">
-                PLG
+                &#9881;
               </span>
             </button>
           ) : null}

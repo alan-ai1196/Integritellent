@@ -277,7 +277,7 @@ namespace aw
 
     RegisterClassExW(&wc);
 
-    hwnd_ = CreateWindowExW(0, kWindowClassName, L"Integritellent (MVP)",
+    hwnd_ = CreateWindowExW(0, kWindowClassName, L"Integritellent",
                             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                             CW_USEDEFAULT, CW_USEDEFAULT, 1400,
                             900, nullptr, nullptr, wc.hInstance, this);
@@ -512,8 +512,15 @@ namespace aw
       return it->second;
     }
 
+    // CEF requires request-context cache paths to be DIRECT children of the
+    // global root cache path (settings.cache_path = <appdata>/cef_cache);
+    // Chrome-style profiles reject nested directories ("Cannot create profile
+    // at path ..."). The historical sibling location <appdata>/env_cache was
+    // rejected outright ("The cache_path is invalid. Defaulting to in-memory
+    // storage"), which silently dropped persistent per-environment isolation.
+    // No migration is needed: the old directory never held a working cache.
     const auto cache_dir =
-        util::GetAppDataDir() / "env_cache" / SanitizeEnvIdForPath(effective_env);
+        util::GetAppDataDir() / "cef_cache" / SanitizeEnvIdForPath(effective_env);
     try
     {
       util::EnsureDir(cache_dir);
