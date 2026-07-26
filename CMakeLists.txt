@@ -663,6 +663,7 @@ set(INTEGRI_CEF_APP_SOURCES
   shells/cef-shell/client_handler.cc
   shells/cef-shell/ipc_live_browser_handler.cc
   shells/cef-shell/ipc_live_browser_handler.h
+  shells/cef-shell/ipc_envelope_callback.h
   shells/cef-shell/ipc_share_template_handler.cc
   shells/cef-shell/ipc_share_template_handler.h
   shells/cef-shell/ipc_snapshot_handler.cc
@@ -673,8 +674,6 @@ set(INTEGRI_CEF_APP_SOURCES
   shells/cef-shell/ipc_env_handler.h
   shells/cef-shell/ipc_infrastructure_handler.cc
   shells/cef-shell/ipc_infrastructure_handler.h
-  shells/cef-shell/ipc_settings_plugin_storage_handler.cc
-  shells/cef-shell/ipc_settings_plugin_storage_handler.h
   shells/cef-shell/ipc_router.cc
 )
 list(REMOVE_ITEM INTEGRI_CEF_APP_SOURCES ${INTEGRI_CEF_SHARED_SOURCES})

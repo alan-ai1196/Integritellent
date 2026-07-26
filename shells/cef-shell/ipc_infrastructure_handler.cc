@@ -4,20 +4,24 @@
 #include <shellapi.h>
 #include <shlobj.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cctype>
 #include <cstdio>
 #include <ctime>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <future>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app/ipc_infrastructure_envelope.h"
 #include "cef-shell/win/main_window.h"
 #include "audit/action_log.h"
+#include "contracts/envelope.h"
 #include "integrations/support_bundle.h"
 #include "store/store_worker.h"
 #include "util/app_paths.h"
@@ -98,6 +102,41 @@ namespace aw
         return "";
       }
       return TrimWhitespace(*text);
+    }
+
+    // diagnostics.tailLogs responses embed the action log itself, so unlike
+    // the other infrastructure queries they must not be audited back into
+    // actions.jsonl: the UI polls this method every 800 ms while the Settings
+    // Developer panel is open, and each audited response would re-enter the next
+    // tail, compounding the log without bound.
+    IpcResponse BuildTailLogsQueryEnvelopeResponse(nlohmann::json payload,
+                                                   nlohmann::json context,
+                                                   nlohmann::json target,
+                                                   std::optional<std::string> correlation_id,
+                                                   std::optional<std::string> trace_id)
+    {
+      nlohmann::json meta = nlohmann::json{
+          {"source_method", "diagnostics.tailLogs"},
+          {"query_plane", "infrastructure"},
+          {"infra_scope", "diagnostics"},
+      };
+      if (trace_id && !trace_id->empty())
+      {
+        meta["trace_id"] = *trace_id;
+      }
+      const auto envelope = aw::engine::contracts::MakeEnvelope(
+          "query",
+          "diagnostics.tailLogs",
+          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
+          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
+          std::move(context),
+          std::move(target),
+          std::move(payload),
+          std::move(meta),
+          std::move(correlation_id),
+          std::nullopt,
+          "qry");
+      return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope));
     }
 
   } // namespace
@@ -275,6 +314,7 @@ namespace aw
       const auto title = params.value("title", "Select Folder");
       std::wstring title_w = util::Utf8ToPath(title).wstring();
       BROWSEINFOW bi{};
+      bi.hwndOwner = main_window ? main_window->hwnd() : nullptr;
       bi.lpszTitle = title_w.c_str();
       bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
       PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi);
@@ -345,7 +385,7 @@ namespace aw
       wchar_t path_buf[MAX_PATH] = {};
       OPENFILENAMEW ofn{};
       ofn.lStructSize = sizeof(ofn);
-      ofn.hwndOwner = nullptr;
+      ofn.hwndOwner = main_window ? main_window->hwnd() : nullptr;
       ofn.lpstrFile = path_buf;
       ofn.nMaxFile = MAX_PATH;
       ofn.lpstrTitle = title_w.c_str();
@@ -410,8 +450,45 @@ namespace aw
         callback->Success(response.payload.c_str());
         return true;
       }
-      const auto target = util::Utf8ToPath(path);
-      const auto result = ShellExecuteW(nullptr, L"open", target.c_str(), nullptr, nullptr,
+      // Contain the target to the roots the shell legitimately surfaces to
+      // the UI (app data and templates); the renderer must not be able to
+      // launch arbitrary filesystem paths through ShellExecuteW.
+      const auto canonical = util::TryCanonicalize(util::Utf8ToPath(path));
+      const auto appdata_root =
+          util::TryCanonicalize(std::filesystem::path(util::GetAppDataRoot()));
+      const auto templates_root =
+          util::TryCanonicalize(util::GetTemplatesDirResolution().path);
+      const bool contained =
+          canonical &&
+          ((appdata_root && util::IsPathWithinRoot(*canonical, *appdata_root)) ||
+           (templates_root && util::IsPathWithinRoot(*canonical, *templates_root)));
+      if (!canonical)
+      {
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "shell.openPath",
+            "shell",
+            nlohmann::json{{"ok", false}, {"error_code", 400}, {"error", "shell.openPath: path does not resolve"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "filesystem_path"}, {"entity_id", path}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
+        return true;
+      }
+      if (!contained)
+      {
+        const auto response = BuildInfrastructureCommandEnvelopeResponse(
+            "shell.openPath",
+            "shell",
+            nlohmann::json{{"ok", false}, {"error_code", 403}, {"error", "shell.openPath: path outside app data and templates roots"}},
+            nlohmann::json::object(),
+            nlohmann::json{{"entity_type", "filesystem_path"}, {"entity_id", path}},
+            correlation_id,
+            trace_id);
+        callback->Success(response.payload.c_str());
+        return true;
+      }
+      const auto result = ShellExecuteW(nullptr, L"open", canonical->c_str(), nullptr, nullptr,
                                         SW_SHOWNORMAL);
       if (reinterpret_cast<intptr_t>(result) <= 32)
       {
@@ -471,47 +548,52 @@ namespace aw
 
     if (method == "diagnostics.tailLogs")
     {
-      const int max_lines = params.value("max_lines", 200);
+      const int max_lines = std::clamp(params.value("max_lines", 200), 1, 2000);
       const auto filter = params.value("filter", "");
       const auto log_path = util::GetActionsLogPath();
 
-      std::ifstream in(log_path, std::ios::in | std::ios::binary);
-      nlohmann::json items = nlohmann::json::array();
-      if (in.is_open())
-      {
-        std::string line;
-        std::vector<std::string> lines;
-        while (std::getline(in, line))
-        {
-          if (!filter.empty() && line.find(filter) == std::string::npos)
+      auto future = std::async(
+          std::launch::async,
+          [max_lines, filter, log_path, correlation_id, trace_id]()
           {
-            continue;
-          }
-          lines.push_back(line);
-        }
-        const int start = std::max(0, static_cast<int>(lines.size()) - max_lines);
-        for (int i = start; i < static_cast<int>(lines.size()); i++)
-        {
-          try
-          {
-            items.push_back(util::ParseJsonOrThrow(lines[static_cast<size_t>(i)]));
-          }
-          catch (...)
-          {
-          }
-        }
-      }
-
-      const auto response = BuildInfrastructureQueryEnvelopeResponse(
-          "diagnostics.tailLogs",
-          "diagnostics",
-          nlohmann::json{{"ok", true}, {"items", items}},
-          nlohmann::json{{"max_lines", max_lines},
-                         {"filter", filter.empty() ? nlohmann::json(nullptr) : nlohmann::json(filter)}},
-          nlohmann::json{{"entity_type", "action_log"}, {"entity_id", "global"}},
-          correlation_id,
-          trace_id);
-      callback->Success(response.payload.c_str());
+            std::ifstream in(log_path, std::ios::in | std::ios::binary);
+            std::deque<std::string> lines;
+            if (in.is_open())
+            {
+              std::string line;
+              while (std::getline(in, line))
+              {
+                if (!filter.empty() && line.find(filter) == std::string::npos)
+                {
+                  continue;
+                }
+                lines.push_back(std::move(line));
+                if (static_cast<int>(lines.size()) > max_lines)
+                {
+                  lines.pop_front();
+                }
+              }
+            }
+            nlohmann::json items = nlohmann::json::array();
+            for (const auto &entry : lines)
+            {
+              try
+              {
+                items.push_back(util::ParseJsonOrThrow(entry));
+              }
+              catch (...)
+              {
+              }
+            }
+            return BuildTailLogsQueryEnvelopeResponse(
+                nlohmann::json{{"ok", true}, {"items", std::move(items)}},
+                nlohmann::json{{"max_lines", max_lines},
+                               {"filter", filter.empty() ? nlohmann::json(nullptr) : nlohmann::json(filter)}},
+                nlohmann::json{{"entity_type", "action_log"}, {"entity_id", "global"}},
+                correlation_id,
+                trace_id);
+          });
+      StartAsyncResponse(callback, std::move(future), std::move(async_deps));
       return true;
     }
 

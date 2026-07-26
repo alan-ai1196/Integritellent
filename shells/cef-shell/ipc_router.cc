@@ -8,7 +8,6 @@
 #include "cef-shell/ipc_desktop_graph_handler.h"
 #include "cef-shell/ipc_capability_handler.h"
 #include "cef-shell/ipc_handler_support.h"
-#include "cef-shell/ipc_settings_plugin_storage_handler.h"
 #include "app/world_state_service.h"
 
 #include <algorithm>
@@ -415,54 +414,6 @@ namespace aw
       // - gl is good
       // - d3d11on12 is good (when DX12 runtime exists)
       return Dx12RuntimePresent() ? "d3d11on12" : "gl";
-    }
-
-    SettingsPluginStorageDeps MakeSettingsPluginStorageDeps()
-    {
-      SettingsPluginStorageDeps deps;
-      deps.load_ui_settings = [](bool *normalized_changed)
-      {
-        return LoadUiSettings(normalized_changed);
-      };
-      deps.write_ui_settings = [](const nlohmann::json &settings, std::string *error)
-      {
-        return WriteUiSettings(settings, error);
-      };
-      deps.build_storage_governance_json = [](const nlohmann::json &settings)
-      {
-        return BuildStorageGovernanceJson(settings);
-      };
-      deps.build_storage_usage_json = [](const std::filesystem::path &appdata_dir)
-      {
-        return BuildStorageUsageJson(appdata_dir);
-      };
-      deps.ensure_plugin_settings_values = [](nlohmann::json *settings,
-                                              const integrations::PluginManifest &manifest,
-                                              bool *changed)
-      {
-        return EnsurePluginSettingsValues(settings, manifest, changed);
-      };
-      deps.normalize_render_backend = [](std::string value)
-      {
-        return NormalizeRenderBackend(std::move(value));
-      };
-      deps.is_valid_render_backend = [](const std::string &value)
-      {
-        return IsValidRenderBackend(value);
-      };
-      deps.get_effective_render_backend_from_command_line = []()
-      {
-        return GetEffectiveRenderBackendFromCommandLine();
-      };
-      deps.dx12_runtime_present = []()
-      {
-        return Dx12RuntimePresent();
-      };
-      deps.get_recommended_render_backend = []()
-      {
-        return GetRecommendedRenderBackend();
-      };
-      return deps;
     }
 
     CapabilityHandlerDeps MakeCapabilityHandlerDeps(MainWindow *main_window)
@@ -2716,9 +2667,11 @@ namespace aw
   {
     try
     {
-      const auto req = util::ParseJsonOrThrow(request.ToString());
+      const auto req = util::ParseJsonOrThrow(request.ToString(), util::kMaxUntrustedJsonBytes);
       const auto method = req.value("method", "");
-      const auto params = req.value("params", nlohmann::json::object());
+      static const nlohmann::json kEmptyParams = nlohmann::json::object();
+      const auto params_it = req.find("params");
+      const nlohmann::json &params = params_it != req.end() ? *params_it : kEmptyParams;
 
       using Clock = std::chrono::steady_clock;
 
@@ -2775,12 +2728,6 @@ namespace aw
           method == "runtime.navigatePane" || method == "shell.panes.focus")
       {
         spdlog::info("ipc#{} method={} pane_id={} tab_id={}", ipc_seq, method, requested_pane_id, requested_tab_id);
-      }
-
-      if (HandleSettingsPluginStorageQuery(
-              method, params, callback, MakeSettingsPluginStorageDeps()))
-      {
-        return true;
       }
 
       if (HandleCapabilityQuery(
@@ -2881,6 +2828,14 @@ namespace aw
                                   int64_t query_id)
   {
     std::scoped_lock lock(canceled_queries_mu_);
+    // Handlers that respond synchronously (or start async work with empty
+    // IpcAsyncDeps) never call ForgetQueryCancellation, so bound the set to
+    // keep those records from accumulating for the lifetime of the process.
+    constexpr size_t kMaxCanceledQueries = 1024;
+    if (canceled_queries_.size() >= kMaxCanceledQueries)
+    {
+      canceled_queries_.erase(canceled_queries_.begin());
+    }
     canceled_queries_.insert(query_id);
   }
 

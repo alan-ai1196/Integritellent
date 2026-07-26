@@ -7,6 +7,7 @@
 #include <thread>
 #include <vector>
 
+#include "cef-shell/ipc_envelope_callback.h"
 #include "cef-shell/ipc_handler_support.h"
 #include "cef-shell/win/main_window.h"
 #include "audit/action_log.h"
@@ -55,6 +56,9 @@ namespace aw
       return input.at(key).get<std::string>();
     }
 
+    constexpr IpcEnvelopeSpec kShareCommandSpec{
+        "command", "domain", "share", "share.command", "share_command_api"};
+
     std::string BuildShareCommandEnvelopeJson(const std::string &command_name,
                                               nlohmann::json payload,
                                               nlohmann::json context,
@@ -62,40 +66,13 @@ namespace aw
                                               std::optional<std::string> correlation_id,
                                               std::optional<std::string> trace_id)
     {
-      nlohmann::json meta = nlohmann::json{
-          {"source_method", command_name},
-          {"command_plane", "domain"},
-      };
-      if (trace_id && !trace_id->empty())
-      {
-        meta["trace_id"] = *trace_id;
-      }
-      const auto envelope = aw::engine::contracts::MakeEnvelope(
-          "command",
-          command_name,
-          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
-          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
-          std::move(context),
-          std::move(target),
-          std::move(payload),
-          std::move(meta),
-          std::move(correlation_id),
-          std::nullopt,
-          "cmd");
-      const auto envelope_json = aw::engine::contracts::EnvelopeToJson(envelope);
-      audit::GlobalActionLog().Append(nlohmann::json{
-          {"ts", envelope.timestamp},
-          {"level", "audit"},
-          {"channel", "share"},
-          {"kind", "share.command"},
-          {"run_id", "share_command_api"},
-          {"origin", ""},
-          {"url", ""},
-          {"adapter_id", ""},
-          {"state_id", ""},
-          {"payload", envelope_json},
-      });
-      return util::DumpCanonical(envelope_json);
+      return BuildIpcEnvelopeJson(kShareCommandSpec,
+                                  command_name,
+                                  std::move(payload),
+                                  std::move(context),
+                                  std::move(target),
+                                  std::move(correlation_id),
+                                  std::move(trace_id));
     }
 
     IpcResponse BuildShareQueryEnvelopeResponse(const std::string &query_name,
@@ -127,85 +104,6 @@ namespace aw
           "qry");
       return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope));
     }
-
-    class CommandEnvelopeCallback final : public CefMessageRouterBrowserSide::Callback
-    {
-    public:
-      CommandEnvelopeCallback(CefRefPtr<CefMessageRouterBrowserSide::Callback> inner,
-                              std::string command_name,
-                              nlohmann::json context,
-                              nlohmann::json target,
-                              std::optional<std::string> correlation_id,
-                              std::optional<std::string> trace_id)
-          : inner_(std::move(inner)),
-            command_name_(std::move(command_name)),
-            context_(std::move(context)),
-            target_(std::move(target)),
-            correlation_id_(std::move(correlation_id)),
-            trace_id_(std::move(trace_id))
-      {
-      }
-
-      void Success(const CefString &response) override
-      {
-        nlohmann::json payload = nlohmann::json::object();
-        try
-        {
-          payload = util::ParseJsonOrThrow(response.ToString());
-        }
-        catch (...)
-        {
-          payload = nlohmann::json{{"ok", true}, {"result", response.ToString()}};
-        }
-        if (!payload.is_object())
-        {
-          payload = nlohmann::json{{"ok", true}, {"result", payload}};
-        }
-        if (!payload.contains("ok"))
-        {
-          payload["ok"] = true;
-        }
-        inner_->Success(BuildShareCommandEnvelopeJson(
-                            command_name_,
-                            std::move(payload),
-                            context_,
-                            target_,
-                            correlation_id_,
-                            trace_id_)
-                            .c_str());
-      }
-
-      void Success(const void *data, size_t size) override
-      {
-        inner_->Success(data, size);
-      }
-
-      void Failure(int error_code, const CefString &error_message) override
-      {
-        inner_->Success(BuildShareCommandEnvelopeJson(
-                            command_name_,
-                            nlohmann::json{
-                                {"ok", false},
-                                {"error_code", error_code},
-                                {"error", error_message.ToString()},
-                            },
-                            context_,
-                            target_,
-                            correlation_id_,
-                            trace_id_)
-                            .c_str());
-      }
-
-    private:
-      CefRefPtr<CefMessageRouterBrowserSide::Callback> inner_;
-      std::string command_name_;
-      nlohmann::json context_;
-      nlohmann::json target_;
-      std::optional<std::string> correlation_id_;
-      std::optional<std::string> trace_id_;
-
-      IMPLEMENT_REFCOUNTING(CommandEnvelopeCallback);
-    };
 
   } // namespace
 

@@ -104,7 +104,7 @@ Recent portability wins on the same lane:
 - `shells/cef-shell/ipc_desktop_graph_handler.*` now owns the `world.state.query` / `world.action.apply` CEF callback shell
 - `shells/cef-shell/ipc_env_handler.*`, `shells/cef-shell/ipc_infrastructure_handler.*`, and `shells/cef-shell/ipc_share_template_handler.*` now also own their CEF callback shells
 - `shells/cef-shell/ipc_snapshot_handler.*`, `shells/cef-shell/ipc_workspace_handler.*`, and `shells/cef-shell/ipc_live_browser_handler.*` now also own their CEF callback shells
-- `shells/cef-shell/ipc_settings_plugin_storage_handler.*` now also owns the settings/plugin-storage callback shell
+- settings/plugin-storage callbacks are served by `shells/cef-shell/ipc_capability_handler.*` over `engine/app/settings_update_capabilities.*` (the former `ipc_settings_plugin_storage_handler.*` shell copy was dead and has been deleted)
 - `shells/cef-shell/client_app.*`, `shells/cef-shell/client_handler.*`, `shells/cef-shell/ipc_router.*`, `shells/cef-shell/scheme_handler.*`, `shells/cef-shell/message_names.h`, and `shells/cef-shell/native_bridge_injection.h` now also own the remaining browser shell skeleton that used to live under `src/app/cef/*`
 - `shells/cef-shell/devtools_client.*` now also owns the DevTools protocol implementation
 - `shells/cef-shell/offline_cache_manager.*` now owns offline browser capture orchestration instead of leaving it under `src/app/*`

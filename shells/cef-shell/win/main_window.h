@@ -117,6 +117,7 @@ namespace aw
                               bool visible) override;
     void FocusLiveBrowser(const std::shared_ptr<shell_api::IBrowserSurface> &browser) override;
 
+    HWND hwnd() const { return hwnd_; }
     CefRefPtr<CefBrowser> ui_browser() const { return ui_browser_; }
     bridge::RiskPolicy &risk_policy() { return risk_policy_; }
     std::shared_ptr<store::StoreWorker> store_worker() const { return store_worker_; }

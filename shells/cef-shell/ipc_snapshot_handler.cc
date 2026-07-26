@@ -3,15 +3,18 @@
 #include <optional>
 #include <string>
 
-#include "audit/action_log.h"
-#include "contracts/envelope.h"
+#include "cef-shell/ipc_envelope_callback.h"
 #include "util/json.h"
-#include "util/json_canon.h"
 
 namespace aw
 {
   namespace
   {
+
+    constexpr IpcEnvelopeSpec kSnapshotCommandSpec{
+        "command", "snapshot-domain", "snapshot", "snapshot.command", "snapshot_command_api"};
+    constexpr IpcEnvelopeSpec kSnapshotQuerySpec{
+        "query", "snapshot-domain", "snapshot", "snapshot.query", "snapshot_query_api"};
 
     std::optional<std::string> OptionalString(const nlohmann::json &input, const char *key)
     {
@@ -29,231 +32,14 @@ namespace aw
                                                  std::optional<std::string> correlation_id,
                                                  std::optional<std::string> trace_id)
     {
-      nlohmann::json meta = nlohmann::json{
-          {"source_method", command_name},
-          {"command_plane", "snapshot-domain"},
-      };
-      if (trace_id && !trace_id->empty())
-      {
-        meta["trace_id"] = *trace_id;
-      }
-      const auto envelope = aw::engine::contracts::MakeEnvelope(
-          "command",
-          command_name,
-          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
-          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
-          std::move(context),
-          std::move(target),
-          std::move(payload),
-          std::move(meta),
-          std::move(correlation_id),
-          std::nullopt,
-          "cmd");
-      const auto envelope_json = aw::engine::contracts::EnvelopeToJson(envelope);
-      audit::GlobalActionLog().Append(nlohmann::json{
-          {"ts", envelope.timestamp},
-          {"level", "audit"},
-          {"channel", "snapshot"},
-          {"kind", "snapshot.command"},
-          {"run_id", "snapshot_command_api"},
-          {"origin", ""},
-          {"url", ""},
-          {"adapter_id", ""},
-          {"state_id", ""},
-          {"payload", envelope_json},
-      });
-      return util::DumpCanonical(envelope_json);
+      return BuildIpcEnvelopeJson(kSnapshotCommandSpec,
+                                  command_name,
+                                  std::move(payload),
+                                  std::move(context),
+                                  std::move(target),
+                                  std::move(correlation_id),
+                                  std::move(trace_id));
     }
-
-    std::string BuildSnapshotQueryEnvelopeJson(const std::string &query_name,
-                                               nlohmann::json payload,
-                                               nlohmann::json context,
-                                               nlohmann::json target,
-                                               std::optional<std::string> correlation_id,
-                                               std::optional<std::string> trace_id)
-    {
-      nlohmann::json meta = nlohmann::json{
-          {"source_method", query_name},
-          {"query_plane", "snapshot-domain"},
-      };
-      if (trace_id && !trace_id->empty())
-      {
-        meta["trace_id"] = *trace_id;
-      }
-      const auto envelope = aw::engine::contracts::MakeEnvelope(
-          "query",
-          query_name,
-          aw::engine::contracts::EnvelopeSource{"shell", "cef-shell"},
-          aw::engine::contracts::EnvelopeActor{"user", "local-shell"},
-          std::move(context),
-          std::move(target),
-          std::move(payload),
-          std::move(meta),
-          std::move(correlation_id),
-          std::nullopt,
-          "qry");
-      const auto envelope_json = aw::engine::contracts::EnvelopeToJson(envelope);
-      audit::GlobalActionLog().Append(nlohmann::json{
-          {"ts", envelope.timestamp},
-          {"level", "audit"},
-          {"channel", "snapshot"},
-          {"kind", "snapshot.query"},
-          {"run_id", "snapshot_query_api"},
-          {"origin", ""},
-          {"url", ""},
-          {"adapter_id", ""},
-          {"state_id", ""},
-          {"payload", envelope_json},
-      });
-      return util::DumpCanonical(envelope_json);
-    }
-
-    class CommandEnvelopeCallback final : public CefMessageRouterBrowserSide::Callback
-    {
-    public:
-      CommandEnvelopeCallback(CefRefPtr<CefMessageRouterBrowserSide::Callback> inner,
-                              std::string command_name,
-                              nlohmann::json context,
-                              nlohmann::json target,
-                              std::optional<std::string> correlation_id,
-                              std::optional<std::string> trace_id)
-          : inner_(std::move(inner)),
-            command_name_(std::move(command_name)),
-            context_(std::move(context)),
-            target_(std::move(target)),
-            correlation_id_(std::move(correlation_id)),
-            trace_id_(std::move(trace_id))
-      {
-      }
-
-      void Success(const CefString &response) override
-      {
-        nlohmann::json payload = nlohmann::json::object();
-        try
-        {
-          payload = util::ParseJsonOrThrow(response.ToString());
-        }
-        catch (...)
-        {
-          payload = nlohmann::json{{"ok", true}, {"result", response.ToString()}};
-        }
-        if (!payload.is_object())
-        {
-          payload = nlohmann::json{{"ok", true}, {"result", payload}};
-        }
-        if (!payload.contains("ok"))
-        {
-          payload["ok"] = true;
-        }
-        inner_->Success(BuildSnapshotCommandEnvelopeJson(
-                            command_name_,
-                            std::move(payload),
-                            context_,
-                            target_,
-                            correlation_id_,
-                            trace_id_)
-                            .c_str());
-      }
-
-      void Success(const void *data, size_t size) override
-      {
-        inner_->Success(data, size);
-      }
-
-      void Failure(int error_code, const CefString &error_message) override
-      {
-        inner_->Success(BuildSnapshotCommandEnvelopeJson(
-                            command_name_,
-                            nlohmann::json{
-                                {"ok", false},
-                                {"error_code", error_code},
-                                {"error", error_message.ToString()},
-                            },
-                            context_,
-                            target_,
-                            correlation_id_,
-                            trace_id_)
-                            .c_str());
-      }
-
-    private:
-      CefRefPtr<CefMessageRouterBrowserSide::Callback> inner_;
-      std::string command_name_;
-      nlohmann::json context_;
-      nlohmann::json target_;
-      std::optional<std::string> correlation_id_;
-      std::optional<std::string> trace_id_;
-
-      IMPLEMENT_REFCOUNTING(CommandEnvelopeCallback);
-    };
-
-    class QueryEnvelopeCallback final : public CefMessageRouterBrowserSide::Callback
-    {
-    public:
-      QueryEnvelopeCallback(CefRefPtr<CefMessageRouterBrowserSide::Callback> inner,
-                            std::string query_name,
-                            nlohmann::json context,
-                            nlohmann::json target,
-                            std::optional<std::string> correlation_id,
-                            std::optional<std::string> trace_id)
-          : inner_(std::move(inner)),
-            query_name_(std::move(query_name)),
-            context_(std::move(context)),
-            target_(std::move(target)),
-            correlation_id_(std::move(correlation_id)),
-            trace_id_(std::move(trace_id))
-      {
-      }
-
-      void Success(const CefString &response) override
-      {
-        nlohmann::json payload = nlohmann::json::object();
-        try
-        {
-          payload = util::ParseJsonOrThrow(response.ToString());
-        }
-        catch (...)
-        {
-          payload = nlohmann::json{{"ok", true}, {"result", response.ToString()}};
-        }
-        if (!payload.is_object())
-        {
-          payload = nlohmann::json{{"ok", true}, {"result", payload}};
-        }
-        if (!payload.contains("ok"))
-        {
-          payload["ok"] = true;
-        }
-        inner_->Success(BuildSnapshotQueryEnvelopeJson(
-                            query_name_,
-                            std::move(payload),
-                            context_,
-                            target_,
-                            correlation_id_,
-                            trace_id_)
-                            .c_str());
-      }
-
-      void Success(const void *data, size_t size) override
-      {
-        inner_->Success(data, size);
-      }
-
-      void Failure(int error_code, const CefString &error_message) override
-      {
-        inner_->Failure(error_code, error_message);
-      }
-
-    private:
-      CefRefPtr<CefMessageRouterBrowserSide::Callback> inner_;
-      std::string query_name_;
-      nlohmann::json context_;
-      nlohmann::json target_;
-      std::optional<std::string> correlation_id_;
-      std::optional<std::string> trace_id_;
-
-      IMPLEMENT_REFCOUNTING(QueryEnvelopeCallback);
-    };
 
   } // namespace
 
@@ -287,8 +73,9 @@ namespace aw
       }
       deps.start_workspace_snapshot(
           params.value("note", ""),
-          new CommandEnvelopeCallback(
+          new IpcEnvelopeCallback(
               callback,
+              kSnapshotCommandSpec,
               "snapshot.workspace.create",
               nlohmann::json::object(),
               nlohmann::json{{"entity_type", "snapshot_scope"}, {"entity_id", "workspace"}},
@@ -336,8 +123,9 @@ namespace aw
       deps.start_pane_snapshot(
           pane_id,
           params.value("note", ""),
-          new CommandEnvelopeCallback(
+          new IpcEnvelopeCallback(
               callback,
+              kSnapshotCommandSpec,
               "snapshot.pane.create",
               nlohmann::json{{"pane_id", pane_id}},
               nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
@@ -367,8 +155,9 @@ namespace aw
       }
       deps.start_freeze_now(
           params.value("note", ""),
-          new CommandEnvelopeCallback(
+          new IpcEnvelopeCallback(
               callback,
+              kSnapshotCommandSpec,
               "snapshot.workspace.freeze",
               nlohmann::json::object(),
               nlohmann::json{{"entity_type", "snapshot_scope"}, {"entity_id", "workspace"}},
@@ -398,8 +187,9 @@ namespace aw
       }
       deps.restore_workspace_snapshot(
           snapshot_id,
-          new CommandEnvelopeCallback(
+          new IpcEnvelopeCallback(
               callback,
+              kSnapshotCommandSpec,
               "snapshot.workspace.restore",
               nlohmann::json{{"snapshot_id", snapshot_id}},
               nlohmann::json{{"entity_type", "snapshot"}, {"entity_id", snapshot_id}},
@@ -418,8 +208,9 @@ namespace aw
       }
       deps.list_pane_snapshots(
           pane_id,
-          new QueryEnvelopeCallback(
+          new IpcEnvelopeCallback(
               callback,
+              kSnapshotQuerySpec,
               "snapshot.pane.list",
               nlohmann::json{{"pane_id", pane_id}},
               nlohmann::json{{"entity_type", "pane"}, {"entity_id", pane_id}},
@@ -451,8 +242,9 @@ namespace aw
       deps.restore_pane_snapshot(
           snapshot_id,
           params.value("pane_id", ""),
-          new CommandEnvelopeCallback(
+          new IpcEnvelopeCallback(
               callback,
+              kSnapshotCommandSpec,
               "snapshot.pane.restore",
               nlohmann::json{{"snapshot_id", snapshot_id}, {"pane_id", params.value("pane_id", std::string())}},
               nlohmann::json{{"entity_type", "snapshot"}, {"entity_id", snapshot_id}},
@@ -484,8 +276,9 @@ namespace aw
       deps.pin_snapshot(
           snapshot_id,
           params.value("pinned", false),
-          new CommandEnvelopeCallback(
+          new IpcEnvelopeCallback(
               callback,
+              kSnapshotCommandSpec,
               "snapshot.workspace.pin",
               nlohmann::json{{"snapshot_id", snapshot_id}, {"pinned", params.value("pinned", false)}},
               nlohmann::json{{"entity_type", "snapshot"}, {"entity_id", snapshot_id}},
@@ -516,8 +309,9 @@ namespace aw
       }
       deps.delete_snapshot(
           snapshot_id,
-          new CommandEnvelopeCallback(
+          new IpcEnvelopeCallback(
               callback,
+              kSnapshotCommandSpec,
               "snapshot.workspace.delete",
               nlohmann::json{{"snapshot_id", snapshot_id}},
               nlohmann::json{{"entity_type", "snapshot"}, {"entity_id", snapshot_id}},

@@ -107,16 +107,21 @@ namespace aw
                       EnvAsyncDeps async_deps,
                       const EnvHandlerDeps &deps)
   {
+    // The worker check happens inside each matched branch (mirroring
+    // ipc_workspace_handler.cc): returning false here would report
+    // "404 unknown method" for env.* calls while the store worker is
+    // stopped, instead of the 409 every sibling handler returns.
     auto worker = deps.get_store_worker ? deps.get_store_worker() : nullptr;
-    if (!worker)
-    {
-      return false;
-    }
     const auto correlation_id = OptionalString(params, "correlation_id");
     const auto trace_id = OptionalString(params, "trace_id");
 
     if (method == "env.list")
     {
+      if (!worker)
+      {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
       auto future = worker->Post([deps, correlation_id, trace_id](aw::store::StoreApi &api)
                                  {
         std::string err;
@@ -162,6 +167,11 @@ namespace aw
 
     if (method == "env.create")
     {
+      if (!worker)
+      {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
       const auto name = params.value("name", std::string("Environment"));
       const bool set_default = params.value("set_default", false);
       auto future = worker->Post([deps, name, set_default, correlation_id, trace_id](aw::store::StoreApi &api)
@@ -192,6 +202,11 @@ namespace aw
 
     if (method == "env.setDefault")
     {
+      if (!worker)
+      {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
       const auto env_id = params.value("env_id", "");
       if (env_id.empty())
       {
@@ -232,6 +247,11 @@ namespace aw
 
     if (method == "env.delete")
     {
+      if (!worker)
+      {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
       const auto env_id = params.value("env_id", "");
       if (env_id.empty())
       {
@@ -272,6 +292,11 @@ namespace aw
 
     if (method == "env.bindPane")
     {
+      if (!worker)
+      {
+        callback->Failure(409, "store worker not ready");
+        return true;
+      }
       const auto pane_id = params.value("pane_id", "");
       const auto env_id = params.value("env_id", "");
       if (pane_id.empty() || env_id.empty())

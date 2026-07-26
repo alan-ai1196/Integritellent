@@ -105,8 +105,7 @@ Additional portability wins already landed on the same line:
 - `shells/cef-shell/ipc_desktop_graph_handler.*` now owns the CEF callback entrypoint for `world.state.query` / `world.action.apply`, while `engine/app/world_state_service.*` remains the shared implementation
 - `shells/cef-shell/ipc_env_handler.*`, `shells/cef-shell/ipc_infrastructure_handler.*`, and `shells/cef-shell/ipc_share_template_handler.*` now also own their CEF callback entrypoints instead of advertising `src/app/cef/*` ownership
 - `shells/cef-shell/ipc_snapshot_handler.*`, `shells/cef-shell/ipc_workspace_handler.*`, and `shells/cef-shell/ipc_live_browser_handler.*` now also own their CEF callback entrypoints instead of advertising `src/app/cef/*` ownership
-- `shells/cef-shell/ipc_settings_plugin_storage_handler.*` now also owns the CEF callback entrypoint for settings/plugin-storage shell operations
-- `shells/cef-shell/ipc_capability_handler.*` now owns the CEF capability entrypoint itself
+- `shells/cef-shell/ipc_capability_handler.*` now owns the CEF capability entrypoint itself; settings/plugin-storage operations flow through it into `engine/app/settings_update_capabilities.*` (the former `ipc_settings_plugin_storage_handler.*` shell copy was dead and has been deleted)
 - `shells/cef-shell/client_app.*`, `shells/cef-shell/client_handler.*`, `shells/cef-shell/ipc_router.*`, `shells/cef-shell/scheme_handler.*`, `shells/cef-shell/message_names.h`, and `shells/cef-shell/native_bridge_injection.h` now also own the remaining browser shell skeleton that used to live under `src/app/cef/*`
 - `shells/cef-shell/devtools_client.*` now owns the CEF-only DevTools protocol client instead of leaving that implementation under `src/bridge/*`
 - `shells/cef-shell/win/main_window.*` now owns the Win32+CEF host shell instead of leaving that implementation under `src/app/win/*`

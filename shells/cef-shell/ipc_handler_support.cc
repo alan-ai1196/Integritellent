@@ -61,10 +61,13 @@ namespace aw
       } catch (const std::exception& e) {
         resp = ErrorResponse(500, e.what());
       }
+      // Read the cancellation record before forgetting it; the old order
+      // erased the record first, so the canceled check below could never fire.
+      const bool canceled = deps.is_query_canceled && deps.is_query_canceled();
       if (deps.forget_query_cancellation) {
         deps.forget_query_cancellation();
       }
-      if (deps.is_query_canceled && deps.is_query_canceled()) {
+      if (canceled) {
         return;
       }
       if (resp.ok) {
