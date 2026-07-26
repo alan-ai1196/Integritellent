@@ -92,7 +92,7 @@ namespace aw
       const auto payload_text = args ? args->GetString(0).ToString() : std::string();
       try
       {
-        const auto payload = util::ParseJsonOrThrow(payload_text);
+        const auto payload = util::ParseJsonOrThrow(payload_text, util::kMaxUntrustedJsonBytes);
         const auto href = payload.value("href", std::string());
         const auto anchor_text = payload.value("text", std::string());
         if (main_window_ && !href.empty())
