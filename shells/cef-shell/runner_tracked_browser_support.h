@@ -164,12 +164,4 @@ DevToolsResponse RunDevTools(CefRefPtr<aw::bridge::DevToolsClient> devtools,
                              const nlohmann::json &params,
                              int timeout_ms);
 
-bool WriteBytesAtomic(const std::filesystem::path &path,
-                      const std::vector<uint8_t> &data,
-                      std::string *error);
-
-bool WriteTextAtomic(const std::filesystem::path &path,
-                     const std::string &data,
-                     std::string *error);
-
 } // namespace aw::runner

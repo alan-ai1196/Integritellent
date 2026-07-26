@@ -35,7 +35,12 @@ namespace aw::util
 
     bool IsSafeArchiveEntry(const std::filesystem::path &rel_path)
     {
-      if (rel_path.empty() || rel_path.is_absolute())
+      // Reject rooted and drive-relative names as well as absolute ones: on
+      // Windows path("C:evil.dll").is_absolute() is false and path("/evil.dll")
+      // has no root name, yet `out_dir / rel` discards or truncates out_dir for
+      // both.
+      if (rel_path.empty() || rel_path.is_absolute() ||
+          rel_path.has_root_name() || rel_path.has_root_directory())
       {
         return false;
       }
@@ -47,6 +52,14 @@ namespace aw::util
         }
       }
       return true;
+    }
+
+    std::string ArchiveError(archive *a, const char *fallback)
+    {
+      // archive_error_string() can return NULL (OOM, read-filter init, zlib
+      // Z_STREAM_ERROR); assigning NULL to std::string is undefined behaviour.
+      const char *message = a ? archive_error_string(a) : nullptr;
+      return message ? message : fallback;
     }
 
     std::string PathToArchiveString(const std::filesystem::path &path)
@@ -88,7 +101,7 @@ namespace aw::util
     {
       if (error)
       {
-        *error = archive_error_string(reader);
+        *error = ArchiveError(reader, "failed to open zip archive");
       }
       archive_read_free(reader);
       fclose(file);
@@ -119,6 +132,15 @@ namespace aw::util
       }
 
       const auto target = out_dir / rel;
+      if (!IsPathWithinRoot(target, out_dir))
+      {
+        if (error)
+        {
+          *error = "zip entry path is unsafe";
+        }
+        ok = false;
+        break;
+      }
       const auto type = archive_entry_filetype(entry);
       if (type == AE_IFDIR)
       {
@@ -186,7 +208,7 @@ namespace aw::util
       {
         if (error)
         {
-          *error = archive_error_string(reader);
+          *error = ArchiveError(reader, "failed to read zip entry data");
         }
         ok = false;
         break;
@@ -197,8 +219,7 @@ namespace aw::util
     {
       if (error)
       {
-        const char *archive_error = archive_error_string(reader);
-        *error = archive_error ? archive_error : "failed to read zip entry header";
+        *error = ArchiveError(reader, "failed to read zip entry header");
       }
       ok = false;
     }
@@ -235,7 +256,7 @@ namespace aw::util
     {
       if (error)
       {
-        *error = archive_error_string(reader);
+        *error = ArchiveError(reader, "failed to open zip archive");
       }
       archive_read_free(reader);
       fclose(file);
@@ -289,7 +310,7 @@ namespace aw::util
     {
       if (error)
       {
-        *error = archive_error_string(reader);
+        *error = ArchiveError(reader, "failed to open zip archive");
       }
       archive_read_free(reader);
       fclose(file);
@@ -338,7 +359,8 @@ namespace aw::util
     {
       if (error)
       {
-        *error = std::string("archive_write_open_FILE failed: ") + archive_error_string(writer);
+        *error = "archive_write_open_FILE failed: " +
+                 ArchiveError(writer, "unknown archive error");
       }
       archive_write_free(writer);
       fclose(file);
@@ -389,7 +411,7 @@ namespace aw::util
         if (error)
         {
           *error = "archive_write_header failed for " + rel_string + ": " +
-                   archive_error_string(writer);
+                   ArchiveError(writer, "unknown archive error");
         }
         archive_entry_free(archive_entry_ptr);
         ok = false;
@@ -422,7 +444,7 @@ namespace aw::util
           if (error)
           {
             *error = "archive_write_data failed for " + rel_string + ": " +
-                     archive_error_string(writer);
+                     ArchiveError(writer, "unknown archive error");
           }
           ok = false;
           break;

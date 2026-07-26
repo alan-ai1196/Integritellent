@@ -2,8 +2,6 @@
 
 #include <chrono>
 #include <condition_variable>
-#include <filesystem>
-#include <fstream>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -416,101 +414,6 @@ DevToolsResponse RunDevTools(CefRefPtr<aw::bridge::DevToolsClient> devtools,
     return out;
   }
   return state->result;
-}
-
-bool WriteBytesAtomic(const std::filesystem::path &path,
-                      const std::vector<uint8_t> &data,
-                      std::string *error)
-{
-  auto tmp = path;
-  tmp += ".tmp";
-  std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-  if (!out.is_open())
-  {
-    if (error)
-    {
-      *error = "failed to open temp file";
-    }
-    return false;
-  }
-  out.write(reinterpret_cast<const char *>(data.data()),
-            static_cast<std::streamsize>(data.size()));
-  out.flush();
-  if (!out.good())
-  {
-    if (error)
-    {
-      *error = "failed to write temp file";
-    }
-    return false;
-  }
-  out.close();
-  if (out.fail())
-  {
-    if (error)
-    {
-      *error = "failed to close temp file";
-    }
-    return false;
-  }
-  std::error_code ec;
-  std::filesystem::rename(tmp, path, ec);
-  if (ec)
-  {
-    if (error)
-    {
-      *error = "failed to rename temp file: " + ec.message();
-    }
-    return false;
-  }
-  return true;
-}
-
-bool WriteTextAtomic(const std::filesystem::path &path,
-                     const std::string &data,
-                     std::string *error)
-{
-  auto tmp = path;
-  tmp += ".tmp";
-  std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-  if (!out.is_open())
-  {
-    if (error)
-    {
-      *error = "failed to open temp file";
-    }
-    return false;
-  }
-  out.write(data.data(), static_cast<std::streamsize>(data.size()));
-  out.flush();
-  if (!out.good())
-  {
-    if (error)
-    {
-      *error = "failed to write temp file";
-    }
-    return false;
-  }
-  out.close();
-  if (out.fail())
-  {
-    if (error)
-    {
-      *error = "failed to close temp file";
-    }
-    return false;
-  }
-  std::error_code ec;
-  std::filesystem::rename(tmp, path, ec);
-  if (ec)
-  {
-    if (error)
-    {
-      *error = "failed to rename temp file: " + ec.message();
-    }
-    return false;
-  }
-  return true;
 }
 
 } // namespace aw::runner

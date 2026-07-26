@@ -416,14 +416,14 @@ namespace aw::runner
       }
 
       std::string write_err;
-      if (!WriteBytesAtomic(screenshot_path, screenshot_bytes, &write_err))
+      if (!aw::util::WriteFileAtomic(screenshot_path, screenshot_bytes, &write_err))
       {
         failure = write_err.empty() ? "failed to write screenshot" : write_err;
         ok = false;
         request_quick_resume_shutdown(live.browser_copy());
         return;
       }
-      if (!WriteTextAtomic(mhtml_path, mhtml_data, &write_err))
+      if (!aw::util::WriteFileAtomic(mhtml_path, mhtml_data, &write_err))
       {
         failure = write_err.empty() ? "failed to write mhtml" : write_err;
         ok = false;
@@ -593,7 +593,7 @@ namespace aw::runner
       const auto screenshot_large_path =
           workspace_root / aw::util::Utf8ToPath(screenshot_large_rel);
 
-      if (!WriteBytesAtomic(screenshot_large_path, screenshot_large, &write_err))
+      if (!aw::util::WriteFileAtomic(screenshot_large_path, screenshot_large, &write_err))
       {
         failure = write_err.empty() ? "failed to write large screenshot" : write_err;
         ok = false;
@@ -609,7 +609,7 @@ namespace aw::runner
       }
       else
       {
-        if (!WriteTextAtomic(mhtml_large_path, mhtml_large, &write_err))
+        if (!aw::util::WriteFileAtomic(mhtml_large_path, mhtml_large, &write_err))
         {
           mhtml_large_ok = false;
         }

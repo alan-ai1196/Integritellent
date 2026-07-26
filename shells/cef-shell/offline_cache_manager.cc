@@ -5,7 +5,6 @@
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
-#include <fstream>
 #include <functional>
 #include <optional>
 #include <thread>
@@ -67,91 +66,6 @@ namespace aw::app
       {
         task_runner->PostDelayed(std::chrono::milliseconds(delay_ms), std::move(fn));
       }
-    }
-
-    bool WriteBytes(const std::filesystem::path &path,
-                    const std::vector<uint8_t> &data,
-                    std::string *error)
-    {
-      std::ofstream out(path, std::ios::binary | std::ios::trunc);
-      if (!out.is_open())
-      {
-        if (error)
-          *error = "failed to open output file";
-        return false;
-      }
-      out.write(reinterpret_cast<const char *>(data.data()),
-                static_cast<std::streamsize>(data.size()));
-      if (!out.good())
-      {
-        if (error)
-          *error = "failed to write output file";
-        return false;
-      }
-      return true;
-    }
-
-    bool WriteText(const std::filesystem::path &path,
-                   const std::string &data,
-                   std::string *error)
-    {
-      std::ofstream out(path, std::ios::binary | std::ios::trunc);
-      if (!out.is_open())
-      {
-        if (error)
-          *error = "failed to open output file";
-        return false;
-      }
-      out.write(data.data(), static_cast<std::streamsize>(data.size()));
-      if (!out.good())
-      {
-        if (error)
-          *error = "failed to write output file";
-        return false;
-      }
-      return true;
-    }
-
-    bool WriteBytesAtomic(const std::filesystem::path &path,
-                          const std::vector<uint8_t> &data,
-                          std::string *error)
-    {
-      const auto tmp = path.string() + ".tmp";
-      const auto tmp_path = std::filesystem::path(tmp);
-      if (!WriteBytes(tmp_path, data, error))
-      {
-        return false;
-      }
-      std::error_code ec;
-      std::filesystem::rename(tmp_path, path, ec);
-      if (ec)
-      {
-        if (error)
-          *error = "failed to rename temp file: " + ec.message();
-        return false;
-      }
-      return true;
-    }
-
-    bool WriteTextAtomic(const std::filesystem::path &path,
-                         const std::string &data,
-                         std::string *error)
-    {
-      const auto tmp = path.string() + ".tmp";
-      const auto tmp_path = std::filesystem::path(tmp);
-      if (!WriteText(tmp_path, data, error))
-      {
-        return false;
-      }
-      std::error_code ec;
-      std::filesystem::rename(tmp_path, path, ec);
-      if (ec)
-      {
-        if (error)
-          *error = "failed to rename temp file: " + ec.message();
-        return false;
-      }
-      return true;
     }
 
     std::string BuildRelPath(const std::string &tab_id, const char *ext)
@@ -521,7 +435,7 @@ namespace aw::app
           write_err = e.what();
         }
         if (write_err.empty() && self->screenshot_ok) {
-          if (!WriteBytesAtomic(screenshot_path, self->screenshot_bytes, &write_err)) {
+          if (!util::WriteFileAtomic(screenshot_path, self->screenshot_bytes, &write_err)) {
             self->screenshot_ok = false;
             if (self->error_code.empty()) {
               self->error_code = "SCREENSHOT_WRITE_FAILED";
@@ -538,7 +452,7 @@ namespace aw::app
             self->error_message = "mhtml exceeds size cap";
             spdlog::warn("OfflineCache mhtml too large op_id={} size_bytes={} cap_bytes={}",
                          self->op_id, self->mhtml_data.size(), max_bytes);
-          } else if (!WriteTextAtomic(mhtml_path, self->mhtml_data, &write_err)) {
+          } else if (!util::WriteFileAtomic(mhtml_path, self->mhtml_data, &write_err)) {
             self->mhtml_ok = false;
             if (self->error_code.empty()) {
               self->error_code = "MHTML_WRITE_FAILED";

@@ -60,6 +60,71 @@ std::optional<std::vector<uint8_t>> ReadFileBytes(const std::filesystem::path& p
   return data;
 }
 
+bool WriteFileAtomic(const std::filesystem::path& path,
+                     std::string_view data,
+                     std::string* error) {
+  auto tmp = path;
+  tmp += ".tmp";
+
+  // Removes the temp file on every exit path until the rename succeeds.
+  struct TmpRemover {
+    const std::filesystem::path& tmp;
+    bool armed = true;
+    ~TmpRemover() {
+      if (armed) {
+        std::error_code ec;
+        std::filesystem::remove(tmp, ec);
+      }
+    }
+  } remover{tmp};
+
+  {
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+      if (error) {
+        *error = "failed to open temp file";
+      }
+      return false;
+    }
+    out.write(data.data(), static_cast<std::streamsize>(data.size()));
+    out.flush();
+    if (!out.good()) {
+      if (error) {
+        *error = "failed to write temp file";
+      }
+      return false;
+    }
+    out.close();
+    if (out.fail()) {
+      if (error) {
+        *error = "failed to close temp file";
+      }
+      return false;
+    }
+  }
+
+  std::error_code ec;
+  std::filesystem::rename(tmp, path, ec);
+  if (ec) {
+    if (error) {
+      *error = "failed to rename temp file: " + ec.message();
+    }
+    return false;
+  }
+  remover.armed = false;
+  return true;
+}
+
+bool WriteFileAtomic(const std::filesystem::path& path,
+                     const std::vector<uint8_t>& data,
+                     std::string* error) {
+  const std::string_view view =
+      data.empty()
+          ? std::string_view()
+          : std::string_view(reinterpret_cast<const char*>(data.data()), data.size());
+  return WriteFileAtomic(path, view, error);
+}
+
 std::optional<std::filesystem::path> TryCanonicalize(const std::filesystem::path& path) {
   std::error_code ec;
   auto canon = std::filesystem::weakly_canonical(path, ec);

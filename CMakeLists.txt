@@ -469,6 +469,22 @@ if (AW_BUILD_HEADLESS_SHELL)
       COMMAND IntegritellentJsonUnitTest
     )
     set_tests_properties(unit.json PROPERTIES LABELS "unit;json")
+
+    add_executable(IntegritellentArchiveZipUnitTest
+      tests/unit/archive_zip_unit_test.cc
+    )
+    aw_apply_common_target_defaults(IntegritellentArchiveZipUnitTest PRIVATE)
+    target_include_directories(IntegritellentArchiveZipUnitTest PRIVATE
+      "${AW_ROOT_DIR}/engine"
+    )
+    target_link_libraries(IntegritellentArchiveZipUnitTest PRIVATE
+      integri_util
+    )
+    add_test(
+      NAME unit.archive_zip
+      COMMAND IntegritellentArchiveZipUnitTest
+    )
+    set_tests_properties(unit.archive_zip PROPERTIES LABELS "unit;archive_zip")
   endif()
 endif()
 

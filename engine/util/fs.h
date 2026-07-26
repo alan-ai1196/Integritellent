@@ -30,6 +30,16 @@ void EnsureDir(const std::filesystem::path& dir);
 
 std::optional<std::vector<uint8_t>> ReadFileBytes(const std::filesystem::path& path);
 
+/// Writes `data` to `<path>.tmp` and renames it over `path` on success.
+/// The temp file is removed on every failure path; returns false with a
+/// message in `*error` (if provided) when the write, close, or rename fails.
+bool WriteFileAtomic(const std::filesystem::path& path,
+                     std::string_view data,
+                     std::string* error);
+bool WriteFileAtomic(const std::filesystem::path& path,
+                     const std::vector<uint8_t>& data,
+                     std::string* error);
+
 std::optional<std::filesystem::path> TryCanonicalize(const std::filesystem::path& path);
 bool IsPathWithinRoot(const std::filesystem::path& path,
                       const std::filesystem::path& root);
