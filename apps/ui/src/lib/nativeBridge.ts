@@ -1,8 +1,8 @@
-type NativeResult<T> = T;
-
-type NativeCallOptions = {
+export type NativeCallOptions = {
   timeoutMs?: number;
 };
+
+const DEFAULT_NATIVE_CALL_TIMEOUT_MS = 10_000;
 
 export type NativeAppExitCacheMessage = {
   type: "app-exit-cache";
@@ -92,49 +92,22 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): 
   });
 }
 
+/**
+ * Single transport seam between the UI and the host shell.
+ *
+ * Callers should not reach for this directly: the typed helpers in
+ * `worldContracts.ts`, `domainCommandContracts.ts`, `domainQueryContracts.ts`,
+ * `infrastructureCommandContracts.ts`, `infrastructureQueryContracts.ts`,
+ * `workspaceQueryContracts.ts` and `capabilityContracts.ts` own the method names
+ * and envelope unwrapping, which is what keeps the UI portable across shells.
+ */
 export async function nativeCall<T = unknown>(
   method: string,
-  params: any = {},
-  opts?: { timeoutMs?: number }
+  params: Record<string, unknown> = {},
+  opts?: NativeCallOptions
 ): Promise<T> {
   const safeParams = params ?? {};
-  const timeoutMs = opts?.timeoutMs ?? 10_000;
-
-  // -------- DEBUG + GUARD BEGIN --------
-  const w = window as any;
-
-  const trace = !!w.__LIVE_TRACE;
-  const tracePane: string | undefined = w.__LIVE_TRACE_PANE;
-  const blockPanes: Set<string> | undefined = w.__LIVE_BLOCK_PANES;
-
-  const paneId: string | undefined = safeParams?.pane_id;
-
-  const isLive =
-    method === "runtime.attachPane" ||
-    method === "runtime.setPaneBounds" ||
-    method === "runtime.detachPane" ||
-    method === "runtime.navigatePane" ||
-    method === "runtime.goBack" ||
-    method === "runtime.goForward" ||
-    method === "runtime.reloadPane" ||
-    method === "runtime.stopPane" ||
-    method === "runtime.restoreScroll";
-  const isLifecycle =
-    method === "shell.panes.focus";
-
-  if (isLive && paneId && blockPanes?.has(paneId)) {
-    if (trace && (!tracePane || tracePane === paneId)) {
-      console.debug("[IPC][BLOCK]", method, safeParams, "\nSTACK:\n", new Error().stack);
-    }
-    return ({ ok: false, blocked: true } as unknown) as T;
-  }
-
-  if (trace && (isLive || isLifecycle)) {
-    if (!tracePane || !paneId || tracePane === paneId) {
-      console.debug("[IPC]", method, safeParams, "\nSTACK:\n", new Error().stack);
-    }
-  }
-  // -------- DEBUG + GUARD END --------
+  const timeoutMs = opts?.timeoutMs ?? DEFAULT_NATIVE_CALL_TIMEOUT_MS;
 
   if (!window.nativeBridge?.call) {
     throw new Error(
