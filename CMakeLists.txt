@@ -434,6 +434,41 @@ if (AW_BUILD_HEADLESS_SHELL)
     aw_add_runner_selfcheck_test(share IntegritellentRunnerCore --share-selfcheck)
     aw_add_runner_selfcheck_test(snapshot IntegritellentRunnerCore --snapshot-selfcheck)
     aw_add_runner_selfcheck_test(contract_semantics IntegritellentRunnerCore --contract-semantics-selfcheck)
+
+    # ── Unit tests ──────────────────────────────────────────────
+    add_executable(IntegritellentStoreUnitTest
+      tests/unit/store_unit_test.cc
+    )
+    aw_apply_common_target_defaults(IntegritellentStoreUnitTest PRIVATE)
+    target_include_directories(IntegritellentStoreUnitTest PRIVATE
+      "${AW_ROOT_DIR}/engine"
+    )
+    target_link_libraries(IntegritellentStoreUnitTest PRIVATE
+      integri_storage
+      integri_util
+    )
+    add_test(
+      NAME unit.store
+      COMMAND IntegritellentStoreUnitTest
+    )
+    set_tests_properties(unit.store PROPERTIES LABELS "unit;store")
+
+    add_executable(IntegritellentJsonUnitTest
+      tests/unit/json_unit_test.cc
+    )
+    aw_apply_common_target_defaults(IntegritellentJsonUnitTest PRIVATE)
+    target_include_directories(IntegritellentJsonUnitTest PRIVATE
+      "${AW_ROOT_DIR}/engine"
+    )
+    target_link_libraries(IntegritellentJsonUnitTest PRIVATE
+      integri_util
+      nlohmann_json::nlohmann_json
+    )
+    add_test(
+      NAME unit.json
+      COMMAND IntegritellentJsonUnitTest
+    )
+    set_tests_properties(unit.json PROPERTIES LABELS "unit;json")
   endif()
 endif()
 
