@@ -17,6 +17,7 @@
 #include "sqlite3.h"
 #include "store/store_db.h"
 #include "util/json_canon.h"
+#include "util/time_utils.h"
 
 namespace aw::store
 {
@@ -317,12 +318,6 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       return sqlite3_column_double(stmt, col);
     }
 
-    int64_t NowUnixMs()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
     std::string BytesToUuid(const unsigned char *bytes)
     {
       static constexpr char kHex[] = "0123456789abcdef";
@@ -344,7 +339,7 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
     std::string NewBlockId()
     {
       static std::atomic<uint64_t> counter{1};
-      const auto now_ms = static_cast<uint64_t>(NowUnixMs());
+      const auto now_ms = static_cast<uint64_t>(aw::util::NowUnixMs());
       const auto seq = counter.fetch_add(1);
       return "blk_" + std::to_string(now_ms) + "_" + std::to_string(seq);
     }
@@ -355,7 +350,7 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       if (!EnsureSodiumReady())
       {
         static std::atomic<uint64_t> counter{1};
-        return "uuid_" + std::to_string(NowUnixMs()) + "_" +
+        return "uuid_" + std::to_string(aw::util::NowUnixMs()) + "_" +
                std::to_string(counter.fetch_add(1));
       }
       randombytes_buf(bytes, sizeof(bytes));
@@ -654,7 +649,7 @@ CREATE INDEX IF NOT EXISTS idx_log_event_index_file_offset ON log_event_index(fi
       {
         return false;
       }
-      const int64_t now_ms = NowUnixMs();
+      const int64_t now_ms = aw::util::NowUnixMs();
       sqlite3_bind_text(stmt.stmt, 1, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
       sqlite3_bind_text(stmt.stmt, 2, legacy_kind.c_str(), -1, SQLITE_TRANSIENT);
       sqlite3_bind_text(stmt.stmt, 3, legacy_id.c_str(), -1, SQLITE_TRANSIENT);
@@ -1312,7 +1307,7 @@ WHERE t.workspace_id = ?1;
       return false;
     }
 
-    const auto now_ms = NowUnixMs();
+    const auto now_ms = aw::util::NowUnixMs();
     const std::string block_id = NewBlockId();
 
     Transaction txn(db, error);
@@ -1444,7 +1439,7 @@ WHERE t.workspace_id = ?1;
       position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
     }
 
-    const auto now_ms = NowUnixMs();
+    const auto now_ms = aw::util::NowUnixMs();
     const std::string block_id = NewBlockId();
 
     {
@@ -1515,8 +1510,8 @@ WHERE t.workspace_id = ?1;
     sqlite3 *db = DbOrError(db_, error);
     if (!db)
       return false;
-    const auto created_at = block.created_at_ms > 0 ? block.created_at_ms : NowUnixMs();
-    const auto updated_at = block.updated_at_ms > 0 ? block.updated_at_ms : NowUnixMs();
+    const auto created_at = block.created_at_ms > 0 ? block.created_at_ms : aw::util::NowUnixMs();
+    const auto updated_at = block.updated_at_ms > 0 ? block.updated_at_ms : aw::util::NowUnixMs();
 
     const char *sql =
         "INSERT INTO blocks (id, type, parent_id, created_at, updated_at) "
@@ -1642,7 +1637,7 @@ WHERE t.workspace_id = ?1;
       }
     }
 
-    const auto update_ms = (updated_at_ms > 0) ? updated_at_ms : NowUnixMs();
+    const auto update_ms = (updated_at_ms > 0) ? updated_at_ms : aw::util::NowUnixMs();
     {
       const char *sql = "UPDATE blocks SET updated_at=? WHERE id=?";
       ScopedStmt stmt;
@@ -1665,7 +1660,7 @@ WHERE t.workspace_id = ?1;
                                   const PropertyMap &patch_props,
                                   std::string *error)
   {
-    const auto now_ms = NowUnixMs();
+    const auto now_ms = aw::util::NowUnixMs();
     return UpdateBlock(block_id, patch_props, now_ms, error);
   }
 
@@ -1968,7 +1963,7 @@ WHERE t.workspace_id = ?1;
       return txn.Commit(error);
     }
 
-    const int64_t now_ms = NowUnixMs();
+    const int64_t now_ms = aw::util::NowUnixMs();
     const char *sql =
         "UPDATE blocks SET position=?, updated_at=? WHERE id=? AND parent_id=?";
     ScopedStmt stmt;
@@ -2051,7 +2046,7 @@ WHERE t.workspace_id = ?1;
       position = ComputeInsertPositionAfterNormalize(siblings, insert_index);
     }
 
-    const int64_t now_ms = NowUnixMs();
+    const int64_t now_ms = aw::util::NowUnixMs();
     const char *sql =
         "UPDATE blocks SET parent_id=?, position=?, updated_at=? WHERE id=?";
     ScopedStmt stmt;
@@ -2130,7 +2125,7 @@ WHERE t.workspace_id = ?1;
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
         return false;
-      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
       sqlite3_bind_text(stmt.stmt, 2, block_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
         return false;
@@ -2177,7 +2172,7 @@ WHERE t.workspace_id = ?1;
       ScopedStmt stmt;
       if (!Prepare(db, sql, &stmt.stmt, error))
         return false;
-      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
       sqlite3_bind_text(stmt.stmt, 2, block_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
         return false;
@@ -3020,7 +3015,7 @@ WHERE t.workspace_id = ?1;
       }
     }
 
-    const int64_t now_ms = NowUnixMs();
+    const int64_t now_ms = aw::util::NowUnixMs();
     WorkspaceRow row;
     row.workspace_id = NewUuidV4();
     row.name = name.empty() ? "Workspace" : name;
@@ -3337,7 +3332,7 @@ WHERE t.workspace_id = ?1;
       {
         return false;
       }
-      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
       sqlite3_bind_text(stmt.stmt, 2, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
       {
@@ -3368,9 +3363,9 @@ WHERE t.workspace_id = ?1;
     {
       return false;
     }
-    const auto now_ms = (last_opened_at_ms > 0) ? last_opened_at_ms : NowUnixMs();
+    const auto now_ms = (last_opened_at_ms > 0) ? last_opened_at_ms : aw::util::NowUnixMs();
     sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(now_ms));
-    sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(NowUnixMs()));
+    sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
     sqlite3_bind_text(stmt.stmt, 3, workspace_id.c_str(), -1, SQLITE_TRANSIENT);
     return StepDone(db, stmt.stmt, error);
   }
@@ -3443,7 +3438,7 @@ WHERE t.workspace_id = ?1;
       return false;
     }
 
-    const int64_t now_ms = NowUnixMs();
+    const int64_t now_ms = aw::util::NowUnixMs();
     DesktopNodeRow row;
     row.node_id = NewUuidV4();
     row.workspace_id = workspace_id;
@@ -3746,7 +3741,7 @@ WHERE t.workspace_id = ?1;
       {
         return false;
       }
-      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
       sqlite3_bind_text(stmt.stmt, 2, node_id.c_str(), -1, SQLITE_TRANSIENT);
       sqlite3_bind_text(stmt.stmt, 3, node_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
@@ -3931,7 +3926,7 @@ WHERE t.workspace_id = ?1;
       }
       return false;
     }
-    const int64_t now_ms = NowUnixMs();
+    const int64_t now_ms = aw::util::NowUnixMs();
     DesktopEdgeRow row;
     row.edge_id = NewUuidV4();
     row.workspace_id = workspace_id;
@@ -4177,7 +4172,7 @@ WHERE t.workspace_id = ?1;
       return false;
     }
 
-    const int64_t now_ms = NowUnixMs();
+    const int64_t now_ms = aw::util::NowUnixMs();
     FolderItemRow row;
     row.folder_id = folder_id;
     row.item_id = NewUuidV4();
@@ -4410,7 +4405,7 @@ WHERE t.workspace_id = ?1;
     row.env_id = "env_" + NewUuidV4();
     row.name = name.empty() ? "Environment" : name;
     row.is_default = set_default;
-    row.created_at_ms = NowUnixMs();
+    row.created_at_ms = aw::util::NowUnixMs();
     row.updated_at_ms = row.created_at_ms;
 
     if (set_default)
@@ -4605,7 +4600,7 @@ WHERE t.workspace_id = ?1;
     {
       return false;
     }
-    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+    sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
     sqlite3_bind_text(stmt.stmt, 2, env_id.c_str(), -1, SQLITE_TRANSIENT);
     if (!StepDone(db, stmt.stmt, error))
     {
@@ -4680,7 +4675,7 @@ WHERE t.workspace_id = ?1;
         return false;
       }
       sqlite3_bind_text(stmt.stmt, 1, fallback_env_id.c_str(), -1, SQLITE_TRANSIENT);
-      sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_int64(stmt.stmt, 2, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
       sqlite3_bind_text(stmt.stmt, 3, env_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
       {
@@ -4713,7 +4708,7 @@ WHERE t.workspace_id = ?1;
       {
         return false;
       }
-      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(NowUnixMs()));
+      sqlite3_bind_int64(stmt.stmt, 1, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
       sqlite3_bind_text(stmt.stmt, 2, fallback_env_id.c_str(), -1, SQLITE_TRANSIENT);
       if (!StepDone(db, stmt.stmt, error))
       {
@@ -4772,7 +4767,7 @@ WHERE t.workspace_id = ?1;
     PaneEnvBindingRow row;
     row.pane_id = pane_id;
     row.env_id = env_id;
-    row.created_at_ms = NowUnixMs();
+    row.created_at_ms = aw::util::NowUnixMs();
     row.updated_at_ms = row.created_at_ms;
 
     const auto existing = GetPaneEnvironmentBinding(pane_id, error);

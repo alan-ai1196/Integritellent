@@ -1,9 +1,18 @@
 #pragma once
 
+#include <chrono>
+#include <cstdint>
 #include <ctime>
 
 namespace aw::util
 {
+  /// Returns the current Unix timestamp in milliseconds.
+  inline int64_t NowUnixMs()
+  {
+    using namespace std::chrono;
+    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+  }
+
   inline bool UtcTime(std::time_t value, std::tm *out)
   {
     if (!out)

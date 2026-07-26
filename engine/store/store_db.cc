@@ -482,12 +482,6 @@ DROP TABLE IF EXISTS tabs;
       return true;
     }
 
-    int64_t NowUnixMs()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
     std::string TimestampForFilename()
     {
       const auto now = std::chrono::system_clock::now();
@@ -499,18 +493,6 @@ DROP TABLE IF EXISTS tabs;
                     tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
                     tm.tm_hour, tm.tm_min, tm.tm_sec);
       return std::string(buf);
-    }
-
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t c : u8)
-      {
-        out.push_back(static_cast<char>(c));
-      }
-      return out;
     }
 
     bool IsCorruptionCode(int code)
@@ -562,7 +544,7 @@ DROP TABLE IF EXISTS tabs;
       return result;
     }
 
-    const std::string path_utf8 = PathToUtf8(config_.db_path);
+    const std::string path_utf8 = aw::util::PathToUtf8(config_.db_path);
     const int flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE;
     int rc = sqlite3_open_v2(path_utf8.c_str(), &db_, flags, nullptr);
     if (rc != SQLITE_OK)
@@ -804,7 +786,7 @@ CREATE TABLE IF NOT EXISTS schema_version (
       return false;
     }
     sqlite3_bind_int(stmt, 1, version);
-    sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(NowUnixMs()));
+    sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(aw::util::NowUnixMs()));
     rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE)

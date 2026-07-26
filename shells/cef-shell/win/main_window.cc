@@ -32,24 +32,6 @@ namespace aw
 
     const wchar_t kWindowClassName[] = L"IntegritellentMainWindow";
 
-    int64_t NowUnixMs()
-    {
-      using namespace std::chrono;
-      return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
-    }
-
-    std::string PathToUtf8(const std::filesystem::path &path)
-    {
-      const auto u8 = path.u8string();
-      std::string out;
-      out.reserve(u8.size());
-      for (char8_t c : u8)
-      {
-        out.push_back(static_cast<char>(c));
-      }
-      return out;
-    }
-
     std::string SanitizeEnvIdForPath(const std::string &env_id)
     {
       std::string out;
@@ -244,14 +226,14 @@ namespace aw
         last_offset = static_cast<int64_t>(size);
       }
     }
-    const std::string path_utf8 = PathToUtf8(log_path);
+    const std::string path_utf8 = aw::util::PathToUtf8(log_path);
     store_worker_->Post([path_utf8, last_offset](store::StoreApi &api)
                         {
       store::LogIndexStateRow state;
       state.source = "ui";
       state.file_path = path_utf8;
       state.last_offset = last_offset;
-      state.updated_at_ms = NowUnixMs();
+      state.updated_at_ms = aw::util::NowUnixMs();
       std::string err;
       if (!api.UpsertLogIndexState(state, &err) && !err.empty())
       {
@@ -549,7 +531,7 @@ namespace aw
     }
 
     CefRequestContextSettings ctx_settings;
-    const auto cache_path = PathToUtf8(cache_dir);
+    const auto cache_path = aw::util::PathToUtf8(cache_dir);
     CefString(&ctx_settings.cache_path) = cache_path;
     auto context = CefRequestContext::CreateContext(ctx_settings, nullptr);
     env_request_contexts_[effective_env] = context;
@@ -1088,7 +1070,7 @@ namespace aw
         }
         target_node->state = "open";
         target_node->is_focused = true;
-        target_node->updated_at_ms = NowUnixMs();
+        target_node->updated_at_ms = aw::util::NowUnixMs();
         if (!api.UpsertDesktopNodeRow(*target_node, &err))
         {
           spdlog::warn("SingleInstance persist: UpsertDesktopNodeRow failed: {}",
@@ -1158,8 +1140,8 @@ namespace aw
 
       prefs["active_tab_id"] = active_tab_id;
       workspace.ui_prefs_json = util::DumpCanonical(prefs);
-      workspace.updated_at_ms = NowUnixMs();
-      workspace.last_opened_at_ms = NowUnixMs();
+      workspace.updated_at_ms = aw::util::NowUnixMs();
+      workspace.last_opened_at_ms = aw::util::NowUnixMs();
       if (!api.UpsertWorkspaceRow(workspace, &err))
       {
         spdlog::warn("SingleInstance persist: UpsertWorkspace failed: {}",
