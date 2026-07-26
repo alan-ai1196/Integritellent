@@ -34,6 +34,6 @@ Each plugin should declare:
 ## Verification
 
 Runner gate:
-- `IntegritellentRunner.exe --plugin-selfcheck --out-dir=<dir>`
+- `IntegritellentRunnerCore.exe --plugin-selfcheck --out-dir=<dir>`
 
 Expected checks include command visibility, pane route open, and settings read/write.

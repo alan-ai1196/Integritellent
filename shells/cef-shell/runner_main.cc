@@ -81,15 +81,6 @@
 #include "runner-common/runner_support.h"
 #include "runner-common/selfcheck_projection_support.h"
 #include "runner-common/share_selfcheck_support.h"
-#include "runner-common/snapshot_selfcheck.h"
-#include "runner-common/share_selfcheck.h"
-#include "runner-common/storage_gc_selfcheck.h"
-#include "runner-common/env_isolation_selfcheck.h"
-#include "runner-common/agent_audit_selfcheck.h"
-#include "runner-common/collab_selfcheck.h"
-#include "runner-common/registry_policy_selfchecks.h"
-#include "runner-common/world_events_selfcheck.h"
-#include "runner-common/world_state_selfcheck.h"
 #include "store/store_api.h"
 #include "store/store_db.h"
 #include "store/store_seed.h"
@@ -144,23 +135,12 @@ namespace aw::runner
     L"--empty-workspace-auto-newtab-selfcheck",                                                  \
     "--empty-workspace-auto-newtab-selfcheck")                                                   \
   X(graph_link_spawn_selfcheck, L"--graph-link-spawn-selfcheck", "--graph-link-spawn-selfcheck") \
-  X(env_isolation_selfcheck, L"--env-isolation-selfcheck", "--env-isolation-selfcheck")          \
-  X(storage_gc_selfcheck, L"--storage-gc-selfcheck", "--storage-gc-selfcheck")                   \
-  X(snapshot_selfcheck, L"--snapshot-selfcheck", "--snapshot-selfcheck")                         \
-  X(share_selfcheck, L"--share-selfcheck", "--share-selfcheck")                                  \
   X(indexer_selfcheck, L"--indexer-selfcheck", "--indexer-selfcheck")                            \
   X(ui_ops_selfcheck, L"--ui-ops-selfcheck", "--ui-ops-selfcheck")                               \
   X(ui_freeze_selfcheck, L"--ui-freeze-selfcheck", "--ui-freeze-selfcheck")                      \
   X(native_lifecycle_selfcheck, L"--native-lifecycle-selfcheck", "--native-lifecycle-selfcheck") \
   X(livepane_selfcheck, L"--livepane-selfcheck", "--livepane-selfcheck")                         \
   X(quick_resume_selfcheck, L"--quick-resume-selfcheck", "--quick-resume-selfcheck")             \
-  X(plugin_selfcheck, L"--plugin-selfcheck", "--plugin-selfcheck")                               \
-  X(capability_registry_selfcheck, L"--capability-registry-selfcheck", "--capability-registry-selfcheck") \
-  X(policy_decision_selfcheck, L"--policy-decision-selfcheck", "--policy-decision-selfcheck")    \
-  X(agent_audit_selfcheck, L"--agent-audit-selfcheck", "--agent-audit-selfcheck")                \
-  X(world_state_selfcheck, L"--world-state-selfcheck", "--world-state-selfcheck")                \
-  X(world_events_selfcheck, L"--world-events-selfcheck", "--world-events-selfcheck")             \
-  X(collab_selfcheck, L"--collab-selfcheck", "--collab-selfcheck")                               \
   X(single_instance_selfcheck, L"--single-instance-selfcheck", "--single-instance-selfcheck")
 
   struct Args
@@ -342,6 +322,13 @@ namespace aw::runner
         out.out_dir = std::filesystem::path(*v);
         continue;
       }
+
+      // A mistyped flag used to be silently dropped, letting e.g. a bad
+      // --outdir=... run the selfcheck against the default location and
+      // report OK. Unknown arguments are a hard usage error.
+      out.ok = false;
+      out.error = "unknown argument: " + NarrowAscii(a);
+      return out;
     }
     return out;
   }
@@ -1872,67 +1859,15 @@ namespace aw::runner
     return true;
   }
 
-  bool RunSnapshotSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                            std::string *report,
-                            std::string *error)
-  {
-    return aw::runner::shared::RunSnapshotSelfcheck(out_dir, report, error);
-  }
-  bool RunShareSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                         std::string *report,
-                         std::string *error)
-  {
-    return aw::runner::shared::RunShareSelfcheck(out_dir, report, error);
-  }
 
-  bool RunPluginSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                          std::string *report,
-                          std::string *error)
-  {
-    return aw::runner::shared::RunPluginSelfcheck(out_dir, report, error);
-  }
 
-  bool RunCapabilityRegistrySelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                                      std::string *report,
-                                      std::string *error)
-  {
-    return aw::runner::shared::RunCapabilityRegistrySelfcheck(out_dir, report, error);
-  }
 
-  bool RunPolicyDecisionSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                                  std::string *report,
-                                  std::string *error)
-  {
-    return aw::runner::shared::RunPolicyDecisionSelfcheck(out_dir, report, error);
-  }
 
-  bool RunAgentAuditSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                              std::string *report,
-                              std::string *error)
-  {
-    return aw::runner::shared::RunAgentAuditSelfcheck(out_dir, report, error);
-  }
 
-  bool RunVnextStateSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                              std::string *report,
-                              std::string *error)
-  {
-    return aw::runner::shared::RunWorldStateSelfcheck(out_dir, report, error);
-  }
-  bool RunVnextEventsSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                               std::string *report,
-                               std::string *error)
-  {
-    return aw::runner::shared::RunWorldEventsSelfcheck(out_dir, report, error);
-  }
-  bool RunCollabSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                          std::string *report,
-                          std::string *error)
-  {
-    return aw::runner::shared::RunCollabSelfcheck(out_dir, report, error);
-  }
 
-  bool RunWorkspaceSelfcheck(std::string *warning, std::string *error)
+  bool RunWorkspaceSelfcheck(const std::optional<std::filesystem::path> &out_dir,
+                             std::string *report,
+                             std::string *error)
   {
     aw::store::StoreWorker worker(aw::store::StoreDbConfig{});
     std::vector<std::string> warnings;
@@ -2263,18 +2198,38 @@ namespace aw::runner
     {
       return false;
     }
-    if (warning && !warnings.empty())
+    std::string combined;
+    for (size_t i = 0; i < warnings.size(); ++i)
     {
-      std::string combined;
-      for (size_t i = 0; i < warnings.size(); ++i)
+      if (i > 0)
       {
-        if (i > 0)
-        {
-          combined.append("\n");
-        }
-        combined.append(warnings[i]);
+        combined.append("\n");
       }
-      *warning = combined;
+      combined.append("WARN: ");
+      combined.append(warnings[i]);
+    }
+    if (report)
+    {
+      *report = combined;
+    }
+    // --out-dir used to be accepted and silently ignored for this selfcheck
+    // (docs and CI pass it); persist the outcome like the other selfchecks do.
+    if (out_dir)
+    {
+      try
+      {
+        aw::util::EnsureDir(*out_dir);
+        std::ofstream report_file(*out_dir / "workspace_selfcheck.txt",
+                                  std::ios::out | std::ios::binary | std::ios::trunc);
+        if (report_file.is_open())
+        {
+          report_file << (combined.empty() ? std::string("status=ok") : combined);
+        }
+      }
+      catch (...)
+      {
+        // Report persistence must not shadow the selfcheck outcome.
+      }
     }
     return true;
   }
@@ -4136,7 +4091,23 @@ namespace aw::runner
     }
     return out; });
 
-    const auto result = future.get();
+    // StoreWorker::Post rethrows init_error_ through the future when the DB
+    // failed to open; unguarded, that escaped wmain as std::terminate instead
+    // of a NODE MIGRATION SELFCHECK FAIL line.
+    decltype(future.get()) result;
+    try
+    {
+      result = future.get();
+    }
+    catch (const std::exception &e)
+    {
+      worker.StopAndJoin();
+      if (error)
+      {
+        *error = e.what();
+      }
+      return false;
+    }
     worker.StopAndJoin();
 
     if (report)
@@ -4167,19 +4138,7 @@ namespace aw::runner
     return result.ok;
   }
 
-  bool RunEnvIsolationSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                                std::string *report,
-                                std::string *error)
-  {
-    return aw::runner::shared::RunEnvIsolationSelfcheck(out_dir, report, error);
-  }
 
-  bool RunStorageGcSelfcheck(const std::optional<std::filesystem::path> &out_dir,
-                             std::string *report,
-                             std::string *error)
-  {
-    return aw::runner::shared::RunStorageGcSelfcheck(out_dir, report, error);
-  }
   std::string GetExeVersionString()
   {
     return aw::util::GetAppVersion();
@@ -4218,705 +4177,108 @@ int wmain(int argc, wchar_t *argv[])
     aw::runner::PrintUsage();
     return 2;
   }
-  if (args.agent_audit_selfcheck)
+  // One table drives every selfcheck flag: the Args member, the printed label,
+  // and an adapter onto the runner implementation. Selfchecks that need the CEF
+  // process arguments capture main_args/app; everything else adapts the shared
+  // (out_dir, report, error) shape. Only one selfcheck can be selected (guarded
+  // above), so the first matching entry decides the process exit code.
+  struct SelfcheckDispatch
+  {
+    bool aw::runner::Args::*member;
+    const char *label;
+    std::function<bool(std::string *, std::string *)> run;
+  };
+  const SelfcheckDispatch selfcheck_dispatch[] = {
+      {&aw::runner::Args::workspace_selfcheck, "WORKSPACE",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunWorkspaceSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::node_migration_selfcheck, "NODE MIGRATION",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunNodeMigrationSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::desktop_camera_selfcheck, "DESKTOP CAMERA",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunDesktopCameraSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::desktop_perf_selfcheck, "DESKTOP PERF",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunDesktopPerfSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::icon_state_selfcheck, "ICON STATE",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunIconStateSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::dock_selfcheck, "DOCK",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunDockSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::sidebar_absent_selfcheck, "SIDEBAR ABSENT",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunSidebarAbsentSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::newtab_default_selfcheck, "NEWTAB DEFAULT",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunNewtabDefaultSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::empty_workspace_auto_newtab_selfcheck,
+       "EMPTY WORKSPACE AUTO NEWTAB",
+       [&](std::string *report, std::string *error)
+       {
+         return aw::runner::RunEmptyWorkspaceAutoNewtabSelfcheck(args.out_dir, report,
+                                                                 error);
+       }},
+      {&aw::runner::Args::graph_link_spawn_selfcheck, "GRAPH LINK SPAWN",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunGraphLinkSpawnSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::indexer_selfcheck, "INDEXER",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunIndexerSelfcheck(report, error); }},
+      {&aw::runner::Args::ui_ops_selfcheck, "UI OPS",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunUiOpsSelfcheck(report, error); }},
+      {&aw::runner::Args::ui_freeze_selfcheck, "UI FREEZE",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunUiFreezeSelfcheck(report, error); }},
+      {&aw::runner::Args::native_lifecycle_selfcheck, "NATIVE LIFECYCLE",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunNativeLifecycleSelfcheck(args.out_dir, report, error); }},
+      {&aw::runner::Args::livepane_selfcheck, "LIVEPANE",
+       [&](std::string *report, std::string *error)
+       {
+         return aw::runner::RunLivePaneSelfcheck(main_args, app, args.out_dir, report,
+                                                 error);
+       }},
+      {&aw::runner::Args::quick_resume_selfcheck, "QUICK RESUME",
+       [&](std::string *report, std::string *error)
+       {
+         return aw::runner::RunQuickResumeSelfcheck(main_args, app, args.out_dir, report,
+                                                    error);
+       }},
+      {&aw::runner::Args::single_instance_selfcheck, "SINGLE INSTANCE",
+       [&](std::string *report, std::string *error)
+       { return aw::runner::RunSingleInstanceSelfcheck(args.out_dir, report, error); }},
+  };
+  if (aw::runner::HasSelectedSelfcheck(args))
   {
     if (aw::runner::HasNonSelfcheckCommandSelected(args))
     {
       aw::runner::PrintUsage();
       return 2;
     }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunAgentAuditSelfcheck(args.out_dir, &report, &err))
+    for (const auto &entry : selfcheck_dispatch)
     {
+      if (!(args.*(entry.member)))
+      {
+        continue;
+      }
+      std::string report;
+      std::string err;
+      const bool ok = entry.run(&report, &err);
       if (!report.empty())
       {
         printf("%s\n", report.c_str());
       }
-      printf("AGENT AUDIT SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("AGENT AUDIT SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.world_state_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunVnextStateSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
+      if (!ok)
       {
-        printf("%s\n", report.c_str());
+        printf("%s SELFCHECK FAIL: %s\n", entry.label, err.c_str());
+        return 1;
       }
-      printf("WORLD STATE SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
+      printf("%s SELFCHECK OK\n", entry.label);
+      return 0;
     }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("WORLD STATE SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.world_events_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunVnextEventsSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("WORLD EVENTS SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("WORLD EVENTS SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.collab_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunCollabSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("COLLAB SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("COLLAB SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.workspace_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string warn;
-    std::string err;
-    if (!aw::runner::RunWorkspaceSelfcheck(&warn, &err))
-    {
-      printf("SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!warn.empty())
-    {
-      printf("SELFCHECK WARN: %s\n", warn.c_str());
-    }
-    else
-    {
-      printf("SELFCHECK OK\n");
-    }
-    return 0;
-  }
-  if (args.node_migration_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunNodeMigrationSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("NODE MIGRATION SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("NODE MIGRATION SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.desktop_camera_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunDesktopCameraSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("DESKTOP CAMERA SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("DESKTOP CAMERA SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.desktop_perf_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunDesktopPerfSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("DESKTOP PERF SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("DESKTOP PERF SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.icon_state_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunIconStateSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("ICON STATE SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("ICON STATE SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.dock_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunDockSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("DOCK SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("DOCK SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.sidebar_absent_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunSidebarAbsentSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("SIDEBAR ABSENT SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("SIDEBAR ABSENT SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.newtab_default_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunNewtabDefaultSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("NEWTAB DEFAULT SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("NEWTAB DEFAULT SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.empty_workspace_auto_newtab_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunEmptyWorkspaceAutoNewtabSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("EMPTY WORKSPACE AUTO NEWTAB SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("EMPTY WORKSPACE AUTO NEWTAB SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.graph_link_spawn_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunGraphLinkSpawnSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("GRAPH LINK SPAWN SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("GRAPH LINK SPAWN SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.env_isolation_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunEnvIsolationSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("ENV ISOLATION SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("ENV ISOLATION SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.storage_gc_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunStorageGcSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("STORAGE GC SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("STORAGE GC SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.snapshot_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunSnapshotSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("SNAPSHOT SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("SNAPSHOT SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.share_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunShareSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("SHARE SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("SHARE SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.indexer_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunIndexerSelfcheck(&report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("INDEXER SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("INDEXER SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.ui_ops_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunUiOpsSelfcheck(&report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("UI OPS SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("UI OPS SELFCHECK OK\n");
-    return 0;
-  }
-
-  if (args.ui_freeze_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunUiFreezeSelfcheck(&report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("UI FREEZE SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("UI FREEZE SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.native_lifecycle_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunNativeLifecycleSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("NATIVE LIFECYCLE SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("NATIVE LIFECYCLE SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.livepane_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunLivePaneSelfcheck(main_args, app, args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("LIVEPANE SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("LIVEPANE SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.quick_resume_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunQuickResumeSelfcheck(main_args, app, args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("QUICK RESUME SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("QUICK RESUME SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.plugin_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunPluginSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("PLUGIN SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("PLUGIN SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.capability_registry_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunCapabilityRegistrySelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("CAPABILITY REGISTRY SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("CAPABILITY REGISTRY SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.policy_decision_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunPolicyDecisionSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("POLICY DECISION SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("POLICY DECISION SELFCHECK OK\n");
-    return 0;
-  }
-  if (args.single_instance_selfcheck)
-  {
-    if (aw::runner::HasNonSelfcheckCommandSelected(args))
-    {
-      aw::runner::PrintUsage();
-      return 2;
-    }
-    std::string report;
-    std::string err;
-    if (!aw::runner::RunSingleInstanceSelfcheck(args.out_dir, &report, &err))
-    {
-      if (!report.empty())
-      {
-        printf("%s\n", report.c_str());
-      }
-      printf("SINGLE INSTANCE SELFCHECK FAIL: %s\n", err.c_str());
-      return 1;
-    }
-    if (!report.empty())
-    {
-      printf("%s\n", report.c_str());
-    }
-    printf("SINGLE INSTANCE SELFCHECK OK\n");
-    return 0;
   }
   if (args.workspace_repair)
   {
