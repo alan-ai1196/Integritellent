@@ -121,7 +121,8 @@ namespace aw
 
   IpcResponse BuildWorldStateServiceResponse(store::StoreApi &api,
                                              const std::string &requested_workspace_id,
-                                             const WorldStateServiceDeps &deps)
+                                             const WorldStateServiceDeps &deps,
+                                             WorldStateQueryEnvelopeOptions envelope_options)
   {
     std::string err;
     std::vector<aw::store::WorkspaceRow> workspaces;
@@ -250,6 +251,13 @@ namespace aw
     {
       context["workspace_id"] = workspace_id;
     }
+    nlohmann::json meta = nlohmann::json{
+        {"query_name", "world.state.query"},
+    };
+    if (envelope_options.trace_id && !envelope_options.trace_id->empty())
+    {
+      meta["trace_id"] = *envelope_options.trace_id;
+    }
     auto envelope = aw::engine::contracts::MakeEnvelope(
         "query",
         "world.state",
@@ -262,9 +270,9 @@ namespace aw
                                                 : nlohmann::json(workspace_id)},
         },
         std::move(resp),
-        nlohmann::json{{"query_name", "world.state.query"}},
-        std::nullopt,
-        std::nullopt,
+        std::move(meta),
+        std::move(envelope_options.correlation_id),
+        std::move(envelope_options.causation_id),
         "qry");
     return OkResponse(aw::engine::contracts::EnvelopeToJson(envelope));
   }

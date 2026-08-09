@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <future>
 
 #include "integrations/log_indexer.h"
 #include "spdlog/spdlog.h"
@@ -72,27 +71,13 @@ namespace aw::integrations
       status_.state = "idle";
     }
     thread_.request_stop();
-    cv_.notify_one();
+    cv_.notify_all();
     if (thread_.joinable())
     {
-      // Bounded wait for thread to stop
-      auto future = std::async(std::launch::async, [this]()
-                               {
-                                 if (thread_.joinable())
-                                 {
-                                   thread_.join();
-                                 }
-                               });
-      const auto status = future.wait_for(std::chrono::seconds(3));
-      if (status != std::future_status::ready)
-      {
-        spdlog::warn("LOG_INDEXER_SERVICE_STOP_TIMEOUT");
-        // Thread will be left running but we continue shutdown
-        if (thread_.joinable())
-        {
-          thread_.detach();
-        }
-      }
+      // ThreadMain captures `this`, so detaching would let it access destroyed
+      // service state. Join after requesting cancellation instead; each index
+      // tick is deliberately bounded by kMaxLinesPerTick/kMaxBytesPerTick.
+      thread_.join();
     }
   }
 

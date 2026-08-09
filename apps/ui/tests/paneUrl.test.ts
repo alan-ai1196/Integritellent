@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { parsePaneUrl } from "../src/routing/paneUrl.ts";
+import { initialPaneTitle, parsePaneUrl } from "../src/routing/paneUrl.ts";
 
 test("parse web URL", () => {
   const route = parsePaneUrl("https://example.com/docs?a=1#top");
@@ -33,5 +33,16 @@ test("parse plugin URL", () => {
 test("reject invalid app path segment", () => {
   const route = parsePaneUrl("app://workspace-manager/BadPath");
   assert.equal(route.kind, "invalid");
+});
+
+test("derive useful initial titles for internal and plugin panes", () => {
+  assert.equal(initialPaneTitle("app://newtab"), "New Pane");
+  assert.equal(initialPaneTitle("app://workspace-manager"), "Workspace Manager");
+  assert.equal(initialPaneTitle("app://settings"), "Settings");
+  assert.equal(initialPaneTitle("app://env/select?target=app%3A%2F%2Fnewtab"), "Environment Picker");
+  assert.equal(initialPaneTitle("app://env/manager"), "Environment Manager");
+  assert.equal(initialPaneTitle("app://custom-tool"), "app://custom-tool");
+  assert.equal(initialPaneTitle("plugin://com.integritellent.sample/home"), "plugin://com.integritellent.sample");
+  assert.equal(initialPaneTitle("https://example.com"), "New Pane");
 });
 

@@ -2,6 +2,7 @@ import React from "react";
 
 import { createWorkspaceCommand, switchWorkspaceCommand } from "./domainCommandContracts";
 import type { WorkbenchPane, WorkbenchTab, WorkbenchWorkspace } from "./workbenchShell";
+import { initialPaneTitle } from "../routing/paneUrl";
 
 type SetState<T> = React.Dispatch<React.SetStateAction<T>>;
 
@@ -130,7 +131,7 @@ export function useWorkbenchTabCreationActions({
         const { tab, pane } = await createNodeBackedPaneForTab({
           workspaceId: activeWorkspaceId,
           tabId,
-          title: "New Pane",
+          title: initialPaneTitle(url),
           url,
           color: pickTabColor(),
           resumeState: isWebTarget ? "live_loading" : "unloaded",

@@ -43,10 +43,23 @@ test("callWorldStateQuery unwraps query envelope payload", async () => {
     clearTimeout: globalThis.clearTimeout,
   });
 
-  const result = await callWorldStateQuery({ workspace_id: "ws_42" });
+  const result = await callWorldStateQuery({
+    workspace_id: "ws_42",
+    correlation_id: "corr_query_42",
+    causation_id: "cause_query_42",
+    trace_id: "trace_query_42",
+  });
 
   assert.deepEqual(invocations, [
-    { method: "world.state.query", params: { workspace_id: "ws_42" } },
+    {
+      method: "world.state.query",
+      params: {
+        workspace_id: "ws_42",
+        correlation_id: "corr_query_42",
+        causation_id: "cause_query_42",
+        trace_id: "trace_query_42",
+      },
+    },
   ]);
   assert.deepEqual(result, { ok: true, workspace_id: "ws_42" });
 });
@@ -71,12 +84,27 @@ test("callWorldAction unwraps command result payload", async () => {
     clearTimeout: globalThis.clearTimeout,
   });
 
-  const result = await callWorldAction({ type: "node.create", workspace_id: "ws_1" });
+  const result = await callWorldAction({
+    type: "node.create",
+    workspace_id: "ws_1",
+    correlation_id: "corr_action_1",
+    causation_id: "cause_action_1",
+    trace_id: "trace_action_1",
+  });
 
   assert.deepEqual(invocations, [
     {
       method: "world.action.apply",
-      params: { action: { type: "node.create", workspace_id: "ws_1" } },
+      params: {
+        action: {
+          type: "node.create",
+          workspace_id: "ws_1",
+          correlation_id: "corr_action_1",
+        },
+        correlation_id: "corr_action_1",
+        causation_id: "cause_action_1",
+        trace_id: "trace_action_1",
+      },
     },
   ]);
   assert.deepEqual(result, { node: { node_id: "node_1" } });

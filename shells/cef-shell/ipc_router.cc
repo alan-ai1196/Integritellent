@@ -76,7 +76,8 @@ namespace aw
     }
 
     IpcResponse BuildWorldStateResponse(aw::store::StoreApi &api,
-                                        const std::string &requested_workspace_id);
+                                        const std::string &requested_workspace_id,
+                                        WorldStateQueryEnvelopeOptions envelope_options = {});
     IpcResponse ApplyWorldAction(aw::store::StoreApi &api, const nlohmann::json &action);
     void AppendWorldAudit(const std::string &kind,
                           const std::string &run_id,
@@ -463,9 +464,11 @@ namespace aw
       {
         return main_window ? main_window->store_worker() : std::shared_ptr<store::StoreWorker>();
       };
-      deps.build_world_state_response = [](aw::store::StoreApi &api, const std::string &requested_workspace_id)
+      deps.build_world_state_response = [](aw::store::StoreApi &api,
+                                           const std::string &requested_workspace_id,
+                                           const WorldStateQueryEnvelopeOptions &envelope_options)
       {
-        return BuildWorldStateResponse(api, requested_workspace_id);
+        return BuildWorldStateResponse(api, requested_workspace_id, envelope_options);
       };
       deps.apply_world_action = [](aw::store::StoreApi &api, const nlohmann::json &action)
       {
@@ -2236,7 +2239,8 @@ namespace aw
     }
 
     IpcResponse BuildWorldStateResponse(aw::store::StoreApi &api,
-                                        const std::string &requested_workspace_id)
+                                        const std::string &requested_workspace_id,
+                                        WorldStateQueryEnvelopeOptions envelope_options)
     {
       return BuildWorldStateServiceResponse(
           api,
@@ -2245,7 +2249,8 @@ namespace aw
               []()
               { return LoadUiSettings(); },
               []()
-              { return NowUnixMs(); }});
+              { return NowUnixMs(); }},
+          std::move(envelope_options));
     }
 
     IpcResponse ApplyWorldAction(aw::store::StoreApi &api, const nlohmann::json &action)

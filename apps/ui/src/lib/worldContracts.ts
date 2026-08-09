@@ -1,4 +1,4 @@
-import { nativeCall } from "./nativeBridge.ts";
+import { nativeCall, type NativeCallOptions } from "./nativeBridge.ts";
 
 export type EnvelopeResponse<TPayload> = {
   envelope_version?: string;
@@ -40,19 +40,59 @@ export function unwrapEnvelopePayload<TPayload>(
   return response as TPayload;
 }
 
+function newMessageId(prefix: string) {
+  const cryptoObject = (globalThis as any).crypto;
+  if (cryptoObject?.randomUUID) {
+    return `${prefix}_${cryptoObject.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+}
+
 export async function callWorldStateQuery<TPayload>(
-  params: Record<string, any> = {}
+  params: Record<string, any> = {},
+  opts?: NativeCallOptions
 ): Promise<TPayload> {
-  const response = await nativeCall<EnvelopeResponse<TPayload>>("world.state.query", params);
+  const correlationId = params.correlation_id ?? newMessageId("corr");
+  const traceId = params.trace_id ?? newMessageId("trace");
+  const response = await nativeCall<EnvelopeResponse<TPayload>>(
+    "world.state.query",
+    {
+      ...params,
+      correlation_id: correlationId,
+      trace_id: traceId,
+    },
+    opts
+  );
   return unwrapEnvelopePayload(response);
 }
 
 export async function callWorldAction<TResult>(
-  action: Record<string, any>
+  action: Record<string, any>,
+  opts?: NativeCallOptions
 ): Promise<TResult> {
+  const {
+    correlation_id: requestedCorrelationId,
+    causation_id: requestedCausationId,
+    trace_id: requestedTraceId,
+    ...actionPayload
+  } = action;
+  const correlationId = requestedCorrelationId ?? newMessageId("corr");
+  const traceId = requestedTraceId ?? newMessageId("trace");
+  const requestParams: Record<string, any> = {
+    action: {
+      ...actionPayload,
+      correlation_id: correlationId,
+    },
+    correlation_id: correlationId,
+    trace_id: traceId,
+  };
+  if (requestedCausationId !== undefined) {
+    requestParams.causation_id = requestedCausationId;
+  }
   const response = await nativeCall<EnvelopeResponse<WorldActionEnvelopePayload<TResult>>>(
     "world.action.apply",
-    { action }
+    requestParams,
+    opts
   );
   const payload = unwrapEnvelopePayload(response);
   if (!payload?.ok) {

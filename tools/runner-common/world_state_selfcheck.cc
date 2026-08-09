@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -267,7 +268,8 @@ namespace aw::runner::shared
 
     ParsedQueryEnvelope BuildWorldStateEnvelope(aw::store::StoreApi &api,
                                                 const std::string &requested_workspace_id,
-                                                const std::optional<std::filesystem::path> &ui_settings_path)
+                                                const std::optional<std::filesystem::path> &ui_settings_path,
+                                                aw::WorldStateQueryEnvelopeOptions envelope_options = {})
     {
       aw::WorldStateServiceDeps deps;
       deps.load_ui_settings = [ui_settings_path]()
@@ -279,7 +281,8 @@ namespace aw::runner::shared
         return NowUnixMs();
       };
       return ParseQueryEnvelope(
-          aw::BuildWorldStateServiceResponse(api, requested_workspace_id, deps),
+          aw::BuildWorldStateServiceResponse(
+              api, requested_workspace_id, deps, std::move(envelope_options)),
           "world state query",
           "world.state");
     }
@@ -462,7 +465,13 @@ namespace aw::runner::shared
         fail(err.empty() ? "CreateDesktopEdge failed" : err);
       }
 
-      auto world_state = BuildWorldStateEnvelope(api, workspace.workspace_id, std::nullopt);
+      const aw::WorldStateQueryEnvelopeOptions world_state_envelope_options{
+          std::optional<std::string>("corr_world_state_query"),
+          std::optional<std::string>("cause_world_state_query"),
+          std::optional<std::string>("trace_world_state_query"),
+      };
+      auto world_state = BuildWorldStateEnvelope(
+          api, workspace.workspace_id, std::nullopt, world_state_envelope_options);
       if (!world_state.payload.value("ok", false) ||
           world_state.payload.value("contract_version", std::string()) != "vnext-1" ||
           world_state.payload.value("workspace_id", std::string()) != workspace.workspace_id)
@@ -472,6 +481,15 @@ namespace aw::runner::shared
       if (world_state.meta.value("query_name", std::string()) != "world.state.query")
       {
         fail("world state envelope missing query_name");
+      }
+      if (world_state.envelope.value("correlation_id", std::string()) !=
+              *world_state_envelope_options.correlation_id ||
+          world_state.envelope.value("causation_id", std::string()) !=
+              *world_state_envelope_options.causation_id ||
+          world_state.meta.value("trace_id", std::string()) !=
+              *world_state_envelope_options.trace_id)
+      {
+        fail("world state envelope did not preserve request tracing metadata");
       }
       if (world_state.payload.at("nodes").size() != 2 ||
           world_state.payload.at("edges").size() != 1 ||
@@ -532,6 +550,10 @@ namespace aw::runner::shared
         lines.push_back("persisted_selected_workspace_id=" + workspace.workspace_id);
         lines.push_back("requested_selected_workspace_id=" + workspace.workspace_id);
         lines.push_back("missing_requested_selected_workspace_id=" + workspace.workspace_id);
+        lines.push_back("world_state_query_correlation_id=" +
+                        *world_state_envelope_options.correlation_id);
+        lines.push_back("world_state_query_trace_id=" +
+                        *world_state_envelope_options.trace_id);
         lines.push_back("no_default_selected_workspace_id=" + workspace.workspace_id);
         lines.push_back("no_default_persisted_selected_workspace_id=" + workspace.workspace_id);
         lines.push_back("empty_workspace_id_is_null=true");

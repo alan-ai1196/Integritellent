@@ -260,7 +260,7 @@ textarea {
 
 .pane-icon.minimized {
   border-style: dashed;
-  animation: paneIconBounce 1.9s ease-in-out infinite;
+  animation: paneIconHighlight 1.2s ease-in-out 2;
 }
 
 .pane-icon.closed {
@@ -517,15 +517,15 @@ textarea {
   cursor: se-resize;
 }
 
-@keyframes paneIconBounce {
-  0% {
-    transform: translateY(0);
+@keyframes paneIconHighlight {
+  0%,
+  100% {
+    border-color: rgba(31, 41, 55, 0.35);
+    background: rgba(255, 255, 255, 0.88);
   }
   50% {
-    transform: translateY(-2px);
-  }
-  100% {
-    transform: translateY(0);
+    border-color: rgba(15, 118, 110, 0.72);
+    background: rgba(240, 253, 250, 0.96);
   }
 }
 
@@ -719,8 +719,20 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  width: fit-content;
+  min-height: 32px;
+  padding: 4px 6px 4px 2px;
   font-size: 12px;
   color: var(--muted);
+  cursor: pointer;
+}
+
+.checkbox input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
 }
 
 .status-pill {
@@ -1201,6 +1213,20 @@ textarea {
   .settings-shell {
     grid-template-columns: 1fr;
   }
+
+  .settings-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .settings-nav .section-title {
+    flex: 1 0 100%;
+  }
+
+  .settings-link {
+    flex: 1 1 120px;
+    text-align: center;
+  }
 }
 
 @media (max-width: 700px) {
@@ -1224,6 +1250,10 @@ textarea {
     animation: none;
   }
 
+  .pane-icon.minimized {
+    animation: none;
+  }
+
   button {
     transition: none;
   }
@@ -1231,6 +1261,9 @@ textarea {
 
 .internal-pane {
   height: 100%;
+  max-height: 100%;
+  min-height: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1243,10 +1276,13 @@ textarea {
 }
 
 .internal-pane-body {
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-height: 0;
+  overflow: auto;
+  padding: 2px;
 }
 
 .internal-pane-list {
@@ -1326,9 +1362,24 @@ textarea {
   gap: 10px;
 }
 
+.command-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .command-dock-title {
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+
+.command-dock-close {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 0;
+  font-size: 20px;
+  line-height: 1;
 }
 
 .command-dock-input {

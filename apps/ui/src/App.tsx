@@ -208,6 +208,36 @@ const TAB_DRAG_MIME = "application/x-integritellent-tab";
 const POPUP_PANE_CASCADE_OFFSET = 30;
 const DOCK_VISIBLE_LIMIT = 8;
 
+type FocusTrapKeyEvent = {
+  key: string;
+  shiftKey: boolean;
+  preventDefault: () => void;
+};
+
+function trapTabFocus(event: FocusTrapKeyEvent, container: HTMLElement | null) {
+  if (event.key !== "Tab" || !container) return;
+  const focusable = Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), [href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter(
+    (element) =>
+      !element.hasAttribute("hidden") &&
+      element.getAttribute("aria-hidden") !== "true" &&
+      element.getClientRects().length > 0
+  );
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function formatBytes(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return "0 B";
   const units = ["B", "KB", "MB", "GB", "TB"];
@@ -989,6 +1019,13 @@ export function App() {
   const desktopWasdRafRef = React.useRef<number | null>(null);
   const desktopWasdLastTsRef = React.useRef<number>(0);
   const dockInputRef = React.useRef<HTMLInputElement | null>(null);
+  const dockPanelRef = React.useRef<HTMLDivElement | null>(null);
+  const dockTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const dockReturnFocusRef = React.useRef<HTMLElement | null>(null);
+  const snapshotModalRef = React.useRef<HTMLDivElement | null>(null);
+  const snapshotNoteRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const shareSensitiveModalRef = React.useRef<HTMLDivElement | null>(null);
+  const shareSensitiveCancelRef = React.useRef<HTMLButtonElement | null>(null);
   const offlineCacheRunRef = React.useRef<number>(0);
   const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
   const emptyWorkspaceBootstrapInFlightRef = React.useRef<Set<string>>(new Set());
@@ -1214,6 +1251,44 @@ export function App() {
   }, [dockOpen]);
 
   useEffect(() => {
+    if (!snapshotModalOpen) return;
+    const returnTarget =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+    const id = window.setTimeout(() => {
+      snapshotNoteRef.current?.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(id);
+      window.requestAnimationFrame(() => {
+        if (returnTarget?.isConnected) {
+          returnTarget.focus();
+        }
+      });
+    };
+  }, [snapshotModalOpen]);
+
+  useEffect(() => {
+    if (!shareSensitivePromptOpen) return;
+    const returnTarget =
+      document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement
+        : null;
+    const id = window.setTimeout(() => {
+      shareSensitiveCancelRef.current?.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(id);
+      window.requestAnimationFrame(() => {
+        if (returnTarget?.isConnected) {
+          returnTarget.focus();
+        }
+      });
+    };
+  }, [shareSensitivePromptOpen]);
+
+  useEffect(() => {
     if (!visibleDockCommands.length) {
       setDockActiveIndex(0);
       return;
@@ -1230,14 +1305,17 @@ export function App() {
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && key === "k") {
         event.preventDefault();
-        setDockOpen((prev) => !prev);
-        setDockNotice("");
+        if (dockOpen) {
+          closeDockPanel();
+        } else {
+          openDockPanel();
+        }
         return;
       }
       if (!dockOpen) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        setDockOpen(false);
+        closeDockPanel();
         return;
       }
       if (event.key === "ArrowDown") {
@@ -3174,10 +3252,31 @@ export function App() {
     await persistDockMru(next);
   }
 
-  function closeDockPanel() {
+  function openDockPanel() {
+    const activeElement = document.activeElement;
+    dockReturnFocusRef.current =
+      activeElement instanceof HTMLElement && activeElement !== document.body
+        ? activeElement
+        : dockTriggerRef.current;
+    setDockOpen(true);
+    setDockNotice("");
+  }
+
+  function closeDockPanel({ restoreFocus = true }: { restoreFocus?: boolean } = {}) {
     setDockOpen(false);
     setDockQuery("");
     setDockActiveIndex(0);
+    if (!restoreFocus) return;
+    const returnTarget = dockReturnFocusRef.current;
+    window.requestAnimationFrame(() => {
+      if (returnTarget?.isConnected) {
+        returnTarget.focus();
+      }
+    });
+  }
+
+  function handleDockPanelKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    trapTabFocus(event, dockPanelRef.current);
   }
 
   async function executeDockCommand(command: DockCommand | null) {
@@ -3189,7 +3288,7 @@ export function App() {
   async function runDockCommand(command: DockCommand | null) {
     if (!command) return;
     await executeDockCommand(command);
-    closeDockPanel();
+    closeDockPanel({ restoreFocus: false });
   }
 
   async function runDockCommandById(commandId: string) {
@@ -3236,7 +3335,7 @@ export function App() {
     }
 
     await runNewtabQuery("", dockQuery);
-    closeDockPanel();
+    closeDockPanel({ restoreFocus: false });
   }
 
   async function openUrl(nextUrl: string) {
@@ -3674,13 +3773,17 @@ export function App() {
         </div>
       </div>
       <button
+        ref={dockTriggerRef}
         className="command-dock-fab"
         title="Open Command Dock (Ctrl/Cmd+K)"
         aria-label="Open Command Dock"
         aria-expanded={dockOpen}
         onClick={() => {
-          setDockOpen((prev) => !prev);
-          setDockNotice("");
+          if (dockOpen) {
+            closeDockPanel();
+          } else {
+            openDockPanel();
+          }
         }}
       >
         Ctrl K
@@ -3693,10 +3796,26 @@ export function App() {
           }}
         >
           <div
+            ref={dockPanelRef}
             className="command-dock"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="command-dock-title"
+            onKeyDown={handleDockPanelKeyDown}
             onMouseDown={(event) => event.stopPropagation()}
           >
-            <div className="command-dock-title">Command Dock</div>
+            <div className="command-dock-header">
+              <div id="command-dock-title" className="command-dock-title">Command Dock</div>
+              <button
+                type="button"
+                className="command-dock-close"
+                aria-label="Close Command Dock"
+                title="Close Command Dock (Escape)"
+                onClick={() => closeDockPanel()}
+              >
+                ×
+              </button>
+            </div>
             <input
               ref={dockInputRef}
               className="command-dock-input"
@@ -3711,6 +3830,7 @@ export function App() {
                   void submitDockQuery();
                 }
               }}
+              aria-label="Search commands, open a URL, or search the web"
               placeholder="Type command, URL, or search query"
               spellCheck={false}
             />
@@ -3745,9 +3865,24 @@ export function App() {
       ) : null}
       {snapshotModalOpen ? (
         <div className="modal-backdrop">
-          <div className="modal">
-            <div className="modal-title">Freeze Snapshot</div>
-            <div className="muted" style={{ marginTop: 6 }}>
+          <div
+            ref={snapshotModalRef}
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="snapshot-modal-title"
+            aria-describedby="snapshot-modal-description"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                cancelFreezeModal();
+                return;
+              }
+              trapTabFocus(event, snapshotModalRef.current);
+            }}
+          >
+            <div id="snapshot-modal-title" className="modal-title">Freeze Snapshot</div>
+            <div id="snapshot-modal-description" className="muted" style={{ marginTop: 6 }}>
               Optional note to help identify this snapshot later.
             </div>
             {freezeOp ? (
@@ -3759,8 +3894,10 @@ export function App() {
               </div>
             ) : null}
             <textarea
+              ref={snapshotNoteRef}
               className="modal-textarea"
               placeholder="Note (optional)"
+              aria-label="Snapshot note"
               value={snapshotNote}
               onChange={(e) => setSnapshotNote(e.target.value)}
             />
@@ -3799,9 +3936,30 @@ export function App() {
       ) : null}
       {shareSensitivePromptOpen ? (
         <div className="modal-backdrop">
-          <div className="modal">
-            <div className="modal-title">Include sensitive data?</div>
-            <div className="muted" style={{ marginTop: 6 }}>
+          <div
+            ref={shareSensitiveModalRef}
+            className="modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="share-sensitive-modal-title"
+            aria-describedby="share-sensitive-modal-description"
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.preventDefault();
+                void confirmShareSensitivePrompt(false);
+                return;
+              }
+              trapTabFocus(event, shareSensitiveModalRef.current);
+            }}
+          >
+            <div id="share-sensitive-modal-title" className="modal-title">
+              Include sensitive data?
+            </div>
+            <div
+              id="share-sensitive-modal-description"
+              className="muted"
+              style={{ marginTop: 6 }}
+            >
               You are about to include URLs, scroll, screenshots, or MHTML in a template.
               Share only with trusted recipients.
             </div>
@@ -3814,7 +3972,12 @@ export function App() {
               <span>Don&apos;t ask again</span>
             </label>
             <div className="modal-actions">
-              <button onClick={() => void confirmShareSensitivePrompt(false)}>Cancel</button>
+              <button
+                ref={shareSensitiveCancelRef}
+                onClick={() => void confirmShareSensitivePrompt(false)}
+              >
+                Cancel
+              </button>
               <button onClick={() => void confirmShareSensitivePrompt(true)}>
                 Enable
               </button>

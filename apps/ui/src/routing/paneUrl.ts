@@ -133,3 +133,19 @@ export function isWebPaneRoute(route: PaneRoute): route is Extract<PaneRoute, { 
   return route.kind === "web";
 }
 
+export function initialPaneTitle(rawInput: string): string {
+  const route = parsePaneUrl(rawInput);
+  if (route.kind === "plugin") {
+    return `plugin://${route.pluginId}`;
+  }
+  if (route.kind !== "internal") {
+    return "New Pane";
+  }
+  if (route.page === "newtab") return "New Pane";
+  if (route.page === "workspace-manager") return "Workspace Manager";
+  if (route.page === "settings") return "Settings";
+  if (route.page === "env" && route.path[0] === "select") return "Environment Picker";
+  if (route.page === "env" && route.path[0] === "manager") return "Environment Manager";
+  return `app://${route.page}`;
+}
+

@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "app/world_state_service.h"
 #include "cef-shell/ipc_handler_support.h"
 #include "include/wrapper/cef_message_router.h"
 #include "nlohmann/json.hpp"
@@ -19,7 +20,9 @@ namespace aw
   struct DesktopGraphHandlerDeps
   {
     std::function<std::shared_ptr<store::StoreWorker>()> get_store_worker;
-    std::function<IpcResponse(store::StoreApi &api, const std::string &requested_workspace_id)>
+    std::function<IpcResponse(store::StoreApi &api,
+                              const std::string &requested_workspace_id,
+                              const WorldStateQueryEnvelopeOptions &envelope_options)>
         build_world_state_response;
     std::function<IpcResponse(store::StoreApi &api, const nlohmann::json &action)>
         apply_world_action;

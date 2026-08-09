@@ -44,11 +44,15 @@ test("createWorldPaneNode forwards pane creation through world action helper", a
   });
 
   assert.equal(invocations[0].method, "world.action.apply");
-  assert.deepEqual(invocations[0].params.action, {
+  const { correlation_id: correlationId, ...action } = invocations[0].params.action;
+  assert.deepEqual(action, {
     type: "node.create",
     workspace_id: "ws_1",
     node_type: "pane",
   });
+  assert.match(correlationId, /^corr_/);
+  assert.equal(invocations[0].params.correlation_id, correlationId);
+  assert.match(invocations[0].params.trace_id, /^trace_/);
   assert.deepEqual(result, { node: { node_id: "node_1" } });
 });
 
