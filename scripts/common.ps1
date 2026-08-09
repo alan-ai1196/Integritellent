@@ -49,10 +49,9 @@ function Get-RepoRelativePath {
         [string]$Path
     )
 
-    $repoUri = [System.Uri]((Resolve-Path -LiteralPath $RepoRoot).Path.TrimEnd([System.IO.Path]::DirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar)
-    $targetUri = [System.Uri]([System.IO.Path]::GetFullPath($Path))
-    $relativeUri = $repoUri.MakeRelativeUri($targetUri)
-    return [System.Uri]::UnescapeDataString($relativeUri.ToString()).Replace('/', [System.IO.Path]::DirectorySeparatorChar)
+    $resolvedRepoRoot = (Resolve-Path -LiteralPath $RepoRoot).Path
+    $resolvedTarget = [System.IO.Path]::GetFullPath($Path)
+    return [System.IO.Path]::GetRelativePath($resolvedRepoRoot, $resolvedTarget)
 }
 
 function Format-CommandText {

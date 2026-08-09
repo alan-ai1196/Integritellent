@@ -113,7 +113,7 @@ function Get-CollectMatchesResult {
 
     $rg = Get-Command -Name rg -ErrorAction SilentlyContinue
     if ($rg) {
-        $arguments = @('-n', '-S', '--no-messages')
+        $arguments = @('-n', '--case-sensitive', '--no-messages')
         foreach ($pattern in $Patterns) {
             $arguments += @('-e', $pattern)
         }
@@ -148,7 +148,7 @@ function Get-CollectMatchesResult {
         }
     }
 
-    $patternHits = Select-String -Path $targetFiles -Pattern $regex -ErrorAction SilentlyContinue
+    $patternHits = Select-String -Path $targetFiles -Pattern $regex -CaseSensitive -ErrorAction SilentlyContinue
     if (-not $patternHits) {
         return @{
             HasMatches = $false
