@@ -21,12 +21,18 @@ public struct ShellHeaderSummaryView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(workspaceTitle)
-                .font(.headline)
-            Text(statusLine)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(workspaceTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(statusLine)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .frame(maxWidth: 260, alignment: .leading)
 
             Picker("Header Activity Scope", selection: $state.headerActivityScope) {
                 ForEach(KernelEventScope.allCases) { scope in
@@ -35,16 +41,18 @@ public struct ShellHeaderSummaryView: View {
                 }
             }
             .pickerStyle(.segmented)
-            .frame(maxWidth: 360)
+            .frame(width: 300)
 
-            HStack(spacing: 14) {
-                LabeledContent("Scope", value: state.headerActivityScope.title)
-                LabeledContent("Count", value: "\(summary.acknowledgedEventCount)")
-                LabeledContent("Latest", value: summary.latestEvent?.title ?? "None")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(summary.acknowledgedEventCount) events")
+                Text(summary.latestEvent?.title ?? "No activity")
+                    .foregroundStyle(.secondary)
             }
             .font(.caption)
+            .lineLimit(1)
+            .frame(width: 110, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: 700, alignment: .leading)
     }
 
     private var summary: KernelActivitySummary {

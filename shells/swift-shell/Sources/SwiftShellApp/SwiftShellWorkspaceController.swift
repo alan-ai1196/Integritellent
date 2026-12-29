@@ -78,6 +78,8 @@ public final class SwiftShellWorkspaceController {
         let action = envelope.payload["action"]?.objectValue
         let actionType = action?["type"]?.stringValue
         let pendingMoveNodeID = pendingMoveNodeID(from: action)
+        let nodeIDsBeforeDispatch = Set(workspace.nodes.map(\.id))
+        let edgeIDsBeforeDispatch = Set(workspace.edges.map(\.id))
 
         Task {
             do {
@@ -99,6 +101,14 @@ public final class SwiftShellWorkspaceController {
                 }
                 if envelope.messageName == "world.action.apply" {
                     await self.reloadWorkspace()
+                    await MainActor.run {
+                        self.applyPostReloadSelectionFallback(
+                            actionType: actionType,
+                            nodeIDsBeforeDispatch: nodeIDsBeforeDispatch,
+                            edgeIDsBeforeDispatch: edgeIDsBeforeDispatch,
+                            selection: selection
+                        )
+                    }
                 }
             } catch {
                 await MainActor.run {
@@ -108,6 +118,29 @@ public final class SwiftShellWorkspaceController {
                     self.statusLine = "Dispatch failed: \(error.localizedDescription)"
                 }
             }
+        }
+    }
+
+    public func applyPostReloadSelectionFallback(
+        actionType: String?,
+        nodeIDsBeforeDispatch: Set<String>,
+        edgeIDsBeforeDispatch: Set<String>,
+        selection: GraphSelectionModel
+    ) {
+        switch actionType {
+        case "node.create":
+            if let createdNode = workspace.nodes.first(where: { !nodeIDsBeforeDispatch.contains($0.id) }) {
+                selection.selectedNodeID = createdNode.id
+                statusLine = "Created and selected node \(createdNode.id)."
+            }
+        case "edge.create":
+            if let createdEdge = workspace.edges.first(where: { !edgeIDsBeforeDispatch.contains($0.id) }) {
+                selection.selectedEdgeID = createdEdge.id
+                selectedEdgeID = createdEdge.id
+                statusLine = "Created and selected edge \(createdEdge.id)."
+            }
+        default:
+            return
         }
     }
 

@@ -166,6 +166,22 @@ func graphSelectionModelKeepsNodeAndEdgeSelectionMutuallyExclusive() {
 }
 
 @Test
+@MainActor
+func postReloadSelectionFallbackSelectsNewlyCreatedNode() {
+    let controller = SwiftShellWorkspaceController(environment: .bootstrapPreview())
+    let selection = GraphSelectionModel()
+
+    controller.applyPostReloadSelectionFallback(
+        actionType: "node.create",
+        nodeIDsBeforeDispatch: [],
+        edgeIDsBeforeDispatch: [],
+        selection: selection
+    )
+
+    #expect(selection.selectedNodeID == WorkspaceGraphSnapshot.bootstrap.nodes.first?.id)
+}
+
+@Test
 func shellCommandCatalogIncludesBottomPanelsAndSeparateAuxiliaryWindows() {
     let commandIDs = Set(ShellCommandCatalog.items(capabilities: []).map(\.id))
     let bottomPanelCommandIDs = Set(ShellBottomPanel.allCases.map(\.commandID))

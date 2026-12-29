@@ -50,6 +50,7 @@ public final class ShellSurfaceState {
     public var commandQuery: String
     public var selectedCommandID: String?
     public var activeBottomPanel: ShellBottomPanel
+    public var isBottomPanelVisible: Bool
     public var headerActivityScope: KernelEventScope
     public var runActivityScope: KernelEventScope
     public var auditScope: KernelEventScope
@@ -61,7 +62,8 @@ public final class ShellSurfaceState {
     public init(
         commandQuery: String = "",
         selectedCommandID: String? = nil,
-        activeBottomPanel: ShellBottomPanel = .run,
+        activeBottomPanel: ShellBottomPanel = .overview,
+        isBottomPanelVisible: Bool = false,
         headerActivityScope: KernelEventScope = .all,
         runActivityScope: KernelEventScope = .all,
         auditScope: KernelEventScope = .all,
@@ -73,6 +75,7 @@ public final class ShellSurfaceState {
         self.commandQuery = commandQuery
         self.selectedCommandID = selectedCommandID
         self.activeBottomPanel = activeBottomPanel
+        self.isBottomPanelVisible = isBottomPanelVisible
         self.headerActivityScope = headerActivityScope
         self.runActivityScope = runActivityScope
         self.auditScope = auditScope
