@@ -132,7 +132,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/command-query-event-envelope.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.event.stream.query",
             "Query Event Stream",
@@ -148,7 +148,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.ui.settings.query",
             "Query UI Settings",
@@ -164,7 +164,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.storage.governance.query",
             "Query Storage Governance",
@@ -180,7 +180,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.storage.gc.run",
             "Run Storage GC",
@@ -196,7 +196,7 @@ namespace aw::engine::contracts
             {},
             SettingsStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.agent.actions.replay",
             "Replay Agent Actions",
@@ -212,7 +212,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.agent.audit.configure",
             "Configure Agent Audit",
@@ -228,7 +228,7 @@ namespace aw::engine::contracts
             {},
             SettingsStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.agent.state.query",
             "Query Agent State",
@@ -244,7 +244,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.agent.action.apply",
             "Apply Agent Action",
@@ -260,7 +260,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.collab.peer.discover.query",
             "Discover Collab Peers",
@@ -276,7 +276,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.collab.session.state.query",
             "Query Collab Session State",
@@ -292,7 +292,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.collab.session.host.start",
             "Start Collab Session",
@@ -308,7 +308,7 @@ namespace aw::engine::contracts
             {},
             CollabCacheProfile(PersistenceMode::kSession),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.collab.session.pair",
             "Pair Collab Session",
@@ -324,7 +324,7 @@ namespace aw::engine::contracts
             {},
             CollabCacheProfile(PersistenceMode::kSession),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.collab.session.policy.set",
             "Set Collab Session Policies",
@@ -340,7 +340,7 @@ namespace aw::engine::contracts
             {},
             CollabCacheProfile(PersistenceMode::kPersistent),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.collab.env.access.request",
             "Request Collab Env Access",
@@ -356,7 +356,7 @@ namespace aw::engine::contracts
             {},
             CollabCacheProfile(PersistenceMode::kSession),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.collab.event.push",
             "Push Collab Event",
@@ -372,7 +372,7 @@ namespace aw::engine::contracts
             {},
             CollabCacheProfile(PersistenceMode::kSession),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.ui.settings.update",
             "Update UI Settings",
@@ -388,7 +388,7 @@ namespace aw::engine::contracts
             {},
             SettingsStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.plugin.command.invoke",
             "Invoke Plugin Command",
@@ -404,7 +404,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.plugin.context_action.invoke",
             "Invoke Plugin Context Action",
@@ -420,7 +420,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.plugin.registry.query",
             "Query Plugin Registry",
@@ -436,7 +436,7 @@ namespace aw::engine::contracts
             {},
             ReadOnlyStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.plugin.settings.update",
             "Update Plugin Settings",
@@ -452,7 +452,7 @@ namespace aw::engine::contracts
             {},
             PluginStorageProfile(),
             "docs/contracts/capability-plane.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.workspace.snapshot.create",
             "Create Workspace Snapshot",
@@ -468,7 +468,7 @@ namespace aw::engine::contracts
             {},
             SnapshotStorageProfile(),
             "docs/contracts/command-query-event-envelope.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
         MakeBuiltinMetadata(
             "builtin.workspace.snapshot.restore",
             "Restore Workspace Snapshot",
@@ -484,7 +484,7 @@ namespace aw::engine::contracts
             {},
             SnapshotStorageProfile(),
             "docs/contracts/command-query-event-envelope.md",
-            "docs/remediation/spec-to-code-mapping.md"),
+            "docs/ARCHITECTURE.md"),
     };
     return kTable;
   }

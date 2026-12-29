@@ -1,0 +1,12 @@
+# Working on Integritellent
+
+Read [PRODUCT.md](docs/PRODUCT.md) and [ARCHITECTURE.md](docs/ARCHITECTURE.md) first. Current explicit instructions take precedence. Design from the user's task. Prior screenshots, feature lists, directory layout and build choices carry no design authority.
+
+- Use **Xcode MCP** whenever a task involves Xcode. Limit it to the Integritellent workspace. Check the workspace and scheme, use `DocumentationSearch` for Apple APIs, and use MCP for diagnostics, previews, builds, tests and runs. If MCP lacks access or a workspace is unavailable, report the specific gap. Do not silently substitute Xcode command-line tools or open another project.
+- Before selecting or changing technology, follow [TECHNOLOGY.md](docs/TECHNOLOGY.md) for every affected layer. Read the current official guides, reference, release and migration notes, tutorials and sample code. Reproduce the relevant behavior, including a failure, and record what was verified.
+- Before choosing production UI, complete the [20-product study and control measurements](docs/INTERFACE.md). Treat MacFamilyTree's illustrated objects, depth and diagram navigation as the primary interaction reference. Make original assets. A list of links is only a research queue.
+- Existing Swift and browser code is a checkpoint. Read the original product intent distilled in the guides. Do not treat the old application as a design reference. Keep maintenance changes separate from feature work.
+- Keep workflow meaning independent of windows, shells and providers. Keep executable fields in validated structured records. A preview, model response or Markdown file cannot silently authorize an operation or claim a successful write.
+- Replace superseded paths directly. Delete obsolete contracts, adapters, aliases, documentation and tests for retired behavior in the same change. Update real callers and add tests for the replacement. Do not leave compatibility modes. Preserve unrelated user data and changes.
+- Use [DEVELOPMENT.md](docs/DEVELOPMENT.md) to choose checks. Report what actually ran, the runtime used, failures and any missing evidence. Use isolated profiles. Keep generated files, credentials, third-party screenshots and personal notes out of Git.
+- Maintain one explanation per subject. Update the relevant guide or field reference with the code. Do not revive historical roadmaps, duplicate progress ledgers or archived instructions.

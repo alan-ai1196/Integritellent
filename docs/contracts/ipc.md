@@ -1,8 +1,6 @@
-# IPC Contract vNext
+# IPC operations
 
-Status: Active
-
-This document summarizes the current runtime-facing contract names after the removal of the old `vnext.*` and legacy `agent.*` entry families.
+This inventory describes the shared and desktop operations. Check the running host's support report for its actual subset.
 
 ## World graph/runtime queries
 
@@ -18,6 +16,8 @@ Returns a query envelope whose `payload` contains:
 - `edges`
 - `folder_items`
 - `legacy_mappings`
+
+This is the inventory of the merged client. The current handler may resolve a stale ID to the default workspace. The [replacement requirements](../ARCHITECTURE.md#workspace-selection-and-mutations) retire that behavior and the mapping field.
 
 ## World graph/runtime commands
 

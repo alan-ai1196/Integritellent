@@ -78,8 +78,8 @@ function Assert-PackageContents {
         'zlib1.dll',
         'zstd.dll',
         'LICENSE',
-        'README.txt',
-        'QUICKSTART.txt',
+        'README.md',
+        'docs/DEVELOPMENT.md',
         'VERSION',
         'build_info.txt'
     )

@@ -1,12 +1,11 @@
 # Asset Manifest
 
-**Status**: Active draft  
 **Source of Truth for code**:
 - `engine/contracts/asset_manifest.h`
 - `engine/contracts/asset_manifest.cc`
 
 **Related docs**:
-- `docs/architecture/graph-asset-lifecycle.md`
+- `docs/PRODUCT.md`
 - `docs/contracts/structured-data-authority.md`
 - `docs/contracts/command-query-event-envelope.md`
 

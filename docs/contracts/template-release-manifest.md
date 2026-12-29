@@ -1,6 +1,5 @@
 # Template Release Manifest
 
-**Status**: Active draft  
 **Source of Truth for code**:
 - `engine/contracts/template_release_manifest.h`
 - `engine/contracts/template_release_manifest.cc`
@@ -8,8 +7,8 @@
 **Related docs**:
 - `docs/contracts/asset-manifest.md`
 - `docs/contracts/structured-data-authority.md`
-- `docs/architecture/graph-asset-lifecycle.md`
-- `docs/SHARE_TEMPLATE.md`
+- `docs/PRODUCT.md`
+- `docs/contracts/share-and-template.md`
 
 This document defines the structured contract for the current template release projection manifest.
 

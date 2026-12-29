@@ -1,12 +1,11 @@
 # Capability Plane
 
-**Status**: Active draft
 **Source of Truth**:
 - `engine/contracts/capability_descriptor.h`
 - `engine/policy/policy_subject_descriptor.h`
 - `engine/policy/policy_decision.h`
 - `engine/contracts/discovery_report.h`
-- `docs/contracts/ipc-contract-vnext.md`
+- `docs/contracts/ipc.md`
 
 ## Summary
 
@@ -20,8 +19,6 @@ The Capability Plane is the single contract layer for:
 - runtime integration
 
 It replaces older parallel patterns where plugin, agent, collab, storage, or shell surfaces each invented their own discovery or execution path.
-
-If this document conflicts with older drafts or mixed-language notes, this document wins.
 
 ## Goals
 

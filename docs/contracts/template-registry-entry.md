@@ -1,6 +1,5 @@
 # Template Registry Entry
 
-**Status**: Active draft  
 **Source of Truth for code**:
 - `engine/contracts/template_registry_entry.h`
 - `engine/contracts/template_registry_entry.cc`
@@ -8,7 +7,7 @@
 **Related docs**:
 - `docs/contracts/template-release-manifest.md`
 - `docs/contracts/structured-data-authority.md`
-- `docs/SHARE_TEMPLATE.md`
+- `docs/contracts/share-and-template.md`
 
 This document defines the structured contract for a template registry/listing entry.
 

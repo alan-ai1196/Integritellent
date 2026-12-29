@@ -30,3 +30,8 @@ Thumbs.db
 .vscode/*
 !.vscode/tasks.json
 .vs/
+
+# Local working notes and SwiftPM outputs
+/state.md
+/shells/swift-shell/.build/
+/shells/swift-shell/.swiftpm/

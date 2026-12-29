@@ -1,16 +1,13 @@
 # Structured Data Authority
 
-**Status**: Active draft  
 **Source of Truth Inputs**:
 - `docs/contracts/command-query-event-envelope.md`
 - `docs/contracts/capability-plane.md`
 - `docs/contracts/asset-manifest.md`
 - `docs/contracts/template-release-manifest.md`
-- `docs/architecture/plugin-runtime-and-manifest.md`
+- `docs/contracts/plugin-manifest-schema.md`
 
 **Audience**: Core maintainers, shell authors, runtime implementers, plugin authors, LLM/runtime contributors
-
-If this document conflicts with older docs that imply Markdown or ad hoc prose can act as runtime authority for standardized fields, this document wins.
 
 ## 1. Rule
 

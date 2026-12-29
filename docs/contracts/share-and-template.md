@@ -4,7 +4,7 @@
 
 Integritellent uses two related export/import formats:
 
-1. **Second Desktop share container** (`.integrishare`)
+1. **Workspace share container** (`.integrishare`)
 2. **Template share zip** (`.integritellent-template.zip`)
 
 `.integrishare` is the primary typed container for workspace-level transfer.

@@ -253,10 +253,6 @@ if (NOT EXISTS "${AW_SOURCE_LISTS_FILE}")
 endif()
 include("${AW_SOURCE_LISTS_FILE}")
 
-set(INTEGRI_LIVE_SHELL_SOURCES
-  "${AW_ROOT_DIR}/engine/app/live_browser_manager.cc"
-  "${AW_ROOT_DIR}/engine/app/live_browser_manager.h"
-)
 set(INTEGRI_RUNNER_SUPPORT_SOURCES
   "${AW_ROOT_DIR}/tools/runner-common/runner_support.cc"
   "${AW_ROOT_DIR}/tools/runner-common/runner_support.h"
@@ -341,61 +337,7 @@ target_link_libraries(integri_core_integrations
     fmt::fmt
 )
 
-add_library(integri_live_shell STATIC ${INTEGRI_LIVE_SHELL_SOURCES})
-aw_apply_common_includes(integri_live_shell)
-target_link_libraries(integri_live_shell PUBLIC integri_shell_api nlohmann_json::nlohmann_json spdlog::spdlog)
-
-set(INTEGRI_APP_SUPPORT_SOURCES
-  "${AW_ROOT_DIR}/engine/app/capability_handler_deps.h"
-  "${AW_ROOT_DIR}/engine/app/ipc_response.cc"
-  "${AW_ROOT_DIR}/engine/app/ipc_response.h"
-  "${AW_ROOT_DIR}/engine/app/operation_manager.cc"
-  "${AW_ROOT_DIR}/engine/app/operation_manager.h"
-  "${AW_ROOT_DIR}/engine/app/capability_registry_query.cc"
-  "${AW_ROOT_DIR}/engine/app/capability_registry_query.h"
-  "${AW_ROOT_DIR}/engine/app/capability_registry_support.cc"
-  "${AW_ROOT_DIR}/engine/app/capability_registry_support.h"
-  "${AW_ROOT_DIR}/engine/app/plugin_registry_policy_projection.cc"
-  "${AW_ROOT_DIR}/engine/app/plugin_registry_policy_projection.h"
-  "${AW_ROOT_DIR}/engine/app/plugin_registry_query.cc"
-  "${AW_ROOT_DIR}/engine/app/plugin_registry_query.h"
-  "${AW_ROOT_DIR}/engine/app/policy_runtime_support.cc"
-  "${AW_ROOT_DIR}/engine/app/policy_runtime_support.h"
-  "${AW_ROOT_DIR}/engine/app/collab_invoke_capabilities.cc"
-  "${AW_ROOT_DIR}/engine/app/collab_invoke_capabilities.h"
-  "${AW_ROOT_DIR}/engine/app/settings_update_capabilities.cc"
-  "${AW_ROOT_DIR}/engine/app/settings_update_capabilities.h"
-  "${AW_ROOT_DIR}/engine/app/world_state_service.cc"
-  "${AW_ROOT_DIR}/engine/app/world_state_service.h"
-  "${AW_ROOT_DIR}/engine/app/agent_state_query.cc"
-  "${AW_ROOT_DIR}/engine/app/agent_state_query.h"
-  "${AW_ROOT_DIR}/engine/app/agent_action_command.cc"
-  "${AW_ROOT_DIR}/engine/app/agent_action_command.h"
-  "${AW_ROOT_DIR}/engine/app/agent_replay_command.cc"
-  "${AW_ROOT_DIR}/engine/app/agent_replay_command.h"
-  "${AW_ROOT_DIR}/engine/app/agent_audit_config_command.cc"
-  "${AW_ROOT_DIR}/engine/app/agent_audit_config_command.h"
-  "${AW_ROOT_DIR}/engine/app/event_stream_query.cc"
-  "${AW_ROOT_DIR}/engine/app/event_stream_query.h"
-  "${AW_ROOT_DIR}/engine/app/storage_gc_command.cc"
-  "${AW_ROOT_DIR}/engine/app/storage_gc_command.h"
-  "${AW_ROOT_DIR}/engine/app/storage_governance_query.cc"
-  "${AW_ROOT_DIR}/engine/app/storage_governance_query.h"
-  "${AW_ROOT_DIR}/engine/app/sync_capability_queries.cc"
-  "${AW_ROOT_DIR}/engine/app/sync_capability_queries.h"
-  "${AW_ROOT_DIR}/engine/app/ui_settings_query.cc"
-  "${AW_ROOT_DIR}/engine/app/ui_settings_query.h"
-)
-add_library(integri_app_support STATIC ${INTEGRI_APP_SUPPORT_SOURCES})
-aw_apply_common_includes(integri_app_support)
-target_link_libraries(integri_app_support
-  PUBLIC
-    integri_contracts
-    integri_core_integrations
-    integri_audit
-    integri_util
-    nlohmann_json::nlohmann_json
-)
+add_subdirectory(engine/app)
 
 set(INTEGRI_BRIDGE_CORE_SOURCES
   "${AW_ROOT_DIR}/engine/bridge/actions.cc"
@@ -437,7 +379,7 @@ if (AW_BUILD_HEADLESS_SHELL)
     "${AW_ROOT_DIR}/engine"
   )
   target_link_libraries(IntegritellentRunnerCore PRIVATE
-    integri_app_support
+    integri_application
     integri_headless_shell
   )
 
@@ -472,7 +414,7 @@ if (AW_BUILD_SWIFT_SHELL AND APPLE)
     "${AW_ROOT_DIR}/engine"
   )
   target_link_libraries(IntegritellentSwiftShellBridgeHost PRIVATE
-    integri_app_support
+    integri_application
     integri_storage
   )
 
@@ -607,7 +549,7 @@ target_link_libraries(integri_cef_shared
     integri_storage
     integri_core_integrations
     integri_live_shell
-    integri_app_support
+    integri_application
     integri_bridge_core
     integri_cef_adapters
     nlohmann_json::nlohmann_json
@@ -828,8 +770,7 @@ if (WIN32)
   install(DIRECTORY "${AW_ROOT_DIR}/templates" DESTINATION ".")
   install(FILES
     "${AW_ROOT_DIR}/LICENSE"
-    "${AW_ROOT_DIR}/README.txt"
-    "${AW_ROOT_DIR}/QUICKSTART.txt"
+    "${AW_ROOT_DIR}/README.md"
     "${AW_ROOT_DIR}/VERSION"
     "${AW_GENERATED_BUILD_INFO}"
     DESTINATION "."

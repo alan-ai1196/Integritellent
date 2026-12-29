@@ -1,16 +1,13 @@
 # Command, Query, and Event Envelope
 
-**Status**: Active draft
 **Source of Truth**:
 - `engine/contracts/envelope.h`
 - `engine/contracts/action_envelope.h`
-- `docs/contracts/ipc-contract-vnext.md`
+- `docs/contracts/ipc.md`
 - `docs/contracts/capability-plane.md`
 - `docs/contracts/policy-decision.md`
 
 **Audience**: Core maintainers, shell/runtime implementers, plugin authors, agent/runtime engineers, CI/tooling contributors
-
-If this document conflicts with older mixed-language drafts or historical handler notes, this document wins.
 
 ## 1. Purpose
 
@@ -32,7 +29,7 @@ This document defines:
 - how envelopes relate to policy, audit, and replay
 
 Method names and capability ids are not the source of truth here.
-Those belong in `docs/contracts/ipc-contract-vnext.md` and capability-related documents.
+Those belong in `docs/contracts/ipc.md` and capability-related documents.
 This document defines the transport and metadata contract that those surfaces must share.
 
 ## 2. Goals
@@ -59,7 +56,7 @@ Those concerns are separate contracts that compose with the envelope.
 
 ## 4. Message Families
 
-### 4.1 Command
+### Command envelope
 
 A command requests a state-changing operation or a potentially side-effecting action.
 
@@ -77,7 +74,7 @@ Examples in the current repository include:
 - explicit domain commands such as `workspace.*`, `node.*`, `snapshot.*`, `audit.*`, `share.*`
 - infrastructure commands such as `runtime.*`, `shell.*`, `system.*`, `diagnostics.*`
 
-### 4.2 Query
+### Query envelope
 
 A query requests current state or a computed read result.
 
@@ -96,7 +93,7 @@ Examples in the current repository include:
 - `registry.listCapabilities`
 - `system.*` and `diagnostics.*` read surfaces
 
-### 4.3 Event
+### Event envelope
 
 An event records that something happened or that a stream has emitted a fact.
 
@@ -255,7 +252,6 @@ Examples in the current repository:
 
 - `infra_scope` for system/runtime/shell/diagnostics surfaces
 - trace metadata
-- contract version hints where transitional compatibility still exists
 - runtime transport-specific notes
 
 `meta` must not become a dumping ground for core domain truth.
@@ -324,7 +320,7 @@ The current repository already applies the envelope model in several active path
 - capability discovery and capability invocation surfaces route through shared query/command envelopes
 - workspace, snapshot, share, env, system, runtime, shell, and diagnostics helpers all use the shared transport pattern once migrated
 
-Method inventories and current surface names belong in `docs/contracts/ipc-contract-vnext.md`.
+Method inventories and current surface names belong in `docs/contracts/ipc.md`.
 This document intentionally does not duplicate those tables.
 
 ## 14. Migration Rule
@@ -350,7 +346,7 @@ Other documents should:
 
 Specifically:
 
-- `docs/contracts/ipc-contract-vnext.md` owns current surface names
+- `docs/contracts/ipc.md` owns current surface names
 - `docs/contracts/capability-plane.md` owns capability-specific execution rules
 - `docs/contracts/policy-decision.md` owns policy semantics
 - this file owns the shared transport model
