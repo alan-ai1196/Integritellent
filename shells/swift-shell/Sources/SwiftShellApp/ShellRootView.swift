@@ -1,6 +1,7 @@
 import Combine
 import GraphCanvas
 import KernelBridge
+import Observation
 import ShellSurfaces
 import SwiftUI
 
@@ -153,7 +154,16 @@ public struct ShellRootView: View {
                     onEdgeCreateRequested: handleCanvasEdgeCreateRequested,
                     onDeleteSelectionRequested: handleCanvasDeleteSelectionRequested
                 )
-                .frame(minWidth: 520, minHeight: 420)
+                .overlay {
+                    if controller.workspace.nodes.isEmpty {
+                        EmptyCanvasActionOverlay(
+                            statusLine: controller.statusLine,
+                            onCreateNode: createSampleNode,
+                            onOpenTemplates: openTemplatesPanel
+                        )
+                    }
+                }
+                .frame(minWidth: 560, minHeight: 500)
                 .background(Color(nsColor: .windowBackgroundColor))
 
                 InspectorSurface(
@@ -162,6 +172,8 @@ public struct ShellRootView: View {
                     capabilityCount: controller.capabilities.count,
                     recentNodeEvents: recentNodeEventsForInspector,
                     recentEdgeEvents: recentEdgeEventsForInspector,
+                    onCreateNode: createSampleNode,
+                    onOpenTemplates: openTemplatesPanel,
                     onUpdateSelectedNode: dispatchInspectorSelectedNodeUpdate,
                     onDeleteSelectedNode: dispatchInspectorSelectedNodeDelete,
                     onUpdateSelectedEdge: dispatchInspectorSelectedEdgeUpdate,
@@ -172,39 +184,49 @@ public struct ShellRootView: View {
 
             Divider()
 
-            ShellPanelsDeck(
-                state: surfaceState,
-                workspace: controller.workspace,
-                capabilityCount: controller.capabilities.count,
-                events: controller.events,
-                providerNames: controller.providerNames,
-                bridgeDiagnostics: controller.bridgeDiagnostics,
-                templates: controller.templates,
-                lastTemplateExport: controller.lastTemplateExport,
-                lastTemplateImport: controller.lastTemplateImport,
-                onRefreshTemplates: {
-                    Task {
-                        await controller.refreshTemplateRegistry()
-                    }
-                },
-                onExportCurrentWorkspace: {
-                    Task {
-                        if let result = await controller.exportCurrentWorkspaceTemplate(),
-                           let exportedTemplate = controller.templates.allEntries.first(where: { $0.zipPath == result.zipPath }) {
-                            await MainActor.run {
-                                surfaceState.activeBottomPanel = .templates
-                                surfaceState.selectedTemplateID = exportedTemplate.id
+            if surfaceState.isBottomPanelVisible {
+                ShellPanelsDeck(
+                    state: surfaceState,
+                    workspace: controller.workspace,
+                    capabilityCount: controller.capabilities.count,
+                    events: controller.events,
+                    providerNames: controller.providerNames,
+                    bridgeDiagnostics: controller.bridgeDiagnostics,
+                    templates: controller.templates,
+                    lastTemplateExport: controller.lastTemplateExport,
+                    lastTemplateImport: controller.lastTemplateImport,
+                    onRefreshTemplates: {
+                        Task {
+                            await controller.refreshTemplateRegistry()
+                        }
+                    },
+                    onExportCurrentWorkspace: {
+                        Task {
+                            if let result = await controller.exportCurrentWorkspaceTemplate(),
+                               let exportedTemplate = controller.templates.allEntries.first(where: { $0.zipPath == result.zipPath }) {
+                                await MainActor.run {
+                                    surfaceState.activeBottomPanel = .templates
+                                    surfaceState.isBottomPanelVisible = true
+                                    surfaceState.selectedTemplateID = exportedTemplate.id
+                                }
                             }
                         }
+                    },
+                    onImportTemplate: { entry in
+                        Task {
+                            await controller.importTemplate(entry, preset: surfaceState.templateImportPreset)
+                        }
                     }
-                },
-                onImportTemplate: { entry in
-                    Task {
-                        await controller.importTemplate(entry, preset: surfaceState.templateImportPreset)
-                    }
-                }
-            )
-            .frame(minHeight: 220, maxHeight: 260)
+                )
+                .frame(minHeight: 220, maxHeight: 260)
+            } else {
+                CollapsedBottomPanelBar(
+                    state: surfaceState,
+                    statusLine: controller.statusLine,
+                    eventCount: controller.events.count
+                )
+                .frame(height: 46)
+            }
         }
     }
 
@@ -382,7 +404,18 @@ public struct ShellRootView: View {
         }
 
         surfaceState.activeBottomPanel = panel
+        surfaceState.isBottomPanelVisible = true
         controller.acknowledgeBottomPanelSelection(route)
+    }
+
+    private func createSampleNode() {
+        controller.performGraphCommand(.createSampleNode, selection: selection)
+    }
+
+    private func openTemplatesPanel() {
+        surfaceState.activeBottomPanel = .templates
+        surfaceState.isBottomPanelVisible = true
+        controller.acknowledgeBottomPanelSelection(.templates)
     }
 
     private func clearSelectedEdgeIfNeeded(for selectedNodeID: String?) {
@@ -391,5 +424,99 @@ public struct ShellRootView: View {
         }
 
         controller.selectEdge(nil)
+    }
+}
+
+private struct EmptyCanvasActionOverlay: View {
+    var statusLine: String
+    var onCreateNode: () -> Void
+    var onOpenTemplates: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "rectangle.3.group.bubble.left")
+                .font(.system(size: 46, weight: .light))
+                .foregroundStyle(.secondary)
+
+            VStack(spacing: 6) {
+                Text("Start the Workspace")
+                    .font(.title2)
+                    .fontWeight(.semibold)
+                Text("Create a node, double-click anywhere on the canvas, or import a template. The graph is empty until one of those actions succeeds.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
+            }
+
+            HStack(spacing: 10) {
+                Button {
+                    onCreateNode()
+                } label: {
+                    Label("Create First Node", systemImage: "plus.square")
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    onOpenTemplates()
+                } label: {
+                    Label("Import Template", systemImage: "square.stack.3d.up")
+                }
+            }
+            .controlSize(.large)
+
+            Text(statusLine)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 480)
+        }
+        .padding(28)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(.separator.opacity(0.45))
+        }
+        .padding(32)
+    }
+}
+
+private struct CollapsedBottomPanelBar: View {
+    @Bindable private var state: ShellSurfaceState
+    var statusLine: String
+    var eventCount: Int
+
+    init(state: ShellSurfaceState, statusLine: String, eventCount: Int) {
+        self.state = state
+        self.statusLine = statusLine
+        self.eventCount = eventCount
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Label(statusLine, systemImage: "bolt.horizontal.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 12)
+
+            Text("\(eventCount) events")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+
+            ForEach(ShellBottomPanel.allCases) { panel in
+                Button {
+                    state.activeBottomPanel = panel
+                    state.isBottomPanelVisible = true
+                } label: {
+                    Label(panel.title, systemImage: panel.systemImage)
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .padding(.horizontal, 14)
+        .background(.bar)
     }
 }

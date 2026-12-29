@@ -66,6 +66,8 @@ public struct InspectorSurface: View {
     public var capabilityCount: Int
     public var recentNodeEvents: [KernelEventPresentation]
     public var recentEdgeEvents: [KernelEventPresentation]
+    public var onCreateNode: () -> Void
+    public var onOpenTemplates: () -> Void
     public var onUpdateSelectedNode: (InspectorNodeEditRequest) -> Void
     public var onDeleteSelectedNode: () -> Void
     public var onUpdateSelectedEdge: (InspectorEdgeEditRequest) -> Void
@@ -89,6 +91,8 @@ public struct InspectorSurface: View {
         capabilityCount: Int,
         recentNodeEvents: [KernelEventPresentation],
         recentEdgeEvents: [KernelEventPresentation] = [],
+        onCreateNode: @escaping () -> Void = {},
+        onOpenTemplates: @escaping () -> Void = {},
         onUpdateSelectedNode: @escaping (InspectorNodeEditRequest) -> Void = { _ in },
         onDeleteSelectedNode: @escaping () -> Void = {},
         onUpdateSelectedEdge: @escaping (InspectorEdgeEditRequest) -> Void = { _ in },
@@ -99,6 +103,8 @@ public struct InspectorSurface: View {
         self.capabilityCount = capabilityCount
         self.recentNodeEvents = recentNodeEvents
         self.recentEdgeEvents = recentEdgeEvents
+        self.onCreateNode = onCreateNode
+        self.onOpenTemplates = onOpenTemplates
         self.onUpdateSelectedNode = onUpdateSelectedNode
         self.onDeleteSelectedNode = onDeleteSelectedNode
         self.onUpdateSelectedEdge = onUpdateSelectedEdge
@@ -145,11 +151,31 @@ public struct InspectorSurface: View {
                         }
                     }
                 } else {
-                    ContentUnavailableView(
-                        "No Selection",
-                        systemImage: "cursorarrow.click",
-                        description: Text("Select a node or edge from the graph canvas to inspect shell-projected details and recent activity.")
-                    )
+                    VStack(spacing: 14) {
+                        ContentUnavailableView(
+                            "No Selection",
+                            systemImage: "cursorarrow.click",
+                            description: Text("Select a node or edge, or create the first node to make this workspace editable.")
+                        )
+
+                        VStack(spacing: 8) {
+                            Button {
+                                onCreateNode()
+                            } label: {
+                                Label("Create Node", systemImage: "plus.square")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                onOpenTemplates()
+                            } label: {
+                                Label("Open Templates", systemImage: "square.stack.3d.up")
+                                    .frame(maxWidth: .infinity)
+                            }
+                        }
+                        .controlSize(.large)
+                    }
                     .frame(maxWidth: .infinity)
                 }
 

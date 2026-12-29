@@ -15,6 +15,14 @@ public struct ShellCommandItem: Identifiable, Hashable {
 }
 
 public enum ShellCommandCatalog {
+    public static var primaryItems: [ShellCommandItem] {
+        [
+            ShellCommandItem(id: "node.create.sample", title: "Create Node", subtitle: "Add the first editable card to the canvas."),
+            ShellCommandItem(id: "edge.create.sample", title: "Create Edge", subtitle: "Connect two visible nodes when available."),
+            ShellCommandItem(id: "panel.show.templates", title: "Templates", subtitle: "Open import/export tools."),
+        ]
+    }
+
     public static func items(capabilities: [CapabilityDescriptor]) -> [ShellCommandItem] {
         ShellAuxiliaryWindowDestination.allCases.map(\.commandItem) +
         ShellBottomPanel.allCases.map { panel in
@@ -70,6 +78,40 @@ public struct CommandPaletteSurface: View {
 
             TextField("Search commands", text: $state.commandQuery)
                 .textFieldStyle(.roundedBorder)
+                .onSubmit {
+                    submitFirstFilteredCommand()
+                }
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Start Here")
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+
+                VStack(spacing: 8) {
+                    ForEach(ShellCommandCatalog.primaryItems) { command in
+                        Button {
+                            submit(command)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: primarySystemImage(for: command.id))
+                                    .frame(width: 18)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(command.title)
+                                        .font(.caption)
+                                        .fontWeight(.semibold)
+                                    Text(command.subtitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+            }
 
             GroupBox("Auxiliary Windows") {
                 ControlGroup {
@@ -106,18 +148,17 @@ public struct CommandPaletteSurface: View {
             }
 
             List(filteredCommands, selection: $state.selectedCommandID) { command in
-                Button {
-                    submit(command)
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(command.title)
-                        Text(command.subtitle)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(command.title)
+                    Text(command.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    submit(command)
+                }
                 .tag(command.id)
             }
             .listStyle(.sidebar)
@@ -139,5 +180,26 @@ public struct CommandPaletteSurface: View {
     private func submit(_ command: ShellCommandItem) {
         state.selectedCommandID = command.id
         onSubmit(command)
+    }
+
+    private func submitFirstFilteredCommand() {
+        guard let command = filteredCommands.first else {
+            return
+        }
+
+        submit(command)
+    }
+
+    private func primarySystemImage(for commandID: String) -> String {
+        switch commandID {
+        case "node.create.sample":
+            return "plus.square"
+        case "edge.create.sample":
+            return "point.3.connected.trianglepath.dotted"
+        case "panel.show.templates":
+            return "square.stack.3d.up"
+        default:
+            return "command"
+        }
     }
 }

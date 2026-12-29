@@ -47,13 +47,24 @@ public struct ShellPanelsDeck: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("Panel", selection: $state.activeBottomPanel) {
-                ForEach(ShellBottomPanel.allCases) { panel in
-                    Text(panel.title)
-                        .tag(panel)
+            HStack(spacing: 12) {
+                Picker("Panel", selection: $state.activeBottomPanel) {
+                    ForEach(ShellBottomPanel.allCases) { panel in
+                        Text(panel.title)
+                            .tag(panel)
+                    }
                 }
+                .pickerStyle(.segmented)
+
+                Spacer(minLength: 12)
+
+                Button {
+                    state.isBottomPanelVisible = false
+                } label: {
+                    Label("Hide Panel", systemImage: "chevron.down")
+                }
+                .buttonStyle(.borderless)
             }
-            .pickerStyle(.segmented)
 
             switch state.activeBottomPanel {
             case .overview:
